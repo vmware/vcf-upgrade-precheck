@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "publishedAt": "2026-11-30T19:20:07.8286500Z",
+  "publishedAt": "2026-12-01T18:51:35.8172760Z",
   "bundle": {
-    "version": "2026.11.30-153723",
+    "version": "2026.12.01-175550",
     "schemaVersion": 1,
-    "minAppVersion": "1.0.0.1021",
-    "zipUrl": "bundles/interop-data-2026.11.30-153723.zip",
-    "sha256": "6333fc705feffb4c7f91cb3658cdbea2a30b2bd7fde180572f24cb6830ea80a4",
-    "sizeBytes": 338641
+    "minAppVersion": "1.0.0.1022",
+    "zipUrl": "bundles/interop-data-2026.12.01-175550.zip",
+    "sha256": "ad5bae06a2d98dc1c1b180572b7a3661acd9fb048636266773bbf8c7ef88c06e",
+    "sizeBytes": 339846
   },
   "revoked": []
 }
