@@ -6,7 +6,7 @@
 [![Changelog](https://img.shields.io/badge/Changelog-Read-blue)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/License-Broadcom-green.svg)](LICENSE.md)
 
-Use VCF Upgrade PreCheck to assess a vSphere 8.x, VCF 5.2, or VCF 9.0 environment before upgrading to VMware Cloud Foundation (VCF) 9.1. The report shows which findings could block the upgrade, which need review, and which checks couldn’t verify a prerequisite. Run it from a managed Windows, macOS, or Linux workstation.
+Use VCF Upgrade PreCheck to assess a vSphere 8.x, VCF 5.2, or VCF 9.0 environment before upgrading to VMware Cloud Foundation (VCF) 9.1. The report shows which findings could block the upgrade, which need review, and which checks couldn’t verify a prerequisite. Run it from a Windows, macOS, or Linux workstation.
 
 <!-- BEGIN README-MD-ONLY -->
 
@@ -389,7 +389,7 @@ VCF Upgrade PreCheck ships with vSAN Hardware Compatibility List (HCL) and inter
 
 Sharing starts after you save an opt-in. Change your choice in **Advanced settings**. VCF Upgrade PreCheck stops future submissions when you opt out. A request already in progress may finish. Broadcom’s service policies govern data it has already received.
 
-Broadcom receives launch and scan activity, the tool version, collection day, built-in check names and final statuses, and known source and target releases. It can also receive summaries of scan outcomes and whether issues cleared on follow-up scans. A randomly generated local ID links submissions. For completed or failed scans, VCF Upgrade PreCheck shares available vCenter instance UUIDs so Broadcom can match scan activity with vSphere telemetry. Findings, credentials, environment names, and report identifiers stay local. The receiving service can see the network source IP.
+Broadcom receives launch and scan activity, the tool version, collection day, built-in check names and final statuses, and known source and target releases. It can also receive summaries of scan outcomes and whether issues cleared on follow-up scans. A randomly generated local ID links submissions. For completed or failed scans, VCF Upgrade PreCheck shares available vCenter instance UUIDs. Findings, credentials, environment names, and report identifiers stay local.
 
 <a id="update-or-remove-precheck"></a>
 
@@ -427,7 +427,7 @@ If the module warns about ignored check files or a scan reports an unknown param
 Get-Module -Name VcfUpgradePreCheck -ListAvailable | Select-Object Version, Path
 ```
 
-Identify the directory containing the stale module file. If it came from the Gallery and that version appears at only one path, run `Uninstall-Module -Name VcfUpgradePreCheck -RequiredVersion` followed by that version. For a manual installation or the same version installed at multiple paths, remove only the identified installation directory. Keep your scan workspace. Reinstall from your chosen source if needed.
+Identify the directory containing the stale module file. If it came from the PowerShell Gallery and that version appears at only one path, run `Uninstall-Module -Name VcfUpgradePreCheck -RequiredVersion` followed by that version. For a manual installation or the same version installed at multiple paths, remove only the identified installation directory. Keep your scan workspace. Reinstall from your chosen source if needed.
 
 Open a fresh PowerShell session and verify the version and path PowerShell loads before refreshing the workspace again.
 
@@ -449,7 +449,7 @@ Remove-Item -LiteralPath $moduleDir -Recurse -Force
 
 #### Optional: remove the workspace and user settings
 
-Removing the module leaves your workspace in place, so a later reinstall picks up your saved environments and results. To delete it as well:
+Removing the module leaves your workspace in place, so a later reinstall picks up your saved environments and results. To delete your saved settings as well:
 
 > **Warning:** This permanently deletes saved environments, configuration, scan results, and logs in the workspace. Back up anything you need first.
 
@@ -458,10 +458,10 @@ $workspace = $env:VcfUpgradePrecheckBaseDirectory   # default: ~/VcfUpgradePrech
 Remove-Item -LiteralPath $workspace -Recurse -Force
 ```
 
-`Initialize-VcfUpgradePrecheck` also saved the workspace location so new sessions find it. Remove that setting too:
+During setup, `Initialize-VcfUpgradePrecheck` adds a line to your PowerShell profile that sets `VcfUpgradePrecheckBaseDirectory` to your workspace path in each new session. On Windows, setup also saves the path as a user-level environment variable. After deleting the workspace, clear the saved path so new sessions stop pointing to the deleted folder.
 
-- **All platforms:** delete the `$env:VcfUpgradePrecheckBaseDirectory = "..."` line from your PowerShell profile (`$PROFILE`).
-- **Windows:** also clear the user environment variable: `[System.Environment]::SetEnvironmentVariable('VcfUpgradePrecheckBaseDirectory', $null, 'User')`.
+- On all platforms, run `$PROFILE` in PowerShell to see the profile file path. Open that file and delete the line that starts with `$env:VcfUpgradePrecheckBaseDirectory =`.
+- On Windows, also run `[System.Environment]::SetEnvironmentVariable('VcfUpgradePrecheckBaseDirectory', $null, 'User')` to clear the user-level variable.
 
 Start a new PowerShell session afterward.
 
@@ -476,7 +476,10 @@ Use the symptom to find the next step. Follow the [support disclosure procedure]
 
 ### Open or sign in to the browser
 
-If VCF Upgrade PreCheck is running, run `Copy-VcfUpgradePrecheckSignInUrl` and paste the URL into a supported browser. Use the same `-Port` value you started the server with. To start the server and copy the URL without opening a browser, run `Start-VcfUpgradePrecheckServer -NoBrowser`. Keep the sign-in URL private.
+- **If the server is already running**, run `Copy-VcfUpgradePrecheckSignInUrl` to copy its sign-in URL to your clipboard. The command uses port `8766` by default. If you started the server with a different port, pass that number when you copy the URL. For example, if you started it with `-Port 9000`, run `Copy-VcfUpgradePrecheckSignInUrl -Port 9000`.
+- **If the server is stopped**, run `Start-VcfUpgradePrecheckServer -NoBrowser` to start it and copy the sign-in URL to your clipboard without launching the default browser. Add `-Port` to this command if you want to start the server on a different port.
+
+Paste the copied URL into the address bar of Chrome, Firefox, or Safari on the same workstation. Keep the URL private because it contains the session token used to sign in.
 
 ### The server won't start or the page won't load
 
@@ -500,7 +503,7 @@ If the diagnostic reports a port conflict, start VCF Upgrade PreCheck on a diffe
 <a id="recover-from-vmware-powercli-133-conflicts"></a>
 <a id="failed-to-connect-to-a-vcenter-because-of-an-interactive-prompt"></a>
 
-If initialization reports a VMware PowerCLI conflict, start a fresh PowerShell session with a supported VCF PowerCLI version available. If a scan reports an interactive prompt while connecting to vCenter, verify the [saved PowerCLI setting](#configure-powercli-for-multiple-vcenter-connections).
+If initialization reports a VCF.PowerCLI conflict, start a fresh PowerShell session with a supported VCF.PowerCLI version available. If a scan reports an interactive prompt while connecting to vCenter, verify the [saved VCF.PowerCLI setting](#configure-powercli-for-multiple-vcenter-connections).
 
 <a id="choose-which-log-to-open"></a>
 <a id="interrupted-scans-and-native-crash-diagnostics"></a>
@@ -528,10 +531,6 @@ VCF Upgrade PreCheck limits access to local scan data and records actions such a
 ### How the session token controls browser access
 
 The local server listens on `127.0.0.1`, so browser traffic stays on the workstation. Each time the server starts, it generates a random session token. Your browser gets the token from the sign-in URL and uses it to view scan results or start scans. Keep the sign-in URL private because anyone who has it can sign in from the workstation.
-
-The browser uses unencrypted HTTP for this local connection. On a Transport Layer Security (TLS) connection, a server certificate helps the client verify the server’s identity. Keep certificate validation enabled for connections to VCF endpoints so VCF Upgrade PreCheck can verify their identity.
-
-Processes running under your operating system account can read the token file. A dedicated account on a managed workstation helps limit who can access the token and workspace.
 
 <a id="local-event-evidence-and-shared-use"></a>
 

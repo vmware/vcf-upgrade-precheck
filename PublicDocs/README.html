@@ -470,8 +470,8 @@ procedure</a></li>
 <p>Use VCF Upgrade PreCheck to assess a vSphere 8.x, VCF 5.2, or VCF 9.0
 environment before upgrading to VMware Cloud Foundation (VCF) 9.1. The
 report shows which findings could block the upgrade, which need review,
-and which checks couldn’t verify a prerequisite. Run it from a managed
-Windows, macOS, or Linux workstation.</p>
+and which checks couldn’t verify a prerequisite. Run it from a Windows,
+macOS, or Linux workstation.</p>
 <p><a id="get-started"></a></p>
 <h2 id="install-and-launch">Install and launch</h2>
 <ol type="1">
@@ -1251,10 +1251,8 @@ collection day, built-in check names and final statuses, and known
 source and target releases. It can also receive summaries of scan
 outcomes and whether issues cleared on follow-up scans. A randomly
 generated local ID links submissions. For completed or failed scans, VCF
-Upgrade PreCheck shares available vCenter instance UUIDs so Broadcom can
-match scan activity with vSphere telemetry. Findings, credentials,
-environment names, and report identifiers stay local. The receiving
-service can see the network source IP.</p>
+Upgrade PreCheck shares available vCenter instance UUIDs. Findings,
+credentials, environment names, and report identifiers stay local.</p>
 <p><a id="update-or-remove-precheck"></a></p>
 <h2 id="update-or-remove-vcf-upgrade-precheck">Update or remove VCF
 Upgrade PreCheck</h2>
@@ -1293,7 +1291,8 @@ unknown parameter, list the installed versions and module paths.</p>
 <div class="sourceCode" id="cb13"><pre
 class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Get-Module</span> <span class="op">-</span>Name VcfUpgradePreCheck <span class="op">-</span>ListAvailable <span class="op">|</span> <span class="fu">Select-Object</span> Version<span class="op">,</span> Path</span></code></pre></div>
 <p>Identify the directory containing the stale module file. If it came
-from the Gallery and that version appears at only one path, run
+from the PowerShell Gallery and that version appears at only one path,
+run
 <code>Uninstall-Module -Name VcfUpgradePreCheck -RequiredVersion</code>
 followed by that version. For a manual installation or the same version
 installed at multiple paths, remove only the identified installation
@@ -1318,8 +1317,8 @@ class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb15
 <h4 id="optional-remove-the-workspace-and-user-settings">Optional:
 remove the workspace and user settings</h4>
 <p>Removing the module leaves your workspace in place, so a later
-reinstall picks up your saved environments and results. To delete it as
-well:</p>
+reinstall picks up your saved environments and results. To delete your
+saved settings as well:</p>
 <blockquote>
 <p><strong>Warning:</strong> This permanently deletes saved
 environments, configuration, scan results, and logs in the workspace.
@@ -1328,14 +1327,19 @@ Back up anything you need first.</p>
 <div class="sourceCode" id="cb16"><pre
 class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="va">$workspace</span> <span class="op">=</span> <span class="va">$env</span><span class="op">:</span><span class="va">VcfUpgradePrecheckBaseDirectory</span>   <span class="co"># default: ~/VcfUpgradePrecheck</span></span>
 <span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="fu">Remove-Item</span> <span class="op">-</span>LiteralPath <span class="va">$workspace</span> <span class="op">-</span>Recurse <span class="op">-</span>Force</span></code></pre></div>
-<p><code>Initialize-VcfUpgradePrecheck</code> also saved the workspace
-location so new sessions find it. Remove that setting too:</p>
+<p>During setup, <code>Initialize-VcfUpgradePrecheck</code> adds a line
+to your PowerShell profile that sets
+<code>VcfUpgradePrecheckBaseDirectory</code> to your workspace path in
+each new session. On Windows, setup also saves the path as a user-level
+environment variable. After deleting the workspace, clear the saved path
+so new sessions stop pointing to the deleted folder.</p>
 <ul>
-<li><strong>All platforms:</strong> delete the
-<code>$env:VcfUpgradePrecheckBaseDirectory = "..."</code> line from your
-PowerShell profile (<code>$PROFILE</code>).</li>
-<li><strong>Windows:</strong> also clear the user environment variable:
-<code>[System.Environment]::SetEnvironmentVariable('VcfUpgradePrecheckBaseDirectory', $null, 'User')</code>.</li>
+<li>On all platforms, run <code>$PROFILE</code> in PowerShell to see the
+profile file path. Open that file and delete the line that starts with
+<code>$env:VcfUpgradePrecheckBaseDirectory =</code>.</li>
+<li>On Windows, also run
+<code>[System.Environment]::SetEnvironmentVariable('VcfUpgradePrecheckBaseDirectory', $null, 'User')</code>
+to clear the user-level variable.</li>
 </ul>
 <p>Start a new PowerShell session afterward.</p>
 <p><a id="troubleshooting"></a></p>
@@ -1347,12 +1351,23 @@ before sharing diagnostics, logs, or findings.</p>
 <a id="get-the-session-token"></a></p>
 <h3 id="open-or-sign-in-to-the-browser">Open or sign in to the
 browser</h3>
-<p>If VCF Upgrade PreCheck is running, run
-<code>Copy-VcfUpgradePrecheckSignInUrl</code> and paste the URL into a
-supported browser. Use the same <code>-Port</code> value you started the
-server with. To start the server and copy the URL without opening a
-browser, run <code>Start-VcfUpgradePrecheckServer -NoBrowser</code>.
-Keep the sign-in URL private.</p>
+<ul>
+<li><strong>If the server is already running</strong>, run
+<code>Copy-VcfUpgradePrecheckSignInUrl</code> to copy its sign-in URL to
+your clipboard. The command uses port <code>8766</code> by default. If
+you started the server with a different port, pass that number when you
+copy the URL. For example, if you started it with
+<code>-Port 9000</code>, run
+<code>Copy-VcfUpgradePrecheckSignInUrl -Port 9000</code>.</li>
+<li><strong>If the server is stopped</strong>, run
+<code>Start-VcfUpgradePrecheckServer -NoBrowser</code> to start it and
+copy the sign-in URL to your clipboard without launching the default
+browser. Add <code>-Port</code> to this command if you want to start the
+server on a different port.</li>
+</ul>
+<p>Paste the copied URL into the address bar of Chrome, Firefox, or
+Safari on the same workstation. Keep the URL private because it contains
+the session token used to sign in.</p>
 <h3 id="the-server-wont-start-or-the-page-wont-load">The server won't
 start or the page won't load</h3>
 <p><a id="the-server-exits-during-startup"></a>
@@ -1375,11 +1390,11 @@ href="#open-or-sign-in-to-the-browser">Open or sign in to the
 browser</a>.</p>
 <p><a id="recover-from-vmware-powercli-133-conflicts"></a>
 <a id="failed-to-connect-to-a-vcenter-because-of-an-interactive-prompt"></a></p>
-<p>If initialization reports a VMware PowerCLI conflict, start a fresh
-PowerShell session with a supported VCF PowerCLI version available. If a
+<p>If initialization reports a VCF.PowerCLI conflict, start a fresh
+PowerShell session with a supported VCF.PowerCLI version available. If a
 scan reports an interactive prompt while connecting to vCenter, verify
 the <a href="#configure-powercli-for-multiple-vcenter-connections">saved
-PowerCLI setting</a>.</p>
+VCF.PowerCLI setting</a>.</p>
 <p><a id="choose-which-log-to-open"></a>
 <a id="interrupted-scans-and-native-crash-diagnostics"></a></p>
 <h3 id="find-logs-for-a-failed-scan">Find logs for a failed scan</h3>
@@ -1409,14 +1424,6 @@ generates a random session token. Your browser gets the token from the
 sign-in URL and uses it to view scan results or start scans. Keep the
 sign-in URL private because anyone who has it can sign in from the
 workstation.</p>
-<p>The browser uses unencrypted HTTP for this local connection. On a
-Transport Layer Security (TLS) connection, a server certificate helps
-the client verify the server’s identity. Keep certificate validation
-enabled for connections to VCF endpoints so VCF Upgrade PreCheck can
-verify their identity.</p>
-<p>Processes running under your operating system account can read the
-token file. A dedicated account on a managed workstation helps limit who
-can access the token and workspace.</p>
 <p><a id="local-event-evidence-and-shared-use"></a></p>
 <p>Local audit records identify the server’s operating system account
 and record actions and support exports. Use the run queue and findings

@@ -661,6 +661,10 @@ to each environment type, counted from the check catalog:</p>
 counts overlap because a check can apply to several environment
 types.</p>
 <h2 id="checks-by-component">Checks by component</h2>
+<p>Each check lists the source environments supported by the check
+catalog. Whether it runs in your scan also depends on the configured
+components, scan scope, and any check-specific prerequisites or upgrade
+destinations described below.</p>
 <ul>
 <li><a href="#aria">Aria</a></li>
 <li><a href="#esx">ESX</a></li>
@@ -673,6 +677,8 @@ types.</p>
 <h3 id="aria">Aria</h3>
 <h4 id="aria-vm-cluster-placement">Aria VM Cluster Placement</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Verifies that configured Aria appliance
 VMs share the management vCenter VM’s vCenter and cluster.</li>
 <li><strong>Blocks upgrade?</strong> No</li>
@@ -702,6 +708,7 @@ KB 451552</a></li>
 <h4 id="aria-suite-lifecycle-appliance-health">Aria Suite Lifecycle
 Appliance Health</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2 with Aria</li>
 <li><strong>Purpose:</strong> Verifies that every Aria Suite Lifecycle
 service reports UP.</li>
 <li><strong>Blocks upgrade?</strong> No</li>
@@ -715,6 +722,7 @@ check.</li>
 <h4 id="aria-suite-lifecycle-disk-space">Aria Suite Lifecycle Disk
 Space</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2 with Aria</li>
 <li><strong>Purpose:</strong> Verifies that the vRealize Suite Lifecycle
 Manager (vRSLCM) root volume has at least 3 GB of free space available
 for upgrades.</li>
@@ -729,6 +737,8 @@ appliance requires it prior to upgrading to VCF 9.x.</li>
 <h4 id="aria-operations-adapter-collection-status">Aria Operations
 Adapter Collection Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Checks every configured Aria Operations
 adapter using its associated resource collection states. An adapter
 passes when at least one resource reports <code>DATA_RECEIVING</code> or
@@ -748,6 +758,8 @@ include every page.</li>
 </ul>
 <h4 id="aria-operations-certificates">Aria Operations Certificates</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Scans every certificate registered with
 Aria Operations (Administration &gt; Certificates), reporting critical
 (Fail) for certificates with 30 whole days or fewer remaining and
@@ -768,6 +780,8 @@ Cluster Nodes</strong>. Leave the field empty to skip this check.</li>
 <h4 id="aria-operations-collector-status">Aria Operations Collector
 Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Connects directly to Aria Operations
 (independent of vRSLCM) and verifies that every registered collector
 (the primary appliance and any remote collectors or collector groups)
@@ -787,6 +801,8 @@ environment (<code>Integrations</code>), not through vRSLCM.</li>
 <h4 id="aria-operations-collector-type-inventory">Aria Operations
 Collector Type Inventory</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reports the deployment Type
 (<code>INTERNAL</code>, <code>REMOTE</code>, <code>CLOUD_PROXY</code>,
 <code>AAP</code>, <code>OTHER</code>) of every Aria Operations collector
@@ -802,6 +818,8 @@ Type for drill-down.</li>
 </ul>
 <h4 id="aria-operations-licensing">Aria Operations Licensing</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reports Aria Operations' license
 entitlement: expiration date, capacity, usage, edition, license type,
 and statuses. Flags a non-permanent license that is already expired or
@@ -818,6 +836,8 @@ Operations still reports a numeric expiration date for it.</li>
 </ul>
 <h4 id="aria-operations-ntp-status">Aria Operations NTP Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Checks every configured Aria Operations
 appliance VM through vCenter GuestOS operations as <code>root</code>,
 using <code>systemctl is-active ntpd ntp</code> and
@@ -842,6 +862,8 @@ the selected peer, not directly between nodes.</li>
 </ul>
 <h4 id="aria-operations-disk-space">Aria Operations Disk Space</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Runs <code>df -h</code> on every
 configured Aria Operations appliance VM through vCenter GuestOS
 operations as <code>root</code> and evaluates every file system,
@@ -868,6 +890,8 @@ href="https://knowledge.broadcom.com/external/article/318408/troubleshooting-sto
 <h4 id="aria-operations-ssh-server-status">Aria Operations SSH Server
 Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Warns if the SSH server (sshd) is active
 on any Aria Operations appliance node, via
 <code>systemctl is-active sshd</code>.</li>
@@ -884,6 +908,8 @@ node.</li>
 <h4 id="aria-operations-root-password-expiration">Aria Operations Root
 Password Expiration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Checks root account password expiration on
 every Aria Operations appliance node, via <code>chage -l root</code> run
 through vCenter guest operations:
@@ -910,6 +936,8 @@ expiration.</li>
 <h4 id="aria-operations-for-logs-certificate-expiration">Aria Operations
 for Logs Certificate Expiration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Retrieves Aria Operations for Logs'
 appliance certificate (<code>GET /api/v2/certificate</code>), reporting
 critical (Fail) with 30 whole days or fewer remaining and Warning above
@@ -931,6 +959,8 @@ only.</li>
 <h4 id="aria-operations-for-logs-cluster-node-health">Aria Operations
 for Logs Cluster Node Health</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reports the state of each node returned by
 the source appliance at <code>GET /api/v2/cluster/nodes</code>.
 Disconnected, pending, nonmember, and maintenance states warn. Missing
@@ -946,6 +976,8 @@ a disconnected Logs cluster node (KB 399087)</a>.</li>
 <h4 id="aria-operations-for-logs-cluster-vip-status">Aria Operations for
 Logs Cluster VIP Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reads
 <code>GET /api/v2/cluster/vips</code> and reports the IP address, FQDN,
 and status of every configured VIP. Warns if a VIP has no IP address or
@@ -965,6 +997,8 @@ required nodes or HA configuration.</li>
 <h4 id="aria-operations-for-logs-licensing">Aria Operations for Logs
 Licensing</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reports Aria Operations for Logs' license
 state: status, configuration, license type, and expiration date per
 license. Flags any license that is not <code>Active</code>, reports an
@@ -982,6 +1016,8 @@ a non-zero expiration date.</li>
 </ul>
 <h4 id="logs-migration-path">Logs Migration Path</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reads the installed Logs version and
 reports the documented migration or upgrade path for the selected VCF
 release.</li>
@@ -1001,6 +1037,8 @@ Interoperability Matrix confirms the exact release pair.</li>
 <h4 id="aria-operations-for-logs-vsphere-integration-status">Aria
 Operations for Logs vSphere Integration Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Retrieves configured vCenter Server
 integrations from Aria Operations for Logs
 (<code>GET /api/v2/vsphere</code>) and flags reported
@@ -1028,6 +1066,8 @@ status text when reviewing a Warning.</li>
 <h4 id="aria-operations-for-logs-log-forwarder-status">Aria Operations
 for Logs Log Forwarder Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Retrieves every log forwarder configured
 in Aria Operations for Logs
 (<code>GET /api/v2/log-forwarder?showDetails=true</code>) and warns for
@@ -1063,6 +1103,8 @@ units.</li>
 <h4 id="aria-operations-for-logs-ntp-status">Aria Operations for Logs
 NTP Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Measures NTP synchronization on every
 configured appliance VM through vCenter GuestOS operations as
 <code>root</code>, using <code>systemctl is-active ntpd ntp</code> and
@@ -1092,6 +1134,8 @@ peer, not the direct difference between cluster node clocks.</li>
 <h4 id="aria-operations-for-logs-disk-space">Aria Operations for Logs
 Disk Space</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Runs <code>df -h</code> on every
 configured Aria Operations for Logs appliance VM through vCenter GuestOS
 operations as <code>root</code> and evaluates every file system,
@@ -1118,6 +1162,8 @@ href="https://knowledge.broadcom.com/external/article/395747/aria-operations-for
 <h4 id="aria-operations-for-logs-smtp-configuration">Aria Operations for
 Logs SMTP Configuration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reads
 <code>GET /api/v2/notification/channels</code> and checks that at least
 one email channel has an SMTP server, valid port, and default sender.
@@ -1144,6 +1190,8 @@ recipients, not SMTP server settings.</li>
 <h4 id="aria-operations-for-logs-vidm-status">Aria Operations for Logs
 vIDM Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Checks Aria Operations for Logs 8.x vIDM
 state (<code>GET /api/v2/vidm/status</code>). <code>DISCONNECTED</code>
 warns; missing or unrecognized state reports Error. VCF 9 Identity
@@ -1163,6 +1211,8 @@ appliance's own live assessment of the vIDM connection.</li>
 <h4 id="aria-operations-for-logs-ssh-server-status">Aria Operations for
 Logs SSH Server Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Warns if the SSH server (sshd) is active
 on any Aria Operations for Logs appliance node, via
 <code>systemctl is-active sshd</code>.</li>
@@ -1179,6 +1229,8 @@ node.</li>
 <h4 id="aria-operations-for-logs-root-password-expiration">Aria
 Operations for Logs Root Password Expiration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Checks root account password expiration on
 every Aria Operations for Logs appliance node, via
 <code>chage -l root</code> run through vCenter guest operations:
@@ -1205,6 +1257,8 @@ expiration.</li>
 <h4 id="aria-operations-for-networks-certificates">Aria Operations for
 Networks Certificates</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose</strong> Checks platform HTTPS certificate
 expiration and configured endpoint identities. For VCF 9.1 targets, also
 checks the DNS and IP subject alternative names (SANs) on each platform
@@ -1230,6 +1284,8 @@ certificates missing Fleet registration SANs (KB 424807)</a>.</li>
 <h4 id="aria-operations-for-networks-node-and-service-health">Aria
 Operations for Networks Node and Service Health</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reads the appliance inventory and service
 status. Reports each platform and collector, with any unhealthy services
 or missing health observations.</li>
@@ -1247,6 +1303,8 @@ Networks time synchronization (KB 340847)</a>.</li>
 <h4 id="aria-operations-for-networks-licensing">Aria Operations for
 Networks Licensing</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reads the current license
 (<code>GET /api/ni/settings/licensing/v2</code>) and reports its type
 (<code>VCF_ENABLED</code> or <code>EVALUATION</code>), expiration date,
@@ -1274,6 +1332,8 @@ not its expiration date.</li>
 <h4 id="aria-operations-for-networks-password-expiration">Aria
 Operations for Networks Password Expiration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Checks password expiration for the
 <code>root</code>, <code>support</code>, and <code>consoleuser</code>
 accounts on every Aria Operations for Networks appliance node, via
@@ -1305,6 +1365,8 @@ per node and account.</li>
 <h4 id="aria-operations-for-networks-ntp-status">Aria Operations for
 Networks NTP Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Verifies NTP on every Aria Operations for
 Networks appliance node, via <code>ntpq -pn</code> and
 <code>systemctl is-active ntpsec ntp ntpd</code> run through vCenter
@@ -1335,6 +1397,8 @@ per node.</li>
 <h4 id="aria-operations-for-networks-disk-space">Aria Operations for
 Networks Disk Space</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Runs <code>df -h</code> on every
 configured Aria Operations for Networks appliance VM through vCenter
 GuestOS operations as <code>support</code> and evaluates <code>/</code>.
@@ -1359,6 +1423,8 @@ href="https://knowledge.broadcom.com/external/article/314387/error-disk-space-on
 <h4 id="aria-operations-for-networks-ssh-server-status">Aria Operations
 for Networks SSH Server Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Warns if an SSH service unit is active on
 any Networks appliance node, read-only through vCenter guest operations
 as <code>support</code>.
@@ -1391,6 +1457,8 @@ collectors) can be listed.</li>
 <h4 id="aria-operations-for-networks-recent-backup">Aria Operations for
 Networks Recent Backup</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reads the last (or running) configuration
 backup job (<code>GET /api/ni/settings/backup/status</code> (falls back
 to <code>/api/ni/config/backup/status</code>)) and verifies it succeeded
@@ -1420,6 +1488,8 @@ backup followed by a failed one is reported as a failure.</li>
 <h4 id="aria-operations-for-networks-version">Aria Operations for
 Networks Version</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Requires one installed product release
 across all platforms and collectors and an explicit supported path to
 the resolved VCF 9.1 target. Use Fleet Lifecycle in VCF Operations for
@@ -1435,6 +1505,8 @@ environment.</li>
 <h4 id="vmware-identity-manager-vidm-account-password-expiration">VMware
 Identity Manager (vIDM) Account Password Expiration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reads the password state of the configured
 account through the vIDM SCIM API on the FQDN (port 443).
 <ul>
@@ -1454,6 +1526,8 @@ is configured. An account with no password expiry passes.</li>
 <h4 id="vmware-identity-manager-vidm-root-password-expiration">VMware
 Identity Manager (vIDM) Root Password Expiration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reads the <code>root</code> and
 <code>sshuser</code> password expiration dates from the appliance
 diagnostics service (port 8443).
@@ -1475,6 +1549,8 @@ appliance severity.</li>
 <h4 id="vmware-identity-manager-vidm-dns">VMware Identity Manager (vIDM)
 DNS</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Verifies forward and reverse DNS entries
 for each vIDM node, using the appliance port connectivity diagnostic
 (port 8443).
@@ -1494,6 +1570,8 @@ is configured.</li>
 id="vmware-identity-manager-vidm-https-certificate-expiration">VMware
 Identity Manager (vIDM) HTTPS Certificate Expiration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reads the HTTPS certificate expiration
 date from the appliance diagnostics service (port 8443).
 <ul>
@@ -1513,6 +1591,8 @@ is configured.</li>
 <h4 id="vmware-identity-manager-vidm-ntp-status">VMware Identity Manager
 (vIDM) NTP Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Verifies NTP on every vIDM appliance node
 through vCenter guest operations as <code>root</code>.
 <ul>
@@ -1534,6 +1614,8 @@ password on Run Scan.</li>
 <h4 id="vmware-identity-manager-vidm-disk-space">VMware Identity Manager
 (vIDM) Disk Space</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Runs <code>df -h</code> on every vIDM
 appliance node through vCenter guest operations as <code>root</code> and
 evaluates every mount.
@@ -1553,6 +1635,8 @@ is configured or GuestOS checks are off.</li>
 <h4 id="vmware-identity-manager-vidm-version">VMware Identity Manager
 (vIDM) Version</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reports the required data migration from
 vIDM to the release-aligned VCF Identity Broker (VIDB) version resolved
 from the shipped VIDB JSON snapshot. There is no direct data upgrade
@@ -1572,6 +1656,8 @@ transition.</li>
 <h4 id="vmware-identity-manager-vidm-ssh-server-status">VMware Identity
 Manager (vIDM) SSH Server Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Warns if an SSH service unit is active on
 any vIDM appliance node, read-only through vCenter guest operations as
 <code>root</code>.
@@ -1590,6 +1676,8 @@ is configured or GuestOS checks are off.</li>
 </ul>
 <h4 id="aria-operations-version">Aria Operations Version</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Checks the exact installed and target
 releases. An unsupported package can start installing and then
 fail.</li>
@@ -1605,6 +1693,8 @@ upgrade path</a>.</li>
 <h4 id="aria-operations-legacy-remote-collectors">Aria Operations Legacy
 Remote Collectors</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Finds legacy Remote Collectors that
 prevent installation of a VCF Operations 9.0 package.</li>
 <li><strong>Blocks upgrade?</strong> Yes</li>
@@ -1616,6 +1706,8 @@ Remote Collectors and redeploy Cloud Proxies</a>.</li>
 <h4 id="aria-operations-cluster-upgrade-readiness">Aria Operations
 Cluster Upgrade Readiness</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Checks package installation readiness,
 peer reachability, node time, and high availability. Reports analytics
 startup, services, active alerts, cluster activity, and Cloud Proxy
@@ -1631,6 +1723,8 @@ NTP configuration</a> for clock and NTP issues.</li>
 <h4 id="aria-operations-appliance-upgrade-readiness">Aria Operations
 Appliance Upgrade Readiness</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Checks package capacity, temporary
 entries, recovery state, HTTPD, and PostgreSQL on configured guests. For
 configured Cloud Proxy guests, checks HAProxy and both HTTPD
@@ -1646,6 +1740,8 @@ bootstrap procedure</a> when the symptoms match.</li>
 </ul>
 <h4 id="aria-operations-open-alerts">Aria Operations Open Alerts</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Queries Aria Operations for any open alert
 at <code>CRITICAL</code> or <code>IMMEDIATE</code> criticality using the
 active-only alert filter, which excludes suspended and canceled alerts,
@@ -1665,6 +1761,8 @@ fails), criticality, and start time.</li>
 <h4 id="aria-operations-sizing-overview">Aria Operations Sizing
 Overview</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reports Aria Operations' own
 self-monitored CPU, memory, disk, network, and object-count metrics for
 reviewer visibility, and warns if any self-monitoring resource reports
@@ -1688,6 +1786,7 @@ otherwise.</li>
 <h4 id="aria-suite-lifecycle-root-password-expiration">Aria Suite
 Lifecycle Root Password Expiration</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2 with Aria</li>
 <li><strong>Purpose:</strong> Checks root password expiration on Aria
 Suite Lifecycle appliance nodes through vCenter guest operations.
 <ul>
@@ -1713,6 +1812,8 @@ passwords.</li>
 </ul>
 <h4 id="aria-automation-version">Aria Automation Version</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Validates Aria Automation's own reported
 version against Broadcom's public Interop Matrix upgrade-path status for
 the selected VCF destination release, falling back to a minimum-version
@@ -1738,6 +1839,8 @@ upgrade-path check.</p></li>
 <h4 id="aria-automation-import-sizing">Aria Automation Import
 Sizing</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x with Aria, VCF
+5.2 with Aria</p></li>
 <li><p><strong>Scope:</strong> Reads the Kubernetes cluster node count
 and guest memory through one configured node only. Memory on other
 appliances is not assessed.</p></li>
@@ -1769,6 +1872,8 @@ outside its scope.</p></li>
 <h4 id="aria-automation-database-health">Aria Automation Database
 Health</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x with Aria, VCF
+5.2 with Aria</p></li>
 <li><p><strong>Scope:</strong> Queries PostgreSQL roles and the shared
 EBS audit log once through one configured node. The result names the
 collection node; other nodes are not queried separately.</p></li>
@@ -1797,6 +1902,8 @@ database roles or delete audit records.</p></li>
 <h4 id="aria-automation-database-export-capacity">Aria Automation
 Database Export Capacity</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Measures database-export space on each
 configured Aria Automation source node for a 9.1 upgrade.</li>
 <li><strong>Blocks upgrade?</strong> Yes, for a Fail result. Mixed node
@@ -1827,6 +1934,8 @@ appliance.</li>
 <h4 id="aria-automation-stored-vidm-connectivity">Aria Automation Stored
 vIDM Connectivity</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x with Aria, VCF
+5.2 with Aria</p></li>
 <li><p><strong>Scope:</strong> Tests connectivity from one configured
 node only. The result names that node; it does not verify network access
 from every appliance.</p></li>
@@ -1858,6 +1967,8 @@ stored vIDM trust.</p></li>
 <h4 id="aria-automation-appliance-health">Aria Automation Appliance
 Health</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Verifies that every
 <code>vracli health check</code> self-check on every Aria Automation
 appliance node reports a status of <code>passed</code>.</li>
@@ -1874,6 +1985,8 @@ retain the observed value.</li>
 </ul>
 <h4 id="aria-automation-certificates">Aria Automation Certificates</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Checks the certificate presented at the
 configured Aria Automation VIP on port 443. A certificate with 30 whole
 days or fewer remaining fails; one above 30 whole days through the
@@ -1897,6 +2010,8 @@ check.</li>
 </ul>
 <h4 id="aria-automation-licensing">Aria Automation Licensing</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Verifies that Aria Automation reports an
 active, valid license via <code>vracli license current</code>, flagging
 a missing or invalid license.</li>
@@ -1917,6 +2032,8 @@ Operations; this legacy product collector is excluded.</p></li>
 <h4 id="aria-automation-cloud-account-health">Aria Automation Cloud
 Account Health</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x with Aria, VCF
+5.2 with Aria</p></li>
 <li><p><strong>Purpose:</strong> Verifies that every Aria Automation
 cloud account reports a healthy connection to its underlying cloud
 provider, flagging any cloud account whose connectivity has failed or
@@ -1951,6 +2068,8 @@ pending a verified organization-aware connector.</li>
 <h4 id="aria-automation-vro-integration-health">Aria Automation vRO
 Integration Health</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Verifies that every vRO Orchestrator
 integration (embedded or externally registered) known to Aria Automation
 last reported a successful enumeration.</li>
@@ -1980,6 +2099,8 @@ remain visible beside unknown states or later page errors.</p></li>
 <h4 id="aria-automation-project-zone-configuration">Aria Automation
 Project Zone Configuration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Verifies that every project configured in
 Aria Automation has at least one Cloud Zone assigned, since a project
 with no Cloud Zone cannot place any workload.</li>
@@ -2005,6 +2126,8 @@ coverage.</li>
 </ul>
 <h4 id="aria-automation-ntp-status">Aria Automation NTP Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Verifies that every Aria Automation
 appliance node reports its system clock as synchronized and its NTP
 service as active, via <code>vracli ntp status --local</code>.</li>
@@ -2025,6 +2148,8 @@ inactive service retains Fail.</p></li>
 <h4 id="aria-automation-dns-configuration">Aria Automation DNS
 Configuration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reports the DNS servers configured on
 every Aria Automation appliance node, via
 <code>vracli network dns status --local</code>.</li>
@@ -2046,6 +2171,8 @@ target runtime DNS readiness.</p></li>
 <h4 id="aria-automation-orchestrator-extensions">Aria Automation
 Orchestrator Extensions</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reports every Aria Orchestrator extension
 and its active/inactive state via
 <code>vracli vro extensions</code>.</li>
@@ -2067,6 +2194,8 @@ single appliance node rather than every node.</li>
 <h4 id="aria-automation-orchestrator-properties">Aria Automation
 Orchestrator Properties</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Reports every Aria Orchestrator advanced
 property, its default value, and its current value via
 <code>vracli vro properties advanced</code>.</li>
@@ -2088,6 +2217,8 @@ The Description field is omitted to save screen space.</li>
 <h4 id="aria-automation-ssh-server-status">Aria Automation SSH Server
 Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Checks that SSH is active on each
 configured Aria Automation source node for the VCF 9.1 migration.</li>
 <li><strong>Blocks upgrade?</strong> Yes, if the check confirms that SSH
@@ -2103,6 +2234,8 @@ authentication.</li>
 <h4 id="aria-automation-ssh-hardening">Aria Automation SSH
 Hardening</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Optional diagnostic for SSH service state
 outside the VCF 9.1 migration path. Inactive SSH passes and active SSH
 warns.</li>
@@ -2114,6 +2247,8 @@ authorized maintenance.</li>
 <h4 id="aria-automation-root-password-expiration">Aria Automation Root
 Password Expiration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Checks root account password expiration on
 every Aria Automation appliance node, via <code>chage -l root</code> run
 through vCenter guest operations:
@@ -2142,6 +2277,8 @@ credentials require separate verification.</p></li>
 <h4 id="aria-automation-appliance-disk-space">Aria Automation Appliance
 Disk Space</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x with Aria, VCF 5.2
+with Aria</li>
 <li><strong>Purpose:</strong> Verifies that every mount reported by
 <code>vracli disk-mgr</code> on every Aria Automation appliance node is
 within its usage Warn/Fail threshold.</li>
@@ -2175,6 +2312,8 @@ rows; valid full volumes stay visible. Free percentages must be between
 </ul>
 <h4 id="esx-cpu-compatibility">ESX CPU Compatibility</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Checks each host's CPU against bundled
 compatibility and lifecycle data for the target ESX release. Reports CPU
 series, core count, and support status by host and cluster.</li>
@@ -2194,6 +2333,8 @@ Separate checks cover NICs, HBAs, drives, and boot devices.</li>
 <h4 id="esx-physical-uplink-redundancy">ESX Physical Uplink
 Redundancy</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Checks every pNIC assigned to a host vDS,
 including switches carrying VMkernel networks. Warns for disconnected
 links and fewer than two connected uplinks per host/vDS; excludes
@@ -2209,6 +2350,8 @@ teaming policy, or physical path diversity.</li>
 <h4 id="esx-server-make-model-and-bios-compatibility">ESX Server Make,
 Model and BIOS Compatibility</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Compares each host's vendor, model, and
 BIOS version with bundled Broadcom Compatibility Guide data for the
 target ESX release.</li>
@@ -2235,6 +2378,8 @@ findings the bundled data could not resolve.</li>
 <h4 id="esx-nic-hba-and-nvme-device-compatibility">ESX NIC, HBA, and
 NVMe Device Compatibility</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Checks NICs, HBAs, and NVMe devices used
 for memory tiering against bundled compatibility data for the target ESX
 release. It verifies target driver availability and whether the
@@ -2273,6 +2418,8 @@ memory-tiering drives.</li>
 <h4 id="esx-boot-device-and-bootbank-capacity">ESX Boot Device and
 Bootbank Capacity</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Checks boot-device size and partition 5
 capacity for ESX 7/8 hosts upgrading to ESX 9.x, independently of
 hardware inventory and CPU compatibility.</li>
@@ -2311,6 +2458,7 @@ requirements.</li>
 <h4 id="esx-stored-root-credential-validity">ESX Stored Root Credential
 Validity</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 5.2, VCF 9.0</p></li>
 <li><p><strong>Purpose:</strong> Validates the root credential
 registered for every selected managed host by one direct API login.
 Separate from password complexity, expiry, service-account metadata, and
@@ -2341,6 +2489,8 @@ supported credential-management workflow, then rerun.</p></li>
 <h4 id="esx-and-witness-vds-requirements">ESX and Witness vDS
 Requirements</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Checks that ESX VMkernel interfaces
 selected for management, vMotion, vSAN or vSAN witness traffic use a
 vSphere Distributed Switch. Dedicated vMotion stacks are included. This
@@ -2402,6 +2552,8 @@ switches are changed.</p></li>
 <h4 id="esx-maintenance-mode-evacuation-readiness">ESX Maintenance Mode
 Evacuation Readiness</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Simulates evacuation of each clustered
 ESX host through its owning vCenter's REST/JSON API. Each request
 evaluates one host against current compute capacity, reservations,
@@ -2550,6 +2702,9 @@ not establish live latency or a full-scan memory guarantee.</p></li>
 </ul>
 <h4 id="esx-hostname-resolution-from-sddc-manager">ESX Hostname
 Resolution from SDDC Manager</h4>
+<ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
+</ul>
 <p>VCF 9 upgrade readiness can fail when SDDC Manager cannot resolve an
 ESX inventory hostname. Enable guest OS checks and supply the owning
 SDDC Manager’s root credential to run this check. It uses the manager’s
@@ -2560,6 +2715,10 @@ href="https://knowledge.broadcom.com/external/article/447709">Resolve
 ESX hostname issues in VCF</a>.</p>
 <h4 id="esx-lifecycle-manager-depot-readiness">ESX Lifecycle Manager
 Depot Readiness</h4>
+<ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
+</ul>
 <p>For image-managed clusters, VCF Upgrade PreCheck reads the latest
 visible <strong>Sync Updates</strong> task and checks the depot for
 duplicate base-image IDs, repeated builds, and the selected ESX 9
@@ -2637,6 +2796,10 @@ Fleet metadata sync</a></td>
 </table>
 <h4 id="esx-image-and-lifecycle-details">ESX Image and Lifecycle
 Details</h4>
+<ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
+</ul>
 <p>Review failed and warning findings from the saved remediation
 precheck. Open <strong>Pre-remediation Check</strong> for the exact
 target image. Resolve any vendor add-on or driver downgrades and verify
@@ -2668,6 +2831,8 @@ collected inventory.</li>
 </ul>
 <h4 id="esx-host-connectivity">ESX Host Connectivity</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Reviews vCenter inventory connection
 states and reports unavailable hosts. Other host checks report these
 hosts as not assessed instead of repeating the connectivity
@@ -2698,6 +2863,8 @@ href="https://knowledge.broadcom.com/external/article/452156/nsx-upgrade-prechec
 </ul>
 <h4 id="esx-lockdown-mode">ESX Lockdown Mode</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Reports host Lockdown Mode for both
 vSphere and VCF-managed scans. In vSphere mode, enabled Lockdown Mode
 raises a readiness warning because it can prevent VCF import from
@@ -2721,6 +2888,7 @@ href="https://knowledge.broadcom.com/external/article/430056/vcf-9x-brownfield-i
 <h4 id="vcf-automation-cluster-health">VCF Automation Cluster
 Health</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 9.0</p></li>
 <li><p><strong>Purpose:</strong> Reads background platform and
 Automation service health checks from each distinct cluster primary VIP
 discovered through Fleet Manager, using HTTPS port 30006 without
@@ -2762,6 +2930,7 @@ only and performs no remediation.</p></li>
 <h4 id="vcf-automation-certificate-expiration">VCF Automation
 Certificate Expiration</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 9.0</p></li>
 <li><p><strong>Purpose:</strong> Reads the Automation certificate
 library and trusted certificate store through the provider API on HTTPS
 port 443. Evaluates every certificate in each PEM chain and reports
@@ -2793,6 +2962,7 @@ library API</a>.</p></li>
 <h4 id="vcf-management-https-certificates">VCF Management HTTPS
 Certificates</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 9.0</p></li>
 <li><p><strong>Purpose:</strong> Checks the active HTTPS certificates on
 the configured Operations, Fleet Manager and optional Automation
 endpoints. Expired, not-yet-valid or critically expiring certificates
@@ -2823,6 +2993,7 @@ Broadcom Support case</a>.</p></li>
 <h4 id="vcf-operations-adapter-collection-status">VCF Operations Adapter
 Collection Status</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks collection evidence for every
 configured adapter through the public Operations APIs. An adapter passes
 when at least one resource reports <code>DATA_RECEIVING</code> or
@@ -2840,6 +3011,7 @@ collection failures.</li>
 <h4 id="vcf-operations-active-critical-alerts">VCF Operations Active
 Critical Alerts</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Reports active Critical and Immediate
 alerts from the public VCF Operations API. An alert fails the check;
 unavailable pages or unverifiable alert identity or state report
@@ -2855,6 +3027,7 @@ individual SDDC Manager.</li>
 <h4 id="vcf-management-appliance-upgrade-paths">VCF Management Appliance
 Upgrade Paths</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks Fleet Manager's installed VCF
 Automation, VCF Operations for Networks, VCF Operations for Logs, and
 Identity Broker releases against their shipped product upgrade-path
@@ -2875,6 +3048,7 @@ href="https://interopmatrix.broadcom.com/Upgrade?productId=1956&amp;isHidePatch=
 </ul>
 <h4 id="vcf-operations-upgrade-path">VCF Operations Upgrade Path</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 9.0</p></li>
 <li><p><strong>Purpose:</strong> Checks the installed Operations release
 and selected destination against the shipped Broadcom upgrade-path
 matrix. A confirmed compatible pair passes; an incompatible pair fails;
@@ -2894,6 +3068,7 @@ cross-product interoperability require separate validation.</p></li>
 <h4 id="vcf-operations-node-time-skew">VCF Operations Node Time
 Skew</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Compares clocks on eligible VCF Operations
 nodes. The report shows node times, request duration, and offsets from
 the earliest sampled node. One-way remote collectors are excluded.</li>
@@ -2916,6 +3091,7 @@ Cloud Proxy NTP</a></li>
 <h4 id="vcf-operations-node-and-ha-readiness">VCF Operations Node and HA
 Readiness</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks whether VCF Operations nodes are
 online and whether the cluster and HA are healthy.</li>
 <li><strong>Blocks upgrade?</strong> Yes, when a node reports FAILURE,
@@ -2938,6 +3114,7 @@ inaccessible replica</a></li>
 </ul>
 <h4 id="vcf-operations-certificates">VCF Operations Certificates</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks the certificate each VCF Operations
 node and the load balancer VIP present on port 443. Certificates
 expiring within 30 days fail; those within the configured warning window
@@ -2956,6 +3133,7 @@ are not part of this check.</li>
 <h4 id="vcf-operations-collector-health-and-inventory">VCF Operations
 Collector Health and Inventory</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks every registered VCF Operations
 collector through the public API and reports type, host address, state,
 and last heartbeat. DOWN collectors fail; missing, unknown, or ambiguous
@@ -2970,6 +3148,7 @@ included in this check's inventory.</li>
 <h4 id="vcf-operations-cluster-upgrade-health">VCF Operations Cluster
 Upgrade Health</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks package installation readiness,
 peer connectivity, analytics startup, cluster activity, and Cloud Proxy
 upgrade progress. Reports self-monitoring alerts and resource counts for
@@ -2987,6 +3166,7 @@ Cloud Proxy upgrade activity</a>.</li>
 <h4 id="vcf-operations-service-health">VCF Operations Service
 Health</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Reads health from each Operations node. A
 service fault can interrupt package installation or prevent the cluster
 from coming online.</li>
@@ -3000,6 +3180,7 @@ analytics after an outage</a>.</li>
 <h4 id="vcf-operations-license-status">VCF Operations License
 Status</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks the licensed flag and optional
 expiration date from the public VCF Operations 9.0 licensing API. An
 unlicensed or expired response fails; a reported expiration within the
@@ -3013,6 +3194,7 @@ keys are excluded from reports.</li>
 <h4 id="vcenter-license-utilization-vcf-90">vCenter License Utilization
 (VCF 9.0)</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 9.0</p></li>
 <li><p><strong>Purpose:</strong> Reports ESX core and vSAN TiB licensing
 usage for each vCenter from VCF Operations. Warns when a shared
 allocation reaches 85% utilization and fails at 95%; both limits are
@@ -3034,6 +3216,7 @@ tokens.</p></li>
 <h4 id="vcf-fleet-manager-service-health">VCF Fleet Manager Service
 Health</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks the four VCF Fleet Manager 9.0
 service states (Bootstrap, Postgres, Blackstone, and Lifecycle Manager)
 through the read-only health API. A stopped service fails even beside
@@ -3047,6 +3230,7 @@ Operations has one or multiple SDDC Managers.</li>
 <h4 id="vcf-fleet-manager-depot-configuration">VCF Fleet Manager Depot
 Configuration</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks the public Fleet Manager 9.0 depot
 configuration API for at least one enabled depot. No configured or
 enabled depot warns; missing state or an unavailable API reports Error.
@@ -3058,6 +3242,7 @@ credentials are excluded from reports.</li>
 </ul>
 <h4 id="vcf-fleet-manager-backups">VCF Fleet Manager Backups</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks that Fleet Manager, VCF Automation
 and VCF Identity Broker each have a scheduled backup enabled and that a
 backup location is configured. A disabled schedule, missing or
@@ -3137,6 +3322,7 @@ policy.</li>
 <h4 id="vcf-fleet-manager-component-inventory">VCF Fleet Manager
 Component Inventory</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Lists the managed component names,
 versions, and DNS addresses returned by the public Fleet Manager 9.0
 environments API. This is an inventory snapshot, not a health or
@@ -3152,6 +3338,7 @@ component identity fields are included in reports.</li>
 <h4 id="vcf-fleet-manager-failed-and-duplicate-components">VCF Fleet
 Manager Failed and Duplicate Components</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Fails when Fleet Manager reports a
 component in a failed state, or when a product type repeats within an
 environment or repeats with the same FQDN across environments. Each
@@ -3180,6 +3367,9 @@ Broadcom Support.</li>
 </ul>
 <h4 id="vcf-fleet-manager-import-readiness">VCF Fleet Manager Import
 Readiness</h4>
+<ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
+</ul>
 <p>For a VCF 9.0 source targeting 9.1, VCF Upgrade PreCheck lists
 component identities from Fleet Manager. Correct missing or repeated
 identities and investigate any affected Logs build. Use the list to
@@ -3192,6 +3382,7 @@ Logs node restarts</a></p>
 <h4 id="sddc-manager-and-vcenter-host-membership">SDDC Manager and
 vCenter Host Membership</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 9.0</p></li>
 <li><p><strong>Purpose:</strong> Compares each selected domain’s managed
 cluster hosts with its owning vCenter inventory. An ACTIVE manager host
 missing from vCenter, or a vCenter host missing from its manager
@@ -3216,6 +3407,7 @@ identities.</p></li>
 <h4 id="vcf-core-component-upgrade-path">VCF Core Component Upgrade
 Path</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2, VCF 9.0</li>
 <li><strong>Purpose:</strong> Validates the installed release of each
 core component (SDDC Manager, vCenter, ESX and NSX) against the resolved
 target release in the shipped Broadcom upgrade-path matrix. Reports once
@@ -3236,6 +3428,9 @@ Matrix</a> and choose supported intermediate upgrades. Restore API
 access if an installed release could not be read.</li>
 </ul>
 <h4 id="vcf-91-upgrade-sequence">VCF 9.1 Upgrade Sequence</h4>
+<ul>
+<li><strong>Source environments:</strong> VCF 5.2, VCF 9.0</li>
+</ul>
 <p>VCF Upgrade PreCheck compares live Operations, SDDC Manager, and
 management vCenter releases. It fails when those releases show that
 Operations or SDDC Manager is behind a component that depends on it. The
@@ -3268,6 +3463,7 @@ the VCF 9.1.2 patch order</a></p>
 <h4 id="vcf-9-cluster-resource-utilization">VCF 9 Cluster Resource
 Utilization</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks CPU, memory, and storage
 utilization for every cluster returned by each VCF 9.0 SDDC Manager. CPU
 and memory at or above 75% and storage at or above 65% warn. Missing,
@@ -3282,6 +3478,7 @@ Uses read-only APIs without vCenter credentials.</li>
 <h4 id="sddc-manager-async-patch-upgrade-history">SDDC Manager
 Async-Patch Upgrade History</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2</li>
 <li><strong>Purpose:</strong> This check verifies SDDC Manager's
 appliance logs for any record of an out-of-band async-patch having been
 applied, flagging it so it can be reviewed with Broadcom support before
@@ -3292,6 +3489,7 @@ proceeding with the upgrade.</li>
 <h4 id="hotfix-version-alias-coverage">Hotfix Version Alias
 Coverage</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2, VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks whether the vCenter, ESX, and NSX
 Manager builds recorded in SDDC Manager match the current bill of
 materials (BOM) or a registered version alias. On supported releases it
@@ -3339,6 +3537,7 @@ check after correcting the issue.</li>
 <h4 id="management-domain-resource-utilization">Management Domain
 Resource Utilization</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2</li>
 <li><strong>Purpose:</strong> Validates that you have sufficient
 resources in your primary cluster in the Management (MGMT) workload
 domain for a VCF 9.1.1 upgrade.</li>
@@ -3350,6 +3549,7 @@ storage capacity.</li>
 <h4 id="sddc-manager-appliance-disk-space">SDDC Manager Appliance Disk
 Space</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2</li>
 <li><strong>Purpose:</strong> Reports free and used space per SDDC
 Manager filesystem and evaluates reported upgrade-precheck mounts
 against the free-space limits below.</li>
@@ -3368,6 +3568,7 @@ href="https://knowledge.broadcom.com/external/article/439946/precheck-fails-sddc
 <h4 id="sddc-manager-filesystem-usage-vcf-90">SDDC Manager Filesystem
 Usage (VCF 9.0)</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Reports current free space and utilization
 for each configured SDDC Manager appliance through the public VCF
 Operations resource and latest stats APIs, using the same
@@ -3449,6 +3650,7 @@ without an invented threshold.</p>
 <h4 id="sddc-manager-certificate-expiration">SDDC Manager Certificate
 Expiration</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 5.2, VCF 9.0</p></li>
 <li><p><strong>Purpose:</strong> Checks the SDDC Manager certificate
 listed in the management domain resource certificate inventory.
 Certificates with 30 whole days or fewer remaining fail; certificates
@@ -3471,6 +3673,7 @@ warning period.</p></li>
 <h4 id="sddc-manager-depot-account-status">SDDC Manager Depot Account
 Status</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2</li>
 <li><strong>Purpose:</strong> Verifies both the online and offline
 software depot accounts are configured and actively connected. If one is
 improperly configured, it relays the reason why.</li>
@@ -3479,6 +3682,7 @@ improperly configured, it relays the reason why.</li>
 </ul>
 <h4 id="sddc-manager-failed-tasks">SDDC Manager Failed Tasks</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2, VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks SDDC Manager's most recent tasks
 for any with a <code>Failed</code> status, rolling up repeated
 occurrences by task name (with counts and timestamps) and their failing
@@ -3495,6 +3699,7 @@ the signal-to-noise ratio.</li>
 </ul>
 <h4 id="sddc-manager-backup-status">SDDC Manager Backup Status</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2, VCF 9.0</li>
 <li><strong>Purpose:</strong> Confirms that scheduled SDDC Manager
 backups are enabled, the backup destination is separate from SDDC
 Manager, and the latest backup is recent, so a current backup exists
@@ -3514,6 +3719,7 @@ hostname or IP address warns. An unresolved destination fails.</li>
 </ul>
 <h4 id="sddc-manager-health-summary">SDDC Manager Health Summary</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 5.2, VCF 9.0</p></li>
 <li><p><strong>Purpose:</strong> Checks direct service status and runs
 SDDC Manager health-summary collection for 11 categories and reports
 collection and category task status on VCF 5.2 and VCF 9.0. Failed
@@ -3562,6 +3768,7 @@ check monitors that task without starting another.</li>
 <h4 id="sddc-manager-hcl-database-freshness">SDDC Manager HCL Database
 Freshness</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 5.2, VCF 9.0</p></li>
 <li><p><strong>Purpose:</strong> Checks SDDC Manager's local HCL
 database through <code>GET /v1/vsan-hcl/attributes</code>, using the
 same native warning/error age flags as VCF.</p></li>
@@ -3594,6 +3801,7 @@ vCenter alone does not refresh the manager database.</p></li>
 <h4 id="sddc-manager-lcm-manifest-polling">SDDC Manager LCM Manifest
 Polling</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 5.2</p></li>
 <li><p><strong>Purpose:</strong> Verifies that SDDC Manager's LCM
 manifest polling setting (lcm.core.enableManifestPolling) is enabled,
 which is required for LCM to display all available download
@@ -3614,6 +3822,7 @@ current.</p></li>
 <h4 id="disconnected-sddc-manager-service-accounts">Disconnected SDDC
 Manager Service Accounts</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 5.2</p></li>
 <li><p><strong>Collection:</strong> Matches SERVICE credential inventory
 by credential ID against the native connectivity cache
 (<code>/v1/credentials/ui?includeExpiryOnly=true</code>). The regular UI
@@ -3642,6 +3851,7 @@ cache record is absent.</p></li>
 <h4 id="sddc-manager-credential-connectivity">SDDC Manager Credential
 Connectivity</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Reports the connectivity SDDC Manager last
 recorded for credentials it manages in VCF 9.</li>
 <li><strong>Blocks upgrade?</strong> A cached ERROR blocks for assessed
@@ -3666,6 +3876,7 @@ KB 412269</a>.</li>
 <h4 id="sddc-manager-platform-lock-table">SDDC Manager Platform Lock
 Table</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2, VCF 9.0</li>
 <li><strong>Purpose:</strong> Reads SDDC Manager platform locks. VCF 9.0
 warns when locks are present so users can correlate them with running or
 pending workflows; confirmed empty inventory passes. Missing, malformed,
@@ -3687,6 +3898,7 @@ href="https://knowledge.broadcom.com/external/article/439473/sddc-manager-health
 <h4 id="sddc-manager-local-password-expiration">SDDC Manager Local
 Password Expiration</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 5.2, VCF 9.0</p></li>
 <li><p><strong>Purpose:</strong> Checks the manager appliance's local
 <code>root</code>, <code>vcf</code>, and <code>backup</code> password
 lifetimes. Complements root login validation, service-account
@@ -3738,6 +3950,7 @@ scan does not change passwords or expiration policy.</p></li>
 <h4 id="sddc-manager-trust-store-and-known-hosts-health">SDDC Manager
 Trust Store and Known Hosts Health</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2, VCF 9.0</li>
 <li><strong>Purpose:</strong> Reads the native trust-store and SSH
 known-hosts health verdicts in one guest operation and reports them as
 separate findings. Complements Certificate Expiration and Health Summary
@@ -3774,6 +3987,7 @@ certificates or accept changed host keys.</li>
 <h4 id="sddc-manager-bundle-repository-access">SDDC Manager Bundle
 Repository Access</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2, VCF 9.0</li>
 <li><strong>Purpose:</strong> Collects read-only evidence for the
 configured LCM repository mount and the running LCM service account's
 directory permissions. Complements Appliance Disk Space, depot-account
@@ -3807,6 +4021,7 @@ been verified at both owning managers.</li>
 <h4 id="sddc-manager-bundle-download-status">SDDC Manager Bundle
 Download Status</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2</li>
 <li><strong>Purpose:</strong> Finds SDDC Manager bundles whose download
 status is not <code>SUCCESS</code>, such as <code>FAILED</code> or
 <code>PENDING</code> after an interrupted download. These bundles can
@@ -3825,6 +4040,7 @@ VM with its root credentials.</li>
 <h4 id="sddc-manager-pre-upgrade-check-set-assessment">SDDC Manager
 Pre-Upgrade Check-Set Assessment</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2, VCF 9.0</li>
 <li><strong>Purpose:</strong> Runs SDDC Manager's own pre-upgrade
 check-set assessment and reports resource findings and per-domain
 summary counts. Critical summary findings fail even when individual
@@ -3850,6 +4066,7 @@ data source.</li>
 <h4 id="sddc-manager-vxrail-manager-table">SDDC Manager VxRail Manager
 Table</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2</li>
 <li><strong>Purpose:</strong> Checks whether SDDC Manager reports a
 VxRail Manager integration error that can prevent upgrade
 scheduling.</li>
@@ -3871,6 +4088,7 @@ integration error in SDDC Manager before scheduling the upgrade. Follow
 <h4 id="sddc-manager-manifest-target-release">SDDC Manager Manifest
 Target Release</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2, VCF 9.0</li>
 <li><strong>Purpose:</strong> Confirms the active SDDC Manager manifest
 lists an SDDC Manager release in the selected VCF target family, because
 the manager can only offer an upgrade its manifest contains.</li>
@@ -3897,6 +4115,7 @@ supported online or offline workflow, then rerun this check.</li>
 </ul>
 <h4 id="vcf-license-key-expiration">VCF License Key Expiration</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 5.2</li>
 <li><strong>Purpose:</strong> Fails on any already-expired VCF-managed
 license key and warns on keys expiring within the configured threshold
 (default 90 days), listing every key's status and days remaining.</li>
@@ -3911,6 +4130,8 @@ than the Broadcom licensing portal.</li>
 <h3 id="vcenter">vCenter</h3>
 <h4 id="vcf-91-password-complexity">VCF 9.1 Password Complexity</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Evaluates passwords available during a
 scan against observable VCF 9.1 default length and character rules for
 supported component accounts. The report dialog lists account level
@@ -3937,6 +4158,8 @@ Manager may differ from the current host password.</p></li>
 </ul>
 <h4 id="datastore-free-space">Datastore Free Space</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Reports each datastore’s free space.
 Warns when a datastore is inaccessible or falls below its configured
 minimum: 20% for vSAN and 10% for other datastores by default.</p></li>
@@ -3956,6 +4179,7 @@ capacity; review native vSAN capacity health separately.</p></li>
 <h4 id="vsphere-component-upgrade-path">vSphere Component Upgrade
 Path</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x</li>
 <li><strong>Purpose:</strong> Validates the installed release of the
 vCenter, each ESX host and, when one is supplied, the NSX Manager
 against the resolved target release in the shipped Broadcom upgrade-path
@@ -3976,6 +4200,8 @@ access if an installed release could not be read.</li>
 </ul>
 <h4 id="host-profile-deprecation">Host Profile Deprecation</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Warns when a cluster or host on the
 owning vCenter uses a Host Profile. Host Profiles are deprecated in VCF
 9 and vSphere 9 in favor of vSphere Configuration Profiles
@@ -4009,6 +4235,7 @@ Profiles. The check never edits or deletes profiles.</p></li>
 <h4 id="port-mirroring-uplink-traffic">Port Mirroring Uplink
 Traffic</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 9.0</p></li>
 <li><p><strong>Purpose:</strong> Detects the vCenter 9.1 precheck
 conditions for disallowed normal uplink traffic and mirror VLAN
 conflicts with standard distributed port groups.</p></li>
@@ -4040,6 +4267,8 @@ Broadcom Support case</a>.</p></li>
 <h4 id="vsphere-distributed-switch-version">vSphere Distributed Switch
 Version</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Flags vSphere Distributed Switches
 below version 7.0, the minimum required by vCenter Server 9.0 and
 9.1.</p></li>
@@ -4058,6 +4287,8 @@ href="https://knowledge.broadcom.com/external/article/318256/source-vcenter-serv
 </ul>
 <h4 id="drs-ha-and-affinity-rules">DRS, HA, and Affinity Rules</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Checks Distributed Resource Scheduler
 (DRS) automation, vSphere High Availability (HA), and mandatory affinity
 rules on each cluster. Each cluster passes or warns:
@@ -4083,6 +4314,8 @@ check does not simulate one.</li>
 </ul>
 <h4 id="esx-host-memory-utilization">ESX Host Memory Utilization</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Reports each ESX host's memory usage
 against RED (≥95% by default)/YELLOW (≥80% by default)/GREEN thresholds
 (adjustable under <code>Utilization thresholds</code> in Advanced
@@ -4094,6 +4327,8 @@ Error, preserving the affected host rows.</li>
 </ul>
 <h4 id="esx-host-power-state">ESX Host Power State</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Checks the power state of reachable ESX
 hosts. Hosts already in maintenance mode warn for remediation planning.
 ESX Host Connectivity reports unreachable hosts. Missing host inventory
@@ -4103,6 +4338,7 @@ or usable power state reports Error.</li>
 </ul>
 <h4 id="cross-component-clock-skew">Cross-Component Clock Skew</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 5.2, VCF 9.0</p></li>
 <li><p><strong>Purpose:</strong> Compares the selected domains' vCenter,
 ESX, and NSX Manager node clocks with their SDDC Manager. Complements
 NTP peer-offset and host synchronization checks; synchronized services
@@ -4158,6 +4394,8 @@ rerun inconclusive comparisons.</p></li>
 <h4 id="esx-host-time-synchronization">ESX Host Time
 Synchronization</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Reads each ESX host's
 <code>serviceSync</code> state from vCenter. Results are grouped by
 cluster, with Pass, Warning, and Error counts and expandable details for
@@ -4171,6 +4409,7 @@ milliseconds.</li>
 </ul>
 <h4 id="hcx-plugin-detection">HCX Plugin Detection</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> Checks the registered HCX extension
 version against the 9.1 minimum for a VCF/vCenter 9.1 upgrade. Older or
 unrecognized versions warn; an absent extension is skipped.</li>
@@ -4185,6 +4424,7 @@ different upgrade decisions.</li>
 <h4 id="ipfixnetflow-configuration-consistency">IPFIX/NetFlow
 Configuration Consistency</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> Flags vSphere Distributed Switches on any
 attached vCenter that have inconsistent IPFIX/NetFlow configuration
 (enabled on some, disabled on others).</li>
@@ -4194,6 +4434,7 @@ attached vCenter that have inconsistent IPFIX/NetFlow configuration
 <h4 id="integrated-windows-authentication-iwa-detection">Integrated
 Windows Authentication (IWA) Detection</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> Detects vCenter appliances joined to
 Active Directory for Integrated Windows Authentication (IWA), which must
 be removed before upgrading to vCenter 9.0 or higher.</li>
@@ -4209,6 +4450,9 @@ Integrated Windows Authentication</a>.</li>
 </ul>
 <h4 id="vcf-operations-vcenter-plug-in-prerequisite">VCF Operations
 vCenter Plug-in Prerequisite</h4>
+<ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
+</ul>
 <p>Registration guidance: <a
 href="https://knowledge.broadcom.com/external/article/338384/">Broadcom
 KB 338384</a>.</p>
@@ -4261,6 +4505,7 @@ class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb1-
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>Test-VcfVcenterOperationsPluginPrerequisite <span class="op">-</span>Context <span class="va">$context</span> <span class="op">-</span>NativeExtraArgs <span class="va">$nativeExtraArgs</span></span></code></pre></div>
 <h4 id="legacy-plugin-detection">Legacy Plugin Detection</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> Inventories SRM/Live Site Recovery and
 Dell RecoverPoint for VMs registrations for version-specific review. VCF
 5.2 and vSphere reuse the existing checkbox and public vCenter
@@ -4308,6 +4553,8 @@ unregistered or changed.</li>
 <h4 id="management-appliance-snapshot-size">Management Appliance
 Snapshot Size</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Flags management VMs when the largest
 snapshot, snapshot count, or oldest snapshot age reaches its configured
 warning or critical limit. Defaults are &gt;5/&gt;50 GB, at least 3/10
@@ -4352,6 +4599,8 @@ absence.</p></li>
 <h4 id="multiwriter-enabled-virtual-disks">Multiwriter-Enabled Virtual
 Disks</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Flags VMs across every attached vCenter
 with a multiwriter-enabled virtual disk for migration planning. Live
 Storage vMotion is restricted; compute vMotion support depends on the
@@ -4362,6 +4611,10 @@ host evacuation will fail.</li>
 </ul>
 <h4 id="vcenter-sts-signing-certificate-health">vCenter STS Signing
 Certificate Health</h4>
+<ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
+</ul>
 <p>The Security Token Service (STS) issues tokens that upgrade checks
 use to authenticate. VCF Upgrade PreCheck verifies dates, signatures,
 and chain order for the active signing certificate. It warns when any
@@ -4375,6 +4628,10 @@ href="https://knowledge.broadcom.com/external/article/444576">Troubleshoot
 STS authentication</a></p>
 <h4 id="vcenter-eam-upgrade-authorization">vCenter EAM Upgrade
 Authorization</h4>
+<ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
+</ul>
 <p>The vCenter upgrade uses its machine account to read ESX Agent
 Manager (EAM). VCF Upgrade PreCheck reports the local SSO Administrators
 group and its role at the vCenter inventory root. A missing or different
@@ -4390,6 +4647,10 @@ href="https://knowledge.broadcom.com/external/article/313026">Resolve
 EAM download certificate trust</a></p>
 <h4 id="vcenter-update-and-migration-readiness">vCenter Update and
 Migration Readiness</h4>
+<ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
+</ul>
 <p>For 8.0 Update 3 or 9.0.x sources and a VCF 9.1 destination, review
 the installed migration lifecycle component. If a previous attempt left
 it on 9.1, compare it with the exact upgrade bundle before retrying
@@ -4406,6 +4667,8 @@ href="https://knowledge.broadcom.com/external/article/372402">Review RDU
 status</a></p>
 <h4 id="vcenter-and-esx-certificates">vCenter and ESX Certificates</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Checks vCenter certificate expiration
 and ESX certificate validity and hostname.</p></li>
 <li><p><strong>Blocks upgrade?</strong> Yes</p></li>
@@ -4447,6 +4710,8 @@ signature-algorithm compatibility are outside this check.</p></li>
 <h4 id="vcenter-appliance-disk-space-inode-and-heap-dump">vCenter
 Appliance Disk Space, Inode, and Heap Dump</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF
+5.2</p></li>
 <li><p><strong>Purpose:</strong> Evaluates root (<code>/</code>) free
 space using VCF thresholds: <strong>Pass at ≥20% free</strong>,
 <strong>Warning at ≥15% and &lt;20% free</strong>, and <strong>critical
@@ -4469,6 +4734,8 @@ using its root credentials.</li>
 <h4 id="vcenter-appliance-health-endpoints">vCenter Appliance Health
 Endpoints</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Checks each vCenter Appliance VAMI
 health value: red fails, yellow/orange warns. In VCF 9, gray or
 unavailable system, memory or storage health reports Error; legacy modes
@@ -4506,6 +4773,8 @@ performs no alarm edits, acknowledgements or resets.</p></li>
 </ul>
 <h4 id="vcenter-ntp-clock-offset">vCenter NTP Clock Offset</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Runs <code>ntpq -pn</code> on every
 vCenter appliance VM and measures the selected NTP peer's clock offset.
 Passes below 100 ms; warns at 100 ms or when another peer is
@@ -4526,6 +4795,8 @@ peer.</p></li>
 <h4 id="vcenter-dns-server-reachability">vCenter DNS Server
 Reachability</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Reads each vCenter appliance's configured
 DNS servers and tests each server separately from that appliance through
 the vSphere API.</li>
@@ -4538,6 +4809,7 @@ not test resolution of a particular hostname.</li>
 <h4 id="vcenter-appliance-outbound-proxy-configuration">vCenter
 Appliance Outbound Proxy Configuration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> Flags any vCenter with an outbound proxy
 configured as a Warning and points to KB guidance to verify its health
 before starting the upgrade.</li>
@@ -4547,6 +4819,8 @@ before starting the upgrade.</li>
 <h4 id="vcenter-appliance-root-password-expiration">vCenter Appliance
 Root Password Expiration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Flags expired or soon-to-expire vCenter
 appliance root passwords. VCF 5.2 results also report the SDDC Manager
 rotation policy; that policy does not determine the check verdict.</li>
@@ -4564,6 +4838,7 @@ href="https://knowledge.broadcom.com/external/article/435599">KB
 <h4 id="vcenter-and-nsx-manager-vm-placement">vCenter and NSX Manager VM
 placement</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x</li>
 <li><strong>Purpose:</strong> Checks the vCenter VM and existing NSX
 Manager node VMs against the selected Converge or Import placement
 rules. Reports their hosting cluster and network. Import also checks the
@@ -4579,6 +4854,8 @@ vCenter is not an environment endpoint.</li>
 <h4 id="vcenter-upgrade-placement-capacity">vCenter Upgrade Placement
 Capacity</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Simulates placement of a replacement
 appliance in its current hosting cluster and resource pool while the
 source remains running. Supports target releases with native manager
@@ -4686,6 +4963,8 @@ calls VM import, disk upload, reconfiguration or
 recommendation-application operations.</p>
 <h4 id="vcenter-appliance-size">vCenter Appliance Size</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Reviews vCenter compute sizing and disk
 totals against reference presets. An undersized appliance or unmatched
 disk total reports Warning; missing appliance size evidence reports
@@ -4705,6 +4984,8 @@ Confirm destination resources before resizing.</li>
 <h4 id="vcenter-appliance-storage-usage-detail">vCenter Appliance
 Storage Usage Detail</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF
+5.2</p></li>
 <li><p><strong>Purpose:</strong> Shows per-partition storage usage
 across every vCenter appliance attached to SDDC Manager, for capacity
 planning.</p></li>
@@ -4719,6 +5000,7 @@ evidence.</p></li>
 <h4 id="vcenter-core-and-vsan-tib-vcf-9-license-planning">vCenter Core
 and vSAN TiB (VCF 9 License Planning)</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> This informational check reports total CPU
 core counts and vSAN storage capacity (in TiB) per vCenter and domain,
 to assist with license estimation for VCF 9.x.</li>
@@ -4733,6 +5015,8 @@ connection to the Broadcom license portal.</li>
 <h4 id="vcenter-enhanced-linked-mode-elm-compatibility">vCenter Enhanced
 Linked Mode (ELM) Compatibility</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Reports configured local vmdir
 replication agreements separately from each partner's health. ELM
 membership remains a compatibility advisory before adopting VCF SSO;
@@ -4776,6 +5060,8 @@ is changed.</p></li>
 <h4 id="vcenter-lookup-service-ssl-trust-mismatch">vCenter Lookup
 Service SSL Trust Mismatch</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Compares every configured HTTPS port443
 trust registration with real X.509 SHA256 identities from its presented
 TLS chain. Separate service IDs and endpoint ordinals remain visible
@@ -4813,6 +5099,7 @@ lsdoctor, replace certificates, fix trust or restart services.</p></li>
 <h4 id="vcenter-appliance-filesystem-usage">vCenter Appliance Filesystem
 Usage</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks Tools-reported used space on every
 vCenter partition. A partition at 80% used or more warns; below 80%
 passes. <code>/storage/archive</code> is listed but exempt because it is
@@ -4837,6 +5124,7 @@ check.</li>
 <h4 id="vcenter-uplink-netflow-readiness">vCenter Uplink NetFlow
 Readiness</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Detects uplink port-group NetFlow settings
 that prevent upgrading vCenter to 9.1. Reports affected port-group names
 and IDs.</li>
@@ -4855,6 +5143,8 @@ tables.</li>
 </ul>
 <h4 id="vcenter-recent-backup">vCenter Recent Backup</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Checks public vCenter file-based backup
 history. VCF 9.0 uses default vCenter 9.1 NDU age windows: a success
 within 24 hours passes, over 24 through 72 hours warns, and over 72
@@ -4952,6 +5242,8 @@ with the upgrade change record and assess it alongside the scan
 report.</p>
 <h4 id="vcenter-service-status">vCenter Service Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Requires lookupsvc and vpxd to be STARTED.
 Other states for these services fail; missing required-service evidence
 reports Error. Unknown optional-service states warn.</li>
@@ -4961,6 +5253,8 @@ reports Error. Unknown optional-service states warn.</li>
 <h4 id="vcenter-sso-administrator-password-expiry">vCenter SSO
 Administrator Password Expiry</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Evaluates registered PSC/SYSTEM SSO
 account expiration separately from appliance root passwords. Covers VCF
 5.2, vSphere and VCF 9; external identity-provider accounts are outside
@@ -5011,6 +5305,7 @@ expiration.</p></li>
 <h4 id="vcenter-trusted-root-crl-accumulation">vCenter Trusted Root CRL
 Accumulation</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> Reports the number of entries in the
 vCenter appliance's <code>TRUSTED_ROOT_CRLS</code> VECS store. The
 legacy diagnostic policy fails at 1,000 entries.</li>
@@ -5023,6 +5318,8 @@ threshold.</li>
 </ul>
 <h4 id="vcenter-vmafd-machine-id">vCenter VMAFD Machine ID</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Compares the VMAFD machine UUID with the
 UUID in the vpxd principal configured in <code>vpxd.cfg</code>. A
 verified mismatch fails; missing, malformed, or conflicting identity
@@ -5038,6 +5335,7 @@ healthy.</li>
 <h4 id="vcenter-vmdir-database-file-size">vCenter VMDir Database File
 Size</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> Reads logical file size in bytes. A
 verified zero-byte file fails; unreadable or malformed evidence reports
 Error. Legacy thresholds warn at 900 MiB and fail at 1024 MiB.</li>
@@ -5058,6 +5356,8 @@ maximum and the KB guidance.</li>
 </ul>
 <h4 id="vcenter-vmdir-health-state">vCenter VMDir Health State</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Reads the local directory state using
 <code>vdcadmintool</code> option 6. Normal passes; recognized abnormal
 states fail. Missing, duplicated or unrecognized state evidence reports
@@ -5077,6 +5377,8 @@ configuration.</li>
 id="validate-vmware-update-manager-database-vumdb-consistency">Validate
 VMware Update Manager Database (VUMDB) Consistency</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Runs the read-only schema validation from
 <a
 href="https://knowledge.broadcom.com/external/article?articleNumber=455737">Broadcom
@@ -5098,6 +5400,8 @@ repair guidance for affected upgrade paths.</li>
 <h4 id="vsphere-lifecycle-manager-vlcm-enablement">vSphere Lifecycle
 Manager (vLCM) Enablement</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Checks each cluster to see if it's managed
 by vLCM baselines (VUM) or vLCM Images. vLCM Image management is
 required to complete an upgrade to ESX 9.0 or later.</li>
@@ -5113,6 +5417,7 @@ setting is read or changed.</li>
 <h4 id="vsphere-supervisor-cluster-detection">vSphere Supervisor Cluster
 Detection</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> Reports whether any vSphere Supervisor
 (Workload Management) cluster is enabled, warning when a
 Supervisor-enabled cluster is still vLCM baseline (VUM) managed since it
@@ -5133,6 +5438,7 @@ Supervisors are enabled on any cluster in this vCenter.</li>
 <h4 id="vsphere-supervisor-cluster-kubernetes-versions">vSphere
 Supervisor Cluster Kubernetes Versions</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> Reports the current Kubernetes version of
 each vSphere Supervisor cluster.</li>
 <li><strong>Blocks upgrade?</strong> No</li>
@@ -5150,6 +5456,7 @@ Supervisors are enabled on any cluster in this vCenter.</li>
 <h4 id="vsphere-supervisor-upgrade-path">vSphere Supervisor Upgrade
 Path</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Confirms every vSphere Supervisor already
 runs a Supervisor service release from VCF 9.1, or has a compatible
 direct upgrade to one in the Broadcom interoperability matrix shipped
@@ -5171,6 +5478,7 @@ Supervisors are enabled on any cluster in this vCenter.</li>
 <h4 id="workload-kubernetes-release-compatibility">Workload Kubernetes
 Release Compatibility</h4>
 <ul>
+<li><strong>Source environments:</strong> VCF 9.0</li>
 <li><strong>Purpose:</strong> Checks whether installed vSphere
 Kubernetes Releases (VKr) are compatible with the selected VCF 9.1
 Supervisor builds. Reads the saved vCenter guest-cluster compatibility
@@ -5203,6 +5511,10 @@ workload compatibility guidance</a></li>
 </ul></li>
 </ul>
 <h4 id="vsphere-supervisor-health">vSphere Supervisor Health</h4>
+<ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
+</ul>
 <p>With a VCF destination selected, review the saved precheck for its
 recorded Supervisor version. Confirm the intended Supervisor version and
 run its upgrade precheck for etcd, workload clusters, installed
@@ -5232,6 +5544,7 @@ target-specific findings.</li>
 <h4 id="vsphere-supervisor-namespaces">vSphere Supervisor
 Namespaces</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> Reports every vSphere Namespace, its
 hosting cluster or Supervisor, and configuration state. Only RUNNING
 passes; ERROR, CONFIGURING, and REMOVING warn. Missing, duplicate, or
@@ -5250,6 +5563,8 @@ health, version, or target-release compatibility.</li>
 <h4 id="nsx-distributed-load-balancer-compatibility">NSX Distributed
 Load Balancer Compatibility</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Checks distributed load balancers in the
 default NSX infra scope for selected 9.1 upgrade destinations. Other
 destinations skip before NSX requests; environments without DLB skip
@@ -5278,6 +5593,7 @@ this check.</li>
 <h4 id="nsx-application-platform-napp-registration">NSX Application
 Platform (NAPP) Registration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> Evaluates each NAPP registration's
 identity, status and deployment mode. <code>HEALTHY</code> or
 <code>DEPLOYMENT_SUCCESSFUL</code> with a named cluster and explicit
@@ -5299,6 +5615,8 @@ reachability and target-version compatibility remain unverified.</li>
 <h4 id="nsx-compute-manager-registration-status">NSX Compute Manager
 Registration Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Verifies that every vCenter registered as
 an NSX Manager compute manager remains registered and connected,
 flagging any that have lost registration or connectivity.</li>
@@ -5308,6 +5626,8 @@ flagging any that have lost registration or connectivity.</li>
 <h4 id="nsx-edge-cluster-failover-readiness">NSX Edge Cluster Failover
 Readiness</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Verifies that every Edge cluster is
 healthy with at least two UP Edge nodes, and that every Tier-0 and
 Tier-1 gateway with service routers has an ACTIVE service router and,
@@ -5332,6 +5652,7 @@ reachability are not tested.</li>
 <h4 id="nsx-host-registration-coverage">NSX Host Registration
 Coverage</h4>
 <ul>
+<li><p><strong>Source environments:</strong> VCF 9.0</p></li>
 <li><p><strong>Purpose:</strong> Compares all NSX policy host
 registrations with the owning SDDC Manager’s complete host inventory,
 including shared domains. A host name missing from the manager fails;
@@ -5358,6 +5679,7 @@ after corrections.</p></li>
 </ul>
 <h4 id="nsx-federation-configuration">NSX Federation Configuration</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> Reports unique Federation site paths from
 each instance's management NSX Manager and warns for upgrade-plan
 review. Supports VCF 5.2 and vSphere.</li>
@@ -5376,6 +5698,7 @@ target's interoperability before proceeding.</li>
 <h4 id="nsx-latency-profile-pnic-latency-stats">NSX Latency Profile
 (pNIC Latency Stats)</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> Verifies that no NSX latency-monitoring
 profile has pNIC latency stats enabled on an NSX Manager older than
 4.2.1.2, since that combination is a known upgrade blocker (KB 376769).
@@ -5387,6 +5710,8 @@ Excluded from VCF 9.0 scans because the defect was fixed in NSX
 <h4 id="nsx-manager-and-edge-password-expiration">NSX Manager and Edge
 Password Expiration</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Checks the admin/audit/root account
 password expiration on NSX Manager and every NSX Edge transport node,
 flagging accounts that are already expired or expiring within the
@@ -5441,6 +5766,7 @@ last-change age 0–2147483647 days.</p></li>
 </ul>
 <h4 id="nsx-manager-api-rate-limits">NSX Manager API Rate Limits</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2</li>
 <li><strong>Purpose:</strong> Compares NSX Manager's API limits with the
 legacy 100/40/199/30 diagnostic baseline. Differences warn; missing or
 malformed values report Error. This does not establish upgrade
@@ -5455,6 +5781,8 @@ with Support guidance.</li>
 </ul>
 <h4 id="nsx-manager-backup-history">NSX Manager Backup History</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Evaluates backup configuration and
 cluster, node, and inventory backup history in one check. Each type
 fails when its latest attempt failed, no backup exists, or its last
@@ -5474,6 +5802,8 @@ selections retain the <code>nsxt_backup_history</code> ID.</p></li>
 <h4 id="nsx-management-cluster-health">NSX Management Cluster
 Health</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Correlates control, management and overall
 cluster health with native upgrade phase and node service runtime in VCF
 5.2, VCF 9.0 and vSphere modes. Reads cluster status, upgrade status
@@ -5513,6 +5843,8 @@ measured.</li>
 </ul>
 <h4 id="nsx-manager-restore-state">NSX Manager Restore State</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Reads the NSX cluster restore status
 and fails for <code>RUNNING</code>, <code>SUSPENDED</code>,
 <code>SUSPENDED_BY_USER</code>, or
@@ -5530,6 +5862,8 @@ VCF 5.2 and vSphere with configured NSX credentials.</p></li>
 </ul>
 <h4 id="nsx-manager-certificates">NSX Manager Certificates</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Inspects the active HTTPS leaf
 certificate at the cluster VIP and each NSX Manager node, with one
 result row per endpoint. Certificates with 30 whole days or fewer
@@ -5591,6 +5925,8 @@ href="https://knowledge.broadcom.com/external/article/369034">KB
 <h4 id="nsx-manager-node-installupgrade-service">NSX Manager Node
 Install/Upgrade Service</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Checks that the NSX Manager node
 install/upgrade service is enabled and reports a literal IPv4 or IPv6
 coordinator address. DNS names are rejected without resolution. Missing
@@ -5604,6 +5940,8 @@ check.</p></li>
 </ul>
 <h4 id="nsx-manager-active-alarms">NSX Manager Active Alarms</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Reads complete OPEN and ACKNOWLEDGED alarm
 inventories. Native upgrade event IDs are evaluated without an age
 limit. Other OPEN alarms retain the configurable lookback (default 30
@@ -5631,6 +5969,8 @@ remain visible when they match the OPEN alarm lookback.</li>
 </ul>
 <h4 id="nsx-node-disk-space">NSX Node Disk Space</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Checks filesystem utilization and reports
 available space on every NSX Manager appliance and transport node. Usage
 above 75% warns, except <code>vsantraces</code> above 95%; equality
@@ -5655,6 +5995,10 @@ datastore headroom, and inode availability remain unverified.</li>
 </ul>
 <h3 id="vsan">vSAN</h3>
 <h4 id="vsan-cluster-health">vSAN Cluster Health</h4>
+<ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
+</ul>
 <p>If your 9.1 upgrade crosses a major ESX version, verify that enabled
 File Services can evacuate its nodes. File Services affinity rules can
 leave a cluster on mixed ESX releases. <a
@@ -5713,6 +6057,8 @@ behavior remain unverified.</p></li>
 <h4 id="vsan-disk-format-compatibility">vSAN Disk Format
 Compatibility</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Checks OSA disk-group and ESA
 storage-pool formats against the installed cluster's native format
 ceiling and the selected ESX target's documented format support. Every
@@ -5783,6 +6129,8 @@ work; total conversion duration remains Unknown. Existing resync ETA
 describes current work only.</p>
 <h4 id="vsan-disk-group-mount-status">vSAN Disk Group Mount Status</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Verifies every vSAN disk group across all
 workload domains is mounted, with per-disk tier, format, and
 cluster-level dedup/compression/encryption detail.</li>
@@ -5805,6 +6153,8 @@ Known disk failures retain Fail precedence.</p></li>
 </ul>
 <h4 id="vsan-inaccessible-objects">vSAN Inaccessible Objects</h4>
 <ul>
+<li><p><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</p></li>
 <li><p><strong>Purpose:</strong> Flags vSAN objects with unhealthy or
 policy-noncompliant status across every vCenter attached to SDDC
 Manager, correlates each with the cluster's resync backlog, and points
@@ -5821,6 +6171,8 @@ compliance does not establish a completed policy assessment.</p></li>
 <h4 id="vsan-hardware-compatibility-list-hcl">vSAN Hardware
 Compatibility List (HCL)</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Matches every ESX host's storage
 controller, NIC, and drive PCI identity (and, for NICs, driver/firmware
 combination) against Broadcom's published vSAN Hardware Compatibility
@@ -5902,6 +6254,8 @@ version). Does not fail the check.</li>
 <h4 id="vsan-rebuild-headroom-and-resync-forecast">vSAN Rebuild Headroom
 and Resync Forecast</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Estimates whether each vSAN cluster can
 absorb a host evacuation and how long the rebuild would take, using
 native full-migration evacuation plans, the live resync backlog and the
@@ -5934,6 +6288,8 @@ counts.</li>
 </ul>
 <h4 id="vsan-witness-host-version">vSAN Witness Host Version</h4>
 <ul>
+<li><strong>Source environments:</strong> vSphere 8.x, VCF 5.2, VCF
+9.0</li>
 <li><strong>Purpose:</strong> Compares current witness and data-host ESX
 builds in stretched and two-node vSAN configurations, including VCF 9.
 Uses exact cluster and host inventory IDs within the owning vCenter, so
