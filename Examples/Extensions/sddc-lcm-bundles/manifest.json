@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "extensionApiVersion": 1,
+  "packageVersion": "1.0.0",
+  "id": "custom.rainpole.sddc-lcm-bundles",
+  "displayName": "SDDC Manager LCM Bundle Download Status",
+  "targetType": "sddcManager",
+  "engines": ["guestOs"],
+  "validationCriteria": "The LCM database contains no bundle whose download status differs from SUCCESS.",
+  "supportedEnvironmentTypes": ["VCF5"],
+  "blocking": false,
+  "remediation": {
+    "label": "LCM bundle cleanup guidance (KB 441889)",
+    "url": "https://knowledge.broadcom.com/external/article/441889/lcmexception-lcm-crashed-during-bundle.html"
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "types": {
+    "VCF5": {
+      "label": "VCF 5.2",
+      "description": "SDDC Manager with its management domain and any workload domains. Aria components are optional.",
+      "supported": true,
+      "flatEndpointRole": "sddc_manager",
+      "endpoints": {
+        "sddc_manager": {
+          "required": true,
+          "list": false
+        }
+      }
+    },
+    "vSphere": {
+      "label": "vSphere 8.0",
+      "description": "vCenter and ESX hosts, no SDDC Manager.",
+      "supported": true,
+      "endpoints": {
+        "vcenter": {
+          "required": true,
+          "list": false,
+          "ssoDomains": true
+        },
+        "nsx_manager": {
+          "required": false,
+          "list": false
+        }
+      }
+    },
+    "VCF9": {
+      "label": "VCF 9.0",
+      "description": "A fleet: VCF Operations managing one or more VCF instances, each with its own SDDC Manager.",
+      "supported": true,
+      "endpoints": {
+        "vcf_ops": {
+          "required": true,
+          "list": false
+        },
+        "sddc_manager": {
+          "required": true,
+          "list": true
+        },
+        "fleet_management": {
+          "required": true,
+          "list": false
+        },
+        "vcf_automation": {
+          "required": false,
+          "list": false
+        }
+      }
+    }
+  }
+}

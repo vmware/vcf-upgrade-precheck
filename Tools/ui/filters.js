@@ -1,0 +1,122 @@
+"use strict";
+
+(function () {
+    // TEST-EXTRACT-FILTERS-START (see Tests/vcf-upgrade-precheck-ui.filters.test.js - keep this marker
+    // pair around the filter-tile/isResultVisible block so the test can eval it verbatim)
+    VcfUpgradePrecheckUI.STATUS_ORDER = { Fail: 0, Warning: 1, Error: 2, Skipped: 3, Pass: 4 };
+    VcfUpgradePrecheckUI.STATUS_DISPLAY_LABELS = { Skipped: "Skipped" };
+    VcfUpgradePrecheckUI.statusLabel = function (status) { return VcfUpgradePrecheckUI.STATUS_DISPLAY_LABELS[status] || status; };
+    VcfUpgradePrecheckUI.AREA_ORDER = { "Aria Suite": 0, "ESX": 1, "VCF Management Services": 2, "NSX": 3, "SDDC Manager": 4, "vCenter": 5, "vSAN": 6, "Custom": 7 };
+    VcfUpgradePrecheckUI.CSV_COLUMNS = [
+        "CheckId", "Area", "Domain", "Component", "DisplayName", "Status", "Blocking", "OptionalDiagnostic", "TargetComponent",
+        "Destination", "Information", "Detail", "SkipReasonTag", "ValidationCriteria", "Remediation", "StartedAt", "CompletedAt", "DurationMs", "Exception"
+    ];
+    VcfUpgradePrecheckUI.EXPORT_BUTTON_IDS = ["export-html-button", "export-pdf-button", "export-zip-button"];
+
+    VcfUpgradePrecheckUI.STATUS_FILTER_TILES = [
+        ["blockingFailures", "Blocking only", true, function (r) { return r.status === "Fail" && !!r.blocking; }],
+        ["fail", "Fail", false, function (r) { return r.status === "Fail"; }],
+        ["warning", "Warning", false, function (r) { return r.status === "Warning"; }],
+        ["error", "Error", false, function (r) { return r.status === "Error"; }],
+        ["skipped", "Skipped", false, function (r) { return r.status === "Skipped"; }],
+        ["pass", "Pass", false, function (r) { return r.status === "Pass"; }]
+    ];
+    VcfUpgradePrecheckUI.statusFilters = {};
+    VcfUpgradePrecheckUI.STATUS_FILTER_TILES.forEach(function (tile) { VcfUpgradePrecheckUI.statusFilters[tile[0]] = !tile[2]; });
+
+    // Component (area) filter tiles: [areaKey, label, predicate]. Independent of the status
+    // filter row above - a result must match at least one active status filter AND at least
+    // one active area filter to be visible.
+    VcfUpgradePrecheckUI.AREA_TILE_LABELS = { "VCF Management Services": "VCF Fleet Components" };
+    VcfUpgradePrecheckUI.AREA_FILTER_TILES = Object.keys(VcfUpgradePrecheckUI.AREA_ORDER).sort(function (a, b) { return VcfUpgradePrecheckUI.AREA_ORDER[a] - VcfUpgradePrecheckUI.AREA_ORDER[b]; })
+        .map(function (area) {
+            return [area, VcfUpgradePrecheckUI.AREA_TILE_LABELS[area] || area, function (r) { return r.area === area; }];
+        });
+    VcfUpgradePrecheckUI.areaFilters = {};
+    VcfUpgradePrecheckUI.AREA_FILTER_TILES.forEach(function (tile) { VcfUpgradePrecheckUI.areaFilters[tile[0]] = true; });
+
+    // Domain filter tiles: [domainKey, label, predicate, tooltip]. Built per report from the
+    // domains the results carry, so the list is empty (row hidden, domain match treated as
+    // true) when no result has a domain. Every result matches exactly one tile; results with
+    // no domain fall into the Non-Domain Components tile.
+    VcfUpgradePrecheckUI.NON_DOMAIN_KEY = "__non_domain__";
+    VcfUpgradePrecheckUI.NON_DOMAIN_LABEL = "Non-Domain Components";
+    VcfUpgradePrecheckUI.domainFilterTiles = [];
+    VcfUpgradePrecheckUI.domainFilters = {};
+
+    VcfUpgradePrecheckUI.resultDomainKey = function (result) {
+        if (!result.domain) { return VcfUpgradePrecheckUI.NON_DOMAIN_KEY; }
+        return result.instanceName ? result.instanceName + "\u001f" + result.domain : result.domain;
+    }
+
+    VcfUpgradePrecheckUI.nonDomainTooltip = function (results) {
+        var names = [];
+        results.forEach(function (r) {
+            if (VcfUpgradePrecheckUI.resultDomainKey(r) !== VcfUpgradePrecheckUI.NON_DOMAIN_KEY) { return; }
+            var name = null;
+            if (r.area === "Aria Suite") { name = "Aria"; }
+            else if (r.area === "SDDC Manager") { name = "SDDC Manager"; }
+            else if (r.area === "VCF Management Services" && r.component) { name = r.component.replace(/\s*\([^)]*\)\s*$/, "").replace(/^VCF Fleet Manager$/, "Fleet Manager"); }
+            if (name && names.indexOf(name) === -1) { names.push(name); }
+        });
+        names.sort();
+        return names.length ? "Includes: " + names.join(", ") : "Components that do not belong to a workload domain";
+    }
+
+    VcfUpgradePrecheckUI.buildDomainFilterTiles = function (results) {
+        var byKey = {};
+        var hasNonDomain = false;
+        results.forEach(function (r) {
+            var key = VcfUpgradePrecheckUI.resultDomainKey(r);
+            if (key === VcfUpgradePrecheckUI.NON_DOMAIN_KEY) { hasNonDomain = true; return; }
+            if (!byKey[key]) {
+                byKey[key] = { key: key, label: r.instanceName ? r.instanceName + ": " + r.domain : r.domain, management: r.domainType === "MANAGEMENT" };
+            }
+        });
+        var entries = Object.keys(byKey).map(function (k) { return byKey[k]; });
+        if (!entries.length) { return []; }
+        entries.sort(function (a, b) {
+            if (a.management !== b.management) { return a.management ? -1 : 1; }
+            return a.label < b.label ? -1 : (a.label > b.label ? 1 : 0);
+        });
+        var tiles = entries.map(function (e) {
+            return [e.key, e.label, function (r) { return VcfUpgradePrecheckUI.resultDomainKey(r) === e.key; }, null];
+        });
+        if (hasNonDomain) {
+            tiles.push([VcfUpgradePrecheckUI.NON_DOMAIN_KEY, VcfUpgradePrecheckUI.NON_DOMAIN_LABEL,
+                function (r) { return VcfUpgradePrecheckUI.resultDomainKey(r) === VcfUpgradePrecheckUI.NON_DOMAIN_KEY; },
+                VcfUpgradePrecheckUI.nonDomainTooltip(results)]);
+        }
+        return tiles;
+    }
+
+    VcfUpgradePrecheckUI.setDomainFilterTiles = function (results) {
+        var previous = VcfUpgradePrecheckUI.domainFilters;
+        VcfUpgradePrecheckUI.domainFilterTiles = VcfUpgradePrecheckUI.buildDomainFilterTiles(results);
+        VcfUpgradePrecheckUI.domainFilters = {};
+        VcfUpgradePrecheckUI.domainFilterTiles.forEach(function (tile) {
+            VcfUpgradePrecheckUI.domainFilters[tile[0]] = previous[tile[0]] !== false;
+        });
+    }
+
+    VcfUpgradePrecheckUI.isResultVisible = function (result) {
+        var statusMatch = VcfUpgradePrecheckUI.STATUS_FILTER_TILES.some(function (tile) {
+            return VcfUpgradePrecheckUI.statusFilters[tile[0]] && tile[3](result);
+        });
+        var areaMatch = VcfUpgradePrecheckUI.AREA_FILTER_TILES.some(function (tile) {
+            return VcfUpgradePrecheckUI.areaFilters[tile[0]] && tile[2](result);
+        });
+        var domainMatch = VcfUpgradePrecheckUI.domainFilterTiles.length === 0 || VcfUpgradePrecheckUI.domainFilterTiles.some(function (tile) {
+            return VcfUpgradePrecheckUI.domainFilters[tile[0]] && tile[2](result);
+        });
+        return statusMatch && areaMatch && domainMatch;
+    }
+
+    VcfUpgradePrecheckUI.matchesResultSearch = function (result, query) {
+        var terms = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+        var name = String(result.displayName || result.checkId || "").toLowerCase();
+        return terms.every(function (term) { return name.indexOf(term) !== -1; });
+    }
+    // TEST-EXTRACT-FILTERS-END
+
+})();

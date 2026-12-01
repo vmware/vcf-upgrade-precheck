@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "extensionApiVersion": 1,
+  "packageVersion": "1.0.0",
+  "id": "custom.rainpole.disconnected-service-accounts",
+  "displayName": "Disconnected SDDC Manager Service Accounts",
+  "targetType": "sddcManager",
+  "engines": [
+    "sddcManagerSdk"
+  ],
+  "validationCriteria": "All SDDC Manager service account credentials have a connectivity status other than ERROR.",
+  "supportedEnvironmentTypes": [
+    "VCF5"
+  ],
+  "blocking": true,
+  "remediation": {
+    "label": "Retrieve the service account credentials (KB 327195)",
+    "url": "https://knowledge.broadcom.com/external/article?articleId=327195"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "extensionApiVersion": 1,
+  "packageVersion": "1.0.0",
+  "id": "custom.rainpole.vcf-operations-collection-health",
+  "displayName": "VCF Operations Collector and Adapter Health",
+  "targetType": "vcfOperations",
+  "engines": ["rest"],
+  "validationCriteria": "Every collector is UP and every adapter instance is started, green, receiving data, and collected within the configured number of minutes.",
+  "supportedEnvironmentTypes": ["VCF9"],
+  "blocking": false,
+  "parameters": [
+    {
+      "name": "staleMinutes",
+      "type": "integer",
+      "default": 30,
+      "minimum": 5,
+      "maximum": 1440,
+      "description": "Minutes without a collection after which an adapter instance is reported as stale."
+    }
+  ]
+}

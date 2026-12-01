@@ -1,0 +1,133 @@
+{
+  "contractVersion": 1,
+  "description": "Shape every interop dataset file must have before the app reads it. Used by the bundle build, the update installer and the PowerShell loader. Floors are about half the current entry counts so an empty or truncated upstream response is rejected.",
+  "datasets": {
+    "EsxCpu": {
+      "EsxCpuCompatibility.json": {
+        "kind": "cpuSeriesList",
+        "minEntries": 18
+      },
+      "EsxCpuDeprecation.json": {
+        "kind": "cpuDeprecationList",
+        "minEntries": 6
+      }
+    },
+    "EsxHardware": {
+      "EsxIoLifecycle.json": {
+        "kind": "esxIoLifecycleList",
+        "minEntries": 800,
+        "minStatusEntries": {
+          "Restricted": 200,
+          "EndOfLife": 600
+        }
+      },
+      "EsxIoCompatibility.json": {
+        "kind": "esxIoList",
+        "minEntries": 1000
+      },
+      "EsxServerCompatibility.json": {
+        "kind": "esxServerList",
+        "minEntries": 1500
+      },
+      "EsxHardwareSnapshot.json": {
+        "kind": "snapshotDates",
+        "minEntries": 4
+      },
+      "EsxVendorAliases.json": {
+        "kind": "vendorAliasMap",
+        "minEntries": 9
+      },
+      "EsxMemoryTierCompatibility.json": {
+        "kind": "esxMemoryTierList",
+        "minEntries": 400
+      }
+    },
+    "Interoperability": {
+      "BundleVersion.json": {
+        "kind": "versionMarker"
+      },
+      "Esx.json": {
+        "kind": "productMatrix",
+        "productId": "1",
+        "minUpgradeProducts": 17,
+        "uniqueUpgradeProductVersions": true
+      },
+      "Nsx.json": {
+        "kind": "productMatrix",
+        "productId": "912",
+        "minUpgradeProducts": 18,
+        "uniqueUpgradeProductVersions": false
+      },
+      "SddcManager.json": {
+        "kind": "productMatrix",
+        "productId": "851",
+        "minUpgradeProducts": 10,
+        "uniqueUpgradeProductVersions": false
+      },
+      "Supervisor.json": {
+        "kind": "productMatrix",
+        "productId": "1378",
+        "minUpgradeProducts": 26,
+        "uniqueUpgradeProductVersions": true
+      },
+      "Vcenter.json": {
+        "kind": "productMatrix",
+        "productId": "2",
+        "minUpgradeProducts": 18,
+        "uniqueUpgradeProductVersions": true
+      },
+      "Vidb.json": {
+        "kind": "productMatrix",
+        "productId": "1956",
+        "minUpgradeProducts": 4,
+        "uniqueUpgradeProductVersions": true
+      },
+      "Vra.json": {
+        "kind": "productMatrix",
+        "productId": "114",
+        "minUpgradeProducts": 27,
+        "uniqueUpgradeProductVersions": false
+      },
+      "Vrli.json": {
+        "kind": "productMatrix",
+        "productId": "88",
+        "minUpgradeProducts": 17,
+        "uniqueUpgradeProductVersions": false
+      },
+      "Vrni.json": {
+        "kind": "productMatrix",
+        "productId": "285",
+        "minUpgradeProducts": 13,
+        "uniqueUpgradeProductVersions": false
+      },
+      "Vro.json": {
+        "kind": "productMatrix",
+        "productId": "13",
+        "minUpgradeProducts": 25,
+        "uniqueUpgradeProductVersions": false
+      },
+      "Vrops.json": {
+        "kind": "productMatrix",
+        "productId": "116",
+        "minUpgradeProducts": 21,
+        "uniqueUpgradeProductVersions": false
+      },
+      "Vrslcm.json": {
+        "kind": "productMatrix",
+        "productId": "337",
+        "minUpgradeProducts": 15,
+        "uniqueUpgradeProductVersions": false
+      }
+    },
+    "MarketingVersionAliases": {
+      "EsxMarketingVersionAliases.json": {
+        "kind": "aliasMap",
+        "minEntries": 14
+      },
+      "VcenterMarketingVersionAliases.json": {
+        "kind": "aliasMap",
+        "minEntries": 12
+      }
+    }
+  }
+}

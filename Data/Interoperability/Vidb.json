@@ -1,0 +1,796 @@
+{
+  "id": "1956",
+  "name": "Identity broker",
+  "upgradeProducts": [
+    {
+      "id": 18708,
+      "version": "9.0.0.0",
+      "gaDate": 1750118400000,
+      "genGuided": true,
+      "techGuided": true,
+      "releases": [
+        {
+          "id": 19661,
+          "version": "9.0.1.0",
+          "gaDate": 1759104000000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 19840,
+          "version": "9.0.2.0",
+          "gaDate": 1768867200000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20687,
+          "version": "9.0.2.0100",
+          "gaDate": 1777248000000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20734,
+          "version": "9.1.0.0",
+          "gaDate": 1778544000000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20871,
+          "version": "9.0.2.0200",
+          "gaDate": 1780876800000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20947,
+          "version": "9.1.1.0",
+          "gaDate": 1788393600000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21361,
+          "version": "9.1.0.0100",
+          "gaDate": 1783900800000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21622,
+          "version": "9.0.2.0300",
+          "gaDate": 1788825600000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21736,
+          "version": "9.1.2.0",
+          "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 34241,
+          "version": "9.1.1.0100",
+          "gaDate": 1791763200000,
+          "status": 1,
+          "footnotes": ""
+        }
+      ]
+    },
+    {
+      "id": 19661,
+      "version": "9.0.1.0",
+      "gaDate": 1759104000000,
+      "genGuided": true,
+      "techGuided": true,
+      "releases": [
+        {
+          "id": 19661,
+          "version": "9.0.1.0",
+          "gaDate": 1759104000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19840,
+          "version": "9.0.2.0",
+          "gaDate": 1768867200000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20687,
+          "version": "9.0.2.0100",
+          "gaDate": 1777248000000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20734,
+          "version": "9.1.0.0",
+          "gaDate": 1778544000000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20871,
+          "version": "9.0.2.0200",
+          "gaDate": 1780876800000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20947,
+          "version": "9.1.1.0",
+          "gaDate": 1788393600000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21361,
+          "version": "9.1.0.0100",
+          "gaDate": 1783900800000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21622,
+          "version": "9.0.2.0300",
+          "gaDate": 1788825600000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21736,
+          "version": "9.1.2.0",
+          "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 34241,
+          "version": "9.1.1.0100",
+          "gaDate": 1791763200000,
+          "status": 1,
+          "footnotes": ""
+        }
+      ]
+    },
+    {
+      "id": 19840,
+      "version": "9.0.2.0",
+      "gaDate": 1768867200000,
+      "genGuided": true,
+      "techGuided": true,
+      "releases": [
+        {
+          "id": 19661,
+          "version": "9.0.1.0",
+          "gaDate": 1759104000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19840,
+          "version": "9.0.2.0",
+          "gaDate": 1768867200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20687,
+          "version": "9.0.2.0100",
+          "gaDate": 1777248000000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20734,
+          "version": "9.1.0.0",
+          "gaDate": 1778544000000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20871,
+          "version": "9.0.2.0200",
+          "gaDate": 1780876800000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20947,
+          "version": "9.1.1.0",
+          "gaDate": 1788393600000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21361,
+          "version": "9.1.0.0100",
+          "gaDate": 1783900800000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21622,
+          "version": "9.0.2.0300",
+          "gaDate": 1788825600000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21736,
+          "version": "9.1.2.0",
+          "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 34241,
+          "version": "9.1.1.0100",
+          "gaDate": 1791763200000,
+          "status": 1,
+          "footnotes": ""
+        }
+      ]
+    },
+    {
+      "id": 20687,
+      "version": "9.0.2.0100",
+      "gaDate": 1777248000000,
+      "genGuided": true,
+      "techGuided": true,
+      "releases": [
+        {
+          "id": 19661,
+          "version": "9.0.1.0",
+          "gaDate": 1759104000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19840,
+          "version": "9.0.2.0",
+          "gaDate": 1768867200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20687,
+          "version": "9.0.2.0100",
+          "gaDate": 1777248000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20734,
+          "version": "9.1.0.0",
+          "gaDate": 1778544000000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20871,
+          "version": "9.0.2.0200",
+          "gaDate": 1780876800000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20947,
+          "version": "9.1.1.0",
+          "gaDate": 1788393600000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21361,
+          "version": "9.1.0.0100",
+          "gaDate": 1783900800000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21622,
+          "version": "9.0.2.0300",
+          "gaDate": 1788825600000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21736,
+          "version": "9.1.2.0",
+          "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 34241,
+          "version": "9.1.1.0100",
+          "gaDate": 1791763200000,
+          "status": 1,
+          "footnotes": ""
+        }
+      ]
+    },
+    {
+      "id": 20734,
+      "version": "9.1.0.0",
+      "gaDate": 1778544000000,
+      "genGuided": true,
+      "techGuided": true,
+      "releases": [
+        {
+          "id": 19661,
+          "version": "9.0.1.0",
+          "gaDate": 1759104000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19840,
+          "version": "9.0.2.0",
+          "gaDate": 1768867200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20687,
+          "version": "9.0.2.0100",
+          "gaDate": 1777248000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20734,
+          "version": "9.1.0.0",
+          "gaDate": 1778544000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20871,
+          "version": "9.0.2.0200",
+          "gaDate": 1780876800000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20947,
+          "version": "9.1.1.0",
+          "gaDate": 1788393600000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21361,
+          "version": "9.1.0.0100",
+          "gaDate": 1783900800000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21622,
+          "version": "9.0.2.0300",
+          "gaDate": 1788825600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21736,
+          "version": "9.1.2.0",
+          "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 34241,
+          "version": "9.1.1.0100",
+          "gaDate": 1791763200000,
+          "status": 1,
+          "footnotes": ""
+        }
+      ]
+    },
+    {
+      "id": 20871,
+      "version": "9.0.2.0200",
+      "gaDate": 1780876800000,
+      "genGuided": true,
+      "techGuided": true,
+      "releases": [
+        {
+          "id": 19661,
+          "version": "9.0.1.0",
+          "gaDate": 1759104000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19840,
+          "version": "9.0.2.0",
+          "gaDate": 1768867200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20687,
+          "version": "9.0.2.0100",
+          "gaDate": 1777248000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20734,
+          "version": "9.1.0.0",
+          "gaDate": 1778544000000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20871,
+          "version": "9.0.2.0200",
+          "gaDate": 1780876800000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20947,
+          "version": "9.1.1.0",
+          "gaDate": 1788393600000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21361,
+          "version": "9.1.0.0100",
+          "gaDate": 1783900800000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21622,
+          "version": "9.0.2.0300",
+          "gaDate": 1788825600000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21736,
+          "version": "9.1.2.0",
+          "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 34241,
+          "version": "9.1.1.0100",
+          "gaDate": 1791763200000,
+          "status": 1,
+          "footnotes": ""
+        }
+      ]
+    },
+    {
+      "id": 20947,
+      "version": "9.1.1.0",
+      "gaDate": 1788393600000,
+      "genGuided": true,
+      "techGuided": true,
+      "releases": [
+        {
+          "id": 19661,
+          "version": "9.0.1.0",
+          "gaDate": 1759104000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19840,
+          "version": "9.0.2.0",
+          "gaDate": 1768867200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20687,
+          "version": "9.0.2.0100",
+          "gaDate": 1777248000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20734,
+          "version": "9.1.0.0",
+          "gaDate": 1778544000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20871,
+          "version": "9.0.2.0200",
+          "gaDate": 1780876800000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20947,
+          "version": "9.1.1.0",
+          "gaDate": 1788393600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21361,
+          "version": "9.1.0.0100",
+          "gaDate": 1783900800000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21622,
+          "version": "9.0.2.0300",
+          "gaDate": 1788825600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21736,
+          "version": "9.1.2.0",
+          "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 34241,
+          "version": "9.1.1.0100",
+          "gaDate": 1791763200000,
+          "status": null,
+          "footnotes": null
+        }
+      ]
+    },
+    {
+      "id": 21361,
+      "version": "9.1.0.0100",
+      "gaDate": 1783900800000,
+      "genGuided": true,
+      "techGuided": true,
+      "releases": [
+        {
+          "id": 19661,
+          "version": "9.0.1.0",
+          "gaDate": 1759104000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19840,
+          "version": "9.0.2.0",
+          "gaDate": 1768867200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20687,
+          "version": "9.0.2.0100",
+          "gaDate": 1777248000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20734,
+          "version": "9.1.0.0",
+          "gaDate": 1778544000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20871,
+          "version": "9.0.2.0200",
+          "gaDate": 1780876800000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20947,
+          "version": "9.1.1.0",
+          "gaDate": 1788393600000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21361,
+          "version": "9.1.0.0100",
+          "gaDate": 1783900800000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21622,
+          "version": "9.0.2.0300",
+          "gaDate": 1788825600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21736,
+          "version": "9.1.2.0",
+          "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 34241,
+          "version": "9.1.1.0100",
+          "gaDate": 1791763200000,
+          "status": 1,
+          "footnotes": ""
+        }
+      ]
+    },
+    {
+      "id": 21622,
+      "version": "9.0.2.0300",
+      "gaDate": 1788825600000,
+      "genGuided": true,
+      "techGuided": true,
+      "releases": [
+        {
+          "id": 19661,
+          "version": "9.0.1.0",
+          "gaDate": 1759104000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19840,
+          "version": "9.0.2.0",
+          "gaDate": 1768867200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20687,
+          "version": "9.0.2.0100",
+          "gaDate": 1777248000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20734,
+          "version": "9.1.0.0",
+          "gaDate": 1778544000000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 20871,
+          "version": "9.0.2.0200",
+          "gaDate": 1780876800000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20947,
+          "version": "9.1.1.0",
+          "gaDate": 1788393600000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21361,
+          "version": "9.1.0.0100",
+          "gaDate": 1783900800000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 21622,
+          "version": "9.0.2.0300",
+          "gaDate": 1788825600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21736,
+          "version": "9.1.2.0",
+          "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 34241,
+          "version": "9.1.1.0100",
+          "gaDate": 1791763200000,
+          "status": 1,
+          "footnotes": ""
+        }
+      ]
+    },
+    {
+      "id": 34241,
+      "version": "9.1.1.0100",
+      "gaDate": 1791763200000,
+      "genGuided": true,
+      "techGuided": true,
+      "releases": [
+        {
+          "id": 19661,
+          "version": "9.0.1.0",
+          "gaDate": 1759104000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19840,
+          "version": "9.0.2.0",
+          "gaDate": 1768867200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20687,
+          "version": "9.0.2.0100",
+          "gaDate": 1777248000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20734,
+          "version": "9.1.0.0",
+          "gaDate": 1778544000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20871,
+          "version": "9.0.2.0200",
+          "gaDate": 1780876800000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20947,
+          "version": "9.1.1.0",
+          "gaDate": 1788393600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21361,
+          "version": "9.1.0.0100",
+          "gaDate": 1783900800000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21622,
+          "version": "9.0.2.0300",
+          "gaDate": 1788825600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21736,
+          "version": "9.1.2.0",
+          "gaDate": 1795478400000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 34241,
+          "version": "9.1.1.0100",
+          "gaDate": 1791763200000,
+          "status": null,
+          "footnotes": null
+        }
+      ]
+    }
+  ]
+}

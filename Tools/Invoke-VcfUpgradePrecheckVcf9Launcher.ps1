@@ -1,0 +1,236 @@
+# Copyright (c) 2026 Broadcom. All Rights Reserved.
+# Broadcom Confidential. The term "Broadcom" refers to Broadcom Inc.
+# and/or its subsidiaries.
+#
+# =============================================================================
+#
+# SOFTWARE LICENSE AGREEMENT
+#
+# Copyright (c) CA, Inc. All rights reserved.
+#
+# You are hereby granted a non-exclusive, worldwide, royalty-free license
+# under CA, Inc.'s copyrights to use, copy, modify, and distribute this
+# software in source code or binary form for use in connection with CA, Inc.
+# products.
+#
+# This copyright notice shall be included in all copies or substantial
+# portions of the software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+# IN THE SOFTWARE.
+#
+# =============================================================================
+<#
+    .SYNOPSIS
+    Runs VCF 9-compatible SDDC Manager checks from a session-only credential payload.
+    .DESCRIPTION
+    Reads credentials from stdin for server launches or VCF_UPGRADE_PRECHECK_VCF9_RUN_JSON for direct launches.
+    Writes one report for all saved SDDC Manager instances.
+    .PARAMETER LicenseWarningThresholdDays
+    License expiration warning window of 90 to 365 days; 0 keeps the check default.
+    .PARAMETER AriaOpsAlertLookbackDays
+    Alert start-time window of 1 to 365 days; 0 keeps the default of 30.
+    .PARAMETER CertificateWarningThresholdDays
+    Certificate expiration warning window of 31 to 365 days; 0 keeps the default of 45. The 31-day floor keeps warnings ahead of critical expiry at 30 whole days or fewer.
+    .PARAMETER PreUpgradeCheckSetMaxPollAttempts
+    Maximum status polls per domain assessment; default 40.
+    .PARAMETER MemoryCriticalThresholdPercent
+    Optional critical host memory utilization percentage; zero preserves the default.
+    .PARAMETER MemoryWarningThresholdPercent
+    Optional warning host memory utilization percentage; zero preserves the default.
+    .PARAMETER VcfDestinationRelease
+    Destination release or family used by target-specific hardware checks.
+    .PARAMETER DisableGuestOsChecks
+    Skips checks requiring appliance GuestOS credentials without fetching credentials or running guest commands.
+    .PARAMETER DatastoreFreeThresholdPercent
+    Minimum non-vSAN datastore free percentage; default10.
+    .PARAMETER VsanDatastoreFreeThresholdPercent
+    Minimum vSAN datastore free percentage; default20.
+    .PARAMETER VsanHclMaxConcurrentHosts
+    Host concurrency forwarded to infrastructure checks.
+    .OUTPUTS
+    Exit code 0 for a completed run, 1 for per-instance errors, and 2 for startup failure.
+        .PARAMETER SnapshotSizeWarningGb
+        Saved snapshot SizeWarningGb threshold.
+        .PARAMETER SnapshotSizeCriticalGb
+        Saved snapshot SizeCriticalGb threshold.
+        .PARAMETER SnapshotCountWarning
+        Saved snapshot CountWarning threshold.
+        .PARAMETER SnapshotCountCritical
+        Saved snapshot CountCritical threshold.
+        .PARAMETER SnapshotAgeWarningHours
+        Saved snapshot AgeWarningHours threshold.
+        .PARAMETER SnapshotAgeCriticalHours
+        Saved snapshot AgeCriticalHours threshold.
+#>
+[CmdletBinding()]
+Param (
+    [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [Int]$AriaOpsAlertLookbackDays = 0,
+    [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [ValidateScript({ $_ -eq 0 -or $_ -ge 31 })] [Int]$CertificateWarningThresholdDays = 0,
+    [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$CheckId,
+    [Parameter(Mandatory = $false)] [ValidateRange(1, 100)] [Int]$DatastoreFreeThresholdPercent = 10,
+    [Parameter(Mandatory = $false)] [Switch]$DisableGuestOsChecks,
+    [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$EnvironmentName = '',
+    [Parameter(Mandatory = $false)] [ValidateRange(1, 60)] [Int]$HealthSummaryMaxPollAttempts = 24,
+    [Parameter(Mandatory = $false)] [ValidateRange(2, 100)] [Int]$LicenseCriticalPercent = 95,
+    [Parameter(Mandatory = $false)] [ValidateRange(1, 99)] [Int]$LicenseWarningPercent = 85,
+    [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [ValidateScript({ $_ -eq 0 -or $_ -ge 90 })] [Int]$LicenseWarningThresholdDays = 0,
+    [Parameter(Mandatory = $false)] [ValidateRange(0, 99)] [Int]$MemoryCriticalThresholdPercent = 0,
+    [Parameter(Mandatory = $false)] [ValidateRange(0, 99)] [Int]$MemoryWarningThresholdPercent = 0,
+    [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$OutputPath,
+    [Parameter(Mandatory = $false)] [ValidateRange(1, 80)] [Int]$PreUpgradeCheckSetMaxPollAttempts = 40,
+    [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$RunId,
+    [Parameter()] [ValidateRange(1, 999)] [Int]$SnapshotAgeCriticalHours = 168,
+    [Parameter()] [ValidateRange(1, 999)] [Int]$SnapshotAgeWarningHours = 72,
+    [Parameter()] [ValidateRange(1, 32)] [Int]$SnapshotCountCritical = 10,
+    [Parameter()] [ValidateRange(1, 32)] [Int]$SnapshotCountWarning = 3,
+    [Parameter()] [ValidateRange(1, 999)] [Int]$SnapshotSizeCriticalGb = 50,
+    [Parameter()] [ValidateRange(1, 999)] [Int]$SnapshotSizeWarningGb = 5,
+    [Parameter(Mandatory = $false)] [ValidateNotNullOrEmpty()] [String]$VcfDestinationRelease = 'latest',
+    [Parameter(Mandatory = $false)] [ValidateRange(1, 100)] [Int]$VsanDatastoreFreeThresholdPercent = 20,
+    [Parameter(Mandatory = $false)] [ValidateRange(1, 50)] [Int]$VsanHclMaxConcurrentHosts = 10
+)
+
+if ($env:VCF_UPGRADE_PRECHECK_MEMORY_JOB_GATE) {
+    $gate = [Console]::ReadLine()
+    if ($gate -cne $env:VCF_UPGRADE_PRECHECK_MEMORY_JOB_GATE -or $gate -cne $env:VCF_UPGRADE_PRECHECK_SUPERVISED_RUN) {
+        throw [InvalidOperationException]::new('The scan memory containment gate was not released by its supervisor.')
+    }
+    $env:VCF_UPGRADE_PRECHECK_MEMORY_JOB_GATE = $null
+}
+
+if ($null -ne $PSStyle) { $PSStyle.OutputRendering = 'PlainText' }
+. (Join-Path -Path $PSScriptRoot -ChildPath 'Read-VcfUpgradePrecheckLauncherCredentialInput.ps1')
+$runJson = (Read-VcfUpgradePrecheckLauncherCredentialInput -Name 'VCF_UPGRADE_PRECHECK_VCF9_RUN_JSON')['VCF_UPGRADE_PRECHECK_VCF9_RUN_JSON']
+try {
+    if ([String]::IsNullOrWhiteSpace($runJson)) {
+        throw [System.ArgumentException]::new('VCF 9.0 run credentials are missing.')
+    }
+    $runPayload = ConvertFrom-Json -InputObject $runJson -ErrorAction Stop
+    $runJson = $null
+    $managers = @($runPayload.sddcManagers)
+    if ($managers.Count -eq 0) {
+        throw [System.ArgumentException]::new('VCF 9.0 SDDC Managers are missing.')
+    }
+    $secureManagers = foreach ($manager in $managers) {
+        if ([String]::IsNullOrWhiteSpace([String]$manager.password)) {
+            throw [System.ArgumentException]::new('VCF 9.0 SDDC Manager credentials are incomplete.')
+        }
+        $rootCredential = $null
+        if ($null -ne $manager.PSObject.Properties['rootPassword'] -and
+            -not [String]::IsNullOrEmpty([String]$manager.rootPassword)) {
+            $rootCredential = [PSCredential]::new('root', (ConvertTo-SecureString -String ([String]$manager.rootPassword) -AsPlainText -Force))
+        }
+        [PSCustomObject]@{
+            Fqdn = [String]$manager.fqdn
+            Username = [String]$manager.username
+            InstanceName = [String]$manager.instanceName
+            Password = ConvertTo-SecureString -String ([String]$manager.password) -AsPlainText -Force
+            RootCredential = $rootCredential
+            Domains = @($manager.domains | Where-Object { -not [String]::IsNullOrWhiteSpace([String]$_) } | ForEach-Object { [String]$_ })
+        }
+    }
+    $fleetManager = $null
+    if ($null -ne $runPayload.fleetManager) {
+        if ([String]::IsNullOrWhiteSpace([String]$runPayload.fleetManager.fqdn) -or
+            [String]::IsNullOrWhiteSpace([String]$runPayload.fleetManager.password)) {
+            throw [System.ArgumentException]::new('VCF Fleet Manager credentials are incomplete.')
+        }
+        $fleetManager = [PSCustomObject]@{
+            Fqdn = [String]$runPayload.fleetManager.fqdn
+            Password = ConvertTo-SecureString -String ([String]$runPayload.fleetManager.password) -AsPlainText -Force
+        }
+    }
+    $operations = $null
+    if ($null -ne $runPayload.operations) {
+        if ([String]::IsNullOrWhiteSpace([String]$runPayload.operations.fqdn) -or
+            [String]::IsNullOrWhiteSpace([String]$runPayload.operations.username) -or
+            [String]::IsNullOrWhiteSpace([String]$runPayload.operations.password)) {
+            throw [System.ArgumentException]::new('VCF Operations credentials are incomplete.')
+        }
+        $operations = [PSCustomObject]@{
+            Fqdn = [String]$runPayload.operations.fqdn
+            Username = [String]$runPayload.operations.username
+            Password = ConvertTo-SecureString -String ([String]$runPayload.operations.password) -AsPlainText -Force
+        }
+    }
+    $automation = $null
+    if ($null -ne $runPayload.automation) {
+        if ([String]::IsNullOrWhiteSpace([String]$runPayload.automation.fqdn) -or
+            [String]::IsNullOrWhiteSpace([String]$runPayload.automation.username) -or
+            [String]::IsNullOrWhiteSpace([String]$runPayload.automation.password)) {
+            throw [ArgumentException]::new('VCF Automation provider credentials are incomplete.')
+        }
+        $automation = [PSCustomObject]@{
+            Fqdn = [String]$runPayload.automation.fqdn
+            Username = [String]$runPayload.automation.username
+            Password = ConvertTo-SecureString -String ([String]$runPayload.automation.password) -AsPlainText -Force
+        }
+    }
+    $managementEndpoint=@($runPayload.managementEndpoints | Where-Object { $null -ne $_ } | ForEach-Object { [PSCustomObject]@{Type=[String]$_.type;Fqdn=[String]$_.fqdn} })
+    $managers = $null
+    $runPayload = $null
+    $modulePath = $env:VCF_UPGRADE_PRECHECK_MODULE_PSD1
+    if ([String]::IsNullOrWhiteSpace($modulePath)) {
+        $modulePath = Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'VcfUpgradePrecheck.psd1'
+    }
+    Import-Module -Name $modulePath -Force -ErrorAction Stop
+    $checkIds = @($CheckId -split ',' | Where-Object { -not [String]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
+    if ($env:VCF_UPGRADE_PRECHECK_DOMAIN_RENDER -ceq $RunId) {
+        & (Get-Module -Name VcfUpgradePrecheck) {
+            Param ($OutputPath, $RunId)
+            Export-VcfUpgradePrecheckCompletedDomainReport -OutputPath $OutputPath -RunId $RunId
+        } $OutputPath $RunId
+        exit 0
+    }
+    if ($env:VCF_UPGRADE_PRECHECK_DOMAIN_DISCOVERY -ceq $RunId) {
+        & (Get-Module -Name VcfUpgradePrecheck) {
+            Param ($Manager, $OutputPath, $RunId)
+            Publish-VcfUpgradePrecheckDomainExecutionPlan -Manager $Manager -OutputPath $OutputPath -RunId $RunId -AllowInsecureTls:(Resolve-VcfUpgradePrecheckAllowInsecureTls)
+        } $secureManagers $OutputPath $RunId
+        exit 0
+    }
+
+    $results = @(Invoke-VcfUpgradePrecheckVcf9Check -CheckId $checkIds -SddcManager $secureManagers -FleetManager $fleetManager `
+        -Operations $operations -Automation $automation -ManagementEndpoint $managementEndpoint `
+        -AriaOpsAlertLookbackDays $AriaOpsAlertLookbackDays `
+        -SnapshotSizeWarningGb $SnapshotSizeWarningGb `
+        -SnapshotSizeCriticalGb $SnapshotSizeCriticalGb `
+        -SnapshotCountWarning $SnapshotCountWarning `
+        -SnapshotCountCritical $SnapshotCountCritical `
+        -SnapshotAgeWarningHours $SnapshotAgeWarningHours `
+        -SnapshotAgeCriticalHours $SnapshotAgeCriticalHours `
+        -RunId $RunId -OutputPath $OutputPath -EnvironmentName $EnvironmentName `
+        -LicenseWarningPercent $LicenseWarningPercent -LicenseCriticalPercent $LicenseCriticalPercent `
+        -LicenseWarningThresholdDays $LicenseWarningThresholdDays `
+        -HealthSummaryMaxPollAttempts $HealthSummaryMaxPollAttempts -PreUpgradeCheckSetMaxPollAttempts $PreUpgradeCheckSetMaxPollAttempts `
+        -VsanHclMaxConcurrentHosts $VsanHclMaxConcurrentHosts -VcfDestinationRelease $VcfDestinationRelease `
+        -MemoryWarningThresholdPercent $MemoryWarningThresholdPercent -MemoryCriticalThresholdPercent $MemoryCriticalThresholdPercent `
+        -DatastoreFreeThresholdPercent $DatastoreFreeThresholdPercent -VsanDatastoreFreeThresholdPercent $VsanDatastoreFreeThresholdPercent `
+        -DisableGuestOsChecks:$DisableGuestOsChecks `
+        -CertificateWarningThresholdDays $CertificateWarningThresholdDays `
+        -AllowInsecureTls:($env:VCF_UPGRADE_PRECHECK_ALLOW_INSECURE_TLS -eq 'true'))
+    Write-Output "VCF 9.0 scan completed: $($results.Count) result(s)."
+    if (@($results | Where-Object { $_.Status -eq 'Error' }).Count -gt 0) { exit 1 }
+    exit 0
+} catch {
+    Write-Output 'VCF 9.0 scan could not start.'
+    exit 2
+} finally {
+    $env:VCF_UPGRADE_PRECHECK_VCF9_RUN_JSON = $null
+    $runJson = $null
+    $runPayload = $null
+    $managers = $null
+    $manager = $null
+    $rootCredential = $null
+    $secureManagers = $null
+    $fleetManager = $null
+    $operations = $null
+    $automation = $null
+    $managementEndpoint = $null
+}

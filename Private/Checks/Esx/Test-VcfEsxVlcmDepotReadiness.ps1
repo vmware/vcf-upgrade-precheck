@@ -1,0 +1,226 @@
+# Copyright (c) 2026 Broadcom. All Rights Reserved.
+# Broadcom Confidential. The term "Broadcom" refers to Broadcom Inc.
+# and/or its subsidiaries.
+#
+# =============================================================================
+#
+# SOFTWARE LICENSE AGREEMENT
+#
+# Copyright (c) CA, Inc. All rights reserved.
+#
+# You are hereby granted a non-exclusive, worldwide, royalty-free license
+# under CA, Inc.'s copyrights to use, copy, modify, and distribute this
+# software in source code or binary form for use in connection with CA, Inc.
+# products.
+#
+# This copyright notice shall be included in all copies or substantial
+# portions of the software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+# IN THE SOFTWARE.
+#
+# =============================================================================
+#region vSphere Lifecycle Manager depot readiness
+function Get-VcfUpgradePrecheckVlcmDepotSyncFinding {
+    <#
+        .SYNOPSIS
+        Reports the latest visible Lifecycle Manager Sync Updates task.
+        .PARAMETER Server
+        Owning vCenter endpoint.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckVlcmDepotSyncFinding -Server 'vc.example.com'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [String]$Server
+    )
+
+    $row = [PSCustomObject]@{ Object = 'Sync Updates'; Status = 'Warning'; Detail = 'No recent Sync Updates result is visible. Check the task in Lifecycle Manager.' }
+    $service = 'com.vmware.esx.settings.depots'
+    $operations = @('sync', 'sync$task')
+    try {
+        $filter = Initialize-TasksFilterSpec -Services $service -Operations $operations -ErrorAction Stop
+        $request = Initialize-TasksListRequestBody -FilterSpec $filter -ErrorAction Stop
+        $tasks = Invoke-ListTasks -Server $Server -CisTasksListRequest $request -ErrorAction Stop
+        $latest = $tasks.Values |
+            Where-Object { $_.Service -eq $service -and $_.Operation -in $operations } |
+            Sort-Object -Property { $_.Status -in 'PENDING', 'RUNNING' }, StartTime, EndTime -Descending |
+            Select-Object -First 1
+        if ($null -ne $latest) {
+            $completedAt = ''
+            if ($null -ne $latest.EndTime) { $completedAt = ' at ' + $latest.EndTime.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss') + ' UTC' }
+            switch ($latest.Status) {
+                'SUCCEEDED' { $row.Status = 'Pass'; $row.Detail = "The latest visible Sync Updates task succeeded${completedAt}." }
+                'FAILED' { $row.Status = 'Fail'; $row.Detail = "The latest visible Sync Updates task failed${completedAt}. Open the task in Lifecycle Manager and resolve the reported depot error." }
+                { $_ -in 'PENDING', 'RUNNING' } { $row.Detail = 'Sync Updates is in progress. Review its result in Lifecycle Manager after it finishes.' }
+                default { $row.Detail = 'The latest visible Sync Updates task has no successful result. Review the task in Lifecycle Manager.' }
+            }
+        }
+    } catch {
+        $row.Detail = 'Could not read Sync Updates task history. Check the task and your permissions in Lifecycle Manager.'
+    }
+    return $row
+}
+function Get-VcfUpgradePrecheckVlcmDepotImageFinding {
+    <#
+        .SYNOPSIS
+        Checks visible depot base-image IDs for duplicate builds and the selected release.
+        .PARAMETER Server
+        Owning vCenter endpoint.
+        .PARAMETER Target
+        Resolved ESX release from the selected upgrade destination, when available.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckVlcmDepotImageFinding -Server 'vc.example.com' -Target '9.1.0.0100'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject[]])]
+    Param (
+        [Parameter(Mandatory = $true)] [String]$Server,
+        [Parameter()] [AllowEmptyString()] [String]$Target = ''
+    )
+
+    try {
+        $images = @(Invoke-ListDepotContentBaseImages -Server $Server -ErrorAction Stop)
+    } catch {
+        return [PSCustomObject]@{ Object = 'Base images'; Status = 'Warning'; Detail = 'Could not read the Lifecycle Manager depot image catalog. Review the image library and Sync Updates result.' }
+    }
+    $versions = @($images | ForEach-Object { [String]$_.Version } | Where-Object { $_ })
+    $duplicates = @($versions | Group-Object -NoElement | Where-Object Count -gt 1)
+    $builds = @($versions | ForEach-Object { [Regex]::Match($_, '[.-]([0-9]{7,})$').Groups[1].Value } | Where-Object { $_ })
+    $repeatedBuilds = @($builds | Group-Object -NoElement | Where-Object Count -gt 1)
+    if ($duplicates.Count -gt 0) {
+        [PSCustomObject]@{ Object = 'Base images'; Status = 'Fail'; Detail = "The depot reports $($duplicates.Count) repeated base-image release IDs. Investigate duplicate imports and depot sources before retrying Sync Updates." }
+    } elseif ($repeatedBuilds.Count -gt 0) {
+        [PSCustomObject]@{ Object = 'Base images'; Status = 'Warning'; Detail = "The depot reports $($repeatedBuilds.Count) ESX builds under multiple image IDs. Review those builds for conflicting imports." }
+    } elseif ($versions.Count -eq 0 -or $versions.Count -ne $images.Count) {
+        [PSCustomObject]@{ Object = 'Base images'; Status = 'Warning'; Detail = 'The depot returned an empty or incomplete base-image catalog. Review the image library and Sync Updates result.' }
+    } else {
+        [PSCustomObject]@{ Object = 'Base images'; Status = 'Pass'; Detail = "Checked $($versions.Count) visible base-image release IDs for duplicates." }
+    }
+
+    $targetVersion = $null
+    $targetRow = [PSCustomObject]@{ Object = 'Target ESX image'; Status = 'Warning'; Detail = 'Confirm the exact ESX base image for the upgrade bundle in Lifecycle Manager.' }
+    if ($Target -match '^9\.\d+\.\d+\.\d+$' -and [Version]::TryParse($Target, [Ref]$targetVersion)) {
+        $matchingIds = @(foreach ($version in $versions) {
+            $imageVersion = ConvertTo-VcfUpgradePrecheckEsxBaseImageRelease -ImageId $version
+            if ($imageVersion -eq $targetVersion) { $version }
+        })
+        if ($matchingIds.Count -eq 1) {
+            $targetRow.Status = 'Pass'
+            $targetRow.Detail = "The depot lists ESX release $Target. Confirm its build matches the upgrade bundle and select that image for Pre-remediation Check."
+        } else {
+            $targetRow.Detail = "The depot returned $($matchingIds.Count) matching entries for ESX release $Target. Verify the bundle's exact base image after the depot has synchronized."
+        }
+    }
+    return $targetRow
+}
+function Get-VcfUpgradePrecheckVlcmLegacyDepotFinding {
+    <#
+        .SYNOPSIS
+        Finds enabled direct Broadcom download sources before a VCF 9.1 upgrade.
+        .PARAMETER Server
+        Owning vCenter endpoint.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckVlcmLegacyDepotFinding -Server 'vc.example.com'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [String]$Server
+    )
+
+    $row = [PSCustomObject]@{ Object = 'Internet Download Sources'; Status = 'Warning'; Detail = 'Could not read Internet Download Sources. Verify that the intended VCF 9.1 Fleet Depot source is ready.' }
+    try {
+        $depots = Invoke-ListDepotsOnline -Server $Server -ErrorAction Stop
+        $legacyCount = 0
+        $unreadableSource = $false
+        foreach ($depot in $depots.Values) {
+            if ($depot.Enabled -eq $false) { continue }
+            $uri = $null
+            if ($depot.Enabled -ne $true -or -not [Uri]::TryCreate($depot.Location, [UriKind]::Absolute, [Ref]$uri) -or -not $uri.Host) {
+                $unreadableSource = $true
+                continue
+            }
+            if ($uri.Host.TrimEnd('.') -ieq 'dl.broadcom.com') { $legacyCount++ }
+        }
+        if ($legacyCount -gt 0) {
+            $row.Detail = "Lifecycle Manager has $legacyCount enabled direct dl.broadcom.com sources. Follow the VCF 9.1 Fleet Depot migration guidance before removing legacy sources."
+        } elseif (-not $unreadableSource) {
+            $row.Status = 'Pass'
+            $row.Detail = 'No enabled direct dl.broadcom.com sources appear in Lifecycle Manager.'
+        }
+    } catch {
+        return $row
+    }
+    return $row
+}
+function Test-VcfEsxVlcmDepotReadiness {
+    <#
+        .SYNOPSIS
+        Checks vSphere Lifecycle Manager depot readiness for image-managed clusters.
+        .PARAMETER Context
+        Current environment and vCenter scope.
+        .PARAMETER DisplayName
+        Optional report label.
+        .PARAMETER VcfDestinationRelease
+        Selected upgrade destination from the scan settings.
+        .EXAMPLE
+        Test-VcfEsxVlcmDepotReadiness -Context $context -VcfDestinationRelease '9.1.0'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSObject[]])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter()] [String]$DisplayName = '',
+        [Parameter()] [String]$VcfDestinationRelease = ''
+    )
+
+    $target = ''
+    if ($VcfDestinationRelease) {
+        $target = Resolve-VcfUpgradePrecheckEsxBootStorageTarget -Context $Context -Destination $VcfDestinationRelease -EsxVersion $VcfDestinationRelease
+    }
+    return Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'esx_vlcm_depot_readiness' -Area 'ESX' -DisplayName $DisplayName -Body {
+        Param ($Context, $VCenterFqdn)
+        $clusters = @(Get-View -ViewType ([VMware.Vim.ClusterComputeResource]) -Property Name, Host -Server $VCenterFqdn -ErrorAction Stop |
+            Where-Object { $_.Host.Count -gt 0 })
+        $clusterIds = @($clusters | ForEach-Object { $_.MoRef.Value })
+        $modes = Get-VcfUpgradePrecheckClusterImageBasedByMoRef -Context $Context -ClusterId $clusterIds -Server $VCenterFqdn
+        $imageClusters = @($clusters | Where-Object { $modes[$_.MoRef.Value] })
+        $unknown = @($clusters | Where-Object { -not $modes.ContainsKey($_.MoRef.Value) })
+        if ($imageClusters.Count -eq 0 -and $unknown.Count -eq 0) {
+            return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'No populated image-managed clusters were found on this vCenter.'; Rows = @() }
+        }
+
+        $rows = @(
+            foreach ($cluster in $unknown) {
+                [PSCustomObject]@{ Object = $cluster.Name; Status = 'Warning'; Detail = 'Could not verify whether the cluster uses a Lifecycle Manager image.' }
+            }
+            if ($imageClusters.Count -gt 0) {
+                Get-VcfUpgradePrecheckVlcmDepotSyncFinding -Server $VCenterFqdn
+                Get-VcfUpgradePrecheckVlcmDepotImageFinding -Server $VCenterFqdn -Target $target
+                if ($Context.Mode -in 'VCF5', 'VCF9' -and $target -match '^9\.1\.') {
+                    Get-VcfUpgradePrecheckVlcmLegacyDepotFinding -Server $VCenterFqdn
+                }
+                [PSCustomObject]@{
+                    Object = 'ESX-to-vCenter depot connectivity'
+                    Status = 'Warning'
+                    Detail = 'Verify the configured depot URL from each affected ESX host. Check HTTPS and certificate trust on TCP 9087 for vCenter 8.0 Update 3 and later. Check TCP 9084 where the configured depot URL uses it. For all-9.x deployments configured for HTTPS only, validate compliance and staging on TCP 9087.'
+                }
+            }
+        )
+        $status = 'Warning'
+        if ('Fail' -in $rows.Status) { $status = 'Fail' }
+        return [PSCustomObject]@{ Status = $status; Detail = "Found $($imageClusters.Count) image-managed clusters. Review depot findings and verify the host download path before upgrading."; Rows = $rows }
+    }
+}
+#endregion

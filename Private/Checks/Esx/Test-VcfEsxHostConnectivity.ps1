@@ -1,0 +1,159 @@
+# Copyright (c) 2026 Broadcom. All Rights Reserved.
+# Broadcom Confidential. The term "Broadcom" refers to Broadcom Inc.
+# and/or its subsidiaries.
+#
+# =============================================================================
+#
+# SOFTWARE LICENSE AGREEMENT
+#
+# Copyright (c) CA, Inc. All rights reserved.
+#
+# You are hereby granted a non-exclusive, worldwide, royalty-free license
+# under CA, Inc.'s copyrights to use, copy, modify, and distribute this
+# software in source code or binary form for use in connection with CA, Inc.
+# products.
+#
+# This copyright notice shall be included in all copies or substantial
+# portions of the software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+# IN THE SOFTWARE.
+#
+# =============================================================================
+function Get-VcfUpgradePrecheckEsxHostConnectivityDetail {
+    <#
+        .SYNOPSIS
+        Projects one connectivity detail object per ESX host.
+        .DESCRIPTION
+        Connected and Maintenance hosts pass. Other connection states or remembered inventory
+        unavailability fail. Reports the observed state without probing host or NSX connectivity.
+        .PARAMETER VMHost
+        Host inventory objects for one vCenter.
+        .PARAMETER Context
+        Optional run context retaining confirmed host reachability failures.
+        .OUTPUTS
+        [Object[]] Per-host objects with ClusterName, HostName, ConnectionState, Status, and Detail.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckEsxHostConnectivityDetail -VMHost $hosts
+        .NOTES
+        Retains shared host-unavailability tracking and failure deduplication for dependent checks.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Object[]])]
+    Param (
+        [Parameter()] [PSObject]$Context,
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$VMHost
+    )
+
+    $reportedFailures = $Context.UnavailableEsxHostFailures
+    $hostDetails = foreach ($hostItem in $VMHost) {
+        $responding = Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -VMHost $hostItem
+        $connectionState = [String]$hostItem.ConnectionState
+        $detail = ''
+        $status = 'Pass'
+        if (-not $responding) {
+            $status = 'Fail'
+            $detail = "vCenter reports connection state '$connectionState'. Restore host connectivity before proceeding with the upgrade."
+            if ([String]::IsNullOrWhiteSpace($connectionState)) { $detail = 'vCenter did not provide a host connection state. Verify host connectivity and rerun this check.' }
+            if ($connectionState -in @('Connected', 'Maintenance')) { $detail = "Host was unavailable earlier in this run; current inventory reports '$connectionState'. Rerun this check to reassess connectivity." }
+            if ($null -ne $reportedFailures -and -not $reportedFailures.TryAdd(([String]$hostItem.Name).TrimEnd('.'), $true)) {
+                $status = 'Skipped'
+                $detail = "Host unavailability was already reported by an earlier check; current inventory connection state is '$connectionState'."
+            }
+        }
+        [PSCustomObject]@{
+            ClusterName = [String]$hostItem.Parent.Name; HostName = [String]$hostItem.Name; ConnectionState = $connectionState
+            Status = $status; Detail = $detail
+        }
+    }
+    return @($hostDetails | Sort-Object -Property ClusterName, HostName)
+}
+function Test-VcfEsxHostConnectivity {
+    <#
+        .SYNOPSIS
+        Fails when vCenter reports an ESX host as disconnected or not responding.
+        .DESCRIPTION
+        Owns the unreachable-host failure so other host checks can report such hosts as not assessed
+        instead of repeating the same failure. Reads vCenter inventory only; no host is contacted.
+        .PARAMETER Context
+        The VcfUpgradePrecheck.Context object for the active environment.
+        .PARAMETER DisplayName
+        Optional friendly name for the check.
+        .OUTPUTS
+        [PSObject[]] Per-domain results from New-VcfUpgradePrecheckPerDomainResult.
+        .EXAMPLE
+        Test-VcfEsxHostConnectivity -Context $context
+        .NOTES
+        Retrieves live inventory once per vCenter. The summary names up to ten failed hosts;
+        HostDetails retains every host for filtering and remediation.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSObject[]])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter(Mandatory = $false)] [String]$DisplayName = ''
+    )
+
+    $startedAt = Get-Date
+    $checkId = 'esx_host_connectivity'
+    $catalogEntry = (Get-VcfUpgradePrecheckCatalog)[$checkId]
+    $displayName = if ([String]::IsNullOrEmpty($DisplayName)) { $catalogEntry.displayName } else { $DisplayName }
+    $failureSampleLimit = 10
+    try {
+        $vcenterFqdns = Get-VcfUpgradePrecheckExecutionVCenterFqdn -Context $Context
+    } catch {
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Error -Exception $_.Exception.Message `
+            -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
+    }
+
+    $outcomes = foreach ($vcenterFqdn in $vcenterFqdns) {
+        $iterationStartedAt = Get-Date
+        $outcome = try {
+            Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vcenterFqdn
+            $hosts = @(Get-VcfUpgradePrecheckVMHostInventory -Server $vcenterFqdn)
+            if ($hosts.Count -eq 0) { throw [System.InvalidOperationException]::new('No ESX hosts were returned for this vCenter.') }
+            $hostDetails = @(Get-VcfUpgradePrecheckEsxHostConnectivityDetail -Context $Context -VMHost $hosts)
+            $failedCount = 0
+            $skippedCount = 0
+            $failureSample = [System.Collections.Generic.List[String]]::new($failureSampleLimit)
+            foreach ($hostDetail in $hostDetails) {
+                if ($hostDetail.Status -eq 'Skipped') { $skippedCount++ }
+                if ($hostDetail.Status -eq 'Fail') {
+                    $failedCount++
+                    if ($failureSample.Count -lt $failureSampleLimit) {
+                        $sampleState = [String]$hostDetail.ConnectionState
+                        if ([String]::IsNullOrWhiteSpace($sampleState)) { $sampleState = 'Unknown' }
+                        $failureSample.Add("$($hostDetail.HostName) ($sampleState)")
+                    }
+                }
+            }
+            $status = 'Pass'
+            $detail = "vCenter reports all $($hostDetails.Count) ESX hosts as Connected or in Maintenance Mode."
+            if ($skippedCount -gt 0) { $detail = "vCenter inventory reviewed for $($hostDetails.Count) ESX hosts; $skippedCount unavailable host(s) were already reported by an earlier check." }
+            if ($skippedCount -eq $hostDetails.Count) { $status = 'Skipped' }
+            if ($failedCount -gt 0) {
+                $status = 'Fail'
+                $detail = "vCenter inventory review: $failedCount of $($hostDetails.Count) ESX hosts failed connectivity validation: $($failureSample -join ', ')."
+                if ($failedCount -gt $failureSample.Count) { $detail += " See Hosts for all $failedCount failures." }
+                if ($skippedCount -gt 0) { $detail += " Another $skippedCount unavailable host(s) were already reported by an earlier check." }
+            }
+            [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $status; Detail = $detail; HostDetails = $hostDetails }
+        } catch {
+            [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Error'; Detail = $_.Exception.Message; HostDetails = @() }
+        }
+        $outcome | Add-Member -NotePropertyName StartedAt -NotePropertyValue $iterationStartedAt -Force
+        $outcome | Add-Member -NotePropertyName CompletedAt -NotePropertyValue (Get-Date) -Force
+        $outcome
+    }
+
+    $remediation = Get-VcfUpgradePrecheckRemediation -CatalogEntry $catalogEntry -EnvironmentType $Context.Mode
+    return New-VcfUpgradePrecheckPerDomainResult -Context $Context -PerVCenterOutcome $outcomes -CheckId $checkId `
+        -Remediation $remediation -StartedAt $startedAt
+}

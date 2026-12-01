@@ -1,0 +1,1168 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Partner check authoring guide</title>
+  <style>
+    /* Default styles provided by pandoc.
+    ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+    */
+    html {
+      color: #1a1a1a;
+      background-color: #fdfdfd;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 36em;
+      padding-left: 50px;
+      padding-right: 50px;
+      padding-top: 50px;
+      padding-bottom: 50px;
+      hyphens: auto;
+      overflow-wrap: break-word;
+      text-rendering: optimizeLegibility;
+      font-kerning: normal;
+    }
+    @media (max-width: 600px) {
+      body {
+        font-size: 0.9em;
+        padding: 12px;
+      }
+      h1 {
+        font-size: 1.8em;
+      }
+    }
+    @media print {
+      html {
+        background-color: white;
+      }
+      body {
+        background-color: transparent;
+        color: black;
+        font-size: 12pt;
+      }
+      p, h2, h3 {
+        orphans: 3;
+        widows: 3;
+      }
+      h2, h3, h4 {
+        page-break-after: avoid;
+      }
+    }
+    p {
+      margin: 1em 0;
+    }
+    a {
+      color: #1a1a1a;
+    }
+    a:visited {
+      color: #1a1a1a;
+    }
+    img {
+      max-width: 100%;
+    }
+    svg {
+      height: auto;
+      max-width: 100%;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      margin-top: 1.4em;
+    }
+    h5, h6 {
+      font-size: 1em;
+      font-style: italic;
+    }
+    h6 {
+      font-weight: normal;
+    }
+    ol, ul {
+      padding-left: 1.7em;
+      margin-top: 1em;
+    }
+    li > ol, li > ul {
+      margin-top: 0;
+    }
+    blockquote {
+      margin: 1em 0 1em 1.7em;
+      padding-left: 1em;
+      border-left: 2px solid #e6e6e6;
+      color: #606060;
+    }
+    code {
+      white-space: pre-wrap;
+      font-family: Menlo, Monaco, Consolas, 'Lucida Console', monospace;
+      font-size: 85%;
+      margin: 0;
+      hyphens: manual;
+    }
+    pre {
+      margin: 1em 0;
+      overflow: auto;
+    }
+    pre code {
+      padding: 0;
+      overflow: visible;
+      overflow-wrap: normal;
+    }
+    .sourceCode {
+     background-color: transparent;
+     overflow: visible;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #1a1a1a;
+      height: 1px;
+      margin: 1em 0;
+    }
+    table {
+      margin: 1em 0;
+      border-collapse: collapse;
+      width: 100%;
+      overflow-x: auto;
+      display: block;
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+    table caption {
+      margin-bottom: 0.75em;
+    }
+    tbody {
+      margin-top: 0.5em;
+      border-top: 1px solid #1a1a1a;
+      border-bottom: 1px solid #1a1a1a;
+    }
+    th {
+      border-top: 1px solid #1a1a1a;
+      padding: 0.25em 0.5em 0.25em 0.5em;
+    }
+    td {
+      padding: 0.125em 0.5em 0.25em 0.5em;
+    }
+    header {
+      margin-bottom: 4em;
+      text-align: center;
+    }
+    #TOC li {
+      list-style: none;
+    }
+    #TOC ul {
+      padding-left: 1.3em;
+    }
+    #TOC > ul {
+      padding-left: 0;
+    }
+    #TOC a:not(:hover) {
+      text-decoration: none;
+    }
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {   }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { color: #ff0000; font-weight: bold; } /* Alert */
+    code span.an { color: #60a0b0; font-weight: bold; font-style: italic; } /* Annotation */
+    code span.at { color: #7d9029; } /* Attribute */
+    code span.bn { color: #40a070; } /* BaseN */
+    code span.bu { color: #008000; } /* BuiltIn */
+    code span.cf { color: #007020; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #4070a0; } /* Char */
+    code span.cn { color: #880000; } /* Constant */
+    code span.co { color: #60a0b0; font-style: italic; } /* Comment */
+    code span.cv { color: #60a0b0; font-weight: bold; font-style: italic; } /* CommentVar */
+    code span.do { color: #ba2121; font-style: italic; } /* Documentation */
+    code span.dt { color: #902000; } /* DataType */
+    code span.dv { color: #40a070; } /* DecVal */
+    code span.er { color: #ff0000; font-weight: bold; } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { color: #40a070; } /* Float */
+    code span.fu { color: #06287e; } /* Function */
+    code span.im { color: #008000; font-weight: bold; } /* Import */
+    code span.in { color: #60a0b0; font-weight: bold; font-style: italic; } /* Information */
+    code span.kw { color: #007020; font-weight: bold; } /* Keyword */
+    code span.op { color: #666666; } /* Operator */
+    code span.ot { color: #007020; } /* Other */
+    code span.pp { color: #bc7a00; } /* Preprocessor */
+    code span.sc { color: #4070a0; } /* SpecialChar */
+    code span.ss { color: #bb6688; } /* SpecialString */
+    code span.st { color: #4070a0; } /* String */
+    code span.va { color: #19177c; } /* Variable */
+    code span.vs { color: #4070a0; } /* VerbatimString */
+    code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } /* Warning */
+  </style>
+  <style>
+    :root {
+      --bg: #f7f8fa;
+      --panel: #ffffff;
+      --border: #e2e5ea;
+      --text: #1f2430;
+      --muted: #5b6472;
+      --accent: #2f6fed;
+      --code-bg: #eef1f5;
+    }
+    html { scroll-behavior: smooth; }
+    h1.title { display: none; }
+    body {
+      margin: 0;
+      max-width: 1180px;
+      padding: 32px 24px 80px 304px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+    }
+    h1, h2, h3, h4 { line-height: 1.3; scroll-margin-top: 16px; }
+    h2 {
+      margin-top: 2.5rem;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    h3 { margin-top: 2rem; color: var(--text); }
+    h4 {
+      margin-top: 1.5rem;
+      padding: 6px 10px;
+      background: var(--code-bg);
+      border-radius: 6px;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      background: var(--code-bg);
+      padding: 2px 5px;
+      border-radius: 4px;
+      font-size: .9em;
+    }
+    pre {
+      background: var(--code-bg);
+      padding: 14px 16px;
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+    pre code { background: none; padding: 0; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1rem 0;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      text-align: left;
+    }
+    th { background: var(--code-bg); }
+    ul, ol { padding-left: 1.4rem; }
+    li { margin: 4px 0; }
+    blockquote {
+      margin: 1rem 0;
+      padding: 8px 16px;
+      border-left: 3px solid var(--accent);
+      color: var(--muted);
+      background: var(--panel);
+    }
+    #TOC {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 280px;
+      height: 100vh;
+      overflow-y: auto;
+      box-sizing: border-box;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 24px 20px 40px;
+    }
+    #TOC::before {
+      content: "Table of Contents";
+      display: block;
+      font-weight: 700;
+      font-size: 1.05rem;
+      margin-bottom: 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    #TOC ul { list-style: none; padding-left: 1rem; }
+    #TOC > ul { padding-left: 0; }
+    #TOC li { margin: 2px 0; }
+    #TOC a {
+      color: var(--accent);
+      text-decoration: none;
+      display: inline-block;
+      padding: 1px 0;
+    }
+    #TOC a:hover { text-decoration: underline; }
+    #TOC > ul > li > a { font-weight: 600; }
+    @media (max-width: 900px) {
+      body { max-width: 860px; padding: 32px 24px 80px; }
+      #TOC {
+        position: static;
+        width: auto;
+        height: auto;
+        overflow-y: visible;
+        border: 1px solid var(--border);
+        border-right: 1px solid var(--border);
+        border-radius: 8px;
+        margin: 0 0 2rem;
+      }
+    }
+  </style>
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Partner check authoring guide</h1>
+</header>
+<nav id="TOC" role="doc-toc">
+<ul>
+<li><a href="#partner-check-authoring-guide"
+id="toc-partner-check-authoring-guide">Partner check authoring guide</a>
+<ul>
+<li><a href="#what-you-can-build" id="toc-what-you-can-build">What you
+can build</a></li>
+<li><a href="#review-partner-updates-before-running-checks"
+id="toc-review-partner-updates-before-running-checks">Review partner
+updates before running checks</a></li>
+<li><a href="#build-your-first-package"
+id="toc-build-your-first-package">Build your first package</a>
+<ul>
+<li><a href="#before-you-start" id="toc-before-you-start">Before you
+start</a></li>
+<li><a href="#steps" id="toc-steps">Steps</a></li>
+<li><a href="#fill-in-the-form" id="toc-fill-in-the-form">Fill in the
+form</a></li>
+<li><a href="#which-engine-do-i-pick"
+id="toc-which-engine-do-i-pick">Which engine do I pick?</a></li>
+</ul></li>
+<li><a href="#package-layout" id="toc-package-layout">Package
+layout</a></li>
+<li><a href="#try-a-bundled-example" id="toc-try-a-bundled-example">Try
+a bundled example</a></li>
+<li><a href="#manifest" id="toc-manifest">Manifest</a></li>
+<li><a href="#parameters" id="toc-parameters">Parameters</a></li>
+<li><a href="#targets-and-engines" id="toc-targets-and-engines">Targets
+and engines</a>
+<ul>
+<li><a href="#guestos" id="toc-guestos">GuestOS</a></li>
+<li><a href="#rest" id="toc-rest">REST</a></li>
+<li><a href="#vcf-9-packages" id="toc-vcf-9-packages">VCF 9
+packages</a></li>
+<li><a href="#find-an-sdk-cmdlet-for-an-api"
+id="toc-find-an-sdk-cmdlet-for-an-api">Find an SDK cmdlet for an
+API</a></li>
+</ul></li>
+<li><a href="#entry-point-and-result"
+id="toc-entry-point-and-result">Entry point and result</a></li>
+<li><a href="#engine-examples" id="toc-engine-examples">Engine
+examples</a>
+<ul>
+<li><a href="#sdk-disconnected-sddc-manager-service-accounts"
+id="toc-sdk-disconnected-sddc-manager-service-accounts">SDK:
+disconnected SDDC Manager service accounts</a></li>
+<li><a href="#guestos-sddc-manager-lcm-bundle-parsing-errors"
+id="toc-guestos-sddc-manager-lcm-bundle-parsing-errors">GuestOS: SDDC
+Manager LCM bundle parsing errors</a></li>
+<li><a href="#rest-aria-operations-for-networks-node-health"
+id="toc-rest-aria-operations-for-networks-node-health">REST: Aria
+Operations for Networks node health</a></li>
+</ul></li>
+<li><a href="#troubleshooting"
+id="toc-troubleshooting">Troubleshooting</a>
+<ul>
+<li><a href="#debug-logs-for-technical-support"
+id="toc-debug-logs-for-technical-support">Debug logs for technical
+support</a></li>
+</ul></li>
+<li><a href="#security-and-support-limits"
+id="toc-security-and-support-limits">Security and support
+limits</a></li>
+</ul></li>
+</ul>
+</nav>
+<h1 id="partner-check-authoring-guide">Partner check authoring
+guide</h1>
+<p>Follow this guide to build, validate, and test a partner check with
+extension API version 1. It includes instructions for trying the bundled
+examples. Use the <a
+href="/docs/developer/schema">manifest schema</a> when
+you need the full field definitions.</p>
+<h2 id="what-you-can-build">What you can build</h2>
+<p>Each package contains one PowerShell check for one target type.
+Choose an SDK, REST, or GuestOS engine supported by that target. VCF
+Upgrade PreCheck selects targets, connects to them, prepares the engine,
+validates results, and writes reports.</p>
+<p>Write a read-only PowerShell check. Use the engine that VCF Upgrade
+PreCheck provides for the target; do not create a separate connection.
+Partner code runs as trusted code in the VCF Upgrade PreCheck PowerShell
+process.</p>
+<p>Never store or log passwords, private keys, license keys, access
+tokens, or other secrets. Keep them out of results and diagnostics. VCF
+Upgrade PreCheck redacts its own output on a best-effort basis, but
+cannot control files or output that your script writes directly.</p>
+<h2 id="review-partner-updates-before-running-checks">Review partner
+updates before running checks</h2>
+<p>Third-party partner updates are disabled by default. When VCF Upgrade
+PreCheck detects packages in your configuration directory’s extension
+root, it shows a banner and a Yes/No dialog. Partner code runs with the
+tool’s permissions and may access your environment and credentials. Only
+accept code from a partner you trust.</p>
+<p>Choose <strong>Yes</strong> to enable third-party updates or
+<strong>No</strong> to keep them disabled. The tool remembers your
+choice for the same package contents. Pressing Escape saves
+<strong>No</strong>. Use <strong>Change trust setting</strong> in the
+banner to revise your choice.</p>
+<p>A new package or a change to <code>manifest.json</code> or
+<code>check.ps1</code> disables partner execution until you review the
+updates again. Select <strong>Refresh packages</strong> to check for
+changes. Validation remains available before approval, and built-in
+checks remain available when partner updates are disabled.</p>
+<p>Approval covers the detected packages and their extension root.
+Verify publisher identity and review auxiliary files and external
+dependencies with the partner before accepting an update. Already
+running checks are not interrupted by a later trust decision.</p>
+<h2 id="build-your-first-package">Build your first package</h2>
+<h3 id="before-you-start">Before you start</h3>
+<p>Set the builder environment variable in the PowerShell session that
+runs VCF Upgrade PreCheck.</p>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="va">$env</span><span class="op">:</span><span class="va">VCF_UPGRADE_PRECHECK_ENABLE_EXTENSION_BUILDER</span> <span class="op">=</span> <span class="st">&#39;true&#39;</span></span></code></pre></div>
+<p>Start VCF Upgrade PreCheck. If the server is already running, run
+<code>Restart-VcfUpgradePrecheckServer</code> from the same PowerShell
+session. Pass <code>-Port</code> if you started it on a different
+port.</p>
+<p>Open <strong>Partner Management</strong> and look for <strong>Create
+partner package</strong>. The environment variable controls whether the
+builder appears.</p>
+<h3 id="steps">Steps</h3>
+<ol type="1">
+<li><strong>Describe the check.</strong> Open <strong>Partner
+Management</strong> near the top of the page, then expand <strong>Create
+partner package</strong>. Enter a publisher and check name, display
+name, target, one or more compatible engines, supported environment
+modes, and validation criteria. Set the blocking choice and remediation
+link if they apply.</li>
+<li><strong>Create the package.</strong> Review the manifest preview,
+then create the package. The builder writes it under the configured
+extension root and will not overwrite an existing package ID.</li>
+<li><strong>Write the check.</strong> Open the generated
+<code>check.ps1</code> in a PowerShell editor. Follow the example for
+your engine and return the <a href="#entry-point-and-result">documented
+result</a>.</li>
+<li><strong>Validate the package.</strong> Open <strong>Partner
+Management</strong> near the top of the page, then expand
+<strong>Validate partner package</strong>. Validation checks the JSON,
+manifest values, target and engine compatibility, entry-point
+declaration, and PowerShell syntax. It does not run the script or
+require credentials. If you add a package folder while the page is open,
+select <strong>Refresh packages</strong>.</li>
+<li><strong>Review partner updates.</strong> Select <strong>Refresh
+packages</strong> after editing the package, then review the Yes/No
+dialog. Choose <strong>Yes</strong> only if you trust the partner and
+its code. <strong>No</strong> keeps partner execution disabled.</li>
+<li><strong>Test one endpoint.</strong> Use <strong>Test this
+package</strong> with one selected endpoint. Review the tester stages
+and the one-check report. Fix any errors before enabling the check for
+normal scans.</li>
+</ol>
+<h3 id="fill-in-the-form">Fill in the form</h3>
+<p>Errors appear after you leave a field. A <strong>Still
+needed</strong> line above <strong>Create package</strong> lists every
+missing item, and the button stays disabled until the server accepts the
+draft.</p>
+<p>The following table shows the manifest property each field sets.
+Property definitions are under <a href="#manifest">Manifest</a>:</p>
+<table>
+<thead>
+<tr>
+<th>Form field</th>
+<th>What to enter</th>
+<th>Example</th>
+<th>Manifest property</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Publisher namespace</td>
+<td>Your company or team name as one lowercase word. It's the first part
+of the package ID and doesn't verify identity.</td>
+<td><code>rainpole</code></td>
+<td>Part of <code>id</code></td>
+</tr>
+<tr>
+<td>Check name</td>
+<td>A short lowercase name for what the check inspects. Letters, digits,
+and inner hyphens only.</td>
+<td><code>node-health</code></td>
+<td>Part of <code>id</code></td>
+</tr>
+<tr>
+<td>Display name</td>
+<td>The name shown in reports, up to 120 characters.</td>
+<td><code>Node health</code></td>
+<td><code>displayName</code></td>
+</tr>
+<tr>
+<td>Package version</td>
+<td>A SemVer version. Use <code>1.0.0</code> for a new package.</td>
+<td><code>1.0.0</code></td>
+<td><code>packageVersion</code></td>
+</tr>
+<tr>
+<td>Target product</td>
+<td>The product the check inspects. VCF Upgrade PreCheck runs the
+package once for each matching endpoint.</td>
+<td>SDDC Manager</td>
+<td><code>targetType</code></td>
+</tr>
+<tr>
+<td>Engine access</td>
+<td>How the script talks to the target. See <a
+href="#which-engine-do-i-pick">Which engine do I pick?</a>.</td>
+<td>SDDC Manager SDK</td>
+<td><code>engines</code></td>
+</tr>
+<tr>
+<td>Environment modes</td>
+<td>Every environment the check applies to. VCF Operations and Fleet
+Manager targets are VCF 9 only, and VCF 9 packages cannot use
+GuestOS.</td>
+<td>VCF 5.x, vSphere</td>
+<td><code>supportedEnvironmentTypes</code></td>
+</tr>
+<tr>
+<td>What must be true for this check to pass?</td>
+<td>One plain sentence a reader can judge a result against, up to 2,000
+characters.</td>
+<td><code>All target nodes report HEALTHY.</code></td>
+<td><code>validationCriteria</code></td>
+</tr>
+<tr>
+<td>Blocking check</td>
+<td>Select only when a failure is a confirmed readiness or upgrade
+blocker.</td>
+<td>Off</td>
+<td><code>blocking</code></td>
+</tr>
+<tr>
+<td>Add remediation link</td>
+<td>An optional link label and absolute HTTPS URL that appear with a
+failing result.</td>
+<td><code>Read the product guide</code>,
+<code>https://example.com/help</code></td>
+<td><code>remediation</code></td>
+</tr>
+</tbody>
+</table>
+<p>The Stable ID under <strong>Check name</strong> shows the final
+<code>id</code> and reads
+<code>custom.&lt;publisher&gt;.&lt;check-name&gt;</code> until you fill
+in both fields. The <strong>Manifest preview</strong> shows the JSON
+that <strong>Create package</strong> writes.</p>
+<h3 id="which-engine-do-i-pick">Which engine do I pick?</h3>
+<p>Work down this list and stop at the first engine that covers your
+check:</p>
+<ol type="1">
+<li><strong>Software development kit (SDK)</strong>, such as SDDC
+Manager SDK: use it when a PowerCLI cmdlet returns the data you need.
+Search with the operation command for your product, such as
+<code>Get-VcfSddcManagerOperation -Path '*/v1/domains' -Method Get</code>.
+Then read <code>Get-Help &lt;CmdletName&gt; -Full</code>. The form's
+<strong>Authoring guidance for selected engines</strong> shows the
+command for each engine you select. See <a
+href="#find-an-sdk-cmdlet-for-an-api">Find an SDK cmdlet for an
+API</a>.</li>
+<li><strong>REST</strong>: use it when the product API exposes the data
+but no SDK cmdlet does. VCF Upgrade PreCheck supplies the
+authentication. You pass a relative path.</li>
+<li><strong>GuestOS</strong>: use it only when the answer exists solely
+on the appliance, such as a log file or local command output. It runs
+through VMware Tools on preflighted nodes. VCF 9 packages can't use
+it.</li>
+</ol>
+<p>Select only the engines your script uses. If you're unsure, select
+the SDK engine for your target. The form lists only the engines your
+target supports.</p>
+<p>Valid packages appear under <strong>Custom</strong> and start
+unchecked. Invalid packages appear in extension diagnostics. A missing
+or invalid package does not stop built-in checks.</p>
+<p>A script that throws or returns an invalid result produces an
+endpoint <code>Error</code>. A script that never finishes can stall the
+run because in-process execution has no hard timeout.</p>
+<h2 id="package-layout">Package layout</h2>
+<p>The configured extension root defaults to
+<code>$env:VcfUpgradePrecheckBaseDirectory/Extensions</code>. An
+operator can set a different root in
+<code>$env:VcfUpgradePrecheckBaseDirectory/Config/extensions.json</code>.</p>
+<p>Each package directory contains a <code>manifest.json</code> file and
+a fixed PowerShell entry point: <code>check.ps1</code> with a top-level
+<code>Invoke-PartnerCheck</code> function. These names are framework
+conventions, not manifest settings.</p>
+<pre class="text"><code>Extensions/
+└── disconnected-service-accounts/
+    ├── manifest.json
+    └── check.ps1</code></pre>
+<p>The bundled directory is named
+<code>disconnected-service-accounts</code>; its manifest ID is
+<code>custom.rainpole.disconnected-service-accounts</code>. Rainpole is
+a sample publisher namespace to replace when adapting the package.</p>
+<h2 id="try-a-bundled-example">Try a bundled example</h2>
+<p>The module includes five runnable packages under
+<code>Examples/Extensions</code>. The <a
+href="/docs/developer/examples">Partner extension
+examples</a> show how to choose, copy, test, and adapt one.</p>
+<h2 id="manifest">Manifest</h2>
+<p>The manifest uses <code>schemaVersion: 1</code> with JSON Schema
+Draft 2020-12, and <code>extensionApiVersion: 1</code>. Unknown fields
+are rejected. A validation message names the file and unknown property,
+then lists valid properties at that level. Keep the manifest focused on
+check identity, compatibility, and display metadata; check logic belongs
+in the PowerShell entry point.</p>
+<p>Required properties:</p>
+<ul>
+<li><code>schemaVersion</code> and <code>extensionApiVersion</code>:
+JSON integers. Only <code>1</code> is supported in the MVP.</li>
+<li><code>packageVersion</code>: strict SemVer 2.0, without a
+<code>v</code> prefix.</li>
+<li><code>id</code>:
+<code>custom.&lt;publisher&gt;.&lt;check-name&gt;</code> using lowercase
+ASCII letters, digits, and hyphens.</li>
+<li><code>displayName</code>: nonblank plain text, at most 120
+characters.</li>
+<li><code>targetType</code>: one supported target type. Each package has
+one target type.</li>
+<li><code>engines</code>: one or more unique engines compatible with the
+target.</li>
+<li><code>validationCriteria</code>: plain text describing what must be
+true for the check to pass, at most 2,000 characters.</li>
+</ul>
+<p>Optional properties:</p>
+<ul>
+<li><code>supportedEnvironmentTypes</code>: any of <code>VCF5</code>,
+<code>vSphere</code>, and <code>VCF9</code>. Omit it to support
+<code>VCF5</code> and <code>vSphere</code>. Packages that include
+<code>VCF9</code> can use only the <code>sddcManager</code>,
+<code>vCenter</code>, <code>nsxManager</code>,
+<code>vcfOperations</code>, and <code>fleetManager</code> targets, and
+cannot use the <code>guestOs</code> engine. The
+<code>vcfOperations</code> and <code>fleetManager</code> targets must
+declare <code>["VCF9"]</code> only.</li>
+<li><code>blocking</code>: defaults to <code>false</code>. Enable it
+only when a failing result is a confirmed readiness or upgrade
+blocker.</li>
+<li><code>remediation</code>: one object with a plain-text
+<code>label</code> and absolute HTTPS <code>url</code>; both are
+required when the object is present.</li>
+<li><code>parameters</code>: 1–20 tunable settings a user can override
+without editing the package. Each entry has <code>name</code>
+(<code>^[a-z][A-Za-z0-9]{0,39}$</code>, unique), <code>type</code>
+(<code>integer</code>, <code>boolean</code>, or <code>string</code>),
+<code>default</code>, and <code>description</code>; <code>integer</code>
+entries also require <code>minimum</code> and <code>maximum</code>, and
+the default must satisfy them. Strings are at most 256 characters
+without control characters. See <a
+href="#parameters">Parameters</a>.</li>
+</ul>
+<p>The <code>area</code> is assigned by VCF Upgrade PreCheck as
+<code>Custom</code>.</p>
+<p>Example manifest:</p>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;schemaVersion&quot;</span><span class="fu">:</span> <span class="dv">1</span><span class="fu">,</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;extensionApiVersion&quot;</span><span class="fu">:</span> <span class="dv">1</span><span class="fu">,</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;packageVersion&quot;</span><span class="fu">:</span> <span class="st">&quot;1.0.0&quot;</span><span class="fu">,</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;id&quot;</span><span class="fu">:</span> <span class="st">&quot;custom.rainpole.disconnected-service-accounts&quot;</span><span class="fu">,</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;displayName&quot;</span><span class="fu">:</span> <span class="st">&quot;Disconnected SDDC Manager Service Accounts&quot;</span><span class="fu">,</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;targetType&quot;</span><span class="fu">:</span> <span class="st">&quot;sddcManager&quot;</span><span class="fu">,</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;engines&quot;</span><span class="fu">:</span> <span class="ot">[</span><span class="st">&quot;sddcManagerSdk&quot;</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;validationCriteria&quot;</span><span class="fu">:</span> <span class="st">&quot;All SDDC Manager service account credentials have a connectivity status other than ERROR.&quot;</span><span class="fu">,</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;supportedEnvironmentTypes&quot;</span><span class="fu">:</span> <span class="ot">[</span><span class="st">&quot;VCF5&quot;</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;blocking&quot;</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">,</span></span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;remediation&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;label&quot;</span><span class="fu">:</span> <span class="st">&quot;Retrieve the service account credentials (KB 327195)&quot;</span><span class="fu">,</span></span>
+<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;url&quot;</span><span class="fu">:</span> <span class="st">&quot;https://knowledge.broadcom.com/external/article?articleId=327195&quot;</span></span>
+<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="cb3-16"><a href="#cb3-16" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<h2 id="parameters">Parameters</h2>
+<p>A package that declares <code>parameters</code> in its manifest reads
+their effective values from <code>$Invocation.parameters</code>, an
+object with one property per declared name. Users override a default in
+<code>Config/extensions.json</code> under <code>parameterValues</code>,
+keyed by the package ID:</p>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;schemaVersion&quot;</span><span class="fu">:</span> <span class="dv">1</span><span class="fu">,</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;parameterValues&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;custom.rainpole.vcf-operations-collection-health&quot;</span><span class="fu">:</span> <span class="fu">{</span> <span class="dt">&quot;staleMinutes&quot;</span><span class="fu">:</span> <span class="dv">60</span> <span class="fu">}</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<p>The browser UI shows a <strong>Partner Check Settings</strong> card
+whenever a valid package declares parameters. It lists each parameter
+with its range and default, validates on save, and writes the overrides
+to <code>Config/extensions.json</code>; <strong>Reset to
+defaults</strong> removes them. Each entry states the environment types
+it applies to; values are shared by every environment of that type. If a
+saved override stops being valid (for example after a package update
+narrows a range), the package is disabled and the card lists the problem
+with a <strong>Reset to defaults</strong> button that removes the saved
+overrides for that package. Edits apply to the next scan.</p>
+<p>The validator rejects an override that names an undeclared parameter,
+has the wrong type, or falls outside <code>minimum</code> and
+<code>maximum</code>; the package is then reported as invalid with
+<code>extensions.json</code> and the property path. Packages that
+declare no parameters receive an empty
+<code>$Invocation.parameters</code> object.</p>
+<h2 id="targets-and-engines">Targets and engines</h2>
+<p>The MVP target/engine combinations are:</p>
+<table>
+<thead>
+<tr>
+<th>Target</th>
+<th>Compatible engines</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sddcManager</code></td>
+<td><code>sddcManagerSdk</code>, <code>rest</code>,
+<code>guestOs</code></td>
+</tr>
+<tr>
+<td><code>vCenter</code></td>
+<td><code>vCenterSdk</code>, <code>rest</code>,
+<code>guestOs</code></td>
+</tr>
+<tr>
+<td><code>nsxManager</code></td>
+<td><code>nsxSdk</code>, <code>rest</code></td>
+</tr>
+<tr>
+<td><code>ariaAutomation</code></td>
+<td><code>rest</code>, <code>guestOs</code></td>
+</tr>
+<tr>
+<td><code>ariaOperations</code></td>
+<td><code>ariaOperationsSdk</code>, <code>rest</code>,
+<code>guestOs</code></td>
+</tr>
+<tr>
+<td><code>ariaOperationsForLogs</code></td>
+<td><code>rest</code>, <code>guestOs</code></td>
+</tr>
+<tr>
+<td><code>ariaOperationsForNetworks</code></td>
+<td><code>rest</code>, <code>guestOs</code></td>
+</tr>
+<tr>
+<td><code>vidm</code> (VCF 5 and vSphere only)</td>
+<td><code>rest</code>, <code>guestOs</code></td>
+</tr>
+<tr>
+<td><code>vcfOperations</code> (VCF 9 only)</td>
+<td><code>vcfOperationsSdk</code>, <code>rest</code></td>
+</tr>
+<tr>
+<td><code>fleetManager</code> (VCF 9 only)</td>
+<td><code>rest</code></td>
+</tr>
+</tbody>
+</table>
+<p>VCF Upgrade PreCheck establishes the selected SDK connection. Use its
+SDK cmdlets without connecting independently. For REST, call the
+documented helper; VCF Upgrade PreCheck routes the request through the
+selected target's authentication and TLS settings. For GuestOS, use the
+documented helper and configured node names; do not open an SSH
+connection.</p>
+<p>For <code>nsxSdk</code>, pass
+<code>-Server $Invocation.target.address</code> to NSX Policy SDK
+cmdlets. VCF Upgrade PreCheck connects to the selected NSX Manager
+before running the package. The address is the saved Manager in vSphere
+mode or the management domain VIP in VCF 5 mode.</p>
+<h3 id="guestos">GuestOS</h3>
+<p>Enable guest OS checks for the environment and configure the
+appliance VM names and associated vCenter for the target where required.
+Use VMware Tools and supply the requested appliance credentials in VCF
+Upgrade PreCheck. Call
+<code>Invoke-VcfUpgradePrecheckExtensionGuestOsCommand</code> with the
+selected endpoint ID, a node from <code>$Invocation.guestOsNodes</code>,
+and the command text. See <a href="#entry-point-and-result">Entry point
+and result</a> for how failed preflight affects the result.</p>
+<table>
+<thead>
+<tr>
+<th>Target</th>
+<th>GuestOS requirements</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SDDC Manager</td>
+<td>Use the manager's root credential and management vCenter. The tool
+locates the appliance VM from the endpoint name.</td>
+</tr>
+<tr>
+<td>vCenter</td>
+<td>Use the appliance root credential. In VCF 5, the management vCenter
+hosts workload vCenter appliance VMs. In vSphere mode, the tool uses the
+configured vCenter.</td>
+</tr>
+<tr>
+<td>Aria Automation, Aria Operations, Aria Operations for Logs, and
+vIDM</td>
+<td>Configure the appliance VMs and their hosting vCenter. The tool uses
+the configured root credential for each node.</td>
+</tr>
+<tr>
+<td>Aria Operations for Networks</td>
+<td>Configure the appliance VMs and their hosting vCenter. Write
+commands that the appliance <code>support</code> account can run.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="rest">REST</h3>
+<p>Call <code>Invoke-VcfUpgradePrecheckExtensionRestRequest</code> with
+<code>-EndpointId $Invocation.target.endpointId</code>,
+<code>-Method</code>, and <code>-Path</code>. Use a relative product API
+path that begins with one slash. The helper accepts <code>GET</code> and
+<code>POST</code>. Use <code>POST</code> only for read-only operations
+and pass a PowerShell object with <code>-JsonBody</code> when the
+operation expects JSON. The request limit is 1 MiB and the response
+limit is 5 MiB.</p>
+<p>The helper returns <code>statusCode</code>, <code>contentType</code>,
+<code>rawBody</code>, and <code>json</code>. The <code>json</code>
+property is null when the response has no valid JSON body. The check
+interprets non-2xx responses. Authentication setup and transport
+failures are framework errors. VCF Upgrade PreCheck supplies
+authentication and uses the configured TLS settings.</p>
+<table>
+<thead>
+<tr>
+<th>Target</th>
+<th>Example product API path</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>vCenter</td>
+<td><code>/api/vcenter/vm</code></td>
+</tr>
+<tr>
+<td>SDDC Manager</td>
+<td><code>/v1/domains</code></td>
+</tr>
+<tr>
+<td>NSX Manager</td>
+<td><code>/api/v1/node/version</code></td>
+</tr>
+<tr>
+<td>Aria Operations for Logs</td>
+<td><code>/api/v2/version</code> (HTTPS port 9543)</td>
+</tr>
+<tr>
+<td>Aria Automation</td>
+<td><code>/iaas/api/about</code></td>
+</tr>
+<tr>
+<td>Aria Operations</td>
+<td><code>/suite-api/api/resources</code></td>
+</tr>
+<tr>
+<td>VMware Identity Manager (vIDM)</td>
+<td><code>/SAAS/API/1.0/REST/system/info</code> (tenant API on HTTPS
+port 443, with port 8443 also required for target preflight)</td>
+</tr>
+</tbody>
+</table>
+<p>VCF Upgrade PreCheck evaluates each vIDM FQDN once. Port 8443 is for
+appliance diagnostics and is outside the REST helper's scope.</p>
+<p>For Aria Operations and VCF Operations, the REST helper accepts only
+GET requests on unsupported Operations routes. Use paths without dot
+segments. The log and findings identify these calls. Prefer public
+routes because unsupported routes can change between releases.</p>
+<h3 id="vcf-9-packages">VCF 9 packages</h3>
+<p>To run a package in a VCF 9 scan, include <code>VCF9</code> in
+<code>supportedEnvironmentTypes</code> and select it under
+<strong>Custom</strong>. Use its <code>custom.*</code> ID when selecting
+checks from PowerShell.</p>
+<ul>
+<li><code>sddcManager</code>, <code>vCenter</code>, and
+<code>nsxManager</code> packages run once for each configured SDDC
+Manager, using that manager's domains and credentials. Results are
+labeled with the manager name, for example
+<code>Check name (sfo-vcf01.example.com)</code>.</li>
+<li><code>vcfOperations</code> and <code>fleetManager</code> packages
+run once for the environment, using the configured VCF Operations and
+VCF Fleet Manager endpoints.</li>
+<li>A missing or unreachable management endpoint produces
+<code>Error</code>, not <code>Pass</code> or <code>Skipped</code>.</li>
+<li><code>vcfOperations</code> REST checks use the REST helper with a
+product API path such as <code>/suite-api/api/versions</code>.</li>
+<li><code>vcfOperationsSdk</code> checks use
+<code>Invoke-VcfUpgradePrecheckExtensionAriaOpsSdkCommand</code> with a
+<code>VMware.Sdk.Vcf.Ops</code> cmdlet.</li>
+<li><code>fleetManager</code> REST checks use the REST helper with a
+Fleet Manager path. Configure the Fleet Manager <code>admin@local</code>
+account. Broadcom does not officially support these API calls. They work
+on VCF 9.0 and are not expected to work on VCF 9.1.</li>
+</ul>
+<p>For VCF Operations collections that return pages, call
+<code>Invoke-VcfUpgradePrecheckExtensionRestPagedGet</code> instead of
+looping yourself. It takes <code>-EndpointId</code>, <code>-Path</code>,
+and <code>-ItemProperty</code> (the response property that holds the
+records), plus optional <code>-PageSize</code> (1–1000, default 1000)
+and <code>-MaxPages</code> (1–100, default 50). Use it with routes that
+accept <code>page</code> and <code>pageSize</code>. Collection stops at
+<code>pageInfo.totalCount</code> when present, or at a short page when
+the response omits the total. It returns <code>items</code> and
+<code>totalCount</code>, and throws if a page fails or
+<code>-MaxPages</code> is exhausted.</p>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="va">$adapters</span> <span class="op">=</span> Invoke-VcfUpgradePrecheckExtensionRestPagedGet `</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    <span class="op">-</span>EndpointId <span class="va">$Invocation</span><span class="op">.</span><span class="fu">target</span><span class="op">.</span><span class="fu">endpointId</span> `</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    <span class="op">-</span>Path <span class="st">&#39;/suite-api/api/adapters&#39;</span> `</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">-</span>ItemProperty adapterInstancesInfoDto</span></code></pre></div>
+<p>For <code>ariaOperationsSdk</code> and <code>vcfOperationsSdk</code>,
+use <code>Invoke-VcfUpgradePrecheckExtensionAriaOpsSdkCommand</code> so
+VCF Upgrade PreCheck can supply the selected endpoint's non-default SDK
+connection. Pass the endpoint ID, SDK cmdlet name, and its named
+parameters except <code>Server</code>:</p>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="va">$collectors</span> <span class="op">=</span> Invoke-VcfUpgradePrecheckExtensionAriaOpsSdkCommand `</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    <span class="op">-</span>EndpointId <span class="va">$Invocation</span><span class="op">.</span><span class="fu">target</span><span class="op">.</span><span class="fu">endpointId</span> `</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    <span class="op">-</span>CommandName Invoke-VcfOpsGetCollectors `</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">-</span>Parameters @<span class="op">{}</span></span></code></pre></div>
+<p>The helper accepts cmdlets from <code>VMware.Sdk.Vcf.Ops</code> and
+rejects a caller-supplied <code>Server</code>. The returned SDK object
+stays inside the partner check; project only bounded scalar values into
+the result.</p>
+<h3 id="find-an-sdk-cmdlet-for-an-api">Find an SDK cmdlet for an
+API</h3>
+<p>Check for a high-level PowerCLI cmdlet first. If none covers the
+operation, search the generated SDK bindings by API method and path,
+then inspect the returned cmdlet with <code>Get-Help</code>.</p>
+<table>
+<thead>
+<tr>
+<th>SDK engine</th>
+<th>Operation search command</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sddcManagerSdk</code></td>
+<td><code>Get-VcfSddcManagerOperation</code></td>
+</tr>
+<tr>
+<td><code>vCenterSdk</code></td>
+<td><code>Get-vSphereOperation</code></td>
+</tr>
+<tr>
+<td><code>nsxSdk</code></td>
+<td><code>Get-NsxOperation</code></td>
+</tr>
+<tr>
+<td><code>ariaOperationsSdk</code>, <code>vcfOperationsSdk</code></td>
+<td><code>Get-VcfOpsOperation</code></td>
+</tr>
+</tbody>
+</table>
+<p>For example,
+<code>Get-VcfSddcManagerOperation -Path '*/v1/domains' -Method Get</code>
+finds the generated cmdlet for SDDC Manager
+<code>GET /v1/domains</code>. The PowerCLI SDK maps that operation to
+<code>Invoke-VcfGetDomains</code>. See the <a
+href="https://blogs.vmware.com/cloud-foundation/2025/07/02/demystifying-vcf-powercli-9-0-sdk/">VCF
+PowerCLI 9.0 SDK walkthrough</a> for target-specific operation search
+commands and the distinction between high-level and generated
+cmdlets.</p>
+<p>These commands are authoring guidance. Do not put a separate
+connection or login command in the partner check.</p>
+<h2 id="entry-point-and-result">Entry point and result</h2>
+<p>The framework invokes the declared function once for each matching
+endpoint. It passes a versioned invocation object containing the
+environment mode, target identity and address, and GuestOS node names
+that passed preflight. It does not pass credentials, tokens, raw
+sessions, or internal <code>$Context</code>.</p>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="kw">function</span> Invoke-PartnerCheck <span class="op">{</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    <span class="op">[</span>CmdletBinding<span class="op">()]</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    <span class="op">[</span>OutputType<span class="op">([</span>PSCustomObject<span class="op">])]</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">Param</span> <span class="op">([</span>Parameter<span class="op">(</span>Mandatory <span class="op">=</span> <span class="va">$true</span><span class="op">)]</span> <span class="op">[</span>PSObject<span class="op">]</span><span class="va">$Invocation</span><span class="op">)</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">[</span>PSCustomObject<span class="op">]</span>@<span class="op">{</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>        status <span class="op">=</span> <span class="st">&#39;Pass&#39;</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>        summary <span class="op">=</span> <span class="st">&quot;Endpoint </span><span class="op">$(</span><span class="va">$Invocation</span><span class="op">.</span><span class="fu">target</span><span class="op">.</span><span class="fu">displayName</span><span class="op">)</span><span class="st"> passed.&quot;</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>Invocation.extensionApiVersion</code> is the integer
+<code>1</code>; <code>environmentType</code> is <code>VCF5</code>,
+<code>vSphere</code>, or <code>VCF9</code>. <code>target</code> contains
+<code>endpointId</code>, <code>targetType</code>,
+<code>displayName</code>, and <code>address</code>.
+<code>guestOsNodes</code> is an array of node names and is empty for
+checks that do not use GuestOS. Use <code>target.endpointId</code> when
+calling an engine helper.</p>
+<p>If some configured nodes fail GuestOS preflight, the framework adds
+their names and errors to the result detail and sets the overall status
+to <code>Error</code>; it preserves the partner's table. If no nodes
+pass, the framework skips the script and returns <code>Error</code>.</p>
+<p>The function returns one result for that endpoint. The required
+fields are <code>status</code> and <code>summary</code>.
+<code>summary</code> must be a nonblank string. Supported statuses are
+<code>Pass</code>, <code>Warning</code>, <code>Fail</code>,
+<code>Error</code>, and <code>Skipped</code>.</p>
+<p>Optional fields are <code>detail</code> and <code>table</code>; when
+provided, <code>detail</code> must be a nonblank string. Keep
+<code>summary</code> and <code>detail</code> strings to 4 KiB each.
+Reports treat both fields as plain text, preserve line breaks, escape
+HTML, and do not parse Markdown or HTML.</p>
+<p>Do not return other top-level fields. The framework rejects unknown
+fields and lists the accepted fields in its diagnostic.</p>
+<p>The table contains 1–20 ordered <code>columns</code>, each with a
+unique, nonblank string <code>key</code> up to 64 characters and a
+nonblank string <code>label</code> up to 120 characters, plus
+<code>rows</code> keyed by column key. An empty <code>rows</code> array
+is valid; reports show the declared headers and “No rows.” Every row
+must contain exactly the declared column keys; missing or extra keys
+produce Error. Use an explicit <code>null</code> when a cell has no
+value.</p>
+<p>Cell values are JSON scalars: string, number, Boolean, or null.
+Limits are 500 rows, 4 KiB per string cell, and 1 MiB for the serialized
+endpoint result. Exceeding a limit produces Error; the framework does
+not silently truncate data.</p>
+<p>The tester reports the measured size and maximum when a result
+exceeds a limit.</p>
+<p>Set blocking and remediation in the manifest. The blocking flag
+indicates that a failing result is a confirmed readiness or upgrade
+blocker.</p>
+<h2 id="engine-examples">Engine examples</h2>
+<p>The examples below show check behavior and source data using the
+current helper signatures.</p>
+<h3 id="sdk-disconnected-sddc-manager-service-accounts">SDK:
+disconnected SDDC Manager service accounts</h3>
+<p>Use the established SDDC Manager SDK connection:</p>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="va">$credentials</span> <span class="op">=</span> <span class="op">@((</span>Invoke-VcfGetCredentials <span class="op">-</span>AccountType SERVICE <span class="op">-</span>ErrorAction Stop<span class="op">).</span><span class="fu">Elements</span><span class="op">)</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="va">$disconnected</span> <span class="op">=</span> <span class="op">@(</span><span class="va">$credentials</span> <span class="op">|</span> <span class="fu">Where-Object</span> <span class="op">{</span> <span class="va">$_</span><span class="op">.</span><span class="fu">Expiry</span><span class="op">.</span><span class="fu">ConnectivityStatus</span> <span class="op">-eq</span> <span class="st">&#39;ERROR&#39;</span> <span class="op">})</span></span></code></pre></div>
+<p>No matching rows means Pass. Matching rows mean Fail; return a table
+containing only <code>CredentialType</code> and <code>Username</code>.
+This check applies to VCF 5.x, is blocking, and links to <a
+href="https://knowledge.broadcom.com/external/article?articleId=327195">KB
+327195</a>. Authentication or SDK failures are Error, never Pass.</p>
+<h3 id="guestos-sddc-manager-lcm-bundle-parsing-errors">GuestOS: SDDC
+Manager LCM bundle parsing errors</h3>
+<p>The bundled package runs a read-only query for failed bundle
+downloads. Adapt the pattern below to run your own read-only command
+against a node from <code>$Invocation.guestOsNodes</code>.</p>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="va">$execution</span> <span class="op">=</span> Invoke-VcfUpgradePrecheckExtensionGuestOsCommand `</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>    <span class="op">-</span>EndpointId <span class="va">$Invocation</span><span class="op">.</span><span class="fu">target</span><span class="op">.</span><span class="fu">endpointId</span> `</span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    <span class="op">-</span>NodeName <span class="va">$nodeName</span> `</span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">-</span>ScriptText <span class="va">$command</span></span></code></pre></div>
+<p>Inspect <code>Succeeded</code>, <code>ExitCode</code>,
+<code>StdOut</code>, and <code>ErrorDetails</code>. Treat nonzero exit
+codes, guest operation failures, and malformed output as Error. The
+helper rejects stdout over 1 MiB. The bundled check fails when it finds
+failed downloads and links to cleanup guidance. <a
+href="https://knowledge.broadcom.com/external/article/441889">KB
+441889</a></p>
+<h3 id="rest-aria-operations-for-networks-node-health">REST: Aria
+Operations for Networks node health</h3>
+<p>Call <code>GET /api/ni/infra/expanded-nodes</code> through the VCF
+Upgrade PreCheck REST helper. The call is:</p>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="va">$response</span> <span class="op">=</span> Invoke-VcfUpgradePrecheckExtensionRestRequest `</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>    <span class="op">-</span>EndpointId <span class="va">$Invocation</span><span class="op">.</span><span class="fu">target</span><span class="op">.</span><span class="fu">endpointId</span> `</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    <span class="op">-</span>Method GET `</span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">-</span>Path <span class="st">&#39;/api/ni/infra/expanded-nodes&#39;</span></span></code></pre></div>
+<p>Show each node's name, health status, and health detail message. Any
+node whose status is not <code>HEALTHY</code> makes the overall check
+Warning. Zero nodes or an invalid response is Error. If duplicate
+entries appear for a node, combine its health findings into one table
+cell keyed by node.</p>
+<h2 id="troubleshooting">Troubleshooting</h2>
+<ul>
+<li><strong>Package not listed under Custom:</strong> inspect extension
+diagnostics for invalid JSON, unsupported schema/API versions, unknown
+fields, invalid values, ID collisions, or entry-point errors.</li>
+<li><strong>Package validates but targeted run fails:</strong> follow
+the tester stages to distinguish target/connection validation, script
+execution, and result validation.</li>
+<li><strong>Authentication or endpoint connectivity fails:</strong>
+correct the platform's endpoint credentials or connectivity. A partner
+script must not add a separate login flow.</li>
+<li><strong>Command output changes:</strong> use the explicit tester
+diagnostic option to inspect redacted REST or GuestOS output. Diagnostic
+output is not persisted.</li>
+<li><strong>A check returns no result:</strong> return a valid explicit
+status and summary. Do not treat an exception, malformed response, or
+empty parse as Pass.</li>
+</ul>
+<h3 id="debug-logs-for-technical-support">Debug logs for technical
+support</h3>
+<p>Use <code>Write-LogMessage -Type DEBUG -Message '...'</code> for
+troubleshooting details. Search the engine log for the partner check
+ID.</p>
+<p><strong>Collect Logs</strong> includes partner package source, logs,
+and findings. Review the downloaded bundle for sensitive data and code
+before sharing it. If the server is unavailable, collect the relevant
+files from the workspace's <code>Logs</code>, <code>Findings</code>, and
+configured extension root manually.</p>
+<h2 id="security-and-support-limits">Security and support limits</h2>
+<p>Partner scripts run in-process as trusted PowerShell code. The
+framework catches ordinary package load and check execution errors, but
+it is not a sandbox. It cannot guarantee recovery from an infinite loop
+or process-level failure, prevent direct network or file access, enforce
+read-only behavior, or force a partner script to use the documented
+helpers. Engine-only access, read-only checks, and secret handling are
+support requirements for partner authors, not restrictions that VCF
+Upgrade PreCheck can enforce against arbitrary code.</p>
+<p>The host validates and redacts data that passes through its own
+logging, diagnostic, and result paths. It cannot control output or files
+written directly by partner code. Partners must not store or log
+credentials, private keys, license keys, tokens, or other sensitive
+values.</p>
+</body>
+</html>
