@@ -571,7 +571,10 @@ class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb5-
 <span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="va">$installerName</span> <span class="op">=</span> <span class="st">&#39;Install-VcfUpgradePrecheckModule.ps1&#39;</span></span>
 <span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="va">$installer</span> <span class="op">=</span> <span class="fu">Get-ChildItem</span> <span class="va">$extractPath</span> <span class="op">-</span>Filter <span class="va">$installerName</span> <span class="op">-</span>Recurse <span class="op">-</span>File <span class="op">|</span></span>
 <span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    <span class="fu">Select-Object</span> <span class="op">-</span>First <span class="dv">1</span> <span class="op">-</span>ExpandProperty FullName</span></code></pre></div></li>
-<li><p>Run the installer. It prints the installed version and path.</p>
+<li><p>Run the installer and check the version and path in its output.
+The installer copies the module to
+<code>VcfUpgradePrecheck/&lt;version&gt;</code> under the first entry in
+<code>$env:PSModulePath</code>.</p>
 <div class="sourceCode" id="cb6"><pre
 class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>pwsh <span class="op">-</span>File <span class="va">$installer</span></span></code></pre></div>
 <p>On Windows, if the <code>RemoteSigned</code> execution policy blocks
@@ -1272,24 +1275,25 @@ credentials, environment names, and report identifiers stay local.</p>
 <p><a id="update-or-remove-precheck"></a></p>
 <h2 id="update-or-remove-vcf-upgrade-precheck">Update or remove VCF
 Upgrade PreCheck</h2>
-<p>Use the same source to update your installation. To uninstall the
-module, follow the removal steps below.</p>
 <p><a id="update-from-a-new-zip"></a></p>
 <h3 id="update-an-installation">Update an installation</h3>
-<p>Stop VCF Upgrade PreCheck with
-<code>Stop-VcfUpgradePrecheckServer</code>. Then update the module for
-your installation source.</p>
+<p>Stop the server with <code>Stop-VcfUpgradePrecheckServer</code>
+before you update the module.</p>
 <ul>
 <li><strong>PowerShell Gallery.</strong> Run
 <code>Update-Module -Name VcfUpgradePreCheck</code>.</li>
-<li><strong>GitHub release ZIP.</strong> Follow <a
-href="#install-from-a-github-release-zip">Install from a GitHub release
-ZIP</a> with the new ZIP.</li>
+<li><strong>GitHub release ZIP.</strong> <a
+href="#install-from-a-github-release-zip">Run the installer from the new
+ZIP</a>. Use this method to update a ZIP install or install a newer
+release alongside a Gallery version.</li>
 <li><strong>Git clone.</strong> Open your existing checkout and run
 <code>git pull --ff-only</code>. After it succeeds, <a
 href="#install-from-a-git-clone">rerun the installer</a> from that
 directory.</li>
 </ul>
+<p>The ZIP installer keeps earlier version folders. If a previous ZIP
+installer put files directly in <code>VcfUpgradePrecheck/</code>, the
+new installer backs them up and prints the backup path.</p>
 <p>Open a fresh PowerShell session and refresh the existing workspace.
 The refresh replaces the bundled tools, data, and documentation. Saved
 environments, settings, and separately downloaded compatibility data are
@@ -1306,14 +1310,13 @@ installed copy</h4>
 unknown parameter, list the installed versions and module paths.</p>
 <div class="sourceCode" id="cb14"><pre
 class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Get-Module</span> <span class="op">-</span>Name VcfUpgradePreCheck <span class="op">-</span>ListAvailable <span class="op">|</span> <span class="fu">Select-Object</span> Version<span class="op">,</span> Path</span></code></pre></div>
-<p>Identify the directory containing the stale module file. If it came
-from the PowerShell Gallery and that version appears at only one path,
-run
+<p>Identify the stale copy by its path. If you installed it from the
+Gallery and the version appears at one path, run
 <code>Uninstall-Module -Name VcfUpgradePreCheck -RequiredVersion</code>
-followed by that version. For a manual installation or the same version
-installed at multiple paths, remove only the identified installation
-directory. Keep your scan workspace. Reinstall from your chosen source
-if needed.</p>
+followed by that version.</p>
+<p>For a manual install, remove the files for the identified copy. Keep
+any sibling version folders and your scan workspace. Reinstall from your
+chosen source if needed.</p>
 <p>Open a fresh PowerShell session and verify the version and path
 PowerShell loads before refreshing the workspace again.</p>
 <div class="sourceCode" id="cb15"><pre
@@ -1323,13 +1326,15 @@ class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb15
 you installed from the PowerShell Gallery, open a fresh PowerShell
 session and run
 <code>Uninstall-Module -Name VcfUpgradePreCheck -AllVersions</code>.</p>
-<p>For an installation from a ZIP or Git clone, remove the copy that the
-installer placed in the first directory listed in
-<code>$env:PSModulePath</code>.</p>
+<p>For a ZIP or Git clone install, list the installed versions and their
+paths.</p>
 <div class="sourceCode" id="cb16"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Remove-Module</span> VcfUpgradePrecheck <span class="op">-</span>Force <span class="op">-</span>ErrorAction SilentlyContinue</span>
-<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="va">$moduleDir</span> <span class="op">=</span> <span class="fu">Join-Path</span> <span class="op">((</span><span class="va">$env</span><span class="op">:</span><span class="va">PSModulePath</span> <span class="op">-split</span> <span class="op">[</span>System<span class="op">.</span><span class="fu">IO</span><span class="op">.</span><span class="fu">Path</span><span class="op">]::</span>PathSeparator<span class="op">)[</span><span class="dv">0</span><span class="op">])</span> <span class="st">&#39;VcfUpgradePrecheck&#39;</span></span>
-<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a><span class="fu">Remove-Item</span> <span class="op">-</span>LiteralPath <span class="va">$moduleDir</span> <span class="op">-</span>Recurse <span class="op">-</span>Force</span></code></pre></div>
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Get-Module</span> <span class="op">-</span>Name VcfUpgradePrecheck <span class="op">-</span>ListAvailable <span class="op">|</span> <span class="fu">Select-Object</span> Version<span class="op">,</span> Path</span></code></pre></div>
+<p>Close every PowerShell session that uses the module. Delete only the
+version folder for the ZIP or Git clone copy you want to remove. If its
+manifest is directly in <code>VcfUpgradePrecheck/</code>, follow the
+steps to <a href="#recover-from-an-older-installed-copy">recover from an
+older installed copy</a>.</p>
 <h4 id="optional-remove-the-workspace-and-user-settings">Optional:
 remove the workspace and user settings</h4>
 <p>Removing the module leaves your workspace in place, so a later

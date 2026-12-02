@@ -33,17 +33,13 @@
     Manually installs the VcfUpgradePrecheck PowerShell module cross-platform.
 
 .DESCRIPTION
-    Copies VcfUpgradePrecheck.psd1, VcfUpgradePrecheck.psm1, this installer script, Config, Data, PublicDocs,
-    Examples, Private, and Tools into the first path in $env:PSModulePath for the current
-    platform (Windows, Linux, or macOS).
-    The installed Private and Tools directories are deleted before copying so files removed
-    in a newer release cannot linger and override current functions.
-    Validates the installed manifest before completing. Python __pycache__ directories
-    are excluded from the copy.
+    Installs the module into VcfUpgradePrecheck/<version> under the first
+    directory in PSModulePath. The version comes from the source manifest.
+    Older version directories remain available for rollback.
 
-    If the module is currently loaded in the session it is removed before the files
-    are overwritten and reloaded afterward, so the in-memory version matches what was
-    just installed.
+    Moves files from a legacy flat installation to a backup beside the module
+    directory. Validates the new copy before replacing any installed files.
+    Python bytecode caches are omitted.
 
     Once installed to $env:PSModulePath, PowerShell auto-imports the module the first time
     any of its commands is used in a session. No $PROFILE changes are needed - do not add
@@ -76,75 +72,117 @@
     launch the web interface. PowerShell auto-imports the module on first use - no
     profile line needed.
 #>
+
 [CmdletBinding()]
 Param (
     [Parameter(Mandatory = $false)] [ValidateNotNullOrEmpty()] [String]$SourcePath = $PSScriptRoot
 )
 
-$itemsToCopy = @("VcfUpgradePrecheck.psd1", "VcfUpgradePrecheck.psm1", "Install-VcfUpgradePrecheckModule.ps1", "Config", "Data", "PublicDocs", "Examples", "Private", "Tools")
-$directoriesToReplace = @("Private", "Tools")
+$moduleName = 'VcfUpgradePrecheck'
+$manifestName = "$moduleName.psd1"
+$legacyItems = @($manifestName, "$moduleName.psm1", "Install-VcfUpgradePrecheckModule.ps1", 'Config', 'Data', 'PublicDocs', 'Examples', 'Private', 'Tools')
+$stagingPath = $null
 
 try {
-    if (-not (Test-Path -Path $SourcePath -PathType Container)) {
-        throw [System.IO.DirectoryNotFoundException]::new("Source directory not found at '$SourcePath'.")
+    $sourceManifestPath = Join-Path -Path $SourcePath -ChildPath $manifestName
+    $sourceManifest = Import-PowerShellDataFile -LiteralPath $sourceManifestPath -ErrorAction Stop
+    $version = [Version]$sourceManifest.ModuleVersion
+    if ($null -eq $version) {
+        throw [System.InvalidOperationException]::new("ModuleVersion is required in '$sourceManifestPath'.")
     }
 
-    $pathSeparator = [System.IO.Path]::PathSeparator
-    $basePath = ($env:PSModulePath -split $pathSeparator)[0]
-    $installPath = Join-Path -Path $basePath -ChildPath "VcfUpgradePrecheck"
+    $basePath = ($env:PSModulePath -split [IO.Path]::PathSeparator)[0]
+    $modulePath = Join-Path -Path $basePath -ChildPath $moduleName
+    if ((Test-Path -LiteralPath $basePath -PathType Container) -and -not (Test-Path -LiteralPath $modulePath)) {
+        $existingModulePaths = @(Get-ChildItem -LiteralPath $basePath -Directory -ErrorAction Stop | Where-Object Name -EQ $moduleName)
+        if ($existingModulePaths.Count -gt 1) {
+            throw [System.InvalidOperationException]::new("Multiple directories for $moduleName exist under '$basePath'. Resolve the duplicate module directories before installing.")
+        }
+        if ($existingModulePaths.Count -eq 1) {
+            $modulePath = $existingModulePaths[0].FullName
+        }
+    }
+    $installPath = Join-Path -Path $modulePath -ChildPath $version.ToString()
+    $manifestPath = Join-Path -Path $installPath -ChildPath $manifestName
+    $legacyManifestPath = Join-Path -Path $modulePath -ChildPath $manifestName
+    $hasLegacyInstall = Test-Path -LiteralPath $legacyManifestPath -PathType Leaf
+
+    $galleryMetadataPath = Join-Path -Path $installPath -ChildPath 'PSGetModuleInfo.xml'
+    if (Test-Path -LiteralPath $galleryMetadataPath) {
+        throw [System.InvalidOperationException]::new("PowerShell Gallery manages $moduleName $version at '$installPath'. Use your Gallery package manager to update or uninstall this version.")
+    }
 
     Write-Host 'Installing VCF Upgrade PreCheck...'
     Write-Verbose "Source directory: $SourcePath"
     Write-Verbose "Install directory: $installPath"
 
-    # Unload the module if it is currently in the session so the files can be
-    # overwritten and the reloaded copy is consistent with what was just installed.
-    $loadedModule = Get-Module -Name "VcfUpgradePrecheck" -ErrorAction SilentlyContinue
-    if ($null -ne $loadedModule) {
-        Write-Verbose "Unloading currently loaded module (version $($loadedModule.Version))..."
-        Remove-Module -Name "VcfUpgradePrecheck" -Force -ErrorAction Stop
-    }
+    $transactionId = [Guid]::NewGuid().ToString('N')
+    $stagingPath = Join-Path -Path $basePath -ChildPath ".$moduleName-staging-$transactionId"
+    $replacementBackupPath = Join-Path -Path $basePath -ChildPath ".$moduleName-replaced-$transactionId"
+    $legacyBackupPath = Join-Path -Path $basePath -ChildPath "$moduleName-legacy-$transactionId"
+    New-Item -Path $stagingPath -ItemType Directory -Force -ErrorAction Stop | Out-Null
 
-    if (-not (Test-Path -Path $installPath)) {
-        Write-Verbose "Creating module directory..."
-        New-Item -Path $installPath -ItemType Directory -Force | Out-Null
-    }
-
-    foreach ($item in $itemsToCopy) {
-        $itemSource = Join-Path -Path $SourcePath -ChildPath $item
-
-        if (-not (Test-Path -Path $itemSource)) {
-            Write-Host "  [SKIP] $item - not found at source." -ForegroundColor Yellow
-            continue
+    $filesToCopy = @($manifestName, $sourceManifest.RootModule) + $sourceManifest.FileList |
+        Select-Object -Unique
+    $destinationDirectories = [System.Collections.Generic.HashSet[String]]::new()
+    foreach ($relativePath in $filesToCopy) {
+        $itemSource = Join-Path -Path $SourcePath -ChildPath $relativePath
+        $destination = Join-Path -Path $stagingPath -ChildPath $relativePath
+        $parentPath = Split-Path -LiteralPath $destination
+        if ($destinationDirectories.Add($parentPath)) {
+            New-Item -Path $parentPath -ItemType Directory -Force -ErrorAction Stop | Out-Null
         }
+        Copy-Item -LiteralPath $itemSource -Destination $destination -ErrorAction Stop
+        if ($IsWindows) {
+            Unblock-File -LiteralPath $destination -ErrorAction Stop
+        }
+    }
 
-        if ($item -in $directoriesToReplace) {
-            $installedItem = Join-Path -Path $installPath -ChildPath $item
-            if (Test-Path -Path $installedItem) {
-                Remove-Item -Path $installedItem -Recurse -Force -ErrorAction Stop
+    Write-Verbose 'Validating module manifest...'
+    $stagedManifestPath = Join-Path -Path $stagingPath -ChildPath $manifestName
+    $installedModule = Test-ModuleManifest -Path $stagedManifestPath -ErrorAction Stop
+
+    $loadedModule = Get-Module -Name $moduleName
+    if ($null -ne $loadedModule) {
+        Remove-Module -Name $moduleName -Force -ErrorAction Stop
+    }
+
+    New-Item -Path $modulePath -ItemType Directory -Force -ErrorAction Stop | Out-Null
+    $backedUpLegacyItems = [System.Collections.Generic.List[String]]::new()
+    $hasReplacementBackup = $false
+    try {
+        if ($hasLegacyInstall) {
+            New-Item -Path $legacyBackupPath -ItemType Directory -ErrorAction Stop | Out-Null
+            foreach ($item in $legacyItems) {
+                $legacyItemPath = Join-Path -Path $modulePath -ChildPath $item
+                if (Test-Path -LiteralPath $legacyItemPath) {
+                    Move-Item -LiteralPath $legacyItemPath -Destination $legacyBackupPath -ErrorAction Stop
+                    $backedUpLegacyItems.Add($item)
+                }
             }
         }
 
-        Write-Verbose "  Copying $item..."
-        # Exclude Python bytecode cache directories that may exist in a development checkout.
-        Copy-Item -Path $itemSource -Destination $installPath -Recurse -Force -Exclude "__pycache__"
-        # Copy-Item -Exclude does not recurse into subdirectories; remove any copied __pycache__ explicitly.
-        Get-ChildItem -Path (Join-Path -Path $installPath -ChildPath $item) -Filter "__pycache__" -Recurse -Directory -ErrorAction SilentlyContinue |
-            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $installPath) {
+            [IO.Directory]::Move($installPath, $replacementBackupPath)
+            $hasReplacementBackup = $true
+        }
+        [IO.Directory]::Move($stagingPath, $installPath)
+    } catch {
+        if ($hasReplacementBackup) {
+            [IO.Directory]::Move($replacementBackupPath, $installPath)
+        }
+        foreach ($item in $backedUpLegacyItems) {
+            Move-Item -LiteralPath (Join-Path -Path $legacyBackupPath -ChildPath $item) -Destination $modulePath -ErrorAction Stop
+        }
+        throw
     }
 
-    # Unblock all copied files on Windows so execution policy does not block the module
-    # after installation when the source was downloaded from the internet (ZIP or clone).
-    # Unblock-File throws on macOS/Linux (unsupported cmdlet), so only run it on Windows.
-    if ($IsWindows) {
-        Write-Verbose "Unblocking installed module files (Windows execution policy)..."
-        Get-ChildItem -Path $installPath -Recurse -File -ErrorAction SilentlyContinue |
-            ForEach-Object { Unblock-File -Path $_.FullName -ErrorAction SilentlyContinue }
+    if ($hasReplacementBackup) {
+        Remove-Item -LiteralPath $replacementBackupPath -Recurse -Force -ErrorAction SilentlyContinue
     }
-
-    Write-Verbose "Validating module manifest..."
-    $manifestPath = Join-Path -Path $installPath -ChildPath "VcfUpgradePrecheck.psd1"
-    $installedModule = Test-ModuleManifest -Path $manifestPath -ErrorAction Stop
+    if ($hasLegacyInstall) {
+        Write-Host "Legacy installation backed up to '$legacyBackupPath'."
+    }
 
     # Reload the module into the current session so the caller can use it immediately
     # without opening a new shell. Import errors are non-fatal - the files are on disk
@@ -169,4 +207,9 @@ catch {
     Write-Host ""
     Write-Host "Installation failed: $($_.Exception.Message)" -ForegroundColor Red
     throw
+}
+finally {
+    if ($stagingPath -and (Test-Path -LiteralPath $stagingPath)) {
+        Remove-Item -LiteralPath $stagingPath -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }

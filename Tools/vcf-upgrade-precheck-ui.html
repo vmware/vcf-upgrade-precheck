@@ -921,16 +921,25 @@
         text-decoration: underline;
     }
     .chk-mini-link:disabled { color: var(--muted); opacity: 1; }
-    .pw-wrap { position: relative; }
-    .pw-wrap input { width: 100%; padding-right: max(64px, calc(45px + var(--pw-eye-shift, 0px))); }
+    .pw-wrap {
+        --pw-eye-size: 32px;
+        --pw-eye-inset: 7px;
+        --pw-eye-text-gap: 6px;
+        --pw-eye-shift: 0px;
+        position: relative;
+    }
+    .pw-wrap input {
+        width: 100%;
+        padding-right: max(64px, calc(var(--pw-eye-size) + var(--pw-eye-inset) + var(--pw-eye-text-gap) + var(--pw-eye-shift)));
+    }
     .pw-wrap input.input-rejected { border-color: var(--fail); box-shadow: 0 0 0 1px var(--fail); }
     .pw-eye {
         position: absolute;
-        right: calc(7px + var(--pw-eye-shift, 0px));
+        right: calc(var(--pw-eye-inset) + var(--pw-eye-shift));
         top: 50%;
         transform: translateY(-50%);
-        width: 32px;
-        height: 32px;
+        width: var(--pw-eye-size);
+        height: var(--pw-eye-size);
         background: none;
         border: none;
         padding: 0;

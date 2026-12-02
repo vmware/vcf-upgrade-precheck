@@ -110,7 +110,7 @@ Install-Module -Name VcfUpgradePreCheck -Repository PSGallery
        Select-Object -First 1 -ExpandProperty FullName
    ```
 
-2. Run the installer. It prints the installed version and path.
+2. Run the installer and check the version and path in its output. The installer copies the module to `VcfUpgradePrecheck/<version>` under the first entry in `$env:PSModulePath`.
 
    ```powershell
    pwsh -File $installer
@@ -405,17 +405,17 @@ Broadcom receives launch and scan activity, the tool version, collection day, bu
 
 ## Update or remove VCF Upgrade PreCheck
 
-Use the same source to update your installation. To uninstall the module, follow the removal steps below.
-
 <a id="update-from-a-new-zip"></a>
 
 ### Update an installation
 
-Stop VCF Upgrade PreCheck with `Stop-VcfUpgradePrecheckServer`. Then update the module for your installation source.
+Stop the server with `Stop-VcfUpgradePrecheckServer` before you update the module.
 
 - **PowerShell Gallery.** Run `Update-Module -Name VcfUpgradePreCheck`.
-- **GitHub release ZIP.** Follow [Install from a GitHub release ZIP](#install-from-a-github-release-zip) with the new ZIP.
+- **GitHub release ZIP.** [Run the installer from the new ZIP](#install-from-a-github-release-zip). Use this method to update a ZIP install or install a newer release alongside a Gallery version.
 - **Git clone.** Open your existing checkout and run `git pull --ff-only`. After it succeeds, [rerun the installer](#install-from-a-git-clone) from that directory.
+
+The ZIP installer keeps earlier version folders. If a previous ZIP installer put files directly in `VcfUpgradePrecheck/`, the new installer backs them up and prints the backup path.
 
 Open a fresh PowerShell session and refresh the existing workspace. The refresh replaces the bundled tools, data, and documentation. Saved environments, settings, and separately downloaded compatibility data are stored under `Config`.
 
@@ -437,7 +437,9 @@ If the module warns about ignored check files or a scan reports an unknown param
 Get-Module -Name VcfUpgradePreCheck -ListAvailable | Select-Object Version, Path
 ```
 
-Identify the directory containing the stale module file. If it came from the PowerShell Gallery and that version appears at only one path, run `Uninstall-Module -Name VcfUpgradePreCheck -RequiredVersion` followed by that version. For a manual installation or the same version installed at multiple paths, remove only the identified installation directory. Keep your scan workspace. Reinstall from your chosen source if needed.
+Identify the stale copy by its path. If you installed it from the Gallery and the version appears at one path, run `Uninstall-Module -Name VcfUpgradePreCheck -RequiredVersion` followed by that version.
+
+For a manual install, remove the files for the identified copy. Keep any sibling version folders and your scan workspace. Reinstall from your chosen source if needed.
 
 Open a fresh PowerShell session and verify the version and path PowerShell loads before refreshing the workspace again.
 
@@ -449,13 +451,13 @@ Import-Module -Name VcfUpgradePreCheck -PassThru | Select-Object Version, Path
 
 Stop the server with `Stop-VcfUpgradePrecheckServer`. If you installed from the PowerShell Gallery, open a fresh PowerShell session and run `Uninstall-Module -Name VcfUpgradePreCheck -AllVersions`.
 
-For an installation from a ZIP or Git clone, remove the copy that the installer placed in the first directory listed in `$env:PSModulePath`.
+For a ZIP or Git clone install, list the installed versions and their paths.
 
 ```powershell
-Remove-Module VcfUpgradePrecheck -Force -ErrorAction SilentlyContinue
-$moduleDir = Join-Path (($env:PSModulePath -split [System.IO.Path]::PathSeparator)[0]) 'VcfUpgradePrecheck'
-Remove-Item -LiteralPath $moduleDir -Recurse -Force
+Get-Module -Name VcfUpgradePrecheck -ListAvailable | Select-Object Version, Path
 ```
+
+Close every PowerShell session that uses the module. Delete only the version folder for the ZIP or Git clone copy you want to remove. If its manifest is directly in `VcfUpgradePrecheck/`, follow the steps to [recover from an older installed copy](#recover-from-an-older-installed-copy).
 
 #### Optional: remove the workspace and user settings
 
