@@ -1961,22 +1961,35 @@
         });
     };
 
+    VcfUpgradePrecheckUI.isFleetBackupNotConfigured = function (row) {
+        return row.ScheduleEnabled === false || row.BackupLocation === "Not configured";
+    };
+
     VcfUpgradePrecheckUI.renderFleetBackup = function (result) {
         var rows = result.rows;
         if (!Array.isArray(rows) || !rows.length) return null;
         var wrap = VcfUpgradePrecheckUI.el("div", "fleet-backup");
-        var counts = ["Fail", "Warning", "Error", "Pass", "Skipped"].map(function (status) {
-            var count = rows.filter(function (row) { return row.Result === status; }).length;
-            var label = { Fail: "failed", Warning: count === 1 ? "warning" : "warnings", Error: count === 1 ? "error" : "errors", Pass: "passed", Skipped: "skipped" }[status];
+        var displayRows = rows.map(function (row) {
+            return {
+                Component: row.Component,
+                Result: VcfUpgradePrecheckUI.isFleetBackupNotConfigured(row) ? "Not configured" : row.Result,
+                Detail: VcfUpgradePrecheckUI.fleetBackupFindingText(row.Finding)
+            };
+        });
+        var counts = ["Fail", "Warning", "Error", "Pass", "Skipped", "Not configured"].map(function (status) {
+            var count = displayRows.filter(function (row) { return row.Result === status; }).length;
+            var label = { Fail: "failed", Warning: count === 1 ? "warning" : "warnings", Error: count === 1 ? "error" : "errors", Pass: "passed", Skipped: "skipped", "Not configured": "not configured" }[status];
             return count ? count + " " + label : "";
         }).filter(Boolean);
         wrap.appendChild(VcfUpgradePrecheckUI.el("p", "fleet-backup-counts", counts.join(" · ")));
-        var table = VcfUpgradePrecheckUI.renderRowsTable(rows.map(function (row) {
-            return { Component: row.Component, Result: row.Result, "Needs attention": VcfUpgradePrecheckUI.fleetBackupFindingText(row.Finding) };
-        }), true);
+        var table = VcfUpgradePrecheckUI.renderRowsTable(displayRows, true);
         table.classList.add("fleet-backup-table");
         wrap.appendChild(table);
-        if (["Fail", "Warning", "Error"].indexOf(result.status) !== -1 && result.remediation) {
+        if (displayRows.some(function (row) { return row.Result === "Not configured"; })) {
+            wrap.appendChild(VcfUpgradePrecheckUI.el("p", "fleet-backup-remediation",
+                "Application-level backups are not configured for these components. This may be expected if you use image-based backups, which PreCheck cannot verify."));
+        }
+        if (displayRows.some(function (row) { return ["Fail", "Warning", "Error"].includes(row.Result); }) && result.remediation) {
             wrap.appendChild(VcfUpgradePrecheckUI.el("p", "fleet-backup-label", "Next steps"));
             var remediation = VcfUpgradePrecheckUI.el("p", "fleet-backup-remediation");
             remediation.appendChild(VcfUpgradePrecheckUI.renderTextWithLinks(result.remediation));
@@ -3254,6 +3267,32 @@
         });
     };
     // TEST-EXTRACT-EXPANDALL-END
+
+    // TEST-EXTRACT-BACKUPCHECKLINKS-START
+    VcfUpgradePrecheckUI.installBackupCheckLinks = function (doc) {
+        doc.addEventListener("click", function (event) {
+            var link = event.target.closest && event.target.closest("a[data-backup-check]");
+            if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            var id = link.hash.slice(1);
+            var row = doc.getElementById(id);
+            if (!row || doc.defaultView.getComputedStyle(row).display === "none") {
+                doc.getElementById("show-all-statuses")?.click();
+                row = doc.getElementById(id);
+            }
+            if (!row) return;
+            event.preventDefault();
+            var summary = row.querySelector(".result-summary");
+            if (row.tagName === "DETAILS") {
+                row.open = true;
+            } else if (summary.getAttribute("aria-expanded") === "false") {
+                summary.click();
+            }
+            summary.focus();
+            row.scrollIntoView({ block: "start" });
+        });
+    };
+    // TEST-EXTRACT-BACKUPCHECKLINKS-END
+    VcfUpgradePrecheckUI.installBackupCheckLinks(document);
 
     // TEST-EXTRACT-INTEROPTIME-START
     VcfUpgradePrecheckUI.localizeInteropSnapshotTimes = function (doc) {

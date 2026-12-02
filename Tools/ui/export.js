@@ -240,7 +240,7 @@
 
     // These functions cannot reference VcfUpgradePrecheckUI because the standalone report embeds them via toString().
     function buildExportChipFilterScript(nonce) {
-        return "<script nonce=\"" + nonce + "\">(" + VcfUpgradePrecheckUI.installStatusFilter.toString() + ")(document);(" + VcfUpgradePrecheckUI.installSummaryChipFilter.toString() + ")(document);(" + VcfUpgradePrecheckUI.installReportSearch.toString() + ")(document);(" + VcfUpgradePrecheckUI.installExpandAllToggle.toString() + ")(document);(" + VcfUpgradePrecheckUI.installUpgradeCopy.toString() + ")(document);(" + VcfUpgradePrecheckUI.localizeInteropSnapshotTimes.toString() + ")(document);<\/script>";
+        return "<script nonce=\"" + nonce + "\">(" + VcfUpgradePrecheckUI.installStatusFilter.toString() + ")(document);(" + VcfUpgradePrecheckUI.installSummaryChipFilter.toString() + ")(document);(" + VcfUpgradePrecheckUI.installReportSearch.toString() + ")(document);(" + VcfUpgradePrecheckUI.installExpandAllToggle.toString() + ")(document);(" + VcfUpgradePrecheckUI.installUpgradeCopy.toString() + ")(document);(" + VcfUpgradePrecheckUI.localizeInteropSnapshotTimes.toString() + ")(document);(" + VcfUpgradePrecheckUI.installBackupCheckLinks.toString() + ")(document);<\/script>";
     }
 
     function buildExportHeaderHtml(report) {
@@ -366,7 +366,7 @@
         return "<div id=\"domain-scope-summary\" class=\"mb-4\"><div>Showing results for: " + VcfUpgradePrecheckUI.escapeHtml(names.sort().join(", ")) + "</div></div>";
     }
 
-    function buildExportReadinessHtml(summary, execution, results) {
+    function buildExportReadinessHtml(summary, execution, results, resultIndexes) {
         var safeSummary = summary || {};
         var verdict = VcfUpgradePrecheckUI.readinessVerdict(safeSummary, execution);
         var counts = [
@@ -378,7 +378,7 @@
         ];
         return "<div class=\"readiness-summary readiness-" + verdict.level + "\" role=\"status\"><p class=\"readiness-verdict\">" +
             VcfUpgradePrecheckUI.escapeHtml(verdict.text) + "</p><p class=\"readiness-counts\">" + VcfUpgradePrecheckUI.escapeHtml(counts.join(" \u00B7 ")) +
-            "</p>" + VcfUpgradePrecheckUI.buildUpgradeReviewHtml(results, execution) + "</div>";
+            "</p>" + VcfUpgradePrecheckUI.buildUpgradeReviewHtml(results, execution, resultIndexes) + "</div>";
     }
 
     function newExportNonce() {
@@ -397,6 +397,7 @@
         var activeMode = VcfUpgradePrecheckUI.resultSortMode === "alphabetical" ? "alphabetical" : "severity";
         var normalizedResults = (report.results || []).map(VcfUpgradePrecheckUI.normalizeResult);
         var results = VcfUpgradePrecheckUI.sortResultsForDisplay(normalizedResults, activeMode);
+        var resultIndexes = new Map(results.map(function (result, index) { return [result, index]; }));
         var severityOrder = VcfUpgradePrecheckUI.sortResultsForDisplay(results, "severity");
         var alphabeticalOrder = VcfUpgradePrecheckUI.sortResultsForDisplay(results, "alphabetical");
         var domainTiles = VcfUpgradePrecheckUI.buildDomainFilterTiles(results);
@@ -413,7 +414,7 @@
             "<body class=\"" + (isLight ? "light" : "") + "\">" + buildExportHeaderHtml(report) +
             "<div id=\"top\" class=\"export-layout\"><main>" +
             buildExportRunSummaryHtml(report) +
-            buildExportTimingHtml(results) + buildExportDomainScopeHtml(results) + buildExportReadinessHtml(report.summary, report.execution, normalizedResults) +
+            buildExportTimingHtml(results) + buildExportDomainScopeHtml(results) + buildExportReadinessHtml(report.summary, report.execution, normalizedResults, resultIndexes) +
             buildExportTilesHtml(report.summary, results, (report.scope || {}).excludedAreas, domainTiles) +
             buildExportSortControlHtml(activeMode) + buildExportSearch() +
             "<div id=\"results\">" + cardsHtml + "<div class=\"results-showing\" data-total=\"" + results.length + "\"></div></div>" +

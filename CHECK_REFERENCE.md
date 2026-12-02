@@ -1195,7 +1195,7 @@ Review failed and warning findings from the saved remediation precheck. Open **P
 #### VCF Fleet Manager Backups
 
 * **Source environments:** VCF 9.0
-* **Purpose:** Checks that Fleet Manager, VCF Automation and VCF Identity Broker each have a scheduled backup enabled and that a backup location is configured. A disabled schedule, missing or unreadable location, or failed latest backup fails, and each row names the cause. A latest backup older than 48 hours, or one that cannot be verified, warns and says why (no backup found, or the evidence could not be read). Fleet Manager reports its last backup directly; VCF Automation and VCF Identity Broker are judged from the bounded Fleet request history.
+* **Purpose:** Checks that Fleet Manager, VCF Automation and VCF Identity Broker each have a scheduled backup enabled and that a backup location is configured. A disabled schedule or missing location warns that application-level backup is not configured. This can be expected when a supported image-based backup method is used, which PreCheck cannot verify. An unreadable location or failed latest backup fails, and each row names the cause. A latest backup older than 48 hours, or one that cannot be verified, warns and says why (no backup found, or the evidence could not be read). Fleet Manager reports its last backup directly; VCF Automation and VCF Identity Broker are judged from the bounded Fleet request history.
 * **Blocks upgrade?** No
 * **Informational only check?** No
 * **Notes:** Runs once per VCF 9.0 environment. Backup server credentials and passphrases are excluded from reports.

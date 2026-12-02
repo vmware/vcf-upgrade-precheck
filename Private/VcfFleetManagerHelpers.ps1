@@ -406,13 +406,13 @@ function Get-VcfUpgradePrecheckFleetBackupFinding {
         .SYNOPSIS
         Grades one Fleet component's backup schedule and latest backup.
         .DESCRIPTION
-        A disabled schedule, a backup location problem or a failed latest backup is a Fail, and a
-        failed backup includes the cause Fleet reported. A stale, absent or in-progress latest backup
-        is a Warning because it cannot be verified, and the message says why.
+        Disabled schedules and missing backup locations warn because this check only sees
+        application-level backups. Unreadable locations and failed jobs fail the check.
+        A stale, absent or in-progress latest backup warns and the message says why.
         .PARAMETER Last
         Object with Status, Utc and Detail for the latest backup, where Utc is $null when none is recorded.
-        .PARAMETER LocationProblem
-        Empty when a Fleet backup server and directory are configured; otherwise the problem to report.
+        .PARAMETER Location
+        Location state with Destination and Problem from the backup location check.
         .PARAMETER MaximumAgeHours
         Longest accepted time since the last successful backup.
         .PARAMETER NowUtc
@@ -422,7 +422,7 @@ function Get-VcfUpgradePrecheckFleetBackupFinding {
         .OUTPUTS
         [PSCustomObject] Status of Pass, Warning or Fail, and a Message.
         .EXAMPLE
-        $finding = Get-VcfUpgradePrecheckFleetBackupFinding -Schedule $schedule -LocationProblem '' -Last $last -NowUtc (Get-Date).ToUniversalTime() -MaximumAgeHours 48
+        $finding = Get-VcfUpgradePrecheckFleetBackupFinding -Schedule $schedule -Location $location -Last $last -NowUtc (Get-Date).ToUniversalTime() -MaximumAgeHours 48
         .NOTES
         Request-history states COMPLETED and SUCCESS both count as a successful backup.
     #>
@@ -431,17 +431,18 @@ function Get-VcfUpgradePrecheckFleetBackupFinding {
     [OutputType([PSCustomObject])]
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Last,
-        [Parameter(Mandatory = $true)] [AllowEmptyString()] [String]$LocationProblem,
+        [Parameter(Mandatory = $true)] [PSObject]$Location,
         [Parameter(Mandatory = $true)] [Int]$MaximumAgeHours,
         [Parameter(Mandatory = $true)] [DateTime]$NowUtc,
         [Parameter(Mandatory = $true)] [PSObject]$Schedule
     )
 
     if (-not $Schedule.scheduledBackupEnabled) {
-        return [PSCustomObject]@{ Status = 'Fail'; Message = 'Scheduled backup is disabled.' }
+        return [PSCustomObject]@{ Status = 'Warning'; Message = 'Scheduled backup is disabled.' }
     }
-    if ($LocationProblem) {
-        return [PSCustomObject]@{ Status = 'Fail'; Message = $LocationProblem }
+    if ($Location.Problem) {
+        $status = if ($Location.Destination -ceq 'Not configured') { 'Warning' } else { 'Fail' }
+        return [PSCustomObject]@{ Status = $status; Message = $Location.Problem }
     }
     if ($Last.Status -cin @('FAILED', 'FAILURE', 'CANCELLED')) {
         $message = 'The latest backup failed.'

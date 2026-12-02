@@ -36,8 +36,9 @@ function Test-VcfFleetManagerBackup {
         Reads the backup schedule for Fleet Manager, VCF Automation and VCF Identity Broker.
         VCF Automation and VCF Identity Broker are evaluated only when the Fleet product inventory
         lists them as deployed. If the inventory cannot be read, every component is evaluated.
-        Each component must have its schedule enabled, a backup location must be configured, and the
-        latest backup must have succeeded within the age limit. Fleet Manager uses its backup
+        Each component passes when its schedule is enabled, a backup location is configured, and the
+        latest backup succeeded within the age limit. Missing application-level settings warn.
+        Image-based backups are outside this check's visibility. Fleet Manager uses its backup
         status endpoint. VCF Automation and VCF Identity Broker use the Fleet request history, which
         is bounded, so a missing request is reported as unverified rather than failed. Every evaluated
         component gets a row, and the Finding names what failed or could not be read, including the
@@ -96,7 +97,7 @@ function Test-VcfFleetManagerBackup {
             if ('Schedules' -in $evidence.Unread) { $message = 'The backup schedule could not be read.' }
             $finding = [PSCustomObject]@{ Status = 'Fail'; Message = $message }
         } else {
-            $finding = Get-VcfUpgradePrecheckFleetBackupFinding -Schedule $schedule -LocationProblem $location.Problem -Last $last -NowUtc $nowUtc -MaximumAgeHours $MaximumAgeHours
+            $finding = Get-VcfUpgradePrecheckFleetBackupFinding -Schedule $schedule -Location $location -Last $last -NowUtc $nowUtc -MaximumAgeHours $MaximumAgeHours
         }
         $sftpStatus = $null
         $product = $null

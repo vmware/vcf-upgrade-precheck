@@ -1782,7 +1782,7 @@
       ],
       "information": "",
       "validationCriteria": "Each component has an enabled schedule and a configured backup location. The repository host is reachable, Fleet's live SFTP check passes for Automation and Identity Broker, and the latest backup succeeded within 48 hours.",
-      "remediation": "Configure the backup location and enable each component schedule in Fleet Management [Backup Settings](https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/fleet-management.html), then run a backup and verify it completes. Rerun this check to retry any unverified repository checks."
+      "remediation": "If you use application-level backups, configure the location and enable the component schedules in Fleet Management [Backup Settings](https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/fleet-management.html), then run a backup and verify it completes. Rerun this check to retry any unverified repository checks."
     },
     "fleet_depot": {
       "function": "Test-VcfFleetManagerDepotConfiguration",

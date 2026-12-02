@@ -210,91 +210,123 @@
     function backupRestoreEntries(result) {
         if (result.status === "Skipped") return [];
         var rows = Array.isArray(result.rows) ? result.rows : [];
-        var evidence;
+        var passed = result.status === "Pass";
         switch (result.checkId) {
             case "fleet_backup":
-                var articles = new Map([
-                    ["Fleet Manager (Management Node)", "420088"],
-                    ["VCF Automation", "418029"],
-                    ["VCF Identity Broker", "436356"]
-                ]);
-                if (!rows.length) return [["VCF Fleet Manager backups", "Not assessed"]];
+                if (!rows.length) return [["VCF Fleet Manager backups", "Verify"]];
                 return rows.filter(function (row) {
-                    return row && typeof row.Component === "string" && row.Component.trim() &&
-                        (row.Component === "Fleet Manager (Management Node)" ||
-                            (row.ScheduleEnabled !== false && row.BackupLocation !== "Not configured"));
+                    return row && typeof row.Component === "string" && row.Component.trim();
                 }).map(function (row) {
-                    var configured = row.Component !== "Fleet Manager (Management Node)" &&
-                        row.ScheduleEnabled === true && typeof row.BackupLocation === "string" &&
-                        row.BackupLocation.trim() && row.BackupLocation !== "Not readable";
-                    return [row.Component, configured ? "Configured" : "Not assessed", articles.get(row.Component)];
+                    if (VcfUpgradePrecheckUI.isFleetBackupNotConfigured(row)) {
+                        return [row.Component, "Not configured"];
+                    }
+                    var completed = ["COMPLETED", "SUCCESS"].includes(row.LastBackupStatus);
+                    return [row.Component, row.Result === "Pass" && completed ? "Passing" : "Verify"];
                 });
             case "sddc_manager_backup":
             case "nsxt_backup_history":
-                evidence = rows.find(function (row) { return row && row.Name === "Backup destination"; });
-                var target = evidence && evidence["Backup Target"];
-                var state = target === "Not configured" ? target :
-                    typeof target === "string" && /^\S+\//.test(target) ? "Configured" : "Not assessed";
-                return result.checkId === "sddc_manager_backup"
-                    ? [["SDDC Manager", state, "430076"]]
-                    : [["NSX Manager", state, "403734"]];
-            case "vcenter_recent_backup":
-                evidence = rows.find(function (row) { return row && row.Type === "Backup configuration"; });
-                if (evidence && evidence.Status === "Configured") return [["vCenter", "Configured", "318731"]];
-                if (rows.some(function (row) { return row && row.Status === "SUCCEEDED"; })) {
-                    return [["vCenter", "Backup reported", "318731"]];
-                }
-                return [["vCenter", evidence ? evidence.Status : "Not assessed", "318731"]];
-            case "aria_ops_for_networks_recent_backup":
-                evidence = rows.find(function (row) { return row && row.Setting === "File Server Type"; });
-                var type = evidence && evidence.Value;
-                var requiredSettings = { LOCAL: ["Directory"], SSH: ["Server", "Directory"], FTP: ["Server", "Directory"], S3: ["Organization ID"] };
-                var complete = Object.hasOwn(requiredSettings, type) && requiredSettings[type].every(function (setting) {
-                    return rows.some(function (row) { return row && row.Setting === setting && typeof row.Value === "string" && row.Value.trim(); });
+                var isSddc = result.checkId === "sddc_manager_backup";
+                var product = isSddc ? "SDDC Manager" : "NSX Manager";
+                var disabledDetail = isSddc ? "Scheduled backups are not enabled." : "Automated backups are disabled.";
+                var notConfigured = rows.some(function (row) {
+                    return row && ((row.Name === "Backup destination" && row["Backup Target"] === "Not configured") ||
+                        (row.Name === "Automated backups" && row.Detail === disabledDetail));
                 });
-                return [["Aria Operations for Networks configuration",
-                    complete ? "Configured" : type === "Not configured" ? type : "Not assessed",
-                    "404282"]];
+                var expectedRows = isSddc ? ["Last backup"] : ["Cluster", "Node", "Inventory"];
+                var successful = expectedRows.every(function (name) {
+                    return rows.some(function (row) { return row && row.Name === name && row.Status === "Pass"; });
+                });
+                var historyEntries = [];
+                if (successful) historyEntries.push([product, "Passing"]);
+                if (notConfigured) historyEntries.push([product, "Not configured"]);
+                return historyEntries.length ? historyEntries : [[product, "Verify"]];
+            case "vcenter_recent_backup":
+                var actions = [];
+                if (passed && rows.some(function (row) { return row && row.Status === "SUCCEEDED"; })) {
+                    actions.push(["vCenter", "Passing"]);
+                }
+                if (rows.some(function (row) { return row && row.Type === "Backup configuration" && row.Status === "Not configured"; })) {
+                    actions.push(["vCenter", "Not configured"]);
+                }
+                return actions.length ? actions : [["vCenter", "Verify"]];
+            case "aria_ops_for_networks_recent_backup":
+                if (rows.some(function (row) { return row && row.Setting === "File Server Type" && row.Value === "Not configured"; })) {
+                    return [["Aria Operations for Networks", "Not configured"]];
+                }
+                return [["Aria Operations for Networks", passed && rows.some(function (row) {
+                    return row && row.Setting === "Status" && ["SUCCESS", "COMPLETED"].includes(row.Value);
+                }) ? "Passing" : "Verify"]];
             default:
                 if (!result.targetComponent) return [];
                 switch (String(result.targetType || "").toLowerCase()) {
-                    case "ariaautomation": return [["Aria Automation", "Not assessed", "389217", true]];
-                    case "ariaoperations": return [["Aria Operations", "Not assessed", "441149", true]];
-                    case "arialogs": return [["Aria Operations for Logs", "Not assessed", "451583", true]];
-                    case "vcf operations": return [["VCF Operations cluster", "Not assessed", "426935", true]];
+                    case "ariaautomation": return [["Aria Automation", "Verify", true]];
+                    case "ariaoperations": return [["Aria Operations", "Verify", true]];
+                    case "arialogs": return [["Aria Operations for Logs", "Verify", true]];
+                    case "vcf operations": return [["VCF Operations cluster", "Verify", true]];
                     default: return [];
                 }
         }
     }
 
-    function buildBackupRestoreHtml(results) {
+    function buildBackupRestoreHtml(results, resultIndexes) {
         var items = new Map();
         var escape = VcfUpgradePrecheckUI.escapeHtml;
-        results.forEach(function (result) {
+        var groups = [
+            { state: "Passing", heading: "Test restores for backups that passed PreCheck", action: "Confirm you can retrieve the backup and any required passphrase while the source system is offline. Test the restore in an isolated environment. Verify that the restored service or configuration works." },
+            { state: "Not configured", heading: "Application-level backups are not configured", action: "PreCheck can’t tell whether you’re taking image-based backups." },
+            { state: "Verify", heading: "Confirm a current backup", action: "PreCheck couldn’t confirm a passing backup. Find a current backup in your backup system and test a restore." }
+        ];
+        var sources = new Map([
+            ["VCF Automation", ["https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/fleet-management/backup-and-restore-of-cloud-foundation/restore-vcf-automation.html", "Restore VCF Automation (VCF 9.0)"]],
+            ["VCF Identity Broker", ["https://knowledge.broadcom.com/external/article/436356/restore-and-failover-of-vcf-identity-bro.html", "VCF Identity Broker planned recovery (VCF 9.0.x)"]],
+            ["SDDC Manager", ["https://developer.broadcom.com/xapis/vmware-cloud-foundation-api/latest/backup-restore/", "SDDC Manager file-based backup and restore (API guide)"]],
+            ["NSX Manager", ["https://techdocs.broadcom.com/us/en/vmware-cis/nsx/vmware-nsx/4-0/administration-guide/backing-up-and-restoring-the-nsx-manager.html", "NSX Manager backup and restore (NSX 4.x)"]],
+            ["vCenter", ["https://knowledge.broadcom.com/external/article/318731", "vCenter backup and restore options"]],
+            ["Aria Operations for Networks", ["https://techdocs.broadcom.com/us/en/vmware-cis/aria/aria-operations-for-networks/6-14/vrealize-network-insight-ug-4-1-and-later-6-14/backup-and-restore-of-deployment/backup-restore-prcocedure.html", "Aria Operations for Networks backup and restore (6.14)"]],
+            ["Aria Automation", ["https://knowledge.broadcom.com/external/article/404870", "Aria Automation recovery planning (8.x)"]],
+            ["Aria Operations", ["https://knowledge.broadcom.com/external/article/441149/backups-on-vcf-operationsaria-operations.html", "Aria Operations backup options (8.x)"]],
+            ["Aria Operations for Logs", ["https://knowledge.broadcom.com/external/article/451583/restore-aria-operations-for-logs-from-ba.html", "Restore Aria Operations for Logs (8.18.x)"]],
+            ["VCF Operations cluster", ["https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/fleet-management/backup-and-restore-of-cloud-foundation/configure-vmware-cloud-foundation-operations-vm-level-backup.html", "VCF Operations image-based backup (VCF 9.0)"]]
+        ]);
+        results.forEach(function (result, index) {
             var target = [result.domain, result.targetComponent].filter(Boolean).join(" / ");
             backupRestoreEntries(result).forEach(function (entry) {
-                var [name, state, article, productOnly] = entry;
-                if (state === "Not configured") return;
+                var [name, state, productOnly] = entry;
                 var label = name + (target && !productOnly ? " (" + target + ")" : "");
-                var hasBackup = state === "Configured" || state === "Backup reported";
-                if (!hasBackup && items.has(label)) return;
-                var action = hasBackup
-                    ? "Test restoring the backup you plan to use for recovery."
-                    : "Backup configuration not assessed. Check your backup system for a recovery point to test.";
-                var link = article ? ' <a href="https://knowledge.broadcom.com/external/article/' + article +
-                    '" target="_blank" rel="noopener noreferrer">Broadcom backup and restore guidance</a>' : "";
-                items.set(label, "<li><strong>" + escape(label) + "</strong> " + action + link + "</li>");
+                var actions = items.get(label) || {};
+                if (actions[state]) return;
+                var encodedLabel = escape(label);
+                var row = "<strong>" + encodedLabel + "</strong>";
+                var source = sources.get(name);
+                var hasBackupCheck = !productOnly;
+                if (state !== "Passing" && hasBackupCheck) {
+                    var resultIndex = resultIndexes ? resultIndexes.get(result) : index;
+                    row = '<a data-backup-check href="#check-' + resultIndex + '" aria-label="View ' + encodedLabel +
+                        ' backup check">' + row + "</a>";
+                } else if (source) {
+                    row += ' <a href="' + source[0] + '" target="_blank" rel="noopener noreferrer">' + source[1] + "</a>";
+                }
+                actions[state] = "<li>" + row + "</li>";
+                items.set(label, actions);
             });
         });
         if (!items.size) return "";
-        return '<details class="readiness-attention"' + (items.size <= 5 ? " open" : "") +
-            "><summary>Backup restore tests (" + items.size + ")</summary>" +
-            "<p>Before upgrading, follow the restore procedure for your installed release in an isolated environment. " +
-            "Use a backup you can access independently of the source system. Verify that the recovered service or configuration works.</p>" +
-            "<ul>" + Array.from(items.values()).join("") + "</ul></details>";
+        var reminders = Array.from(items.values());
+        var sections = groups.map(function (group) {
+            var rows = reminders.map(function (item) {
+                if (group.state === "Verify" && (item.Passing || item["Not configured"])) return "";
+                return item[group.state];
+            }).filter(Boolean);
+            if (!rows.length) return "";
+            return "<p><strong>" + group.heading + ".</strong> " + group.action + "</p><ul>" +
+                rows.join("") + "</ul>";
+        }).join("");
+        return '<details class="readiness-attention" open><summary>Backup and restore readiness (' + items.size +
+            ")</summary>" + sections +
+            "<p>Use a backup method your component supports for the installed release. For snapshot-based VM backups, check whether it supports recovery from a crash-consistent backup.</p></details>";
     }
 
-    VcfUpgradePrecheckUI.buildUpgradeReviewHtml = function (results, execution) {
+    VcfUpgradePrecheckUI.buildUpgradeReviewHtml = function (results, execution, resultIndexes) {
         var warnings = [];
         var unverified = 0;
         var escape = VcfUpgradePrecheckUI.escapeHtml;
@@ -321,7 +353,7 @@
             html += '<details class="readiness-attention"' + (warnings.length <= 5 ? " open" : "") +
                 "><summary>Review before upgrade (" + warnings.length + ")</summary><ul>" + warnings.join("") + "</ul></details>";
         }
-        return html + buildBackupRestoreHtml(results);
+        return html + buildBackupRestoreHtml(results, resultIndexes);
     };
     // TEST-EXTRACT-READINESS-END
 
@@ -1038,8 +1070,11 @@
         container.innerHTML = "";
         var skipped = visible.filter(function (result) { return result.status === "Skipped"; });
         var nonSkipped = visible.filter(function (result) { return result.status !== "Skipped"; });
+        var indexes = new Map(results.map(function (result, index) { return [result, index]; }));
         nonSkipped.forEach(function (result) {
-            container.appendChild(renderResultRow(result));
+            var row = renderResultRow(result);
+            row.id = "check-" + indexes.get(result);
+            container.appendChild(row);
         });
         if (skipped.length > 0) {
             container.appendChild(renderSkipGroupRow(skipped));
