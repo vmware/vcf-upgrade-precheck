@@ -1,0 +1,368 @@
+# Copyright (c) 2026 Broadcom. All Rights Reserved.
+# Broadcom Confidential. The term "Broadcom" refers to Broadcom Inc.
+# and/or its subsidiaries.
+#
+# =============================================================================
+#
+# SOFTWARE LICENSE AGREEMENT
+#
+# Copyright (c) CA, Inc. All rights reserved.
+#
+# You are hereby granted a non-exclusive, worldwide, royalty-free license
+# under CA, Inc.'s copyrights to use, copy, modify, and distribute this
+# software in source code or binary form for use in connection with CA, Inc.
+# products.
+#
+# This copyright notice shall be included in all copies or substantial
+# portions of the software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+# IN THE SOFTWARE.
+#
+"""Durable failure evidence and bounded continuation after a launcher terminates."""
+
+import json
+import os
+import shutil
+import stat
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .json_utils import _load_latest_findings_json
+from .permissions import private_file
+
+MAX_CRASH_RECOVERIES = 3
+MAX_CHECK_CRASH_RETRIES = 1
+MEMORY_FAILURE_EXIT_CODES = frozenset({0x8007000E, 0xC0000017})
+CHECK_START_PREFIX = "VCF_UPGRADE_PRECHECK_CHECK_START: "
+CHECK_END_PREFIX = "VCF_UPGRADE_PRECHECK_CHECK_END: "
+RESUMABLE_HARDWARE_CHECK_IDS = frozenset({"esx_hardware_detail", "esx_io_device_compatibility", "vsan_hcl_compliance", "esx_boot_storage_readiness"})
+
+
+MAX_CHECKS_PER_PROCESS = 8
+ISOLATED_CHECK_IDS = frozenset({
+    "esx_hardware_detail", "esx_io_device_compatibility", "vsan_hcl_compliance",
+    "vsan_diskformat_version_check", "vcenter_upgrade_placement_capacity", "vcenter_snapshot_size",
+})
+
+
+def active_recovery_status(item):
+    """Expose automatic recovery only for the active run and its bounded retry ledger."""
+    if item.get("status") not in {"running", "pending"}:
+        return None
+    pressure = item.get("memoryPressureEvent") or {}
+    check_id = pressure.get("CheckId") or item.get("retryingCheckId")
+    if not check_id or check_id not in item.get("checkIds", []):
+        return None
+    attempts = item.get("crashRetryCounts", {}).get(check_id, 0)
+    phase = "retrying"
+    if pressure:
+        phase = "pausing" if attempts < MAX_CHECK_CRASH_RETRIES else "exhausted"
+        failed_checks = set(item.get("crashRetryCounts", {})) | set(item.get("crashedCheckIds", [])) | {check_id}
+        if phase == "pausing" and (pressure.get("Workers", 1) <= 1 or len(failed_checks) > MAX_CRASH_RECOVERIES):
+            phase = "unavailable"
+    memory = bool(pressure) or any(event.get("checkId") == check_id
+                                 for event in item.get("memoryBackoffEvents", []))
+    return {"checkId": check_id, "phase": phase, "reason": "memory" if memory else "process",
+            "attempt": max(1, attempts), "maxAttempts": MAX_CHECK_CRASH_RETRIES}
+
+
+def process_check_batch(check_ids):
+    """Bound SDK/cache lifetime; expensive inventories receive a fresh process of their own."""
+    check_ids = [check for check in check_ids if check not in {"sddc_check_health_summary", "sddc_pre_check_ui"}] + [check for check in check_ids if check in {"sddc_check_health_summary", "sddc_pre_check_ui"}]
+    batch = []
+    for check_id in check_ids:
+        if check_id in ISOLATED_CHECK_IDS:
+            if not batch:
+                batch.append(check_id)
+            break
+        batch.append(check_id)
+        if len(batch) == MAX_CHECKS_PER_PROCESS:
+            break
+    return batch
+
+
+def process_failure_reason(exit_code):
+    code = exit_code & 0xFFFFFFFF
+    if code in (0x800703E9, 0xC00000FD):
+        cause = "a stack overflow"
+    elif code in MEMORY_FAILURE_EXIT_CODES:
+        cause = "an out-of-memory failure"
+    else:
+        cause = "an unexpected process termination"
+    return f"PowerShell stopped because of {cause} (exit code {exit_code}, 0x{code:08X})."
+
+
+def write_report(path, payload, *, replace_attempts=1):
+    """Replace a private report atomically without following a destination symlink."""
+    path = Path(path)
+    if path.exists() or path.is_symlink():
+        private_file(path)
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream, ensure_ascii=False, separators=(",", ":"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        private_file(Path(temporary))
+        for attempt in range(replace_attempts):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt + 1 == replace_attempts:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def completed_ids(item, report):
+    """A manager-scoped check is complete only after every selected manager returned evidence."""
+    rows = report.get("results", [])
+    if item.get("environmentType") != "VCF9":
+        scoped = {row.get("CheckId") for row in report.get("scope", {}).get("checkOutcomes", [])
+                  if isinstance(row, dict) and row.get("Outcome") in ("mode", "endpoint", "domain", "absent")
+                  and row.get("CheckId") in item["checkIds"]}
+        return scoped | {row.get("CheckId") for row in rows if isinstance(row, dict)}
+    environment_ids = set(item.get("environmentCheckIds", []))
+    managers = item.get("vcf9Run", {}).get("sddcManagers", [])
+    identities = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        check_id = row.get("CheckId")
+        identities.setdefault(check_id, set())
+        for index, manager in enumerate(managers):
+            name = manager.get("instanceName") or manager.get("fqdn")
+            component = str(row.get("Component") or "")
+            target = str(row.get("TargetComponent") or "").lower()
+            if component.endswith(f" ({name})") or target == str(manager.get("fqdn") or "").lower():
+                identities[check_id].add(index)
+    return {check_id for check_id, targets in identities.items()
+            if check_id in environment_ids or (managers and len(targets) == len(managers) and
+                (check_id != "vcenter_snapshot_size" or any(row.get("CheckId") == check_id and
+                 row.get("Component") == "Fleet Appliances" for row in rows)))}
+
+
+def launch_completion_failure(item, report, catalog):
+    """Require durable evidence for every launched check, independently of stdout markers."""
+    if not isinstance(report, dict) or report.get("runId") != item["runId"]:
+        return "PowerShell exited without a report for this scan."
+    scope = report.get("scope", {})
+    if (not isinstance(report.get("results"), list) or not isinstance(scope, dict)
+            or not isinstance(scope.get("checkOutcomes", []), list)
+            or not isinstance(scope.get("excludedAreas", []), list)):
+        return "PowerShell exited without a valid evidence report for this scan."
+    excluded = {row["area"] for row in scope.get("excludedAreas", [])
+                if isinstance(row, dict) and isinstance(row.get("area"), str) and row["area"]}
+    finished = completed_ids(item, report) | set(item.get("crashedCheckIds", []))
+    missing = [check_id for check_id in item.get("launchedCheckIds", item["checkIds"])
+               if check_id not in finished and catalog.get(check_id, {}).get("area") not in excluded]
+    if missing or item.get("activeCheckId"):
+        return "PowerShell exited before every selected check returned complete evidence."
+    return None
+
+
+def record_process_cancellation(directory, item):
+    """Persist cancellation without replacing committed findings with fabricated check results."""
+    report = _load_latest_findings_json(directory / "latest.json")
+    if not isinstance(report, dict) or report.get("runId") != item["runId"] or not isinstance(report.get("results"), list):
+        report = {"runId": item["runId"], "startedAt": item.get("runStartedAt"), "checkIds": item["checkIds"], "results": []}
+    finished = completed_ids(item, report) - {item.get("activeCheckId")}
+    report["completedAt"] = datetime.now(timezone.utc).isoformat()
+    report["execution"] = {**report.get("execution", {}), "status": "cancelled",
+                           "reason": "The scan was cancelled. Completed findings were retained.",
+                           "unassessedCheckIds": [check_id for check_id in item["checkIds"] if check_id not in finished]}
+    summarize(report)
+    persist_reports(directory, report)
+    return report
+
+
+def read_memory_pressure_event(directory, item, process_id):
+    """Accept only an attempt-owned, bounded hardware resource signal, never Error text."""
+    raw_path = item.get("memoryPressurePath")
+    if not isinstance(raw_path, str) or not raw_path:
+        return None
+    path = Path(raw_path)
+    if path.parent.resolve() != directory.resolve() or not path.name.startswith(f".memory-pressure-{item['runId']}-") or path.suffix != ".json":
+        return None
+    try:
+        metadata = path.lstat()
+        if not stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode) or metadata.st_size > 8192 or getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            return None
+        with path.open(encoding="utf-8-sig") as stream:
+            payload = stream.read(8193)
+        if len(payload) > 8192:
+            return None
+        event = json.loads(payload)
+    except (OSError, ValueError, UnicodeError):
+        return None
+    if not isinstance(event, dict) or type(event.get("Version")) is not int or event["Version"] != 1 or event.get("RunId") != item["runId"] or type(event.get("ProcessId")) is not int or event["ProcessId"] != process_id or event.get("Reason") != "allocation-failure":
+        return None
+    if not isinstance(event.get("CheckId"), str) or event["CheckId"] not in RESUMABLE_HARDWARE_CHECK_IDS or event["CheckId"] not in item.get("launchedCheckIds", item["checkIds"]):
+        return None
+    if type(event.get("Workers")) is not int or not 1 <= event["Workers"] <= 50:
+        return None
+    return event
+
+
+def native_memory_pressure_event(item, exit_code):
+    """Recognize documented OOM exits only for the resumable hardware checks."""
+    active = item.get("activeCheckId")
+    if (exit_code & 0xFFFFFFFF) not in MEMORY_FAILURE_EXIT_CODES or not isinstance(active, str) or active not in RESUMABLE_HARDWARE_CHECK_IDS or active not in item.get("launchedCheckIds", item["checkIds"]):
+        return None
+    workers = item.get("hostWorkerCeiling", 10)
+    settings = item.get("hardwareCollectionSettings", {})
+    if settings.get("hardwareCollectionMode") == "Isolated" or (settings.get("hardwareCollectionMode") == "Automatic" and not item.get("domainExecution")):
+        workers = min(workers, settings.get("hardwareCollectionMaxProcesses", 4))
+    return {"CheckId": active, "Workers": workers, "Reason": "native-oom"}
+
+
+def memory_backoff_update(item, event):
+    """Lower only this run's temporary host ceiling, preserving its shared retry ledger."""
+    previous = min(item.get("hostWorkerCeiling", event["Workers"]), event["Workers"])
+    reduced = max(1, previous // 2)
+    history = [*item.get("memoryBackoffEvents", []), {"checkId": event["CheckId"], "fromWorkers": previous,
+               "toWorkers": reduced, "reason": event["Reason"]}]
+    return {"hostWorkerCeiling": reduced, "memoryBackoffEvents": history}
+
+
+def crash_recovery_plan(item, report, active, crashes, *, allow_retry=True):
+    """Retry one interrupted check once, then retain its Error and continue pending checks."""
+    if active not in item["checkIds"] or active in item.get("crashedCheckIds", []):
+        return None
+    attempts = dict(item.get("crashRetryCounts", {}))
+    if len(set(attempts) | set(crashes)) > MAX_CRASH_RECOVERIES:
+        return None
+    retrying = allow_retry and attempts.get(active, 0) < MAX_CHECK_CRASH_RETRIES
+    terminal = list(item.get("crashedCheckIds", [])) if retrying else crashes
+    if retrying:
+        attempts[active] = attempts.get(active, 0) + 1
+    finished = completed_ids(item, report) - {active}
+    pending = [check_id for check_id in item["checkIds"]
+               if check_id not in finished and check_id not in terminal and check_id != active]
+    if retrying:
+        pending.insert(0, active)
+    if not pending:
+        return None
+    return {"recoveryCheckIds": pending, "crashedCheckIds": terminal,
+            "crashRetryCounts": attempts, "retryingCheckId": active if retrying else None}
+
+
+def discard_host_checkpoints(directory, run_id):
+    """Remove redundant host evidence only after the complete report is durable."""
+    if not run_id or any(character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for character in run_id):
+        raise ValueError("Invalid checkpoint run identity")
+    root = directory / f".host-evidence-{run_id}"
+    if root.is_symlink():
+        raise OSError("Host checkpoint root must not be a symbolic link")
+    try:
+        shutil.rmtree(root)
+    except FileNotFoundError:
+        pass
+
+
+def annotate_recovered_report(report, item):
+    """Describe exhausted crashes separately from successfully retried check executions."""
+    terminal = list(item.get("crashedCheckIds", []))
+    attempts = dict(item.get("crashRetryCounts", {}))
+    summarize(report)
+    errors = any(row.get("Status") == "Error" for row in report.get("results", []) if isinstance(row, dict))
+    reason = item.get("failureReason", "") if terminal else "Interrupted checks were retried once in fresh PowerShell processes."
+    report["execution"] = {"status": "completed_with_errors" if terminal or errors else "completed",
+                           "reason": reason, "crashedCheckIds": terminal,
+                           "retriedCheckIds": list(attempts), "crashRetryCounts": attempts,
+                           "memoryBackoffEvents": list(item.get("memoryBackoffEvents", []))}
+
+
+def record_process_failure(directory, item, exit_code, catalog, reason=None):
+    """Retain committed findings and add an explicit unassessed outcome for the interrupted check."""
+    run_id = item["runId"]
+    report = _load_latest_findings_json(directory / "latest.json")
+    if not isinstance(report, dict) or report.get("runId") != run_id or not isinstance(report.get("results"), list):
+        report = {"runId": run_id, "startedAt": item.get("runStartedAt"), "checkIds": item["checkIds"], "results": []}
+    active = item.get("activeCheckId")
+    if active not in item["checkIds"]:
+        active = None
+    reason = reason or process_failure_reason(exit_code)
+    report["results"] = [row for row in report["results"]
+                         if not (isinstance(row, dict) and row.get("CheckId") == active and row.get("ProcessFailure"))]
+    check_id = active or "scan_execution"
+    entry = catalog.get(check_id, {})
+    detail = f"{reason} This check was not fully assessed. Completed findings were retained."
+    failure = {
+        "CheckId": check_id, "Area": entry.get("area", "Scan"),
+        "DisplayName": entry.get("displayName", "Scan execution"), "Status": "Error",
+        "Blocking": bool(entry.get("blocking", True)), "Detail": detail, "Exception": reason,
+        "TargetComponent": item.get("name", ""), "Component": "Scan execution",
+        "ProcessFailure": True,
+        "Remediation": "Export the support bundle and investigate the process failure before treating this check as assessed.",
+    }
+    managers = item.get("vcf9Run", {}).get("sddcManagers", [])
+    if active and item.get("environmentType") == "VCF9" and active not in item.get("environmentCheckIds", []) and managers:
+        for manager in managers:
+            name = manager.get("instanceName") or manager.get("fqdn")
+            component = f"{failure['Area']} ({name})"
+            if not any(row.get("CheckId") == active and row.get("Component") == component for row in report["results"]):
+                report["results"].append({**failure, "Component": component, "TargetComponent": manager["fqdn"],
+                                          "InstanceName": name if name != manager["fqdn"] else ""})
+        if not any(row.get("CheckId") == active and row.get("ProcessFailure") for row in report["results"]):
+            report["results"].append(failure)
+    else:
+        report["results"].append(failure)
+    crashes = list(item.get("crashedCheckIds", []))
+    if active and active not in crashes:
+        crashes.append(active)
+    finished = completed_ids(item, report)
+    report["execution"] = {"status": "failed", "reason": reason, "exitCode": exit_code,
+                           "crashedCheckIds": crashes,
+                           "unassessedCheckIds": [check_id for check_id in item["checkIds"]
+                                                  if check_id not in finished or check_id in crashes]}
+    if item.get("memoryBackoffEvents"):
+        report["execution"]["memoryBackoffEvents"] = item["memoryBackoffEvents"]
+    report["completedAt"] = datetime.now(timezone.utc).isoformat()
+    summarize(report)
+    persist_reports(directory, report)
+    return report, active, crashes, reason
+
+
+def summarize(report):
+    summary = {key: 0 for key in ("total", "pass", "warning", "fail", "error", "skipped", "blockingFailures")}
+    for row in report.get("results", []):
+        status = str(row.get("Status", "")).lower()
+        summary["total"] += 1
+        if status in summary:
+            summary[status] += 1
+        if status == "fail" and row.get("Blocking"):
+            summary["blockingFailures"] += 1
+    report["summary"] = summary
+
+
+def persist_reports(directory, report):
+    """Update only snapshots belonging to this run; preserve earlier runs and recovery seeds."""
+    targets = [directory / "latest.json"]
+    try:
+        started = datetime.fromisoformat(str(report.get("startedAt", "")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        started = None
+    for path in directory.glob("*.json"):
+        if path.name == "latest.json" or path.name.startswith("."):
+            continue
+        if started is not None and path.stat().st_mtime < started:
+            continue
+        candidate = _load_latest_findings_json(path)
+        if isinstance(candidate, dict) and candidate.get("runId") == report["runId"]:
+            targets.append(path)
+    if len(targets) == 1:
+        targets.append(directory / f"run-{report['runId']}.json")
+    for target in targets:
+        write_report(target, report)

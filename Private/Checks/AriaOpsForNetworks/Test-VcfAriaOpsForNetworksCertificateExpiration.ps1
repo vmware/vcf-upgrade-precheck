@@ -1,0 +1,555 @@
+# Copyright (c) 2026 Broadcom. All Rights Reserved.
+# Broadcom Confidential. The term "Broadcom" refers to Broadcom Inc.
+# and/or its subsidiaries.
+#
+# =============================================================================
+#
+# SOFTWARE LICENSE AGREEMENT
+#
+# Copyright (c) CA, Inc. All rights reserved.
+#
+# You are hereby granted a non-exclusive, worldwide, royalty-free license
+# under CA, Inc.'s copyrights to use, copy, modify, and distribute this
+# software in source code or binary form for use in connection with CA, Inc.
+# products.
+#
+# This copyright notice shall be included in all copies or substantial
+# portions of the software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+# IN THE SOFTWARE.
+#
+# =============================================================================
+#region AriaOpsForNetworks
+function ConvertFrom-VcfAriaOpsForNetworksCertificateDate {
+
+    <#
+        .SYNOPSIS
+        Converts an Aria Operations for Networks certificate epoch date to UTC.
+        .DESCRIPTION
+        Accepts Unix seconds or milliseconds and returns null for missing, invalid, or out-of-range values.
+        .PARAMETER Value
+        The API valid_to value.
+        .OUTPUTS
+        [DateTime] UTC or null.
+        .EXAMPLE
+        ConvertFrom-VcfAriaOpsForNetworksCertificateDate -Value 1767225600000
+        .NOTES
+        The API schema does not state the epoch unit, so seconds and milliseconds are accepted.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([DateTime])]
+    Param (
+        [Parameter(Mandatory = $false)] [AllowNull()] [Object]$Value
+    )
+
+    $epoch = [Int64]0
+    if (-not [Int64]::TryParse("$Value".Trim(), [Ref]$epoch) -or $epoch -le 0) {
+        return $null
+    }
+    try {
+        if ($epoch -lt 100000000000) {
+            return [DateTimeOffset]::FromUnixTimeSeconds($epoch).UtcDateTime
+        }
+        return [DateTimeOffset]::FromUnixTimeMilliseconds($epoch).UtcDateTime
+    } catch [System.ArgumentOutOfRangeException] {
+        return $null
+    }
+}
+function Get-VcfAriaOpsForNetworksCertificateResult {
+
+    <#
+        .SYNOPSIS
+        Evaluates certificates presented by platform nodes.
+        .DESCRIPTION
+        Creates one row for each platform node HTTPS certificate. Proxy nodes are excluded.
+        .PARAMETER Response
+        Platform node certificate records gathered from HTTPS endpoints.
+        .PARAMETER Now
+        The current UTC time.
+        .PARAMETER WarningThresholdDays
+        Days before expiration that trigger a warning.
+        .OUTPUTS
+        [PSCustomObject] with Status, Detail, and Rows.
+        .EXAMPLE
+        Get-VcfAriaOpsForNetworksCertificateResult -Response $response -Now ([DateTime]::UtcNow) -WarningThresholdDays 45
+        .NOTES
+        Each platform node has a separate result row.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [DateTime]$Now,
+        [Parameter(Mandatory = $true)] [AllowNull()] [PSObject]$Response,
+        [Parameter(Mandatory = $true)] [ValidateRange(31, 365)] [Int]$WarningThresholdDays
+    )
+
+    $rows = [System.Collections.Generic.List[PSCustomObject]]::new()
+    $flagged = [System.Collections.Generic.List[String]]::new()
+    $nowUtc = $Now.ToUniversalTime()
+    foreach ($certificate in @($Response.certificates)) {
+        if (-not $certificate) { continue }
+        $platformNodes = @($certificate.node_info) | Where-Object { $_ -and $_.node_type -eq 'PLATFORM_VM' }
+        if ($platformNodes.Count -eq 0) { continue }
+        $expiryDate = ConvertFrom-VcfAriaOpsForNetworksCertificateDate -Value $certificate.valid_to
+        foreach ($node in $platformNodes) {
+            $nodeName = if ($node.name) { "$($node.name)" } elseif ($node.ip_address) { "$($node.ip_address)" } else { "$($node.id)" }
+            $certificateName = if ($certificate.name) { "$($certificate.name)" } else { "$($certificate.id)" }
+            $status = 'Pass'
+            $daysRemaining = $null
+            $expiryLabel = "$($certificate.valid_to)"
+            if ($null -eq $expiryDate) {
+                $status = 'Fail'
+                $flagged.Add("${nodeName}/${certificateName}: invalid expiration date `"$expiryLabel`"")
+            } else {
+                $expiryLabel = $expiryDate.ToString('yyyy-MM-dd')
+                $daysRemaining = [Math]::Floor(($expiryDate - $nowUtc).TotalDays)
+                if ($daysRemaining -le 30) {
+                    $status = 'Fail'
+                    $flagged.Add("${nodeName}/${certificateName}: critical expiry (30 whole days or fewer), expires on $expiryLabel")
+                } elseif ($expiryDate -le $nowUtc.AddDays($WarningThresholdDays)) {
+                    $status = 'Warning'
+                    $flagged.Add("${nodeName}/${certificateName}: expires on $expiryLabel ($daysRemaining day(s) remaining)")
+                }
+            }
+            $rows.Add([PSCustomObject]@{ Node = $nodeName; Certificate = $certificateName; Purpose = $certificate.purpose; ExpiryDate = $expiryLabel; DaysRemaining = $daysRemaining; Status = $status })
+        }
+    }
+    if ($rows.Count -eq 0) {
+        return [PSCustomObject]@{ Status = 'Fail'; Detail = 'No platform node HTTPS certificates could be evaluated.'; Rows = @() }
+    }
+    $overallStatus = 'Pass'
+    if (@($rows | Where-Object { $_.Status -eq 'Warning' }).Count -gt 0) { $overallStatus = 'Warning' }
+    if (@($rows | Where-Object { $_.Status -eq 'Fail' }).Count -gt 0) { $overallStatus = 'Fail' }
+    $detail = if ($overallStatus -eq 'Pass') { "All $($rows.Count) platform node certificate(s) expire more than $WarningThresholdDays day(s) from now." } else { $flagged.ToArray() -join '; ' }
+    return [PSCustomObject]@{ Status = $overallStatus; Detail = $detail; Rows = $rows.ToArray() }
+}
+function Get-VcfAriaOpsForNetworksPresentedCertificate {
+
+    <#
+        .SYNOPSIS
+        Reads the HTTPS certificate presented by an Aria Operations for Networks node.
+        .DESCRIPTION
+        Connects directly to a platform node and reads its leaf certificate even when it is expired or self-signed.
+        .PARAMETER HostName
+        The platform node IP address or hostname.
+        .OUTPUTS
+        [System.Security.Cryptography.X509Certificates.X509Certificate2] The presented leaf certificate.
+        .EXAMPLE
+        Get-VcfAriaOpsForNetworksPresentedCertificate -HostName '192.0.2.10'
+        .NOTES
+        Certificate validation is deliberately deferred to the caller's expiration check.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([System.Security.Cryptography.X509Certificates.X509Certificate2])]
+    Param (
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$HostName
+    )
+
+    return Get-VcfUpgradePrecheckPresentedHttpsCertificate -HostName $HostName
+
+}
+function Get-VcfAriaOpsForNetworksPresentedCertificateResult {
+
+    <#
+        .SYNOPSIS
+        Evaluates HTTPS certificates presented by Aria Operations for Networks platform nodes.
+        .DESCRIPTION
+        Discovers platform nodes through the infrastructure API and inspects each node's presented HTTPS certificate.
+        .PARAMETER InventoryResponse
+        Previously read expanded-node API response.
+        .PARAMETER Now
+        The current UTC time.
+        .PARAMETER Session
+        The connected Aria Operations for Networks session.
+        .PARAMETER WarningThresholdDays
+        Days before expiration that trigger a warning.
+        .OUTPUTS
+        [PSCustomObject] with Status, Detail, and Rows.
+        .EXAMPLE
+        Get-VcfAriaOpsForNetworksPresentedCertificateResult -Session $session -Now ([DateTime]::UtcNow) -WarningThresholdDays 45
+        .NOTES
+        The Aria Operations for Networks 6.x API does not expose installed certificate inventory.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter()] [AllowNull()] [PSObject]$InventoryResponse,
+        [Parameter(Mandatory = $true)] [DateTime]$Now,
+        [Parameter(Mandatory = $true)] [PSObject]$Session,
+        [Parameter(Mandatory = $true)] [ValidateRange(31, 365)] [Int]$WarningThresholdDays
+    )
+
+    if (-not $PSBoundParameters.ContainsKey('InventoryResponse')) {
+        $InventoryResponse = Invoke-VcfUpgradePrecheckAriaOpsForNetworksApi -Session $Session -Path '/api/ni/infra/expanded-nodes'
+    }
+    $certificates = [System.Collections.Generic.List[PSCustomObject]]::new()
+    $failedNodes = [System.Collections.Generic.List[String]]::new()
+    foreach ($node in @($InventoryResponse.results)) {
+        if (-not $node -or $node.node_type -ne 'PLATFORM_VM') { continue }
+        $hostName = if ($node.ip_address) { "$($node.ip_address)" } else { "$($node.ipv6_address)" }
+        $nodeName = if ($node.name) { "$($node.name)" } else { $hostName }
+        if ([String]::IsNullOrWhiteSpace($hostName)) {
+            $failedNodes.Add("${nodeName}: no IP address returned")
+            continue
+        }
+        try {
+            $certificate = Get-VcfAriaOpsForNetworksPresentedCertificate -HostName $hostName
+            $certificates.Add([PSCustomObject]@{
+                name = $certificate.Subject
+                purpose = 'HTTPS'
+                valid_to = ([DateTimeOffset]$certificate.NotAfter.ToUniversalTime()).ToUnixTimeMilliseconds()
+                node_info = @([PSCustomObject]@{ node_type = 'PLATFORM_VM'; name = $nodeName })
+            })
+        } catch {
+            $failedNodes.Add("${nodeName}: $($_.Exception.Message)")
+        }
+    }
+    $evaluation = Get-VcfAriaOpsForNetworksCertificateResult -Response ([PSCustomObject]@{ certificates = $certificates.ToArray() }) -Now $Now -WarningThresholdDays $WarningThresholdDays
+    if ($failedNodes.Count -gt 0) {
+        $evaluation.Status = 'Fail'
+        $readError = "Could not read platform HTTPS certificates from $($failedNodes -join ', ')."
+        $evaluation | Add-Member -NotePropertyName ReadError -NotePropertyValue $readError
+        $evaluation.Detail = "$readError $($evaluation.Detail)"
+    }
+    return $evaluation
+}
+function Get-VcfAriaOpsForNetworksGuestCertificateResult {
+
+    <#
+        .SYNOPSIS
+        Checks installed platform appliance certificates through vCenter guest operations.
+        .DESCRIPTION
+        Reads the nginx certificate on each configured platform appliance VM with the support account.
+        .PARAMETER Context
+        The VcfUpgradePrecheck.Context object.
+        .PARAMETER Endpoint
+        Configured Aria Operations for Networks endpoint.
+        .PARAMETER Now
+        Current UTC time.
+        .PARAMETER WarningThresholdDays
+        Days before expiration that trigger a warning.
+        .OUTPUTS
+        [PSCustomObject] with Status, Detail, and Rows.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter(Mandatory = $true)] [PSObject]$Endpoint,
+        [Parameter(Mandatory = $true)] [DateTime]$Now,
+        [Parameter(Mandatory = $true)] [ValidateRange(31, 365)] [Int]$WarningThresholdDays
+    )
+
+    $vmNames = @($Endpoint.VmNamesPlatformAppliances | Where-Object { -not [String]::IsNullOrWhiteSpace([String]$_) })
+    if ($vmNames.Count -eq 0) {
+        return [PSCustomObject]@{ Status = 'Fail'; Detail = 'No platform appliance VM names are configured for the GuestOS certificate check. Add the Platform VM names in the environment editor.'; Rows = @() }
+    }
+    if ([String]::IsNullOrWhiteSpace([String]$Endpoint.VCenterFqdn)) {
+        return [PSCustomObject]@{ Status = 'Fail'; Detail = 'A vCenter FQDN is required for the platform appliance GuestOS certificate check.'; Rows = @() }
+    }
+    try {
+        Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $Endpoint.VCenterFqdn
+        $credential = Get-VcfUpgradePrecheckAriaVCenterRootCredential -Context $Context -Fqdn $Endpoint.VCenterFqdn -VmName $vmNames -Username support
+    } catch {
+        return [PSCustomObject]@{ Status = 'Fail'; Detail = "Cannot prepare platform appliance GuestOS certificate check: $($_.Exception.Message)"; Rows = @() }
+    }
+    $certificates = [System.Collections.Generic.List[PSCustomObject]]::new()
+    $failedNodes = [System.Collections.Generic.List[String]]::new()
+    $command = 'sudo openssl x509 -noout -enddate -subject -in /etc/nginx/ssl/vnera.com.crt'
+    $vCenterCacheKey = $Endpoint.VCenterFqdn.ToLowerInvariant()
+    foreach ($vmName in $vmNames) {
+        $vmCacheKey = "$vCenterCacheKey|$($vmName.ToLowerInvariant())"
+        if ($Context.AriaRequiredVmRootCredentials.ContainsKey($vmCacheKey) -and -not $Context.AriaVmRootCredentials.ContainsKey($vmCacheKey)) {
+            $failedNodes.Add("${vmName}: shell credential missing; re-enter its password.")
+            continue
+        }
+        $nodeCredential = $credential
+        if ($Context.AriaVmRootCredentials.ContainsKey($vmCacheKey)) {
+            $nodeCredential = $Context.AriaVmRootCredentials[$vmCacheKey]
+        }
+        $result = Invoke-VcfApplianceCommand -VmName $vmName -Server $Endpoint.VCenterFqdn -Credential $nodeCredential -ScriptText $command
+        if (-not $result.Success) {
+            $failedNodes.Add("${vmName}: $($result.ErrorMessage)")
+            continue
+        }
+        $dateMatch = [Regex]::Match([String]$result.ScriptOutput, '(?m)^notAfter=([^\r\n]+)')
+        $date = [DateTime]::MinValue
+        $styles = [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal
+        $dateText = $dateMatch.Groups[1].Value.Trim() -replace '\s+', ' '
+        if (-not $dateMatch.Success -or -not [DateTime]::TryParseExact($dateText, "MMM d HH:mm:ss yyyy 'GMT'", [System.Globalization.CultureInfo]::InvariantCulture, $styles, [Ref]$date)) {
+            $failedNodes.Add("${vmName}: invalid certificate expiration date `"$dateText`"")
+            continue
+        }
+        $subjectMatch = [Regex]::Match([String]$result.ScriptOutput, '(?m)^subject=(.*)$')
+        $certificateName = if ($subjectMatch.Success) { $subjectMatch.Groups[1].Value.Trim() } else { 'nginx HTTPS' }
+        $certificates.Add([PSCustomObject]@{
+            name = $certificateName
+            purpose = 'Installed nginx HTTPS'
+            valid_to = ([DateTimeOffset]$date).ToUnixTimeMilliseconds()
+            node_info = @([PSCustomObject]@{ node_type = 'PLATFORM_VM'; name = $vmName })
+        })
+    }
+    $evaluation = Get-VcfAriaOpsForNetworksCertificateResult -Response ([PSCustomObject]@{ certificates = $certificates.ToArray() }) -Now $Now -WarningThresholdDays $WarningThresholdDays
+    if ($failedNodes.Count -gt 0) {
+        $evaluation.Status = 'Fail'
+        $readError = "Could not read installed platform certificates from $($failedNodes -join ', ')."
+        $evaluation | Add-Member -NotePropertyName ReadError -NotePropertyValue $readError
+        $evaluation.Detail = "$readError $($evaluation.Detail)"
+    } else {
+        $evaluation.Detail = "Installed nginx certificate: $($evaluation.Detail)"
+    }
+    return $evaluation
+}
+function Get-VcfAriaOpsForNetworksPlatformCertificateAssessment {
+
+    <#
+        .SYNOPSIS
+        Evaluates expiration and configured endpoint identities for one Networks platform.
+        .DESCRIPTION
+        Reads the installed platform certificates through guest operations when configured.
+        Otherwise reads the HTTPS certificates presented by platform nodes discovered via the API.
+        .OUTPUTS
+        [PSCustomObject] The platform certificate result.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter()] [AllowEmptyString()] [String]$DisplayName = '',
+        [Parameter()] [AllowNull()] [PSObject]$Endpoint,
+        [Parameter()] [AllowNull()] [PSObject]$Inventory,
+        [Parameter(Mandatory = $true)] [DateTime]$Now,
+        [Parameter(Mandatory = $true)] [DateTime]$StartedAt,
+        [Parameter(Mandatory = $true)] [PSObject]$Target,
+        [Parameter(Mandatory = $true)] [Int]$WarningThresholdDays
+    )
+
+    $checkId = 'aria_ops_for_networks_certificate_expiration'
+    $component = 'Aria Operations for Networks'
+    $useGuestOs = $Endpoint -and -not [String]::IsNullOrWhiteSpace([String]$Endpoint.VCenterFqdn)
+    if ($Target.ConnectError -and -not $useGuestOs) {
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail -TargetComponent $Target.Fqdn `
+            -Exception $Target.ConnectError -StartedAt $StartedAt -CompletedAt (Get-Date) `
+            -DisplayName $DisplayName -Component $component
+    }
+    try {
+        if ($useGuestOs) {
+            $evaluation = Get-VcfAriaOpsForNetworksGuestCertificateResult -Context $Context -Endpoint $Endpoint -Now $Now -WarningThresholdDays $WarningThresholdDays
+        } else {
+            $inventoryArgs = @{}
+            if ($Inventory) {
+                if ($Inventory.ReadError) { throw [System.InvalidOperationException]::new($Inventory.ReadError) }
+                $inventoryArgs.InventoryResponse = $Inventory.Response
+            }
+            $evaluation = Get-VcfAriaOpsForNetworksPresentedCertificateResult -Session $Target.Session -Now $Now -WarningThresholdDays $WarningThresholdDays @inventoryArgs
+        }
+    } catch {
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail -TargetComponent $Target.Fqdn `
+            -Exception "Failed to query $component certificates: $($_.Exception.Message)" `
+            -StartedAt $StartedAt -CompletedAt (Get-Date) -DisplayName $DisplayName -Component $component
+    }
+    $platformCertificateEndpoint = $Endpoint
+    if ($Endpoint.VmNamesCollectorAppliances) {
+        $platformCertificateEndpoint = [PSCustomObject]@{
+            CertificateFqdns = @(
+                foreach ($name in $Endpoint.CertificateFqdns) {
+                    $hostName = ([String]$name).Trim().TrimEnd('.')
+                    $shortName = ($hostName -split '\.', 2)[0]
+                    if ($hostName -notin $Endpoint.VmNamesCollectorAppliances -and $shortName -notin $Endpoint.VmNamesCollectorAppliances) {
+                        $name
+                    }
+                }
+            )
+        }
+    }
+    $nodeSet = Get-VcfUpgradePrecheckAriaCertificateNodeSet -Fqdn $Target.Fqdn -Endpoint $platformCertificateEndpoint -IncludeIpAddress
+    $outcome = Get-VcfUpgradePrecheckAriaEndpointCertificateOutcome -Component $component -Endpoint $platformCertificateEndpoint -ProbeHost $nodeSet.ProbeHost -RequiredName $nodeSet.RequiredName -Status $evaluation.Status -Detail $evaluation.Detail -IncludeIpAddress -WarningThresholdDays $WarningThresholdDays
+    $remediationParams = @{}
+    if ($outcome.Remediation) { $remediationParams.Remediation = $outcome.Remediation }
+    $expiryRows = @($evaluation.Rows | ForEach-Object {
+        [PSCustomObject]@{ NodeName = $_.Node; ExpiryDate = $_.ExpiryDate; DaysRemaining = $_.DaysRemaining; IssuedTo = $_.Node; ExpiryStatus = $_.Status }
+    })
+    $reportRows = @(ConvertTo-VcfUpgradePrecheckAriaNodeCertificateReportRow -ExpiryRow $expiryRows -NameRow @($outcome.Rows))
+    if ($Inventory) {
+        $nameDetails = @{}
+        foreach ($nameRow in $outcome.Rows) {
+            if ($nameRow.NameDetail) { $nameDetails[$nameRow.NodeName] = $nameRow.NameDetail }
+        }
+        foreach ($reportRow in $reportRows) {
+            if ($reportRow.EntityName -and $nameDetails.ContainsKey($reportRow.EntityName)) {
+                $reportRow | Add-Member -NotePropertyName NameDetail -NotePropertyValue $nameDetails[$reportRow.EntityName]
+            }
+        }
+        $collectionError = $evaluation.ReadError
+        if (-not $collectionError -and $evaluation.Status -eq 'Fail' -and $expiryRows.Count -eq 0) {
+            $collectionError = $evaluation.Detail
+        }
+        if ($collectionError) { $remediationParams.Exception = $collectionError }
+    }
+    return New-VcfUpgradePrecheckResult -CheckId $checkId -Status $outcome.Status -TargetComponent $Target.Fqdn `
+        -Detail $outcome.Detail -Rows $reportRows -StartedAt $StartedAt -CompletedAt (Get-Date) `
+        -DisplayName $DisplayName -Component $component @remediationParams
+}
+function ConvertTo-VcfAriaOpsForNetworksCertificateReportRow {
+
+    <#
+        .SYNOPSIS
+        Combines platform and Fleet certificate evidence by node.
+        .DESCRIPTION
+        Matches an exact platform FQDN, inventory ID, or IP address. A short hostname also
+        matches the first DNS label when it identifies exactly one inventoried platform.
+        Retains evidence without a matching row and preserves multiple certificates per node.
+        .OUTPUTS
+        [PSCustomObject[]] Report rows with platform and Fleet validation statuses.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject[]])]
+    Param (
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$FleetRow,
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$PlatformRow
+    )
+
+    $fleetPlatforms = @($FleetRow | Where-Object Role -eq 'PLATFORM_VM')
+    $matched = [System.Collections.Generic.HashSet[Object]]::new()
+    $pairs = @(
+        foreach ($row in $PlatformRow) {
+            $name = ([String]$row.EntityName).Trim().TrimEnd('.')
+            $candidateNodes = @($fleetPlatforms | Where-Object {
+                $name -eq $_.Fqdn -or $name -eq $_.Node -or $name -in ($_.IPAddresses -split ', ')
+            })
+            if ($candidateNodes.Count -eq 0 -and $name -notmatch '\.') {
+                $candidateNodes = @($fleetPlatforms | Where-Object { $name -eq ($_.Fqdn -split '\.', 2)[0] })
+            }
+            $node = $null
+            if ($candidateNodes.Count -eq 1) {
+                $node = $candidateNodes[0]
+                $null = $matched.Add($node)
+            }
+            [PSCustomObject]@{ Platform = $row; Fleet = $node }
+        }
+        foreach ($node in $FleetRow) {
+            if (-not $matched.Contains($node)) { [PSCustomObject]@{ Platform = $null; Fleet = $node } }
+        }
+    )
+    foreach ($pair in $pairs) {
+        $platform = $pair.Platform
+        $fleet = $pair.Fleet
+        $status = if ($fleet.Status -eq 'Fail' -or $platform.OverallStatus -eq 'Fail') { 'Fail' }
+        elseif ($platform.OverallStatus -eq 'Warning') { 'Warning' }
+        else { 'Pass' }
+        [PSCustomObject]@{
+            Node = if ($fleet.Fqdn) { $fleet.Fqdn } elseif ($fleet) { $fleet.Node } else { $platform.EntityName }
+            Role = if ($fleet) { $fleet.Role } else { 'PLATFORM_VM' }
+            IPAddresses = $fleet.IPAddresses
+            ExpiryDate = $platform.ExpiryDate
+            DaysRemaining = $platform.DaysRemaining
+            IssuedTo = $platform.IssuedTo
+            ExpiryStatus = $platform.ExpiryStatus
+            'Platform certificate names' = $platform.ContainsNamesStatus
+            'Fleet SAN' = $fleet.Status
+            HttpsDetail = $fleet.HttpsDetail
+            Detail = (@($platform.NameDetail, $fleet.Detail) | Where-Object { $_ }) -join ' '
+            Status = $status
+        }
+    }
+}
+function Test-VcfAriaOpsForNetworksCertificateExpiration {
+
+    <#
+        .SYNOPSIS
+        Checks Networks platform certificate readiness and VCF 9.1 Fleet registration SANs.
+        .DESCRIPTION
+        Checks platform HTTPS certificate expiration and configured endpoint identities.
+        For VCF 9.1, also verifies DNS and IP SANs on platform and collector certificates.
+        .PARAMETER VcfDestinationRelease
+        Upgrade target. A 9.1 target or latest enables Fleet registration SAN validation.
+        .PARAMETER WarningThresholdDays
+        Platform certificate expiration warning window in days.
+        .OUTPUTS
+        [PSCustomObject[]] One result per Networks endpoint.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject[]])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter()] [String]$DisplayName = '',
+        [Parameter()] [ValidateNotNullOrEmpty()] [String]$VcfDestinationRelease = 'latest',
+        [Parameter()] [ValidateRange(31, 365)] [Int]$WarningThresholdDays = 45
+    )
+
+    $startedAt = Get-Date
+    $now = [DateTime]::UtcNow
+    $checkId = 'aria_ops_for_networks_certificate_expiration'
+    $component = 'Aria Operations for Networks'
+    $includeFleet = $VcfDestinationRelease -eq 'latest' -or $VcfDestinationRelease -match '^9\.1(?:\.|$)'
+    $targets = @(Get-VcfUpgradePrecheckAriaOpsForNetworksTarget -Context $Context -SkipConnectionForGuestOs:(-not $includeFleet))
+    if ($targets.Count -eq 0) {
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -Component $component -Status Skipped -DisplayName $DisplayName `
+            -Detail "$component is not deployed in this environment." -SkipReasonTag "$component not deployed" -StartedAt $startedAt -CompletedAt (Get-Date)
+    }
+
+    foreach ($target in $targets) {
+        $resultDisplayName = if ($targets.Count -gt 1) { "$DisplayName ($($target.Name))" } else { $DisplayName }
+        $endpoint = $Context.AriaOpsForNetworksEndpoints | Where-Object Fqdn -eq $target.Fqdn | Select-Object -First 1
+        $fleet = $null
+        if ($includeFleet) {
+            $fleet = Get-VcfAriaOpsForNetworksFleetCertificateAssessment -Context $Context -Endpoint $endpoint -Target $target
+        }
+        $platform = Get-VcfAriaOpsForNetworksPlatformCertificateAssessment -Context $Context -DisplayName $resultDisplayName `
+            -Endpoint $endpoint -Inventory $fleet.Inventory -Now $now -StartedAt $startedAt -Target $target -WarningThresholdDays $WarningThresholdDays
+        if (-not $includeFleet) {
+            $platform
+            continue
+        }
+
+        $rows = @(ConvertTo-VcfAriaOpsForNetworksCertificateReportRow -FleetRow @($fleet.Rows) -PlatformRow @($platform.Rows))
+        $status = if ($fleet.Status -eq 'Fail') { 'Fail' } else { $platform.Status }
+        $platformFindings = @(
+            if ($platform.Exception) { 'Could not verify all platform certificates.' }
+            if (@($platform.Rows | Where-Object { $_.ExpiryStatus -in 'Fail', 'Warning' -and ($_.ExpiryDate -or $_.DaysRemaining -is [ValueType]) }).Count -gt 0) {
+                'Platform certificate expiry needs attention.'
+            }
+            if ($platform.Rows.ContainsNamesStatus -contains 'Fail') { 'Platform certificate name check failed.' }
+        )
+        if ($platformFindings.Count -eq 0 -and $platform.Status -ne 'Pass') {
+            $platformFindings = @($platform.Detail)
+        }
+        $findings = @(
+            $platformFindings
+            if ($fleet.Status -eq 'Fail') {
+                if ($fleet.Rows.Count -gt 0) {
+                    $failed = @($fleet.Rows | Where-Object Status -eq 'Fail').Count
+                    "Fleet SAN check failed on $failed of $($fleet.Rows.Count) nodes."
+                } else {
+                    'Could not verify Fleet registration SANs.'
+                }
+            }
+        )
+        $detail = if ($findings.Count -gt 0) { $findings -join ' ' } else { 'Platform certificate and Fleet SAN checks passed.' }
+        $exception = $platform.Exception
+        if ($fleet.Exception -and $fleet.Exception -ne $fleet.Inventory.ReadError) {
+            $exception = (@($exception, $fleet.Exception) | Where-Object { $_ } | Select-Object -Unique) -join ' '
+        } elseif ($fleet.Exception -and -not $exception) {
+            $exception = $fleet.Exception
+        }
+        $remediationParams = @{}
+        if ($fleet.Status -ne 'Fail' -and $platform.Remediation) { $remediationParams.Remediation = $platform.Remediation }
+        New-VcfUpgradePrecheckResult -CheckId $checkId -Component $component -TargetComponent $target.Fqdn -DisplayName $resultDisplayName `
+            -Status $status -Detail $detail -Exception $exception -Rows $rows -StartedAt $startedAt -CompletedAt (Get-Date) @remediationParams
+    }
+}
+#endregion

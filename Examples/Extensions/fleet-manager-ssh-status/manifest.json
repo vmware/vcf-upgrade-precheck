@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "extensionApiVersion": 1,
+  "packageVersion": "1.0.0",
+  "id": "custom.rainpole.fleet-manager-ssh-status",
+  "displayName": "VCF Fleet Manager SSH Status",
+  "targetType": "fleetManager",
+  "engines": ["rest"],
+  "validationCriteria": "SSH is disabled on VCF Fleet Manager.",
+  "supportedEnvironmentTypes": ["VCF9"],
+  "blocking": false
+}

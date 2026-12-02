@@ -1,0 +1,405 @@
+[
+  {
+    "Series": "AMD EPYC 7001 Series",
+    "Vendor": "AMD",
+    "NumberPatterns": [
+      "\\b7[0-9A-Za-z]{2}1[A-Za-z]?\\b"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "AMD EPYC 7002/7Fx2/7Hx2 Series",
+    "Vendor": "AMD",
+    "NumberPatterns": [
+      "\\b7[0-9A-Za-z]{2}2[A-Za-z]?\\b"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "AMD EPYC 7003/7003X Series",
+    "Vendor": "AMD",
+    "NumberPatterns": [
+      "\\b7[0-9A-Za-z]{2}3[A-Za-z]?\\b"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "AMD EPYC 8004 Series",
+    "Vendor": "AMD",
+    "NumberPatterns": [
+      "\\b8[0-9A-Za-z]{2}4[A-Za-z]?\\b"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "AMD EPYC 9004 Series",
+    "Vendor": "AMD",
+    "NumberPatterns": [
+      "\\b9[0-9A-Za-z]{2}4[A-Za-z]?\\b"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "AMD EPYC 9005 Series",
+    "Vendor": "AMD",
+    "NumberPatterns": [
+      "\\b9[0-9A-Za-z]{2}5[A-Za-z]?\\b"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Atom C3000 Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:C3...)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon 6500P/6700P (Granite Rapids-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:Xeon(?:\\(R\\))?\\s+(?:65|67)[0-9]{2}P(?!-))(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon 6700P 4-Socket (Granite Rapids-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:Xeon(?:\\(R\\))?\\s+67[0-9]{2}P(?!-))(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon 6900P (Granite Rapids-AP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:Xeon(?:\\(R\\))?\\s+69[0-9]{2}P(?!-))(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon CPU Max 9400 (Sapphire-Rapids-HBM) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:94..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon D-1700 (Ice-Lake-D) Series ",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:17..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon D-2700 (Ice-Lake-D) Series ",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:27..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon E-2100 Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:21..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon E-2200 (4 or 6-core) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:22..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon E-2200 (8-core) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:22..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon E-2300 Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:23..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon E-2400/Xeon 6300 Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:(?:E-24[0-9]{2}[A-Za-z]*|Xeon(?:\\(R\\))?\\s+63[0-9]{2}P))(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Gold 6100/5100, Silver 4100, Bronze 3100 (Skylake-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:61..)[A-Za-z]*(?![A-Za-z0-9])",
+      "(?<![A-Za-z0-9])(?:51..)[A-Za-z]*(?![A-Za-z0-9])",
+      "(?<![A-Za-z0-9])(?:41..)[A-Za-z]*(?![A-Za-z0-9])",
+      "(?<![A-Za-z0-9])(?:31..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Gold 6200/5200 (Cascade-Lake-SP/Refresh) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:62..)[A-Za-z]*(?![A-Za-z0-9])",
+      "(?<![A-Za-z0-9])(?:52..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Gold 6300/5300 (Cooper-Lake-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:Gold\\s+(?:63|53)[0-9]{2}HL?)(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Gold 6300/5300 (Ice-Lake-SP) Series ",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:Gold\\s+(?:63|53)[0-9]{2}(?![A-Za-z]*H)[A-Za-z]*)(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Gold 6400/5400 (Sapphire-Rapids-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:64..)[A-Za-z]*(?![A-Za-z0-9])",
+      "(?<![A-Za-z0-9])(?:54..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Gold 6500/5500 (Emerald Rapids-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:Gold\\s+(?:65|55)[0-9]{2}[A-Za-z]*)(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Platinum 8100 (Skylake-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:81..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Platinum 8200 (Cascade-Lake-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:82..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Platinum 8300 (Cooper-Lake-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:Platinum\\s+83[0-9]{2}HL?)(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Platinum 8300 (Ice-Lake-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:Platinum\\s+83[0-9]{2}(?![A-Za-z]*H)[A-Za-z]*)(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Platinum 8400 (Sapphire-Rapids-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:84..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Platinum 8500 (Emerald Rapids-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:85..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Silver 4200, Bronze 3200 (Cascade-Lake-SP/Refresh) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:42..)[A-Za-z]*(?![A-Za-z0-9])",
+      "(?<![A-Za-z0-9])(?:32..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Silver 4300 (Ice-Lake-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:43..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Silver 4400, Bronze 3400 (Sapphire-Rapids-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:44..)[A-Za-z]*(?![A-Za-z0-9])",
+      "(?<![A-Za-z0-9])(?:34..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Silver 4500, Bronze 3500 (Emerald Rapids-SP) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:45..)[A-Za-z]*(?![A-Za-z0-9])",
+      "(?<![A-Za-z0-9])(?:35..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon Silver 4500, Bronze 3500 (Sapphire-Rapids-EE LCC) Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:45..)[A-Za-z]*(?![A-Za-z0-9])",
+      "(?<![A-Za-z0-9])(?:35..)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  },
+  {
+    "Series": "Intel Xeon W-11000 Processor Series",
+    "Vendor": "Intel",
+    "NumberPatterns": [
+      "(?<![A-Za-z0-9])(?:11...)[A-Za-z]*(?![A-Za-z0-9])"
+    ],
+    "SupportedEsx": [
+      "9.0",
+      "9.1"
+    ]
+  }
+]

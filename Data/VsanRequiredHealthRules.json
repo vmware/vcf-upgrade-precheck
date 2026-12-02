@@ -1,0 +1,2482 @@
+{
+  "SchemaVersion": 1,
+  "Profiles": {
+    "VCF5.0": [
+      {
+        "Id": "advanced-config-sync-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.cluster",
+        "TestId": "com.vmware.vsan.health.test.advcfgsync",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "all-objects-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.data",
+        "TestId": "com.vmware.vsan.health.test.objecthealth",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "cluster-daemon-liveness-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.cluster",
+        "TestId": "com.vmware.vsan.health.test.clomdliveness",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "cluster-health",
+        "Kind": "Summary",
+        "Path": "OverallHealth",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [
+          "green",
+          "yellow",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "cluster-partition-test",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.clusterpartition",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "cluster-vsan-enabled",
+        "Kind": "Configuration",
+        "Path": "ConfigInfoEx.Enabled",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": true
+      },
+      {
+        "Id": "controller-certified-for-esxi",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controllerreleasesupport",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "controller-disk-group-mode-vmware-certified",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controllerdiskmode",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "controller-driver-vmware-certified",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controllerdriver",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "controller-firmware-vmware-certified",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controllerfirmware",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "encryption-health",
+        "Kind": "Summary",
+        "Path": "EncryptionHealth.OverallHealth",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "encryption-kms-connection",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.encryption",
+        "TestId": "com.vmware.vsan.health.test.kmsconnection",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Encryption"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "hcl-db-up-to-date",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.hcldbuptodate",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "hosts-vmknic-test",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.vsanvmknic",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "hosts-with-connectivity-issues",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.hostconnectivity",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "mtu-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.largeping",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "network-health",
+        "Kind": "Summary",
+        "Path": "NetworkHealth.IssueFound",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [
+          "green"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false,
+        "Transform": "InvertIssue"
+      },
+      {
+        "Id": "network-latency-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.hostlatencycheck",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "non-stretched-cluster",
+        "Kind": "Topology",
+        "Path": "",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [],
+        "Gates": [
+          "NonStretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "overall-disk-space-utilization",
+        "Kind": "Summary",
+        "Path": "LimitHealth.DiskFreeSpaceHealth",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [
+          "green",
+          "yellow",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-component-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.componentmetadata",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-heap-memory-pools-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.lsomheap",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-operation-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.physdiskoverall",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-slabs-memory-pools-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.lsomslab",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "scsi-vmware-certified",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controlleronhcl",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "unicast-connectivity-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.smallping",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vmotion-mtu-connectivity-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.vmotionpinglarge",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vmotion-unicast-connectivity-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.vmotionpingsmall",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-cluster-stretched",
+        "Kind": "Topology",
+        "Path": "",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": true
+      },
+      {
+        "Id": "vsan-stretched-healthy-witness-host",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.clusterwithoutonewitnesshost",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-preferred-fault-domain-for-witness-host",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnesspreferredfaultdomainnotexist",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-site-connectivity-test",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.siteconnectivity",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-two-valid-fault-domains",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.clusterwithouttwodatafaultdomains",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-host-not-part-of-vc-cluster",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnessinsidevccluster",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-host-valid-disk-groups",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnesswithnodiskmapping",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-hosts-valid-fault-domain",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnessfaultdomaininvalid",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-hosts-valid-preferred-fault-domain",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnesspreferredfaultdomaininvalid",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      }
+    ],
+    "VCF5.1": [
+      {
+        "Id": "advanced-config-sync-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.cluster",
+        "TestId": "com.vmware.vsan.health.test.advcfgsync",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "all-objects-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.data",
+        "TestId": "com.vmware.vsan.health.test.objecthealth",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "cluster-daemon-liveness-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.cluster",
+        "TestId": "com.vmware.vsan.health.test.clomdliveness",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "cluster-health",
+        "Kind": "Summary",
+        "Path": "OverallHealth",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [
+          "green",
+          "yellow",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "cluster-partition-test",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.clusterpartition",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "cluster-vsan-enabled",
+        "Kind": "Configuration",
+        "Path": "ConfigInfoEx.Enabled",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": true
+      },
+      {
+        "Id": "controller-certified-for-esxi",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controllerreleasesupport",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "controller-disk-group-mode-vmware-certified",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controllerdiskmode",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "controller-driver-vmware-certified",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controllerdriver",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "controller-firmware-vmware-certified",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controllerfirmware",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "encryption-health",
+        "Kind": "Summary",
+        "Path": "EncryptionHealth.OverallHealth",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "encryption-kms-connection",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.encryption",
+        "TestId": "com.vmware.vsan.health.test.kmsconnection",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Encryption"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "hcl-db-up-to-date",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.hcldbuptodate",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "hosts-vmknic-test",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.vsanvmknic",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "hosts-with-connectivity-issues",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.hostconnectivity",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "mtu-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.largeping",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "network-health",
+        "Kind": "Summary",
+        "Path": "NetworkHealth.IssueFound",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [
+          "green"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false,
+        "Transform": "InvertIssue"
+      },
+      {
+        "Id": "network-latency-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.hostlatencycheck",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "non-stretched-cluster",
+        "Kind": "Topology",
+        "Path": "",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [],
+        "Gates": [
+          "NonStretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "overall-disk-space-utilization",
+        "Kind": "Summary",
+        "Path": "LimitHealth.DiskFreeSpaceHealth",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [
+          "green",
+          "yellow",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-component-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.componentmetadata",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-heap-memory-pools-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.lsomheap",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-operation-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.physdiskoverall",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-slabs-memory-pools-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.lsomslab",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "scsi-vmware-certified",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controlleronhcl",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "unicast-connectivity-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.smallping",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vmotion-mtu-connectivity-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.vmotionpinglarge",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vmotion-unicast-connectivity-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.vmotionpingsmall",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-cluster-stretched",
+        "Kind": "Topology",
+        "Path": "",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": true
+      },
+      {
+        "Id": "vsan-stretched-healthy-witness-host",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.clusterwithoutonewitnesshost",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-preferred-fault-domain-for-witness-host",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnesspreferredfaultdomainnotexist",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-site-connectivity-test",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.siteconnectivity",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-two-valid-fault-domains",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.clusterwithouttwodatafaultdomains",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-host-not-part-of-vc-cluster",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnessinsidevccluster",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-host-valid-disk-groups",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnesswithnodiskmapping",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-hosts-valid-fault-domain",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnessfaultdomaininvalid",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-hosts-valid-preferred-fault-domain",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnesspreferredfaultdomaininvalid",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      }
+    ],
+    "VCF5.2.5": [
+      {
+        "Id": "all-objects-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.data",
+        "TestId": "com.vmware.vsan.health.test.objecthealth",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "cluster-daemon-liveness-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.cluster",
+        "TestId": "com.vmware.vsan.health.test.clomdliveness",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "cluster-partition-test",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.clusterpartition",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "cluster-vsan-enabled",
+        "Kind": "Configuration",
+        "Path": "ConfigInfoEx.Enabled",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": true
+      },
+      {
+        "Id": "controller-certified-for-esxi",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controllerreleasesupport",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "controller-disk-group-mode-vmware-certified",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controllerdiskmode",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Osa"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "encryption-kms-connection",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.encryption",
+        "TestId": "com.vmware.vsan.health.test.kmsconnection",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts",
+          "Encryption"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "hcl-db-up-to-date",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.hcldbuptodate",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "hosts-vmknic-test",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.vsanvmknic",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "hosts-with-connectivity-issues",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.hostconnectivity",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "mtu-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.largeping",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "non-stretched-cluster",
+        "Kind": "Topology",
+        "Path": "",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [],
+        "Gates": [
+          "NonStretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "nvme-on-hcl-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.nvmeonhcl",
+        "Accepted": [
+          "green"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": true,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "overall-disk-space-utilization",
+        "Kind": "Summary",
+        "Path": "LimitHealth.DiskFreeSpaceHealth",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [
+          "green",
+          "yellow",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-component-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.componentmetadata",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Osa"
+        ],
+        "Optional": false,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-heap-memory-pools-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.lsomheap",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-operation-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.physdiskoverall",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-slabs-memory-pools-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.lsomslab",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "rdma-nic-is-certified-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.rdmaniciscertified",
+        "Accepted": [
+          "green"
+        ],
+        "Gates": [
+          "Rdma"
+        ],
+        "Optional": true,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "risky-flag-leak-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.data",
+        "TestId": "com.vmware.vsan.health.test.riskyflagleakcheck",
+        "Accepted": [
+          "green",
+          "yellow",
+          "info"
+        ],
+        "Gates": [
+          "Osa"
+        ],
+        "Optional": true,
+        "Severity": "CRITICAL",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "scsi-vmware-certified",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controlleronhcl",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "unicast-connectivity-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.smallping",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vmotion-mtu-connectivity-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.vmotionpinglarge",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vmotion-unicast-connectivity-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.vmotionpingsmall",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-cluster-stretched",
+        "Kind": "Topology",
+        "Path": "",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": true
+      },
+      {
+        "Id": "vsan-esa-vlcm-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.cluster",
+        "TestId": "com.vmware.vsan.health.test.vsanesavlcmcheck",
+        "Accepted": [
+          "green"
+        ],
+        "Gates": [
+          "EsaBaseline"
+        ],
+        "Optional": true,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-server-partition-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.serverpartition",
+        "Accepted": [
+          "green"
+        ],
+        "Gates": [
+          "Remote"
+        ],
+        "Optional": true,
+        "Severity": "CRITICAL",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-healthy-witness-host",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.clusterwithoutonewitnesshost",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-preferred-fault-domain-for-witness-host",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnesspreferredfaultdomainnotexist",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-site-connectivity-test",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.siteconnectivity",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-two-valid-fault-domains",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.clusterwithouttwodatafaultdomains",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-host-not-part-of-vc-cluster",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnessinsidevccluster",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-host-valid-disk-groups",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnesswithnodiskmapping",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-hosts-valid-fault-domain",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnessfaultdomaininvalid",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-hosts-valid-preferred-fault-domain",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnesspreferredfaultdomaininvalid",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-xvc-connectivity-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.xvcconnectivity",
+        "Accepted": [
+          "green"
+        ],
+        "Gates": [
+          "Xvc"
+        ],
+        "Optional": true,
+        "Severity": "CRITICAL",
+        "YellowWarn": false,
+        "Expected": false
+      }
+    ],
+    "VCF9.0": [
+      {
+        "Id": "all-objects-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.data",
+        "TestId": "com.vmware.vsan.health.test.objecthealth",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "cluster-daemon-liveness-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.cluster",
+        "TestId": "com.vmware.vsan.health.test.clomdliveness",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "cluster-partition-test",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.clusterpartition",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "cluster-vsan-enabled",
+        "Kind": "Configuration",
+        "Path": "ConfigInfoEx.Enabled",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": true
+      },
+      {
+        "Id": "controller-certified-for-esxi",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controllerreleasesupport",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "controller-disk-group-mode-vmware-certified",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controllerdiskmode",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Osa"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "encryption-kms-connection",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.encryption",
+        "TestId": "com.vmware.vsan.health.test.kmsconnection",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts",
+          "Encryption"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "hcl-db-up-to-date",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.hcldbuptodate",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "hosts-vmknic-test",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.vsanvmknic",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "hosts-with-connectivity-issues",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.hostconnectivity",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "mtu-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.largeping",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "non-stretched-cluster",
+        "Kind": "Topology",
+        "Path": "",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [],
+        "Gates": [
+          "NonStretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "nvme-on-hcl-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.nvmeonhcl",
+        "Accepted": [
+          "green"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": true,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "overall-disk-space-utilization",
+        "Kind": "Summary",
+        "Path": "LimitHealth.DiskFreeSpaceHealth",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [
+          "green",
+          "yellow",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-component-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.componentmetadata",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "Osa"
+        ],
+        "Optional": false,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-heap-memory-pools-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.lsomheap",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-operation-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.physdiskoverall",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "physical-disk-slabs-memory-pools-health",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.physicaldisks",
+        "TestId": "com.vmware.vsan.health.test.lsomslab",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "rdma-nic-is-certified-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.rdmaniciscertified",
+        "Accepted": [
+          "green"
+        ],
+        "Gates": [
+          "Rdma"
+        ],
+        "Optional": true,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "risky-flag-leak-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.data",
+        "TestId": "com.vmware.vsan.health.test.riskyflagleakcheck",
+        "Accepted": [
+          "green",
+          "yellow",
+          "info"
+        ],
+        "Gates": [
+          "Osa"
+        ],
+        "Optional": true,
+        "Severity": "CRITICAL",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "scsi-vmware-certified",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.hcl",
+        "TestId": "com.vmware.vsan.health.test.controlleronhcl",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "unicast-connectivity-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.smallping",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vmotion-mtu-connectivity-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.vmotionpinglarge",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vmotion-unicast-connectivity-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.vmotionpingsmall",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-cluster-stretched",
+        "Kind": "Topology",
+        "Path": "",
+        "GroupId": "",
+        "TestId": "",
+        "Accepted": [],
+        "Gates": [
+          "StorageHosts",
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": false,
+        "Expected": true
+      },
+      {
+        "Id": "vsan-esa-vlcm-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.cluster",
+        "TestId": "com.vmware.vsan.health.test.vsanesavlcmcheck",
+        "Accepted": [
+          "green"
+        ],
+        "Gates": [
+          "EsaMaxBaseline"
+        ],
+        "Optional": true,
+        "Severity": "WARNING",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-server-partition-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.serverpartition",
+        "Accepted": [
+          "green"
+        ],
+        "Gates": [
+          "Remote"
+        ],
+        "Optional": true,
+        "Severity": "CRITICAL",
+        "YellowWarn": false,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-healthy-witness-host",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.clusterwithoutonewitnesshost",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts",
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-preferred-fault-domain-for-witness-host",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnesspreferredfaultdomainnotexist",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts",
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-site-connectivity-test",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.siteconnectivity",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts",
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-two-valid-fault-domains",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.clusterwithouttwodatafaultdomains",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts",
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-host-not-part-of-vc-cluster",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnessinsidevccluster",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts",
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-host-valid-disk-groups",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnesswithnodiskmapping",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts",
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-hosts-valid-fault-domain",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnessfaultdomaininvalid",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts",
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-stretched-witness-hosts-valid-preferred-fault-domain",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.stretchedcluster",
+        "TestId": "com.vmware.vsan.health.test.witnesspreferredfaultdomaininvalid",
+        "Accepted": [
+          "green",
+          "info"
+        ],
+        "Gates": [
+          "StorageHosts",
+          "Stretched"
+        ],
+        "Optional": false,
+        "Severity": "Dynamic",
+        "YellowWarn": true,
+        "Expected": false
+      },
+      {
+        "Id": "vsan-xvc-connectivity-check",
+        "Kind": "Test",
+        "Path": "",
+        "GroupId": "com.vmware.vsan.health.test.network",
+        "TestId": "com.vmware.vsan.health.test.xvcconnectivity",
+        "Accepted": [
+          "green"
+        ],
+        "Gates": [
+          "Xvc"
+        ],
+        "Optional": true,
+        "Severity": "CRITICAL",
+        "YellowWarn": false,
+        "Expected": false
+      }
+    ]
+  }
+}

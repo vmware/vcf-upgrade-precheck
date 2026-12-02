@@ -1,0 +1,1497 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>VCF Upgrade PreCheck Documentation</title>
+  <style>
+    /* Default styles provided by pandoc.
+    ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+    */
+    html {
+      color: #1a1a1a;
+      background-color: #fdfdfd;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 36em;
+      padding-left: 50px;
+      padding-right: 50px;
+      padding-top: 50px;
+      padding-bottom: 50px;
+      hyphens: auto;
+      overflow-wrap: break-word;
+      text-rendering: optimizeLegibility;
+      font-kerning: normal;
+    }
+    @media (max-width: 600px) {
+      body {
+        font-size: 0.9em;
+        padding: 12px;
+      }
+      h1 {
+        font-size: 1.8em;
+      }
+    }
+    @media print {
+      html {
+        background-color: white;
+      }
+      body {
+        background-color: transparent;
+        color: black;
+        font-size: 12pt;
+      }
+      p, h2, h3 {
+        orphans: 3;
+        widows: 3;
+      }
+      h2, h3, h4 {
+        page-break-after: avoid;
+      }
+    }
+    p {
+      margin: 1em 0;
+    }
+    a {
+      color: #1a1a1a;
+    }
+    a:visited {
+      color: #1a1a1a;
+    }
+    img {
+      max-width: 100%;
+    }
+    svg {
+      height: auto;
+      max-width: 100%;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      margin-top: 1.4em;
+    }
+    h5, h6 {
+      font-size: 1em;
+      font-style: italic;
+    }
+    h6 {
+      font-weight: normal;
+    }
+    ol, ul {
+      padding-left: 1.7em;
+      margin-top: 1em;
+    }
+    li > ol, li > ul {
+      margin-top: 0;
+    }
+    blockquote {
+      margin: 1em 0 1em 1.7em;
+      padding-left: 1em;
+      border-left: 2px solid #e6e6e6;
+      color: #606060;
+    }
+    code {
+      white-space: pre-wrap;
+      font-family: Menlo, Monaco, Consolas, 'Lucida Console', monospace;
+      font-size: 85%;
+      margin: 0;
+      hyphens: manual;
+    }
+    pre {
+      margin: 1em 0;
+      overflow: auto;
+    }
+    pre code {
+      padding: 0;
+      overflow: visible;
+      overflow-wrap: normal;
+    }
+    .sourceCode {
+     background-color: transparent;
+     overflow: visible;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #1a1a1a;
+      height: 1px;
+      margin: 1em 0;
+    }
+    table {
+      margin: 1em 0;
+      border-collapse: collapse;
+      width: 100%;
+      overflow-x: auto;
+      display: block;
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+    table caption {
+      margin-bottom: 0.75em;
+    }
+    tbody {
+      margin-top: 0.5em;
+      border-top: 1px solid #1a1a1a;
+      border-bottom: 1px solid #1a1a1a;
+    }
+    th {
+      border-top: 1px solid #1a1a1a;
+      padding: 0.25em 0.5em 0.25em 0.5em;
+    }
+    td {
+      padding: 0.125em 0.5em 0.25em 0.5em;
+    }
+    header {
+      margin-bottom: 4em;
+      text-align: center;
+    }
+    #TOC li {
+      list-style: none;
+    }
+    #TOC ul {
+      padding-left: 1.3em;
+    }
+    #TOC > ul {
+      padding-left: 0;
+    }
+    #TOC a:not(:hover) {
+      text-decoration: none;
+    }
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {   }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { color: #ff0000; font-weight: bold; } /* Alert */
+    code span.an { color: #60a0b0; font-weight: bold; font-style: italic; } /* Annotation */
+    code span.at { color: #7d9029; } /* Attribute */
+    code span.bn { color: #40a070; } /* BaseN */
+    code span.bu { color: #008000; } /* BuiltIn */
+    code span.cf { color: #007020; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #4070a0; } /* Char */
+    code span.cn { color: #880000; } /* Constant */
+    code span.co { color: #60a0b0; font-style: italic; } /* Comment */
+    code span.cv { color: #60a0b0; font-weight: bold; font-style: italic; } /* CommentVar */
+    code span.do { color: #ba2121; font-style: italic; } /* Documentation */
+    code span.dt { color: #902000; } /* DataType */
+    code span.dv { color: #40a070; } /* DecVal */
+    code span.er { color: #ff0000; font-weight: bold; } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { color: #40a070; } /* Float */
+    code span.fu { color: #06287e; } /* Function */
+    code span.im { color: #008000; font-weight: bold; } /* Import */
+    code span.in { color: #60a0b0; font-weight: bold; font-style: italic; } /* Information */
+    code span.kw { color: #007020; font-weight: bold; } /* Keyword */
+    code span.op { color: #666666; } /* Operator */
+    code span.ot { color: #007020; } /* Other */
+    code span.pp { color: #bc7a00; } /* Preprocessor */
+    code span.sc { color: #4070a0; } /* SpecialChar */
+    code span.ss { color: #bb6688; } /* SpecialString */
+    code span.st { color: #4070a0; } /* String */
+    code span.va { color: #19177c; } /* Variable */
+    code span.vs { color: #4070a0; } /* VerbatimString */
+    code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } /* Warning */
+  </style>
+  <style>
+    :root {
+      --bg: #f7f8fa;
+      --panel: #ffffff;
+      --border: #e2e5ea;
+      --text: #1f2430;
+      --muted: #5b6472;
+      --accent: #2f6fed;
+      --code-bg: #eef1f5;
+    }
+    html { scroll-behavior: smooth; }
+    h1.title { display: none; }
+    body {
+      margin: 0;
+      max-width: 1180px;
+      padding: 32px 24px 80px 304px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+    }
+    h1, h2, h3, h4 { line-height: 1.3; scroll-margin-top: 16px; }
+    h2 {
+      margin-top: 2.5rem;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    h3 { margin-top: 2rem; color: var(--text); }
+    h4 {
+      margin-top: 1.5rem;
+      padding: 6px 10px;
+      background: var(--code-bg);
+      border-radius: 6px;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      background: var(--code-bg);
+      padding: 2px 5px;
+      border-radius: 4px;
+      font-size: .9em;
+    }
+    pre {
+      background: var(--code-bg);
+      padding: 14px 16px;
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+    pre code { background: none; padding: 0; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1rem 0;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      text-align: left;
+    }
+    th { background: var(--code-bg); }
+    ul, ol { padding-left: 1.4rem; }
+    li { margin: 4px 0; }
+    blockquote {
+      margin: 1rem 0;
+      padding: 8px 16px;
+      border-left: 3px solid var(--accent);
+      color: var(--muted);
+      background: var(--panel);
+    }
+    #TOC {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 280px;
+      height: 100vh;
+      overflow-y: auto;
+      box-sizing: border-box;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 24px 20px 40px;
+    }
+    #TOC::before {
+      content: "Table of Contents";
+      display: block;
+      font-weight: 700;
+      font-size: 1.05rem;
+      margin-bottom: 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    #TOC ul { list-style: none; padding-left: 1rem; }
+    #TOC > ul { padding-left: 0; }
+    #TOC li { margin: 2px 0; }
+    #TOC a {
+      color: var(--accent);
+      text-decoration: none;
+      display: inline-block;
+      padding: 1px 0;
+    }
+    #TOC a:hover { text-decoration: underline; }
+    #TOC > ul > li > a { font-weight: 600; }
+    @media (max-width: 900px) {
+      body { max-width: 860px; padding: 32px 24px 80px; }
+      #TOC {
+        position: static;
+        width: auto;
+        height: auto;
+        overflow-y: visible;
+        border: 1px solid var(--border);
+        border-right: 1px solid var(--border);
+        border-radius: 8px;
+        margin: 0 0 2rem;
+      }
+    }
+  </style>
+</head>
+<body>
+<nav id="TOC" role="doc-toc">
+<ul>
+<li><a href="#vcf-upgrade-precheck" id="toc-vcf-upgrade-precheck">VCF
+Upgrade PreCheck</a>
+<ul>
+<li><a href="#install-and-launch" id="toc-install-and-launch">Install
+and launch</a>
+<ul>
+<li><a href="#prerequisites"
+id="toc-prerequisites">Prerequisites</a></li>
+<li><a href="#install-vcf-powercli"
+id="toc-install-vcf-powercli">Install VCF PowerCLI</a></li>
+<li><a href="#configure-vcfpowercli-for-multiple-vcenter-connections"
+id="toc-configure-vcfpowercli-for-multiple-vcenter-connections">Configure
+VCF.PowerCLI for multiple vCenter connections</a></li>
+<li><a href="#installation" id="toc-installation">Installation</a>
+<ul>
+<li><a href="#install-from-the-powershell-gallery"
+id="toc-install-from-the-powershell-gallery">Install from the PowerShell
+Gallery</a></li>
+<li><a href="#install-from-a-github-release-zip"
+id="toc-install-from-a-github-release-zip">Install from a GitHub release
+ZIP</a></li>
+<li><a href="#install-from-a-git-clone"
+id="toc-install-from-a-git-clone">Install from a Git clone</a></li>
+</ul></li>
+<li><a href="#initialize-and-launch"
+id="toc-initialize-and-launch">Initialize and launch</a></li>
+</ul></li>
+<li><a href="#add-an-environment" id="toc-add-an-environment">Add an
+environment</a>
+<ul>
+<li><a href="#vsphere-80-and-vcf-52"
+id="toc-vsphere-80-and-vcf-52">vSphere 8.0 and VCF 5.2</a></li>
+<li><a href="#vcf-90" id="toc-vcf-90">VCF 9.0</a></li>
+</ul></li>
+<li><a href="#run-a-scan" id="toc-run-a-scan">Run a scan</a>
+<ul>
+<li><a href="#after-vcf-management-services-starts"
+id="toc-after-vcf-management-services-starts">After VCF Management
+Services starts</a></li>
+<li><a href="#health-checks" id="toc-health-checks">Health
+checks</a></li>
+</ul></li>
+<li><a href="#review-results" id="toc-review-results">Review results</a>
+<ul>
+<li><a href="#export-a-report" id="toc-export-a-report">Export a
+report</a></li>
+</ul></li>
+<li><a href="#deployment-requirements"
+id="toc-deployment-requirements">Deployment requirements</a>
+<ul>
+<li><a href="#workstation-setup" id="toc-workstation-setup">Workstation
+setup</a></li>
+<li><a href="#network-access" id="toc-network-access">Network
+access</a></li>
+<li><a href="#access-rights" id="toc-access-rights">Access
+rights</a></li>
+<li><a href="#configure-aria-components"
+id="toc-configure-aria-components">Configure Aria components</a></li>
+</ul></li>
+<li><a href="#check-coverage" id="toc-check-coverage">Check
+coverage</a></li>
+<li><a href="#settings" id="toc-settings">Settings</a>
+<ul>
+<li><a href="#data-updates" id="toc-data-updates">Data updates</a></li>
+<li><a href="#optional-usage-statistics"
+id="toc-optional-usage-statistics">Optional usage statistics</a></li>
+</ul></li>
+<li><a href="#update-or-remove-vcf-upgrade-precheck"
+id="toc-update-or-remove-vcf-upgrade-precheck">Update or remove VCF
+Upgrade PreCheck</a>
+<ul>
+<li><a href="#update-an-installation"
+id="toc-update-an-installation">Update an installation</a>
+<ul>
+<li><a href="#recover-from-an-older-installed-copy"
+id="toc-recover-from-an-older-installed-copy">Recover from an older
+installed copy</a></li>
+</ul></li>
+<li><a href="#remove-vcf-upgrade-precheck"
+id="toc-remove-vcf-upgrade-precheck">Remove VCF Upgrade PreCheck</a>
+<ul>
+<li><a href="#optional-remove-the-workspace-and-user-settings"
+id="toc-optional-remove-the-workspace-and-user-settings">Optional:
+remove the workspace and user settings</a></li>
+</ul></li>
+</ul></li>
+<li><a href="#troubleshoot" id="toc-troubleshoot">Troubleshoot</a>
+<ul>
+<li><a href="#fix-a-powercli-module-import-error"
+id="toc-fix-a-powercli-module-import-error">Fix a PowerCLI module import
+error</a></li>
+<li><a href="#open-or-sign-in-to-the-browser"
+id="toc-open-or-sign-in-to-the-browser">Open or sign in to the
+browser</a></li>
+<li><a href="#the-server-wont-start-or-the-page-wont-load"
+id="toc-the-server-wont-start-or-the-page-wont-load">The server won't
+start or the page won't load</a></li>
+<li><a href="#find-logs-for-a-failed-scan"
+id="toc-find-logs-for-a-failed-scan">Find logs for a failed
+scan</a></li>
+<li><a href="#collect-logs" id="toc-collect-logs">Collect logs</a></li>
+</ul></li>
+<li><a href="#local-browser-access-and-support-exports"
+id="toc-local-browser-access-and-support-exports">Local browser access
+and support exports</a>
+<ul>
+<li><a href="#how-the-session-token-controls-browser-access"
+id="toc-how-the-session-token-controls-browser-access">How the session
+token controls browser access</a></li>
+<li><a href="#support-disclosure-procedure"
+id="toc-support-disclosure-procedure">Support disclosure
+procedure</a></li>
+</ul></li>
+</ul></li>
+</ul>
+</nav>
+<h1 id="vcf-upgrade-precheck">VCF Upgrade PreCheck</h1>
+<p>Use VCF Upgrade PreCheck to assess a vSphere 8.x, VCF 5.2, or VCF 9.0
+environment before upgrading to VMware Cloud Foundation (VCF) 9.1. The
+report shows which findings could block the upgrade, which need review,
+and which checks couldn’t verify a prerequisite. Run it from a Windows,
+macOS, or Linux workstation.</p>
+<p><a id="get-started"></a></p>
+<h2 id="install-and-launch">Install and launch</h2>
+<ol type="1">
+<li>Check the <a href="#prerequisites">prerequisites</a>. <a
+href="#install-vcf-powercli">Install VCF PowerCLI</a> if needed, then <a
+href="#configure-powercli-for-multiple-vcenter-connections">configure it
+for multiple vCenter connections</a>.</li>
+<li>Choose an <a href="#installation">installation method</a>.</li>
+<li>In a fresh PowerShell session, run
+<code>Initialize-VcfUpgradePrecheck</code>. When it succeeds, run
+<code>Start-VcfUpgradePrecheckServer</code> to open the app. See <a
+href="#initialize-and-launch">Initialize and launch</a>.</li>
+</ol>
+<p><a id="software"></a></p>
+<h3 id="prerequisites">Prerequisites</h3>
+<ul>
+<li><a
+href="https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell">PowerShell
+7.4 or later</a>.</li>
+<li><a href="#install-vcf-powercli">VCF PowerCLI 9.0 or later</a>.</li>
+<li><a href="#installing-python">Python 3.13 or later</a> available from
+the PowerShell session that runs VCF Upgrade PreCheck.</li>
+<li>A recent version of the Chrome, Firefox, or Safari web browser on
+the same workstation as VCF Upgrade PreCheck.</li>
+<li><a href="#network-access">Network access</a>, <a
+href="#access-rights">component accounts</a> to the VCF/vSphere
+components.</li>
+</ul>
+<p>For the workstation that runs scans, use 8 GB of installed RAM as a
+starting point and aim to have 3 GB available when you start a scan. The
+memory a scan needs depends on how many hosts and VMs it covers and how
+many hosts it checks in parallel. On Windows, VCF Upgrade PreCheck also
+checks available memory at scan launch. If a scan runs low on memory,
+reduce <strong>Host scan parallelism</strong> in <a
+href="#settings">Settings</a> or scan fewer workload domains at a
+time.</p>
+<h3 id="install-vcf-powercli">Install VCF PowerCLI</h3>
+<p>You can use your existing VCF PowerCLI installation if it’s version
+9.0 or later. For a new online installation, run this command to install
+the latest stable release from PowerShell Gallery.</p>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>Install-Module <span class="op">-</span>Name VCF<span class="op">.</span><span class="fu">PowerCLI</span> <span class="op">-</span>Repository PSGallery</span></code></pre></div>
+<p>For an offline installation, use the current release ZIP and follow
+Broadcom’s offline installation steps. <a
+href="https://developer.broadcom.com/tools/vcf-powercli/latest/">Download
+the latest VCF PowerCLI ZIP</a> · <a
+href="https://developer.broadcom.com/powercli/installation-guide">Broadcom
+PowerCLI installation guide</a></p>
+<p><a id="enabling-multiple-vcenter-connections"></a>
+<a id="enable-multiple-vcenter-connections"></a>
+<a id="configure-powercli-for-multiple-vcenter-connections"></a></p>
+<h3
+id="configure-vcfpowercli-for-multiple-vcenter-connections">Configure
+VCF.PowerCLI for multiple vCenter connections</h3>
+<p>Sign in to the workstation as the account that will run VCF Upgrade
+PreCheck. From PowerShell, check its saved setting for multiple vCenter
+connections.</p>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="op">(</span>Get-PowerCLIConfiguration <span class="op">-</span>Scope User<span class="op">).</span><span class="fu">DefaultVIServerMode</span></span></code></pre></div>
+<p>If the saved value is anything other than <code>Multiple</code>, set
+it before continuing. Scans use the saved setting.</p>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>Set-PowerCLIConfiguration <span class="op">-</span>Scope User <span class="op">-</span>DefaultVIServerMode Multiple</span></code></pre></div>
+<h3 id="installation">Installation</h3>
+<ul>
+<li><a href="#install-from-the-powershell-gallery">PowerShell
+Gallery</a>. Install the published module from PowerShell.</li>
+<li><a href="#install-from-a-github-release-zip">GitHub release ZIP</a>.
+Download and extract the published ZIP, then run the bundled
+installer.</li>
+<li><a href="#install-from-a-git-clone">Git clone</a>. Clone the
+repository and run the installer from the default branch checkout.</li>
+</ul>
+<h4 id="install-from-the-powershell-gallery">Install from the PowerShell
+Gallery</h4>
+<p>In PowerShell 7.4 or later, run the following command.</p>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>Install-Module <span class="op">-</span>Name VcfUpgradePreCheck <span class="op">-</span>Repository PSGallery</span></code></pre></div>
+<p><a id="install-from-the-partner-provided-zip"></a></p>
+<h4 id="install-from-a-github-release-zip">Install from a GitHub release
+ZIP</h4>
+<ol type="1">
+<li><p><a
+href="https://github.com/vmware/vcf-upgrade-precheck/releases/latest/download/VcfUpgradePrecheck.zip">Download
+the latest VCF Upgrade PreCheck ZIP</a>. Set <code>$zipPath</code> to
+the downloaded file, then extract it and locate the installer.</p>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="va">$zipPath</span> <span class="op">=</span> <span class="st">&#39;path_to_downloaded_zip&#39;</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="va">$folderName</span> <span class="op">=</span> <span class="st">&quot;VcfUpgradePrecheck-</span><span class="op">$([</span>Guid<span class="op">]::</span>NewGuid<span class="op">()</span><span class="st">)&quot;</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="va">$extractPath</span> <span class="op">=</span> <span class="fu">Join-Path</span> <span class="op">([</span>System<span class="op">.</span><span class="fu">IO</span><span class="op">.</span><span class="fu">Path</span><span class="op">]::</span>GetTempPath<span class="op">())</span> <span class="va">$folderName</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>Expand-Archive <span class="op">-</span>LiteralPath <span class="va">$zipPath</span> <span class="op">-</span>DestinationPath <span class="va">$extractPath</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="va">$installerName</span> <span class="op">=</span> <span class="st">&#39;Install-VcfUpgradePrecheckModule.ps1&#39;</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="va">$installer</span> <span class="op">=</span> <span class="fu">Get-ChildItem</span> <span class="va">$extractPath</span> <span class="op">-</span>Filter <span class="va">$installerName</span> <span class="op">-</span>Recurse <span class="op">-</span>File <span class="op">|</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    <span class="fu">Select-Object</span> <span class="op">-</span>First <span class="dv">1</span> <span class="op">-</span>ExpandProperty FullName</span></code></pre></div></li>
+<li><p>Run the installer and check the version and path in its output.
+The installer copies the module to
+<code>VcfUpgradePrecheck/&lt;version&gt;</code> under the first entry in
+<code>$env:PSModulePath</code>.</p>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>pwsh <span class="op">-</span>File <span class="va">$installer</span></span></code></pre></div>
+<p>On Windows, if the <code>RemoteSigned</code> execution policy blocks
+the downloaded installer, verify that the ZIP came from the official
+release link, then unblock the installer and retry.</p>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Unblock-File</span> <span class="op">-</span>LiteralPath <span class="va">$installer</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>pwsh <span class="op">-</span>File <span class="va">$installer</span></span></code></pre></div></li>
+</ol>
+<h4 id="install-from-a-git-clone">Install from a Git clone</h4>
+<p>A clone starts on the repository’s default branch. For the latest
+published release, use the <a
+href="#install-from-the-powershell-gallery">PowerShell Gallery</a> or
+the <a href="#install-from-a-github-release-zip">GitHub release ZIP</a>.
+To install from the repository, clone it and change to its
+directory.</p>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>git clone https<span class="op">://</span>github<span class="op">.</span><span class="fu">com</span><span class="op">/</span>vmware<span class="op">/</span>vcf-upgrade-precheck<span class="op">.</span><span class="fu">git</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="fu">Set-Location</span> <span class="op">./</span>vcf-upgrade-precheck</span></code></pre></div>
+<p>Run the installer from the repository directory.</p>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>pwsh <span class="op">-</span>File <span class="op">./</span>Install-VcfUpgradePrecheckModule<span class="op">.</span><span class="fu">ps1</span></span></code></pre></div>
+<h3 id="initialize-and-launch">Initialize and launch</h3>
+<ol type="1">
+<li><p>Open a fresh PowerShell session. Run this command to set up the
+workspace and check prerequisites.</p>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>Initialize-VcfUpgradePrecheck</span></code></pre></div></li>
+<li><p>After initialization succeeds, start the app.</p>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>Start-VcfUpgradePrecheckServer</span></code></pre></div></li>
+<li><p>On first launch, <strong>Share usage statistics with
+Broadcom</strong> is selected. Clear the checkbox before choosing
+<strong>Continue</strong> to opt out. You can change your choice in
+<strong>Advanced settings</strong>. See <a
+href="#optional-usage-statistics">what Broadcom receives</a>.</p></li>
+</ol>
+<p>VCF Upgrade PreCheck opens your default browser and signs it in. If
+this fails, see <a href="#open-or-sign-in-to-the-browser">Open or sign
+in to the browser</a>. If initialization reports conflicting VMware
+PowerCLI modules, see <a
+href="#recover-from-vmware-powercli-133-conflicts">Recover from VMware
+PowerCLI 13.3 conflicts</a>.</p>
+<p>To restart an existing VCF Upgrade PreCheck server, run
+<code>Start-VcfUpgradePrecheckServer -Force</code>. Use this option only
+after confirming that VCF Upgrade PreCheck is using the selected port,
+because <code>-Force</code> can stop any process listening on that port.
+If another application is using the port, use <code>-Port</code> to
+start VCF Upgrade PreCheck on a different port.</p>
+<p><a id="managing-environments"></a>
+<a id="manage-environments"></a></p>
+<h2 id="add-an-environment">Add an environment</h2>
+<ol type="1">
+<li>Open <strong>Settings &amp; Environments</strong> &gt;
+<strong>Environments</strong> &gt; <strong>Add
+Environment</strong>.</li>
+<li>Enter a <strong>Display Name</strong> and select the
+<strong>Existing environment type</strong> you run today.
+<ul>
+<li><strong>vSphere 8.0</strong> covers vCenter 8.x with optional NSX
+Manager. Choose <strong>Converge</strong> to converge your existing
+vSphere environment, with optional Aria components. Choose
+<strong>Import</strong> to import its vCenter as a workload domain, with
+optional NSX Manager.</li>
+<li><strong>VCF 5.2</strong> covers VMware Cloud Foundation 5.2.x. VCF
+Upgrade PreCheck discovers Aria Suite Lifecycle through SDDC Manager
+when it’s deployed.</li>
+<li><strong>VCF 9.0</strong> covers a fleet managed by VCF Operations.
+VCF Upgrade PreCheck discovers its SDDC Managers, Fleet Manager, and
+management appliances during setup.</li>
+</ul></li>
+<li>Decide whether to leave <strong>Enable guest OS checks</strong>
+selected. These checks use VMware Tools and vSphere Guest Operations.
+Clear it if VMware Tools or the required credentials are
+unavailable.</li>
+<li>Select <strong>Next</strong>, then follow the setup instructions for
+your environment below.</li>
+</ol>
+<h3 id="vsphere-80-and-vcf-52">vSphere 8.0 and VCF 5.2</h3>
+<ol type="1">
+<li>Enter the fully qualified domain name (FQDN) and username for
+vCenter or SDDC Manager. For vSphere, keep the local vSphere single
+sign-on domain <code>vsphere.local</code> unless yours differs. Enter
+any NSX Manager details on the next step.</li>
+<li>If you use Aria with vSphere <strong>Converge</strong> or VCF 5.2,
+follow <a href="#configure-aria-components">Configure Aria
+components</a> on the <strong>Aria Components</strong> step. Otherwise,
+continue to <strong>Review</strong>.</li>
+<li>Review the environment and select <strong>Save</strong>. VCF Upgrade
+PreCheck asks for passwords at scan time.</li>
+</ol>
+<h3 id="vcf-90">VCF 9.0</h3>
+<ol type="1">
+<li>Enter the VCF Operations FQDN, username, and password. Select
+<strong>Connect and discover</strong>, review the discovered systems,
+then select <strong>Continue to SDDC Managers</strong>.</li>
+<li>Enter a username for each SDDC Manager and select
+<strong>Next</strong>.</li>
+<li>Review the VCF Fleet Manager FQDN. Enter the password for
+<code>admin@local</code> and select <strong>Connect and
+discover</strong>.</li>
+<li>Review the discovered components. If VCF Upgrade PreCheck finds VCF
+Automation, enter its <strong>Provider Username</strong> including the
+<code>@system</code> suffix, such as <code>admin@system</code>. Select
+<strong>Continue to Review</strong>, then select
+<strong>Save</strong>.</li>
+</ol>
+<p><a id="edit-an-environment"></a>
+<a id="delete-an-environment"></a></p>
+<p>VCF Upgrade PreCheck uses the VCF Operations and Fleet Manager
+passwords for discovery. Enter them again when you start the scan. To
+edit or delete a saved configuration, find it under <strong>Settings
+&amp; Environments</strong>. Deleting it leaves earlier reports and logs
+in the workspace.</p>
+<h2 id="run-a-scan">Run a scan</h2>
+<p>Set the target, select an environment, and run the recommended
+checks.</p>
+<p>VCF Upgrade PreCheck connects to management endpoints over HTTPS.
+Scans require no SSH access. Checks leave installed software and
+configuration alone. Native SDDC Manager assessments can create task
+records, register an assessment data source on first use, or acquire a
+precheck lock.</p>
+<p><a id="assess-readiness-for-vcf-91"></a>
+<a id="select-environments"></a> <a id="run-checks"></a></p>
+<ol type="1">
+<li>In <strong>Settings &amp; Environments</strong> &gt;
+<strong>Advanced settings</strong>, set <strong>VCF Target
+Release</strong> to your planned 9.1 release and select
+<strong>Save</strong>.</li>
+<li>In <strong>Run Scan</strong>, select your environment and enter the
+requested passwords. See <a href="#access-rights">Access rights</a> for
+the required accounts.</li>
+<li>Select <strong>Run Recommended Scan</strong>. VCF Upgrade PreCheck
+verifies endpoints and credentials before scanning. If validation fails,
+correct the entry in <strong>Credential Check</strong> and try
+again.</li>
+</ol>
+<p>The recommended scan includes the readiness checks that apply to your
+environment. To run only those checks, open <strong>Customize
+Checks</strong>, select the checks below, then select <strong>Run
+Selected Checks</strong>.</p>
+<table>
+<thead>
+<tr>
+<th>Source environment</th>
+<th>Readiness checks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>vSphere 8.x</td>
+<td><strong>vSphere Component Upgrade Path</strong></td>
+</tr>
+<tr>
+<td>VCF 5.2</td>
+<td><strong>VCF 9.1 Upgrade Sequence</strong></td>
+</tr>
+<tr>
+<td>VCF 9.0</td>
+<td><strong>VCF 9.1 Upgrade Sequence</strong> and <strong>VCF Fleet
+Manager Import Readiness</strong></td>
+</tr>
+</tbody>
+</table>
+<h3 id="after-vcf-management-services-starts">After VCF Management
+Services starts</h3>
+<p>For a VCF 9.0 upgrade, compare the expected Fleet imports from your
+report with the components registered in VCF Operations. Open the
+lifecycle task in VCF Operations to review its native precheck results.
+If the report flags an affected VCF Operations for Logs build, check for
+primary-node restarts before proceeding. <a
+href="https://knowledge.broadcom.com/external/article/440630">Review the
+upgrade sequence</a> · <a
+href="https://knowledge.broadcom.com/external/article/441858">Review
+Fleet import tasks</a> · <a
+href="https://knowledge.broadcom.com/external/article/439198">Resolve
+Logs restarts</a></p>
+<p><a id="scan-several-environments"></a>
+<a id="rerun-checks-that-need-follow-up"></a>
+<a id="discover-workload-domains-optional"></a></p>
+<h3 id="health-checks">Health checks</h3>
+<p>Use <strong>Customize Checks</strong> to change the check selection,
+or <strong>Choose domains…</strong> to limit a VCF 5.2 or 9.0 scan to
+specific workload domains. Select multiple environments to queue one
+scan per environment. After a fix, use the rerun option in
+<strong>Health checks</strong> to run selected checks that reported a
+Warning, Fail, or Error in the previous scan.</p>
+<p><a id="reading-results"></a></p>
+<h2 id="review-results">Review results</h2>
+<p>Start with the upgrade summary. Expand a finding to see its evidence,
+affected component or domain, and remediation.</p>
+<p><a id="review-check-results"></a></p>
+<table>
+<thead>
+<tr>
+<th>What you see</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Must resolve before VCF upgrade</strong></td>
+<td>Fix the failed blocking check and rerun it.</td>
+</tr>
+<tr>
+<td><strong>Review before upgrade</strong></td>
+<td>Review maintenance, recovery, and expiration warnings before
+deciding whether to proceed.</td>
+</tr>
+<tr>
+<td><strong>Error</strong></td>
+<td>Read why VCF Upgrade PreCheck couldn’t evaluate the check. Restore
+access or verify the prerequisite through the appropriate product
+workflow.</td>
+</tr>
+<tr>
+<td><strong>Skipped</strong></td>
+<td>Open the result to see whether the check was outside the selected
+scope or whether evidence was unavailable.</td>
+</tr>
+<tr>
+<td><strong>Fail</strong></td>
+<td>Review the criteria and remediation for the failed check.</td>
+</tr>
+<tr>
+<td><strong>Pass</strong></td>
+<td>The result met the check criteria for the scope shown.</td>
+</tr>
+</tbody>
+</table>
+<p><a id="filter-results"></a> <a id="track-scan-progress"></a>
+<a id="environment-badges"></a>
+<a id="password-complexity-findings"></a></p>
+<p>Use <strong>Blocking only</strong> to focus on failed blocking
+checks. Use the status, component, and domain controls to narrow the
+report, or <strong>Show all</strong> to reset filters. Results appear as
+checks finish. Closing the browser leaves the scan running. To stop it,
+return to the app and select <strong>Cancel</strong>.</p>
+<p>See the <a href="/docs/checks">check reference</a> for individual
+checks, including <strong>VCF 9.1 Password Complexity</strong>.</p>
+<p><a id="exporting-your-report"></a>
+<a id="report-dates-and-guest-os-checks"></a></p>
+<h3 id="export-a-report">Export a report</h3>
+<ul>
+<li><strong>HTML</strong> downloads a filterable report.</li>
+<li><strong>ZIP</strong> downloads HTML, JSON, and CSV copies. It also
+includes the resource estimate if you saved one in this browser
+session.</li>
+<li><strong>PDF</strong> opens the browser’s print dialog. Choose
+<strong>Save as PDF</strong> to create the file.</li>
+</ul>
+<p>If a ZIP export exceeds a limit, export fewer reports at a time. If a
+completed scan has JSON findings but no HTML report, use the retained
+JSON under <code>Findings</code>.</p>
+<h2 id="deployment-requirements">Deployment requirements</h2>
+<p>Confirm workstation access, component accounts, and workspace storage
+before your first scan.</p>
+<p><a id="system-requirements"></a> <a id="installing-python"></a>
+<a id="install-python"></a>
+<a id="open-a-new-powershell-session"></a></p>
+<h3 id="workstation-setup">Workstation setup</h3>
+<p>See <a href="#prerequisites">Prerequisites</a> for supported
+platforms and software versions. Install Python 3.13 or later from <a
+href="https://www.python.org/downloads/">python.org</a> or your
+platform’s package manager. On Windows, select <strong>Add python.exe to
+PATH</strong> if the installer offers it. Open a new PowerShell session
+and check that <code>python3 --version</code> or
+<code>python --version</code> reports the required version. If
+PowerShell can’t find the VCF Upgrade PreCheck commands, verify that
+<code>Get-Module -ListAvailable VcfUpgradePrecheck</code> lists the
+module.</p>
+<h3 id="network-access">Network access</h3>
+<p>Allow the VCF Upgrade PreCheck workstation to reach the HTTPS ports
+for your environment. Guest OS checks also use HTTPS to reach the ESX
+host running the appliance VM for file transfers. You can keep SSH port
+22 closed for VCF Upgrade PreCheck.</p>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Port</th>
+<th>VCF 5.2</th>
+<th>VCF 9.0</th>
+<th>vSphere 8.x</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Aria Suite Lifecycle</td>
+<td>HTTPS (443)</td>
+<td>Optional</td>
+<td>Not used</td>
+<td>Not used</td>
+</tr>
+<tr>
+<td>Aria Automation</td>
+<td>HTTPS (443)</td>
+<td>Optional</td>
+<td>Not used</td>
+<td>Optional</td>
+</tr>
+<tr>
+<td>Aria Operations</td>
+<td>HTTPS (443)</td>
+<td>Optional</td>
+<td>Not used</td>
+<td>Optional</td>
+</tr>
+<tr>
+<td>Aria Operations for Logs</td>
+<td>HTTPS (9543)</td>
+<td>Optional</td>
+<td>Not used</td>
+<td>Optional</td>
+</tr>
+<tr>
+<td>Aria Operations for Networks</td>
+<td>HTTPS (443)</td>
+<td>Optional</td>
+<td>Not used</td>
+<td>Optional</td>
+</tr>
+<tr>
+<td>VMware Identity Manager (vIDM)</td>
+<td>HTTPS (443 and 8443)</td>
+<td>Optional</td>
+<td>Not used</td>
+<td>Optional</td>
+</tr>
+<tr>
+<td>ESX *</td>
+<td>HTTPS (443)</td>
+<td>Required</td>
+<td>Required</td>
+<td>Required</td>
+</tr>
+<tr>
+<td>NSX Manager</td>
+<td>HTTPS (443)</td>
+<td>Required</td>
+<td>Required</td>
+<td>Optional</td>
+</tr>
+<tr>
+<td>SDDC Manager</td>
+<td>HTTPS (443)</td>
+<td>Required</td>
+<td>Required</td>
+<td>Not used</td>
+</tr>
+<tr>
+<td>VCF Automation</td>
+<td>HTTPS (443 and 30006)</td>
+<td>Not used</td>
+<td>Optional</td>
+<td>Not used</td>
+</tr>
+<tr>
+<td>VCF Fleet Manager</td>
+<td>HTTPS (443)</td>
+<td>Not used</td>
+<td>Required</td>
+<td>Not used</td>
+</tr>
+<tr>
+<td>VCF Operations</td>
+<td>HTTPS (443)</td>
+<td>Not used</td>
+<td>Required</td>
+<td>Not used</td>
+</tr>
+<tr>
+<td>vCenter</td>
+<td>HTTPS (443)</td>
+<td>Required</td>
+<td>Required</td>
+<td>Required</td>
+</tr>
+</tbody>
+</table>
+<p>* Every ESX server in each cluster</p>
+<p>For <strong>VCF Automation Cluster Health</strong>, allow outbound
+TCP 30006 and return traffic from the workstation to each Automation
+cluster’s health service. The check connects to the Automation FQDN
+discovered by Fleet Manager, or the primary virtual IP address when the
+FQDN is unavailable. An unreachable endpoint reports
+<strong>Error</strong> with network guidance. Certificate validation
+follows the scan’s TLS setting.</p>
+<h3 id="access-rights">Access rights</h3>
+<p>Use the account and role listed for each configured component.</p>
+<ul>
+<li><code>Named User</code>: The specified account is required.</li>
+<li><code>Role</code>: Use a local or AD/LDAP account with this role
+unless noted otherwise.</li>
+<li><code>Inherited</code>: The manager supplies access; no separate
+credentials are needed.</li>
+<li>Use the shell account to authenticate inside the appliance VM
+through VMware Tools when you enable guest OS checks.</li>
+</ul>
+<p>The vRealize Automation (vRA) 8.x to Automation 9.1 migration
+workflow requires SSH access during upgrade preparation.</p>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Type (API/Shell)</th>
+<th>Named User or Role?</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Aria Suite Lifecycle</td>
+<td>API</td>
+<td>Role: &lt;Inherited&gt;</td>
+<td>Access inherited from SDDC Manager</td>
+</tr>
+<tr>
+<td>Aria Automation</td>
+<td>API</td>
+<td>Role: Configuration Administrator</td>
+<td>Example user: <code>configadmin</code></td>
+</tr>
+<tr>
+<td>Aria Automation</td>
+<td>Shell</td>
+<td>User: root</td>
+<td>Only for guest OS checks</td>
+</tr>
+<tr>
+<td>Aria Operations</td>
+<td>API</td>
+<td>Role: PowerUser</td>
+<td>Example user: <code>admin</code></td>
+</tr>
+<tr>
+<td>Aria Operations</td>
+<td>Shell</td>
+<td>User: root</td>
+<td>Only for guest OS checks</td>
+</tr>
+<tr>
+<td>Aria Operations for Logs</td>
+<td>API</td>
+<td>Role: Super Admin *</td>
+<td>Example user: <code>admin</code></td>
+</tr>
+<tr>
+<td>Aria Operations for Logs</td>
+<td>Shell</td>
+<td>User: root</td>
+<td>Only for guest OS checks</td>
+</tr>
+<tr>
+<td>Aria Operations for Networks</td>
+<td>API</td>
+<td>Role: Admin *</td>
+<td>Example user: <code>admin@local</code></td>
+</tr>
+<tr>
+<td>Aria Operations for Networks</td>
+<td>Shell</td>
+<td>User: support</td>
+<td>Only for guest OS checks</td>
+</tr>
+<tr>
+<td>VMware Identity Manager (vIDM)</td>
+<td>API</td>
+<td>Role: Local administrator (System Domain)</td>
+<td>Example user: <code>admin</code></td>
+</tr>
+<tr>
+<td>VMware Identity Manager (vIDM)</td>
+<td>Shell</td>
+<td>User: root</td>
+<td>Only for guest OS checks</td>
+</tr>
+<tr>
+<td>Fleet Manager</td>
+<td>API</td>
+<td>User: <code>admin@local</code></td>
+<td>Fixed account</td>
+</tr>
+<tr>
+<td>VCF Automation (VCF 9.0)</td>
+<td>API</td>
+<td>Provider account in the system domain</td>
+<td>Example user: <code>admin@system</code>; password verified at scan
+time</td>
+</tr>
+<tr>
+<td>NSX Manager (VCF 5.2 / 9.0)</td>
+<td>API</td>
+<td>Role: &lt;Inherited&gt;</td>
+<td>N/A</td>
+</tr>
+<tr>
+<td>NSX Manager (vSphere)</td>
+<td>API</td>
+<td>Role: admin</td>
+<td>Example user: admin</td>
+</tr>
+<tr>
+<td>vCenter managed by SDDC Manager (VCF 5.2)</td>
+<td>API</td>
+<td>Role: &lt;Inherited&gt;</td>
+<td>SSO credential retrieved from SDDC Manager</td>
+</tr>
+<tr>
+<td>vCenter managed by SDDC Manager (VCF 5.2)</td>
+<td>Shell</td>
+<td>User: root</td>
+<td>Credential retrieved from SDDC Manager; no separate password
+entry</td>
+</tr>
+<tr>
+<td>vCenter (vSphere)</td>
+<td>API</td>
+<td>Role: Administrator</td>
+<td>Enter the account password; Example user:
+<code>administrator@vsphere.local</code></td>
+</tr>
+<tr>
+<td>vCenter (vSphere)</td>
+<td>Shell</td>
+<td>User: root</td>
+<td>Enter the appliance root password</td>
+</tr>
+<tr>
+<td>Separate vCenter hosting Aria VMs</td>
+<td>API</td>
+<td>Role: Administrator</td>
+<td>Enter its account password for guest OS checks</td>
+</tr>
+<tr>
+<td>SDDC Manager</td>
+<td>API</td>
+<td>Role: ADMIN</td>
+<td>example: <code>administrator@vsphere.local</code></td>
+</tr>
+<tr>
+<td>SDDC Manager</td>
+<td>Shell</td>
+<td>User: root</td>
+<td>Only for guest OS checks</td>
+</tr>
+<tr>
+<td>VCF Operations</td>
+<td>API</td>
+<td>Role: PowerUser</td>
+<td>Example user: <code>admin</code></td>
+</tr>
+</tbody>
+</table>
+<p>* Local accounts only (no AD/LDAP)</p>
+<p><a id="aria-component-requirements"></a></p>
+<h3 id="configure-aria-components">Configure Aria components</h3>
+<p>Use these requirements on the <strong>Aria Components</strong> step
+for vSphere <strong>Converge</strong> or VCF 5.2. All VMs for a
+component must reside in one vCenter.</p>
+<p>Select a component type and choose <strong>Add component</strong>.
+Enter its <strong>Display Name</strong>, <strong>FQDN</strong>, and
+<strong>Username</strong>. For Aria Operations, Aria Automation, and
+Aria Operations for Logs, enter the node FQDN for one VM or the load
+balancer FQDN for two or more. For Aria Operations for Networks, enter
+the FQDN of one platform appliance.</p>
+<ul>
+<li>Enter each Aria VM name exactly as it appears in the vCenter
+inventory, separated by commas. Required VM tiers must be filled even
+when guest OS checks are off; those checks run only when enabled. The
+form checks each VM tier separately:
+<ul>
+<li><strong>Aria Automation:</strong> Enter one or three application
+node VM names.</li>
+<li><strong>Aria Operations:</strong> Enter one to 16 cluster node VM
+names. You may also enter up to 200 cloud proxy VM names; leave that
+field blank if you have none.</li>
+<li><strong>Aria Operations for Logs:</strong> Enter one to 18 primary
+and worker node VM names. You may also enter up to 20 log forwarder
+cloud proxy VM names; leave that field blank if you have none.</li>
+<li><strong>Aria Operations for Networks:</strong> Enter one to 15
+platform appliance VM names and at least one collector appliance VM
+name. Collector appliances have no configured limit.</li>
+<li><strong>VMware Identity Manager (vIDM):</strong> Enter one or three
+appliance VM names.</li>
+</ul></li>
+<li><strong>Shell passwords:</strong> This section appears after you
+enter more than one appliance VM for the component. With guest OS checks
+enabled, select <strong>Appliances use different shell
+passwords</strong> on a component if its appliances use different
+passwords. This setting applies only to that component. At scan time,
+enter a shell password for every named VM in the component. Leave the
+option cleared to keep the existing shared-password entry. API account
+passwords are entered separately, and single-appliance components keep
+their existing entry.</li>
+<li><strong>Certificate names (optional):</strong> Each certificate
+check fails when the certificate's Common Name or Subject Alternative
+Names omit a name you enter in this field. Leave it empty to skip the
+name check. Aria Operations for Logs has no such field. The field
+appears only when you enter two or more VM names for Aria Operations or
+Aria Automation. With one VM name, the checks use the node FQDN you
+entered above. The label depends on the component:
+<ul>
+<li>Aria Operations: <strong>FQDNs for Load Balancer and Cluster
+Nodes</strong></li>
+<li>Aria Automation: <strong>FQDNs for Load Balancer and Application
+Nodes</strong></li>
+<li>Aria Operations for Networks: <strong>FQDNs and IPs for Platform
+Appliances</strong></li>
+</ul></li>
+<li>Existing environments with a single VM name list show those names in
+the first tier when edited. Review the tiers before saving, especially
+for Aria Operations for Networks, whose collector names must be entered
+separately.</li>
+<li>With guest OS checks enabled, choose the <strong>vCenter hosting the
+Aria VMs</strong>. Use the source vCenter in vSphere mode or the
+management vCenter in VCF 5.2 when it hosts those VMs. To use a
+different shared vCenter, select <strong>Use one other vCenter for all
+components</strong> and enter its FQDN and username.</li>
+<li>If the Aria components use different vCenters, select <strong>Choose
+a vCenter for each component</strong> and enter a vCenter FQDN and
+username for each component.</li>
+<li>If you use another vCenter for Aria guest OS checks, you can scan
+those VMs now. Before the VCF 9.1 upgrade, move the core Aria appliance
+VMs to the management vCenter. Collectors, cloud proxies, and log
+forwarders do not need to move for this upgrade path.</li>
+</ul>
+<p>For VMware Identity Manager (vIDM), the endpoint can be a load
+balancer. Checks need ports 443 and 8443. For guest OS checks, enter the
+VM names and hosting vCenter.</p>
+<p><a id="check-details"></a>
+<a id="supported-components-by-environment-type"></a>
+<a id="check-totals-by-environment-type"></a>
+<a id="check-totals-by-component-category"></a></p>
+<h2 id="check-coverage">Check coverage</h2>
+<p>The catalog contains more than 200 health and compatibility checks
+across vSphere 8.x, VCF 5.2, and VCF 9.0. The checks that run depend on
+the selected environment, components, and scan scope.</p>
+<table>
+<thead>
+<tr>
+<th>Source environment</th>
+<th>Core scope</th>
+<th>Optional components</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>vSphere 8.x</td>
+<td>vCenter and ESX</td>
+<td>NSX and supported Aria components on <strong>Converge</strong>. NSX
+on <strong>Import</strong>.</td>
+</tr>
+<tr>
+<td>VCF 5.2</td>
+<td>SDDC Manager, vCenter, ESX, and NSX</td>
+<td>Supported Aria components</td>
+</tr>
+<tr>
+<td>VCF 9.0</td>
+<td>SDDC Manager, vCenter, ESX, NSX, VCF Operations, and VCF Fleet
+Manager</td>
+<td>VCF Automation</td>
+</tr>
+</tbody>
+</table>
+<p>Use <strong>Health checks</strong> to see what applies to your
+selection. See the <a href="/docs/checks">check reference</a> for
+coverage totals, criteria, and remediation.</p>
+<h2 id="settings">Settings</h2>
+<p><a id="run-options"></a> <a id="expiration-warnings"></a>
+<a id="utilization-thresholds"></a> <a id="management-vm-snapshots"></a>
+<a id="timeouts-and-performance"></a>
+<a id="hardware-collection-troubleshooting"></a>
+<a id="usage-and-overrides"></a></p>
+<p>Open <strong>Settings &amp; Environments</strong> &gt;
+<strong>Advanced settings</strong>. Select <strong>Save</strong> to
+apply changes. Use this panel to configure thresholds, timeouts, host
+parallelism, and scan memory.</p>
+<h3 id="data-updates">Data updates</h3>
+<p>VCF Upgrade PreCheck ships with vSAN Hardware Compatibility List
+(HCL) and interoperability data. Online update checks are off by
+default. In <strong>Data updates</strong>, you can enable online checks
+or load approved files offline. Updates replace the workstation’s local
+copy.</p>
+<h3 id="optional-usage-statistics">Optional usage statistics</h3>
+<p>Sharing starts after you save an opt-in. Change your choice in
+<strong>Advanced settings</strong>. VCF Upgrade PreCheck stops future
+submissions when you opt out. A request already in progress may finish.
+Broadcom’s service policies govern data it has already received.</p>
+<p>Broadcom receives launch and scan activity, the tool version,
+collection day, built-in check names and final statuses, and known
+source and target releases. It can also receive summaries of scan
+outcomes and whether issues cleared on follow-up scans. A randomly
+generated local ID links submissions. For completed or failed scans, VCF
+Upgrade PreCheck shares available vCenter instance UUIDs. Findings,
+credentials, environment names, and report identifiers stay local.</p>
+<p><a id="update-or-remove-precheck"></a></p>
+<h2 id="update-or-remove-vcf-upgrade-precheck">Update or remove VCF
+Upgrade PreCheck</h2>
+<p><a id="update-from-a-new-zip"></a></p>
+<h3 id="update-an-installation">Update an installation</h3>
+<p>Stop the server with <code>Stop-VcfUpgradePrecheckServer</code>
+before you update the module.</p>
+<ul>
+<li><strong>PowerShell Gallery.</strong> Run
+<code>Update-Module -Name VcfUpgradePreCheck</code>.</li>
+<li><strong>GitHub release ZIP.</strong> <a
+href="#install-from-a-github-release-zip">Run the installer from the new
+ZIP</a>. Use this method to update a ZIP install or install a newer
+release alongside a Gallery version.</li>
+<li><strong>Git clone.</strong> Open your existing checkout and run
+<code>git pull --ff-only</code>. After it succeeds, <a
+href="#install-from-a-git-clone">rerun the installer</a> from that
+directory.</li>
+</ul>
+<p>The ZIP installer keeps earlier version folders. If a previous ZIP
+installer put files directly in <code>VcfUpgradePrecheck/</code>, the
+new installer backs them up and prints the backup path.</p>
+<p>Open a fresh PowerShell session and refresh the existing workspace.
+The refresh replaces the bundled tools, data, and documentation. Saved
+environments, settings, and separately downloaded compatibility data are
+stored under <code>Config</code>.</p>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>Initialize-VcfUpgradePrecheck <span class="op">-</span>RefreshTools <span class="op">-</span>RefreshData</span></code></pre></div>
+<p>After the refresh succeeds, start the server and reload the browser
+tab.</p>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>Start-VcfUpgradePrecheckServer</span></code></pre></div>
+<h4 id="recover-from-an-older-installed-copy">Recover from an older
+installed copy</h4>
+<p>If the module warns about ignored check files or a scan reports an
+unknown parameter, list the installed versions and module paths.</p>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Get-Module</span> <span class="op">-</span>Name VcfUpgradePreCheck <span class="op">-</span>ListAvailable <span class="op">|</span> <span class="fu">Select-Object</span> Version<span class="op">,</span> Path</span></code></pre></div>
+<p>Identify the stale copy by its path. If you installed it from the
+Gallery and the version appears at one path, run
+<code>Uninstall-Module -Name VcfUpgradePreCheck -RequiredVersion</code>
+followed by that version.</p>
+<p>For a manual install, remove the files for the identified copy. Keep
+any sibling version folders and your scan workspace. Reinstall from your
+chosen source if needed.</p>
+<p>Open a fresh PowerShell session and verify the version and path
+PowerShell loads before refreshing the workspace again.</p>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Import-Module</span> <span class="op">-</span>Name VcfUpgradePreCheck <span class="op">-</span>PassThru <span class="op">|</span> <span class="fu">Select-Object</span> Version<span class="op">,</span> Path</span></code></pre></div>
+<h3 id="remove-vcf-upgrade-precheck">Remove VCF Upgrade PreCheck</h3>
+<p>Stop the server with <code>Stop-VcfUpgradePrecheckServer</code>. If
+you installed from the PowerShell Gallery, open a fresh PowerShell
+session and run
+<code>Uninstall-Module -Name VcfUpgradePreCheck -AllVersions</code>.</p>
+<p>For a ZIP or Git clone install, list the installed versions and their
+paths.</p>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Get-Module</span> <span class="op">-</span>Name VcfUpgradePrecheck <span class="op">-</span>ListAvailable <span class="op">|</span> <span class="fu">Select-Object</span> Version<span class="op">,</span> Path</span></code></pre></div>
+<p>Close every PowerShell session that uses the module. Delete only the
+version folder for the ZIP or Git clone copy you want to remove. If its
+manifest is directly in <code>VcfUpgradePrecheck/</code>, follow the
+steps to <a href="#recover-from-an-older-installed-copy">recover from an
+older installed copy</a>.</p>
+<h4 id="optional-remove-the-workspace-and-user-settings">Optional:
+remove the workspace and user settings</h4>
+<p>Removing the module leaves your workspace in place, so a later
+reinstall picks up your saved environments and results. To delete your
+saved settings as well:</p>
+<blockquote>
+<p><strong>Warning:</strong> This permanently deletes saved
+environments, configuration, scan results, and logs in the workspace.
+Back up anything you need first.</p>
+</blockquote>
+<div class="sourceCode" id="cb17"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="va">$workspace</span> <span class="op">=</span> <span class="va">$env</span><span class="op">:</span><span class="va">VcfUpgradePrecheckBaseDirectory</span>   <span class="co"># default: ~/VcfUpgradePrecheck</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="fu">Remove-Item</span> <span class="op">-</span>LiteralPath <span class="va">$workspace</span> <span class="op">-</span>Recurse <span class="op">-</span>Force</span></code></pre></div>
+<p>During setup, <code>Initialize-VcfUpgradePrecheck</code> adds a line
+to your PowerShell profile that sets
+<code>VcfUpgradePrecheckBaseDirectory</code> to your workspace path in
+each new session. On Windows, setup also saves the path as a user-level
+environment variable. After deleting the workspace, clear the saved path
+so new sessions stop pointing to the deleted folder.</p>
+<ul>
+<li>On all platforms, run <code>$PROFILE</code> in PowerShell to see the
+profile file path. Open that file and delete the line that starts with
+<code>$env:VcfUpgradePrecheckBaseDirectory =</code>.</li>
+<li>On Windows, also run
+<code>[System.Environment]::SetEnvironmentVariable('VcfUpgradePrecheckBaseDirectory', $null, 'User')</code>
+to clear the user-level variable.</li>
+</ul>
+<p>Start a new PowerShell session afterward.</p>
+<p><a id="troubleshooting"></a></p>
+<h2 id="troubleshoot">Troubleshoot</h2>
+<p>Use the symptom to find the next step. Follow the <a
+href="#support-disclosure-procedure">support disclosure procedure</a>
+before sharing diagnostics, logs, or findings.</p>
+<h3 id="fix-a-powercli-module-import-error">Fix a PowerCLI module import
+error</h3>
+<p>If setup can’t load <code>VMware.VimAutomation.Core</code>, reproduce
+the import error in a fresh PowerShell session.</p>
+<ol type="1">
+<li><p>Sign in as the account that runs PreCheck and start PowerShell
+with <code>pwsh -NoProfile</code>. Run these commands to list the
+installed versions and see the full import error.</p>
+<div class="sourceCode" id="cb18"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Get-Module</span> <span class="op">-</span>ListAvailable VCF<span class="op">.</span><span class="fu">PowerCLI</span><span class="op">,</span> VMware<span class="op">.</span><span class="fu">VimAutomation</span><span class="op">.</span><span class="fu">Core</span><span class="op">,</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>    VMware<span class="op">.</span><span class="fu">VimAutomation</span><span class="op">.</span><span class="fu">Common</span><span class="op">,</span> VMware<span class="op">.</span><span class="fu">VimAutomation</span><span class="op">.</span><span class="fu">Sdk</span> <span class="op">|</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>    <span class="fu">Select-Object</span> Name<span class="op">,</span> Version<span class="op">,</span> Path <span class="op">|</span> <span class="fu">Format-List</span></span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a><span class="fu">Import-Module</span> <span class="op">-</span>Name VMware<span class="op">.</span><span class="fu">VimAutomation</span><span class="op">.</span><span class="fu">Core</span> <span class="op">-</span>ErrorAction Stop</span></code></pre></div></li>
+<li><p>If the import fails, read the module name and version in the
+error’s manifest path. That path can identify a dependency outside the
+list above. Installing an older release with
+<code>-RequiredVersion</code> can pull in dependencies from newer
+builds.</p></li>
+<li><p>If a dependency is missing or comes from a different build, clean
+up the installation and reinstall the latest release. See the <a
+href="https://developer.broadcom.com/powercli/installation-guide">Broadcom
+PowerCLI installation guide</a> and <a
+href="#install-vcf-powercli">online and offline install
+options</a>.</p></li>
+</ol>
+<p>Once Core imports, <a
+href="#configure-powercli-for-multiple-vcenter-connections">verify the
+saved connection mode</a> and rerun
+<code>Initialize-VcfUpgradePrecheck</code>.</p>
+<p><a id="launching-vcf-upgrade-precheck"></a>
+<a id="get-the-session-token"></a></p>
+<h3 id="open-or-sign-in-to-the-browser">Open or sign in to the
+browser</h3>
+<ul>
+<li><strong>If the server is already running</strong>, run
+<code>Copy-VcfUpgradePrecheckSignInUrl</code> to copy its sign-in URL to
+your clipboard. The command uses port <code>8766</code> by default. If
+you started the server with a different port, pass that number when you
+copy the URL. For example, if you started it with
+<code>-Port 9000</code>, run
+<code>Copy-VcfUpgradePrecheckSignInUrl -Port 9000</code>.</li>
+<li><strong>If the server is stopped</strong>, run
+<code>Start-VcfUpgradePrecheckServer -NoBrowser</code> to start it and
+copy the sign-in URL to your clipboard without launching the default
+browser. Add <code>-Port</code> to this command if you want to start the
+server on a different port.</li>
+</ul>
+<p>Paste the copied URL into the address bar of Chrome, Firefox, or
+Safari on the same workstation. Keep the URL private because it contains
+the session token used to sign in.</p>
+<h3 id="the-server-wont-start-or-the-page-wont-load">The server won't
+start or the page won't load</h3>
+<p><a id="the-server-exits-during-startup"></a>
+<a id="the-server-exited-after-it-started"></a>
+<a id="the-process-is-running-but-isnt-listening"></a>
+<a id="another-program-holds-the-port"></a>
+<a id="the-server-runs-but-no-browser-opened"></a>
+<a id="the-default-browser-cant-run-vcf-upgrade-precheck"></a>
+<a id="the-browser-opens-and-closes-immediately"></a></p>
+<p>Run both commands in the PowerShell session where you started VCF
+Upgrade PreCheck. If you chose another port, pass it to
+<code>Get-VcfUpgradePrecheckServerDiagnostic</code> using
+<code>-Port</code>.</p>
+<div class="sourceCode" id="cb19"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>Get-VcfUpgradePrecheckServerStatus</span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>Get-VcfUpgradePrecheckServerDiagnostic</span></code></pre></div>
+<p>If the diagnostic reports a port conflict, start VCF Upgrade PreCheck
+on a different port. If the server is listening, follow <a
+href="#open-or-sign-in-to-the-browser">Open or sign in to the
+browser</a>.</p>
+<p><a id="recover-from-vmware-powercli-133-conflicts"></a>
+<a id="failed-to-connect-to-a-vcenter-because-of-an-interactive-prompt"></a></p>
+<p>If initialization reports a VCF.PowerCLI conflict, start a fresh
+PowerShell session with a supported VCF.PowerCLI version available. If a
+scan reports an interactive prompt while connecting to vCenter, verify
+the <a href="#configure-powercli-for-multiple-vcenter-connections">saved
+VCF.PowerCLI setting</a>.</p>
+<p><a id="choose-which-log-to-open"></a>
+<a id="interrupted-scans-and-native-crash-diagnostics"></a></p>
+<h3 id="find-logs-for-a-failed-scan">Find logs for a failed scan</h3>
+<p>Open the engine log for check results or component connections. Open
+the server log for startup, browser, or queue problems. Find both under
+<code>Logs</code> in the workspace.</p>
+<p><a id="collecting-logs"></a> <a id="optional-scrubbing"></a>
+<a id="look-up-a-scrubbed-value"></a></p>
+<h3 id="collect-logs">Collect logs</h3>
+<p>Select <strong>Collect Logs</strong> to prepare a support bundle.
+Leave <strong>Scrub</strong> selected and inspect the downloaded archive
+before sharing. Scrubbing can leave sensitive data, and dated logs can
+contain details about other environments even when you filter the
+findings. Follow the <a href="#support-disclosure-procedure">support
+disclosure procedure</a>.</p>
+<p><a id="security-operating-requirements"></a></p>
+<h2 id="local-browser-access-and-support-exports">Local browser access
+and support exports</h2>
+<p>VCF Upgrade PreCheck limits access to local scan data and records
+actions such as support exports.</p>
+<p><a id="how-the-local-browser-connection-protects-credentials"></a></p>
+<h3 id="how-the-session-token-controls-browser-access">How the session
+token controls browser access</h3>
+<p>The local server listens on <code>127.0.0.1</code>, so browser
+traffic stays on the workstation. Each time the server starts, it
+generates a random session token. Your browser gets the token from the
+sign-in URL and uses it to view scan results or start scans. Keep the
+sign-in URL private because anyone who has it can sign in from the
+workstation.</p>
+<p><a id="local-event-evidence-and-shared-use"></a></p>
+<p>Local audit records identify the server’s operating system account
+and record actions and support exports. Use the run queue and findings
+to verify whether a scan finished.</p>
+<h3 id="support-disclosure-procedure">Support disclosure procedure</h3>
+<ol type="1">
+<li>Get the data owner’s approval for the recipient, support purpose,
+protected transfer, and deletion date.</li>
+<li>In <strong>Collect Logs</strong>, review the advisory, leave
+<strong>Scrub</strong> selected, and select <strong>I Understand,
+Proceed</strong>.</li>
+<li>Inspect every file in the downloaded archive. Remove residual
+sensitive data and unrelated environment details, then review the final
+package again.</li>
+<li>Send the approved package through your organization’s encrypted
+support channel. Record the transfer and follow the agreed retention and
+deletion requirements.</li>
+</ol>
+<p>Keep the local lookup files separate from the archive.</p>
+</body>
+</html>

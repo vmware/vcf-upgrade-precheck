@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Partner Extension Examples</title>
+  <style>
+    /* Default styles provided by pandoc.
+    ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+    */
+    html {
+      color: #1a1a1a;
+      background-color: #fdfdfd;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 36em;
+      padding-left: 50px;
+      padding-right: 50px;
+      padding-top: 50px;
+      padding-bottom: 50px;
+      hyphens: auto;
+      overflow-wrap: break-word;
+      text-rendering: optimizeLegibility;
+      font-kerning: normal;
+    }
+    @media (max-width: 600px) {
+      body {
+        font-size: 0.9em;
+        padding: 12px;
+      }
+      h1 {
+        font-size: 1.8em;
+      }
+    }
+    @media print {
+      html {
+        background-color: white;
+      }
+      body {
+        background-color: transparent;
+        color: black;
+        font-size: 12pt;
+      }
+      p, h2, h3 {
+        orphans: 3;
+        widows: 3;
+      }
+      h2, h3, h4 {
+        page-break-after: avoid;
+      }
+    }
+    p {
+      margin: 1em 0;
+    }
+    a {
+      color: #1a1a1a;
+    }
+    a:visited {
+      color: #1a1a1a;
+    }
+    img {
+      max-width: 100%;
+    }
+    svg {
+      height: auto;
+      max-width: 100%;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      margin-top: 1.4em;
+    }
+    h5, h6 {
+      font-size: 1em;
+      font-style: italic;
+    }
+    h6 {
+      font-weight: normal;
+    }
+    ol, ul {
+      padding-left: 1.7em;
+      margin-top: 1em;
+    }
+    li > ol, li > ul {
+      margin-top: 0;
+    }
+    blockquote {
+      margin: 1em 0 1em 1.7em;
+      padding-left: 1em;
+      border-left: 2px solid #e6e6e6;
+      color: #606060;
+    }
+    code {
+      white-space: pre-wrap;
+      font-family: Menlo, Monaco, Consolas, 'Lucida Console', monospace;
+      font-size: 85%;
+      margin: 0;
+      hyphens: manual;
+    }
+    pre {
+      margin: 1em 0;
+      overflow: auto;
+    }
+    pre code {
+      padding: 0;
+      overflow: visible;
+      overflow-wrap: normal;
+    }
+    .sourceCode {
+     background-color: transparent;
+     overflow: visible;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #1a1a1a;
+      height: 1px;
+      margin: 1em 0;
+    }
+    table {
+      margin: 1em 0;
+      border-collapse: collapse;
+      width: 100%;
+      overflow-x: auto;
+      display: block;
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+    table caption {
+      margin-bottom: 0.75em;
+    }
+    tbody {
+      margin-top: 0.5em;
+      border-top: 1px solid #1a1a1a;
+      border-bottom: 1px solid #1a1a1a;
+    }
+    th {
+      border-top: 1px solid #1a1a1a;
+      padding: 0.25em 0.5em 0.25em 0.5em;
+    }
+    td {
+      padding: 0.125em 0.5em 0.25em 0.5em;
+    }
+    header {
+      margin-bottom: 4em;
+      text-align: center;
+    }
+    #TOC li {
+      list-style: none;
+    }
+    #TOC ul {
+      padding-left: 1.3em;
+    }
+    #TOC > ul {
+      padding-left: 0;
+    }
+    #TOC a:not(:hover) {
+      text-decoration: none;
+    }
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {   }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { color: #ff0000; font-weight: bold; } /* Alert */
+    code span.an { color: #60a0b0; font-weight: bold; font-style: italic; } /* Annotation */
+    code span.at { color: #7d9029; } /* Attribute */
+    code span.bn { color: #40a070; } /* BaseN */
+    code span.bu { color: #008000; } /* BuiltIn */
+    code span.cf { color: #007020; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #4070a0; } /* Char */
+    code span.cn { color: #880000; } /* Constant */
+    code span.co { color: #60a0b0; font-style: italic; } /* Comment */
+    code span.cv { color: #60a0b0; font-weight: bold; font-style: italic; } /* CommentVar */
+    code span.do { color: #ba2121; font-style: italic; } /* Documentation */
+    code span.dt { color: #902000; } /* DataType */
+    code span.dv { color: #40a070; } /* DecVal */
+    code span.er { color: #ff0000; font-weight: bold; } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { color: #40a070; } /* Float */
+    code span.fu { color: #06287e; } /* Function */
+    code span.im { color: #008000; font-weight: bold; } /* Import */
+    code span.in { color: #60a0b0; font-weight: bold; font-style: italic; } /* Information */
+    code span.kw { color: #007020; font-weight: bold; } /* Keyword */
+    code span.op { color: #666666; } /* Operator */
+    code span.ot { color: #007020; } /* Other */
+    code span.pp { color: #bc7a00; } /* Preprocessor */
+    code span.sc { color: #4070a0; } /* SpecialChar */
+    code span.ss { color: #bb6688; } /* SpecialString */
+    code span.st { color: #4070a0; } /* String */
+    code span.va { color: #19177c; } /* Variable */
+    code span.vs { color: #4070a0; } /* VerbatimString */
+    code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } /* Warning */
+  </style>
+  <style>
+    :root {
+      --bg: #f7f8fa;
+      --panel: #ffffff;
+      --border: #e2e5ea;
+      --text: #1f2430;
+      --muted: #5b6472;
+      --accent: #2f6fed;
+      --code-bg: #eef1f5;
+    }
+    html { scroll-behavior: smooth; }
+    h1.title { display: none; }
+    body {
+      margin: 0;
+      max-width: 1180px;
+      padding: 32px 24px 80px 304px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+    }
+    h1, h2, h3, h4 { line-height: 1.3; scroll-margin-top: 16px; }
+    h2 {
+      margin-top: 2.5rem;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    h3 { margin-top: 2rem; color: var(--text); }
+    h4 {
+      margin-top: 1.5rem;
+      padding: 6px 10px;
+      background: var(--code-bg);
+      border-radius: 6px;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      background: var(--code-bg);
+      padding: 2px 5px;
+      border-radius: 4px;
+      font-size: .9em;
+    }
+    pre {
+      background: var(--code-bg);
+      padding: 14px 16px;
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+    pre code { background: none; padding: 0; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1rem 0;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      text-align: left;
+    }
+    th { background: var(--code-bg); }
+    ul, ol { padding-left: 1.4rem; }
+    li { margin: 4px 0; }
+    blockquote {
+      margin: 1rem 0;
+      padding: 8px 16px;
+      border-left: 3px solid var(--accent);
+      color: var(--muted);
+      background: var(--panel);
+    }
+    #TOC {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 280px;
+      height: 100vh;
+      overflow-y: auto;
+      box-sizing: border-box;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 24px 20px 40px;
+    }
+    #TOC::before {
+      content: "Table of Contents";
+      display: block;
+      font-weight: 700;
+      font-size: 1.05rem;
+      margin-bottom: 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    #TOC ul { list-style: none; padding-left: 1rem; }
+    #TOC > ul { padding-left: 0; }
+    #TOC li { margin: 2px 0; }
+    #TOC a {
+      color: var(--accent);
+      text-decoration: none;
+      display: inline-block;
+      padding: 1px 0;
+    }
+    #TOC a:hover { text-decoration: underline; }
+    #TOC > ul > li > a { font-weight: 600; }
+    @media (max-width: 900px) {
+      body { max-width: 860px; padding: 32px 24px 80px; }
+      #TOC {
+        position: static;
+        width: auto;
+        height: auto;
+        overflow-y: visible;
+        border: 1px solid var(--border);
+        border-right: 1px solid var(--border);
+        border-radius: 8px;
+        margin: 0 0 2rem;
+      }
+    }
+  </style>
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Partner Extension Examples</h1>
+</header>
+<nav id="TOC" role="doc-toc">
+<ul>
+<li><a href="#partner-extension-examples"
+id="toc-partner-extension-examples">Partner extension examples</a>
+<ul>
+<li><a href="#choose-an-example" id="toc-choose-an-example">Choose an
+example</a></li>
+<li><a href="#create-a-package-from-an-example"
+id="toc-create-a-package-from-an-example">Create a package from an
+example</a></li>
+<li><a href="#patterns-to-reuse" id="toc-patterns-to-reuse">Patterns to
+reuse</a></li>
+</ul></li>
+</ul>
+</nav>
+<h1 id="partner-extension-examples">Partner extension examples</h1>
+<p>Use these packages as starting points for your own check. The <a
+href="/docs/developer">Partner
+check authoring guide</a> explains the manifest, available engines,
+result format, and troubleshooting steps.</p>
+<h2 id="choose-an-example">Choose an example</h2>
+<table>
+<thead>
+<tr>
+<th>Package</th>
+<th>Engine</th>
+<th>What it checks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>disconnected-service-accounts</code></td>
+<td>SDDC Manager SDK</td>
+<td>Finds service accounts whose credentials have a connectivity
+error.</td>
+</tr>
+<tr>
+<td><code>aria-network-node-health</code></td>
+<td>REST</td>
+<td>Reports the health of each Aria Operations for Networks node.</td>
+</tr>
+<tr>
+<td><code>sddc-lcm-bundles</code></td>
+<td>GuestOS</td>
+<td>Finds unsuccessful LCM bundle downloads on the SDDC Manager VM.</td>
+</tr>
+<tr>
+<td><code>vcf-operations-collection-health</code></td>
+<td>REST (VCF 9)</td>
+<td>Reports collector state and adapter instance health, data flow, and
+collection freshness for VCF Operations.</td>
+</tr>
+<tr>
+<td><code>fleet-manager-ssh-status</code></td>
+<td>REST (VCF 9)</td>
+<td>Warns when SSH is enabled on VCF Fleet Manager.</td>
+</tr>
+</tbody>
+</table>
+<p>The bundled manifests use <code>rainpole</code> as a sample publisher
+namespace in IDs such as
+<code>custom.rainpole.disconnected-service-accounts</code>. Replace it
+with your own namespace when adapting a package.</p>
+<h2 id="create-a-package-from-an-example">Create a package from an
+example</h2>
+<p>Copy one complete directory, including its <code>manifest.json</code>
+and <code>check.ps1</code>, into the configured extension root. This
+PowerShell example copies the SDDC Manager SDK package from the
+installed module into the default root.</p>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="va">$moduleRoot</span> <span class="op">=</span> <span class="op">(</span><span class="fu">Get-Module</span> VcfUpgradePrecheck <span class="op">-</span>ListAvailable <span class="op">|</span> <span class="fu">Sort-Object</span> Version <span class="op">-</span>Descending <span class="op">|</span> <span class="fu">Select-Object</span> <span class="op">-</span>First <span class="dv">1</span><span class="op">).</span><span class="fu">ModuleBase</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="va">$source</span> <span class="op">=</span> <span class="fu">Join-Path</span> <span class="va">$moduleRoot</span> <span class="st">&#39;Examples/Extensions/disconnected-service-accounts&#39;</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="va">$extensionRoot</span> <span class="op">=</span> <span class="fu">Join-Path</span> <span class="va">$env</span><span class="op">:</span><span class="va">VcfUpgradePrecheckBaseDirectory</span> <span class="st">&#39;Extensions&#39;</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="fu">New-Item</span> <span class="op">-</span>ItemType Directory <span class="op">-</span>Path <span class="va">$extensionRoot</span> <span class="op">-</span>Force <span class="op">|</span> <span class="fu">Out-Null</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="fu">Copy-Item</span> <span class="op">-</span>LiteralPath <span class="va">$source</span> <span class="op">-</span>Destination <span class="va">$extensionRoot</span> <span class="op">-</span>Recurse</span></code></pre></div>
+<p>If you are using an extracted ZIP, set <code>$moduleRoot</code> to
+its versioned module directory instead. If
+<code>Config/extensions.json</code> defines <code>extensionRoot</code>,
+set <code>$extensionRoot</code> to that absolute path. The
+<strong>Validate partner package</strong> panel displays the server's
+active root. Choose a package directory that is not already present at
+the destination; keep the example's files together.</p>
+<ol type="1">
+<li>To adapt the package, change the publisher and check name in the
+<code>id</code> field of <code>manifest.json</code>. Update the display
+name, validation criteria, and other metadata to describe your
+check.</li>
+<li>Edit <code>check.ps1</code> and keep its top-level
+<code>Invoke-PartnerCheck</code> function. Follow the <a
+href="/docs/developer#entry-point-and-result">result
+contract</a>.</li>
+<li>Enable the builder as described in the <a
+href="/docs/developer#before-you-start">authoring
+guide</a>. Open <strong>Partner Management</strong> and expand
+<strong>Validate partner package</strong>. Enter the copied directory
+name and select <strong>Validate package</strong>. Select
+<strong>Refresh packages</strong> if you added or changed the package
+while the page was open.</li>
+<li>Review the partner update dialog. Choose <strong>Yes</strong> only
+if you trust the package. New packages and changes to
+<code>manifest.json</code> or <code>check.ps1</code> require renewed
+approval. <a
+href="/docs/developer#review-partner-updates-before-running-checks">Review
+partner updates</a></li>
+<li>Select <strong>Test this package</strong> and choose one endpoint in
+a compatible saved environment. The SDDC Manager SDK and GuestOS
+examples require VCF 5.x. The Aria Operations for Networks example
+requires its target to be configured. Review the one-check report before
+selecting the check for normal scans.</li>
+</ol>
+<p>Valid packages appear under <strong>Custom</strong> and start
+unchecked.</p>
+<h2 id="patterns-to-reuse">Patterns to reuse</h2>
+<ul>
+<li><strong>VCF Operations REST.</strong> Use the paged helper to
+collect all records. The example exposes <code>staleMinutes</code> as a
+check parameter with a default of 30. <a
+href="/docs/developer#parameters">Partner
+Check Settings</a></li>
+<li><strong>Fleet Manager REST.</strong> Read the SSH enabled flag and
+report Error if the response has no Boolean value. The example applies
+to VCF 9.0. <a
+href="/docs/developer#vcf-9-packages">Fleet
+Manager API scope</a></li>
+<li><strong>GuestOS.</strong> Run a read-only command on preflighted
+nodes, check the exit code, then validate the output before turning it
+into findings. <a
+href="/docs/developer#guestos-sddc-manager-lcm-bundle-parsing-errors">GuestOS
+helper example</a></li>
+</ul>
+<p>Review a package before installing it. Partner PowerShell runs as
+trusted code with the tool's permissions. Keep credentials and tokens
+out of your script and its results.</p>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "extensionApiVersion": 1,
+  "packageVersion": "1.0.0",
+  "id": "custom.rainpole.aria-network-node-health",
+  "displayName": "Aria Operations for Networks Node Health",
+  "targetType": "ariaOperationsForNetworks",
+  "engines": ["rest"],
+  "validationCriteria": "Every Aria Operations for Networks node reports HEALTHY.",
+  "supportedEnvironmentTypes": ["VCF5", "vSphere"],
+  "blocking": false
+}

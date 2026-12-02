@@ -1,0 +1,435 @@
+# Copyright (c) 2026 Broadcom. All Rights Reserved.
+# Broadcom Confidential. The term "Broadcom" refers to Broadcom Inc.
+# and/or its subsidiaries.
+#
+# =============================================================================
+#
+# SOFTWARE LICENSE AGREEMENT
+#
+# Copyright (c) CA, Inc. All rights reserved.
+#
+# You are hereby granted a non-exclusive, worldwide, royalty-free license
+# under CA, Inc.'s copyrights to use, copy, modify, and distribute this
+# software in source code or binary form for use in connection with CA, Inc.
+# products.
+#
+# This copyright notice shall be included in all copies or substantial
+# portions of the software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+# IN THE SOFTWARE.
+#
+# =============================================================================
+function Test-VcfSddcManagerDiskSpace {
+
+    <#
+        .SYNOPSIS
+        Reports disk space usage on the SDDC Manager appliance.
+
+        .DESCRIPTION
+        Queries filesystem utilization (`df -h`) on the SDDC Manager appliance via
+        Invoke-VcfApplianceCommand using vCenter guest operations and the SDDC Manager root credential.
+
+        Parses the output using ConvertFrom-VcfUpgradePrecheckDfOutput and populates a structured Rows table
+        detailing filesystem usage (Filesystem, Size, Used, Available, UsedPercent, MountedOn).
+
+        Status reflects SDDC Manager upgrade precheck free-space thresholds. Command failures report Error.
+
+        .PARAMETER Context
+        The VcfUpgradePrecheck.Context object. Must already be connected to SDDC Manager.
+
+        .PARAMETER DisplayName
+        Optional friendly display name for the check result.
+
+        .OUTPUTS
+        [PSObject] a VcfUpgradePrecheck.Result.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter(Mandatory = $false)] [String]$DisplayName = ''
+    )
+
+    $startedAt = Get-Date
+    $checkId = 'sddc_check_the_space'
+
+    try {
+        $vcenterFqdn = Get-VcfUpgradePrecheckPrimaryVCenterFqdn -Context $Context
+        Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vcenterFqdn
+        $rootCredential = Get-VcfUpgradePrecheckSddcManagerRootCredential -Context $Context
+        $vmName = ($Context.SddcManagerFqdn -split '\.')[0]
+
+        $commandResult = Invoke-VcfApplianceCommand -VmName $vmName -Server $vcenterFqdn -Fqdn $Context.SddcManagerFqdn -Context $Context -Credential $rootCredential `
+            -ScriptText 'df -h'
+
+        if (-not $commandResult.Success) {
+            return New-VcfUpgradePrecheckApplianceCommandFailureResult -CommandResult $commandResult -CheckId $checkId `
+                -TargetComponent $vmName -StartedAt $startedAt
+        }
+
+        $rows = @(ConvertFrom-VcfUpgradePrecheckDfOutput -ScriptOutput $commandResult.ScriptOutput)
+        if (@($rows | Where-Object { $_.MountedOn -eq '/' }).Count -ne 1) {
+            throw [System.InvalidOperationException]::new('SDDC Manager root filesystem was not reported.')
+        }
+        foreach ($row in $rows) {
+            $freeGb = ConvertTo-VcfSddcManagerFreeGb -Available $row.Available
+            $row | Add-Member -NotePropertyName 'Free (GB)' -NotePropertyValue ([Math]::Round($freeGb, 2))
+            $row | Add-Member -NotePropertyName State -NotePropertyValue (Get-VcfSddcManagerDiskSpaceStatus `
+                -MountPath $row.MountedOn -FreeGb $freeGb)
+        }
+        $states = @($rows | ForEach-Object { $_.State })
+        $status = if ('Fail' -in $states) { 'Fail' } elseif ('Warning' -in $states) { 'Warning' } else { 'Pass' }
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status $status `
+            -TargetComponent $vmName -Detail 'Compared reported filesystem free space with SDDC Manager upgrade precheck thresholds.' `
+            -Rows $rows `
+            -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName
+    } catch {
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Error `
+            -Exception $_.Exception.Message `
+            -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName
+    }
+}
+function ConvertTo-VcfSddcManagerFreeGb {
+    <#
+        .SYNOPSIS
+        Converts a df -h available-space value to GB.
+        .DESCRIPTION
+        Interprets K, M, G, T, P, and E as binary multiples from df -h.
+        .PARAMETER Available
+        Available-space text from df -h.
+        .OUTPUTS
+        [Double] Available space in GB.
+        .EXAMPLE
+        ConvertTo-VcfSddcManagerFreeGb -Available '512M'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Double])]
+    Param (
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Available
+    )
+
+    if ($Available -notmatch '^(?<number>\d+(?:\.\d+)?)(?<unit>[KMGTPE]?)$') {
+        throw [System.FormatException]::new('SDDC Manager reported an invalid available-space value.')
+    }
+    $amount = [Double]::Parse($Matches.number, [Globalization.CultureInfo]::InvariantCulture)
+    $exponent = switch ($Matches.unit) {
+        'K' { -2 }
+        'M' { -1 }
+        'G' { 0 }
+        'T' { 1 }
+        'P' { 2 }
+        'E' { 3 }
+        default { -3 }
+    }
+    return $amount * [Math]::Pow(1024, $exponent)
+}
+function Get-VcfSddcManagerDiskSpaceStatus {
+    <#
+        .SYNOPSIS
+        Classifies one SDDC Manager filesystem's free space.
+        .DESCRIPTION
+        Applies SDDC Manager assessment free-space thresholds to monitored filesystems.
+        Free space at or below the lower limit fails; above it and below green warns;
+        at or above green passes.
+        .PARAMETER FreeGb
+        Free space in GiB.
+        .PARAMETER MountPath
+        Guest filesystem mount path.
+        .OUTPUTS
+        [String] Pass, Warning, or Fail.
+        .EXAMPLE
+        Get-VcfSddcManagerDiskSpaceStatus -MountPath '/' -FreeGb 5
+        .NOTES
+        Matches the VCF 5.2.5 and 9.0.2 assessment expressions, including NFS.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory = $true)] [ValidateRange(0, [Double]::MaxValue)] [Double]$FreeGb,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$MountPath
+    )
+
+    $limits = @{
+        '/' = @(3, 6)
+        '/data' = @(1, 2)
+        '/var/log/vmware' = @(10, 20)
+        '/opt/vmware/vcf' = @(10, 20)
+        '/nfs/vmware/vcf/nfs-mount' = @(50, 110)
+    }
+    if (-not $limits.ContainsKey($MountPath)) { return 'Pass' }
+    if ($FreeGb -le $limits[$MountPath][0]) { return 'Fail' }
+    if ($FreeGb -lt $limits[$MountPath][1]) { return 'Warning' }
+    return 'Pass'
+}
+function Get-VcfSddcManagerOpsVmResource {
+    <#
+        .SYNOPSIS
+        Finds Operations resources by VM name.
+        .DESCRIPTION
+        Wraps the generated SDK command for a mockable API boundary.
+        .PARAMETER Connection
+        Connected VCF Operations SDK server.
+        .PARAMETER Name
+        VM name to query.
+        .OUTPUTS
+        [PSObject] Operations resource collection.
+        .EXAMPLE
+        Get-VcfSddcManagerOpsVmResource -Connection $connection -Name 'sddc01'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Connection,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Name
+    )
+
+    return Invoke-VcfOpsGetResources -Server $Connection -Name $Name -Page 0 -PageSize 100 -ErrorAction Stop
+}
+function Get-VcfSddcManagerOpsVmStat {
+    <#
+        .SYNOPSIS
+        Reads current Operations stats for one VM.
+        .DESCRIPTION
+        Wraps the generated SDK command for a mockable API boundary.
+        .PARAMETER Connection
+        Connected VCF Operations SDK server.
+        .PARAMETER ResourceId
+        VM resource identifier.
+        .OUTPUTS
+        [PSObject] Operations latest stats collection.
+        .EXAMPLE
+        Get-VcfSddcManagerOpsVmStat -Connection $connection -ResourceId ([Guid]'d6b5451a-c0d1-40d6-af86-c9fedfd62970')
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Connection,
+        [Parameter(Mandatory = $true)] [Guid]$ResourceId
+    )
+
+    return Invoke-VcfOpsGetLatestStatsOfResources -Server $Connection -ResourceId @($ResourceId) -CurrentOnly $true -ErrorAction Stop
+}
+function Get-VcfSddcManagerAltRootAssessment {
+    <#
+        .SYNOPSIS
+        Compares used space on / with the total capacity of /storage/alt_root.
+        .DESCRIPTION
+        Reuses one Operations latest-stats response. Requires one unrounded sample per metric,
+        identical timestamps, and evidence no older than 15 minutes or over 60 seconds in the future.
+        Equality passes, matching the pinned VCF 9.0.2 provider. No files are copied.
+        .PARAMETER Now
+        Observation time in UTC, used to validate sample freshness.
+        .PARAMETER Stats
+        Latest Operations stats for one uniquely resolved SDDC Manager VM.
+        .OUTPUTS
+        [PSCustomObject] State, Detail, UsedGb, and CapacityGb for the alt-root fit finding.
+        .EXAMPLE
+        Get-VcfSddcManagerAltRootAssessment -Now ([DateTime]::UtcNow) -Stats $stats
+        .NOTES
+        Both capacity and usage metrics use the same Operations GB unit; comparison precedes display rounding.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [DateTime]$Now,
+        [Parameter(Mandatory = $true)] [AllowNull()] [PSObject]$Stats
+    )
+
+    try {
+        $requiredKeys = @('guestfilesystem:/|capacity', 'guestfilesystem:/|usage', 'guestfilesystem:/storage/alt_root|capacity')
+        $allStats = @($Stats.Values | ForEach-Object { $_.StatList.Stat })
+        $measurements = @{}
+        $timestamps = [System.Collections.Generic.List[Int64]]::new()
+        foreach ($key in $requiredKeys) {
+            $keyStats = @($allStats | Where-Object { $_.StatKey.Key -eq $key })
+            if ($keyStats.Count -ne 1 -or @($keyStats[0].Data).Count -ne 1 -or
+                $null -eq $keyStats[0].Data[0] -or @($keyStats[0].Timestamps).Count -ne 1 -or $null -eq $keyStats[0].Timestamps[0]) {
+                throw [System.InvalidOperationException]::new("Missing, duplicate, or ambiguous sample for $key.")
+            }
+            $number = 0D
+            if (-not [Decimal]::TryParse([String]$keyStats[0].Data[0], [Globalization.NumberStyles]::Float,
+                    [Globalization.CultureInfo]::InvariantCulture, [Ref]$number) -or $number -lt 0) {
+                throw [System.InvalidOperationException]::new("Invalid value for $key.")
+            }
+            $timestamp = 0L
+            if (-not [Int64]::TryParse([String]$keyStats[0].Timestamps[0], [Ref]$timestamp) -or $timestamp -le 0) {
+                throw [System.InvalidOperationException]::new('Invalid sample timestamp.')
+            }
+            $measurements[$key] = $number
+            $timestamps.Add($timestamp)
+        }
+        if (@($timestamps | Select-Object -Unique).Count -ne 1) {
+            throw [System.InvalidOperationException]::new('the / and /storage/alt_root samples do not share an observation timestamp.')
+        }
+        $sampleTime = [DateTimeOffset]::FromUnixTimeMilliseconds($timestamps[0]).UtcDateTime
+        $age = ($Now.ToUniversalTime() - $sampleTime).TotalSeconds
+        if ($age -gt 900 -or $age -lt -60) {
+            throw [System.InvalidOperationException]::new('the evidence is stale or has an invalid future timestamp.')
+        }
+        $rootCapacity = $measurements[$requiredKeys[0]]
+        $rootUsed = $measurements[$requiredKeys[1]]
+        $altCapacity = $measurements[$requiredKeys[2]]
+        if ($rootCapacity -le 0 -or $altCapacity -le 0 -or $rootUsed -gt $rootCapacity) {
+            throw [System.InvalidOperationException]::new('the / or /storage/alt_root capacity or usage is inconsistent.')
+        }
+        $state = if ($rootUsed -le $altCapacity) { 'Pass' } else { 'Fail' }
+        $usedDisplay = [Math]::Round($rootUsed, 2, [MidpointRounding]::AwayFromZero)
+        $capacityDisplay = [Math]::Round($altCapacity, 2, [MidpointRounding]::AwayFromZero)
+        $detail = ''
+        if ($state -eq 'Fail') {
+            $detail = "/ uses $usedDisplay GB but /storage/alt_root holds $capacityDisplay GB. Reduce data on / below $capacityDisplay GB before upgrading."
+        }
+        return [PSCustomObject]@{ State = $state; Detail = $detail; UsedGb = $usedDisplay; CapacityGb = $capacityDisplay }
+    } catch {
+        return [PSCustomObject]@{ State = 'Fail'; Detail = "Couldn't compare / with /storage/alt_root: $($_.Exception.Message)"; UsedGb = ''; CapacityGb = '' }
+    }
+}
+function Get-VcfSddcManagerFilesystemRowsVcf9 {
+    <#
+        .SYNOPSIS
+        Reads guest filesystem usage for one SDDC Manager VM from VCF Operations.
+        .DESCRIPTION
+        Resolves an exact VM name and reads current guest filesystem capacity, usage, and percentage metrics.
+        Returns the filesystem rows and the / to /storage/alt_root fit assessment from one response, without a second query.
+        .PARAMETER Connection
+        Connected VCF Operations SDK server.
+        .PARAMETER Fqdn
+        Configured SDDC Manager FQDN.
+        .OUTPUTS
+        [PSCustomObject] Rows (filesystem rows) and AltRootFit (assessment).
+        .EXAMPLE
+        Get-VcfSddcManagerFilesystemRowsVcf9 -Connection $connection -Fqdn 'sddc.example.com'
+        .NOTES
+        Ambiguous VM names and absent metrics are errors because reporting the wrong appliance is unsafe.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Connection,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Fqdn
+    )
+
+    $vmName = ($Fqdn -split '\.')[0]
+    $response = Get-VcfSddcManagerOpsVmResource -Connection $Connection -Name $vmName
+    $vmResources = @($response.ResourceList | Where-Object {
+        $_.ResourceKey.Name -eq $vmName -and $_.ResourceKey.AdapterKindKey -eq 'VMWARE' -and
+        $_.ResourceKey.ResourceKindKey -eq 'VirtualMachine'
+    })
+    if ($vmResources.Count -ne 1) {
+        throw [System.InvalidOperationException]::new("Expected one VCF Operations VM resource for $Fqdn; found $($vmResources.Count).")
+    }
+    $stats = Get-VcfSddcManagerOpsVmStat -Connection $Connection -ResourceId ([Guid]$vmResources[0].Identifier)
+    $filesystems = @{}
+    foreach ($stat in @($stats.Values | ForEach-Object { $_.StatList.Stat })) {
+        $key = [String]$stat.StatKey.Key
+        if ($key -notmatch '^guestfilesystem:(/.*)\|(capacity|usage|percentage)$') { continue }
+        $path = $Matches[1]
+        $metric = $Matches[2]
+        if ($null -eq $stat.Data -or @($stat.Data).Count -eq 0) {
+            throw [System.InvalidOperationException]::new("Missing guest filesystem $metric for $Fqdn.")
+        }
+        $value = [Double]$stat.Data[0]
+        if ([Double]::IsNaN($value) -or [Double]::IsInfinity($value) -or $value -lt 0) {
+            throw [System.InvalidOperationException]::new("Invalid guest filesystem $metric for $Fqdn.")
+        }
+        if (-not $filesystems.ContainsKey($path)) { $filesystems[$path] = @{} }
+        $filesystems[$path][$metric] = $value
+    }
+    if ($filesystems.Count -eq 0) {
+        throw [System.InvalidOperationException]::new("VCF Operations did not report current guest filesystem usage for $Fqdn.")
+    }
+    if (-not $filesystems.ContainsKey('/')) {
+        throw [System.InvalidOperationException]::new("VCF Operations did not report the root filesystem for $Fqdn.")
+    }
+    $rows = [System.Collections.Generic.List[Object]]::new()
+    foreach ($path in $filesystems.Keys) {
+        $metrics = $filesystems[$path]
+        if (-not $metrics.ContainsKey('capacity') -or -not $metrics.ContainsKey('usage') -or
+            -not $metrics.ContainsKey('percentage') -or $metrics.capacity -le 0 -or
+            $metrics.usage -gt $metrics.capacity -or $metrics.percentage -gt 100) {
+            throw [System.InvalidOperationException]::new("Incomplete or inconsistent guest filesystem metrics for $Fqdn.")
+        }
+        $freeGb = $metrics.capacity - $metrics.usage
+        $rows.Add([PSCustomObject]@{
+            'Filesystem' = $path
+            'Capacity (GB)' = [Math]::Round($metrics.capacity, 2, [MidpointRounding]::AwayFromZero)
+            'Used (GB)' = [Math]::Round($metrics.usage, 2, [MidpointRounding]::AwayFromZero)
+            'Free (GB)' = [Math]::Round($freeGb, 2, [MidpointRounding]::AwayFromZero)
+            'Used (%)' = [Math]::Round($metrics.percentage, 1, [MidpointRounding]::AwayFromZero)
+            'State' = Get-VcfSddcManagerDiskSpaceStatus -MountPath $path -FreeGb $freeGb
+        })
+    }
+    $altRootFit = Get-VcfSddcManagerAltRootAssessment -Now ([DateTime]::UtcNow) -Stats $stats
+    return [PSCustomObject]@{ Rows = @($rows.ToArray() | Sort-Object -Property Filesystem); AltRootFit = $altRootFit }
+}
+function Test-VcfSddcManagerDiskSpaceVcf9 {
+    <#
+        .SYNOPSIS
+        Reports SDDC Manager filesystem usage through VCF Operations 9.0.
+        .DESCRIPTION
+        Queries each configured SDDC Manager VM once in Operations and reports filesystem free space
+        plus whether / fits in /storage/alt_root. Missing or stale evidence reports Fail; known failures retain precedence.
+        .PARAMETER Connection
+        Connected VCF Operations SDK server.
+        .PARAMETER Fqdn
+        VCF Operations endpoint used as the report target.
+        .PARAMETER SddcManager
+        One or more configured SDDC Manager identities.
+        .OUTPUTS
+        [Object[]] One VcfUpgradePrecheck result per configured SDDC Manager.
+        .EXAMPLE
+        Test-VcfSddcManagerDiskSpaceVcf9 -Connection $connection -Fqdn 'ops.example.com' -SddcManager $managers
+        .NOTES
+        Uses SDDC Manager upgrade precheck free-space thresholds for monitored mounts.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Object[]])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Connection,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Fqdn,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [Object[]]$SddcManager
+    )
+
+    $results = [System.Collections.Generic.List[Object]]::new()
+    foreach ($manager in $SddcManager) {
+        $resultArgs = @{
+            CheckId = 'sddc_manager_filesystem_usage_v9'; TargetComponent = [String]$manager.Fqdn
+            TargetType = 'SDDC Manager'; Component = 'SDDC Manager'; EnvironmentType = 'VCF9'; StartedAt = (Get-Date)
+        }
+        try {
+            $assessment = Get-VcfSddcManagerFilesystemRowsVcf9 -Connection $Connection -Fqdn $manager.Fqdn
+            $rows = @($assessment.Rows)
+            $fit = $assessment.AltRootFit
+            $states = @($rows | ForEach-Object { $_.State }) + $fit.State
+            $status = if ('Fail' -in $states) { 'Fail' } elseif ('Warning' -in $states) { 'Warning' } else { 'Pass' }
+            $fitTable = [PSCustomObject]@{
+                columns = @(
+                    [PSCustomObject]@{ key = 'used'; label = '/ used (GB)' }
+                    [PSCustomObject]@{ key = 'capacity'; label = '/storage/alt_root capacity (GB)' }
+                    [PSCustomObject]@{ key = 'state'; label = 'Fits in /storage/alt_root' }
+                )
+                rows = @([PSCustomObject]@{ used = $fit.UsedGb; capacity = $fit.CapacityGb; state = $fit.State })
+            }
+            $detail = "VCF Operations ($Fqdn) reported $($rows.Count) current guest filesystems; compared free space with upgrade thresholds. $($fit.Detail)".Trim()
+            $results.Add((New-VcfUpgradePrecheckResult @resultArgs -Status $status -Rows $rows -Table $fitTable -CompletedAt (Get-Date) -Detail $detail))
+        } catch {
+            $results.Add((New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
+                -Exception 'Could not read current filesystem usage. Check this VM in the VCF Operations inventory and metrics.'))
+        }
+    }
+    return $results.ToArray()
+}
