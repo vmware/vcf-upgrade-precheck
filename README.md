@@ -1,7 +1,7 @@
 # VCF Upgrade PreCheck
 
 [![PS Version](https://img.shields.io/powershellgallery/v/VcfUpgradePreCheck?label=Version)](https://www.powershellgallery.com/packages/VcfUpgradePreCheck)
-[![PS Downloads](https://img.shields.io/powershellgallery/dt/VcfUpgradePreCheck?label=PS%20Gallery%20Downloads)](https://www.powershellgallery.com/packages/VcfUpgradePreCheck)
+[![PS Gallery Downloads](https://img.shields.io/badge/dynamic/xml?url=https%3A%2F%2Fwww.powershellgallery.com%2Fapi%2Fv2%2FFindPackagesById%28%29%3Fid%3D%27VcfUpgradePreCheck%27&query=sum%28%2F%2F*%5Blocal-name%28%29%3D%27VersionDownloadCount%27%5D%29&label=PS%20Gallery%20Downloads)](https://www.powershellgallery.com/packages/VcfUpgradePreCheck)
 [![Downloads](https://img.shields.io/github/downloads/vmware/vcf-upgrade-precheck/total?label=Github%20Release%20Downloads)](https://github.com/vmware/vcf-upgrade-precheck/releases)
 [![Changelog](https://img.shields.io/badge/Changelog-Read-blue)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/License-Broadcom-green.svg)](LICENSE.md)
