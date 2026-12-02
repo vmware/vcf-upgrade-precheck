@@ -954,7 +954,7 @@
 
     PrivateData = @{
 	PSData = @{
-	  Tags = @('VMware', 'VCF', 'VcfUpgradePrecheck', 'Upgrade', 'VCF Upgrade PreCheck', 'Windows', 'Linux', 'MacOS')
+	  Tags = @('VMware', 'VCF', 'VcfUpgradePrecheck', 'Upgrade', 'Windows', 'Linux', 'MacOS')
 	   ProjectUri = 'https://github.com/vmware/vcf-upgrade-precheck/blob/main/README.md'
 	   LicenseUri = 'https://github.com/vmware/vcf-upgrade-precheck/blob/main/LICENSE.md'
         }
