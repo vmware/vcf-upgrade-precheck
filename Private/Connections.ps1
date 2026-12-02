@@ -450,15 +450,23 @@ function Connect-VcfUpgradePrecheckSddcManager {
         $connection = Connect-VcfSddcManagerServer -Server $Fqdn -User $User -Password $Password -IgnoreInvalidCertificate:$IgnoreInvalidCertificate.IsPresent -ErrorAction Stop
         Write-LogMessage -Type INFO -Continuation -Message 'connected.'
     } catch {
-        Write-LogMessage -Type WARNING -Message "Failed to connect to SDDC Manager `"$Fqdn`"."
         $category = Get-VcfUpgradePrecheckSddcManagerConnectionFailureCategory -ErrorMessage $_.Exception.Message
+        $failureKind = Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_
+        $isTlsFailure = $failureKind -in @('CertificateExpired', 'CertificateUntrusted', 'TlsHandshakeFailed')
+        if ($isTlsFailure) { $category = $failureKind }
         $cleanMessage = switch ($category) {
+            'CertificateExpired' { 'The SDDC Manager TLS certificate or an issuing CA certificate is expired or not yet valid. Check the clocks on both systems and renew or replace the affected certificate, then retry.' }
+            'CertificateUntrusted' { 'This machine could not verify the SDDC Manager TLS certificate. Verify that the certificate matches the server name and that this machine trusts its issuing CA. Install the required CA certificates or replace the server certificate, then retry.' }
+            'TlsHandshakeFailed' { 'The TLS handshake with SDDC Manager failed before sign-in. Check the server and any intervening proxy or load balancer for TLS errors, then retry.' }
             'NetworkUnreachable' { "Could not reach SDDC Manager `"$Fqdn`" on port 443. Check VPN/network connectivity, firewall rules, and that the FQDN resolves correctly." }
             'AuthenticationFailed' { "Authentication failed for `"$Fqdn`". Verify the username and password are correct." }
             'TimedOut' { "Connecting to SDDC Manager `"$Fqdn`" did not complete in time - TCP reachability succeeded, but login never finished. This points at a slow/overloaded SDDC Manager or a network path that accepts the TCP handshake but stalls afterward." }
             default { "Failed to connect to SDDC Manager `"$Fqdn`". Check your network connectivity and credentials." }
         }
-        throw [System.InvalidOperationException]::new($cleanMessage)
+        $failure = [System.InvalidOperationException]::new($cleanMessage)
+        if ($isTlsFailure) { $failure.Data['VcfSddcManagerTlsFailure'] = $true }
+        Write-LogMessage -Type WARNING -Message "SDDC Manager `"$Fqdn`" connection failed. $cleanMessage"
+        throw ($failure)
     }
 
     $Context.SddcManagerConnection = $connection

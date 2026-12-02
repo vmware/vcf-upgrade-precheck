@@ -616,9 +616,11 @@ try {
         }
     } catch {
         $errorMsg = $_.Exception.Message
-        Write-LogMessage -Type ERROR -Message "Authentication failed: SDDC Manager `"$SddcManagerFqdn`" as `"$SddcManagerUser`": $errorMsg"
+        Write-LogMessage -Type ERROR -Message "SDDC Manager credential check failed for `"$SddcManagerFqdn`" as `"$SddcManagerUser`". $errorMsg"
 
-        if ($errorMsg -match 'Could not reach.*on port \d+') {
+        if ($_.Exception.Data['VcfSddcManagerTlsFailure']) {
+            Set-CredentialCheckPhase -Name 'SDDC Manager Authentication' -Status 'fail' -ErrorMessage $errorMsg
+        } elseif ($errorMsg -match 'Could not reach.*on port \d+') {
             Set-CredentialCheckPhase -Name 'Network Reachability' -Status 'fail' -ErrorMessage 'SDDC Manager is not reachable on port 443. Check VPN/network connectivity, firewall rules, and DNS resolution.'
         } elseif ($errorMsg -match '(?i)UNAUTHORIZED|not authorized|invalid credentials|incorrect.*password|authentication failed|401') {
             Set-CredentialCheckPhase -Name 'Network Reachability' -Status 'pass'
