@@ -207,7 +207,7 @@
         }
     }
 
-    function backupRestoreEntries(result) {
+    function backupRestoreEntries(result, isRunning) {
         if (result.status === "Skipped") return [];
         var rows = Array.isArray(result.rows) ? result.rows : [];
         var passed = result.status === "Pass";
@@ -257,7 +257,7 @@
                     return row && row.Setting === "Status" && ["SUCCESS", "COMPLETED"].includes(row.Value);
                 }) ? "Passing" : "Verify"]];
             default:
-                if (!result.targetComponent) return [];
+                if (isRunning || !result.targetComponent) return [];
                 switch (String(result.targetType || "").toLowerCase()) {
                     case "ariaautomation": return [["Aria Automation", "Verify", true]];
                     case "ariaoperations": return [["Aria Operations", "Verify", true]];
@@ -268,7 +268,7 @@
         }
     }
 
-    function buildBackupRestoreHtml(results, resultIndexes) {
+    function buildBackupRestoreHtml(results, resultIndexes, isRunning) {
         var items = new Map();
         var escape = VcfUpgradePrecheckUI.escapeHtml;
         var groups = [
@@ -290,7 +290,7 @@
         ]);
         results.forEach(function (result, index) {
             var target = [result.domain, result.targetComponent].filter(Boolean).join(" / ");
-            backupRestoreEntries(result).forEach(function (entry) {
+            backupRestoreEntries(result, isRunning).forEach(function (entry) {
                 var [name, state, productOnly] = entry;
                 var label = name + (target && !productOnly ? " (" + target + ")" : "");
                 var actions = items.get(label) || {};
@@ -353,7 +353,7 @@
             html += '<details class="readiness-attention"' + (warnings.length <= 5 ? " open" : "") +
                 "><summary>Review before upgrade (" + warnings.length + ")</summary><ul>" + warnings.join("") + "</ul></details>";
         }
-        return html + buildBackupRestoreHtml(results, resultIndexes);
+        return html + buildBackupRestoreHtml(results, resultIndexes, execution.status === "running");
     };
     // TEST-EXTRACT-READINESS-END
 
@@ -1234,13 +1234,17 @@
         section.classList.remove("hidden");
     }
 
-    VcfUpgradePrecheckUI.renderReport = function (report) {
+    VcfUpgradePrecheckUI.renderReport = function (report, isRunning) {
         var renderStarted = VcfUpgradePrecheckUI.performanceNow();
         var results = (report.results || []).map(VcfUpgradePrecheckUI.normalizeResult);
         VcfUpgradePrecheckUI.renderExtensionReportDiagnostics(report.extensionDiagnostics || []);
         VcfUpgradePrecheckUI.renderExtensionTestResult(report);
         VcfUpgradePrecheckUI.currentScopeExclusions = (report.scope && report.scope.excludedAreas) || [];
-        VcfUpgradePrecheckUI.renderReadinessSummary(report.summary, results, report.execution);
+        var execution = report.execution;
+        if (isRunning && !(execution && execution.status)) {
+            execution = { ...execution, status: "running" };
+        }
+        VcfUpgradePrecheckUI.renderReadinessSummary(report.summary, results, execution);
         VcfUpgradePrecheckUI.renderTiles(report.summary);
         VcfUpgradePrecheckUI.renderAreaTiles(results, (report.scope || {}).environmentType);
         VcfUpgradePrecheckUI.renderDomainTiles(results);
@@ -1364,7 +1368,7 @@
             VcfUpgradePrecheckUI.staleReportExpectedRunId = null;
         }
 
-        var cacheKey = reportVersion ? JSON.stringify([environmentId || "", reportVersion]) : null;
+        var cacheKey = reportVersion ? JSON.stringify([environmentId || "", reportVersion, Boolean(isRunning)]) : null;
         var pending = VcfUpgradePrecheckUI.reportLoadRequest;
         if (!resetCache && cacheKey && pending && pending.promise && pending.cacheKey === cacheKey &&
                 pending.expectedRunId === expectedRunId && pending.isRunning === isRunning) {
@@ -1386,7 +1390,7 @@
         if (cacheKey && cached && cached.key === cacheKey && (!expectedRunId || cached.report.runId === expectedRunId)) {
             rememberReport(environmentId, cacheKey, cached.report);
             if (VcfUpgradePrecheckUI.currentReport !== cached.report || VcfUpgradePrecheckUI.reportCacheKey !== cacheKey) {
-                VcfUpgradePrecheckUI.renderReport(cached.report);
+                VcfUpgradePrecheckUI.renderReport(cached.report, isRunning);
                 VcfUpgradePrecheckUI.reportCacheKey = cacheKey;
             }
             return Promise.resolve();
@@ -1402,7 +1406,7 @@
                 VcfUpgradePrecheckUI.clearReportForNewScan();
                 return;
             }
-            VcfUpgradePrecheckUI.renderReport(report);
+            VcfUpgradePrecheckUI.renderReport(report, isRunning);
             VcfUpgradePrecheckUI.staleReportCacheKey = null;
             VcfUpgradePrecheckUI.staleReportExpectedRunId = null;
             VcfUpgradePrecheckUI.reportCacheKey = cacheKey;
