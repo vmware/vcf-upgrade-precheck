@@ -93,7 +93,7 @@ function Get-VcfUpgradePrecheckGuestClusterCompatibilityRow {
         .EXAMPLE
         Get-VcfUpgradePrecheckGuestClusterCompatibilityRow -Prechecks $result.PrecheckResults -Supervisor $id -Target $build
         .NOTES
-        Missing, ambiguous, or incomplete evidence remains unverified.
+        Missing, ambiguous, or incomplete evidence warns. PowerCLI read failures report Error.
     #>
 
     [CmdletBinding()]
@@ -112,9 +112,10 @@ function Get-VcfUpgradePrecheckGuestClusterCompatibilityRow {
         TargetSupervisor = $Target
         TargetSelection = $TargetSelection
         SavedVerdict = 'Unverified'
-        Status = 'Error'
+        Status = 'Warning'
         Notes = 'Unverified. vCenter has no saved precheck for this exact Supervisor target.'
     }
+    if ($ReadFailure) { $row.Status = 'Error' }
     if ($ReachableBuildCount -gt 1) {
         $row.Notes = "Unverified. $ReachableBuildCount Supervisor builds are reachable and the intended build is unresolved."
         if ($ReadFailure) { $row.Notes += " PowerCLI could not read saved Supervisor prechecks. $ReadFailure" }
@@ -153,7 +154,6 @@ function Get-VcfUpgradePrecheckGuestClusterCompatibilityRow {
     $row.Notes = 'Saved vCenter guest-cluster verdict. Present workload inventory and any changes since the precheck are unverified.'
     if ($condition.Status -eq 'TRUE') {
         $row.SavedVerdict = 'Pass'
-        $row.Status = 'Warning'
     } elseif ($condition.Status -eq 'FALSE' -and $condition.Severity -in 'ERROR', 'WARNING') {
         $row.SavedVerdict = 'Fail'
         if ($condition.Severity -eq 'WARNING') { $row.SavedVerdict = 'Warning' }

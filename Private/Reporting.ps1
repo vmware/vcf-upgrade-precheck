@@ -1458,7 +1458,7 @@ function Write-VcfUpgradePrecheckConsoleSummary {
     Write-Host $totalsLine -ForegroundColor Cyan
     Write-LogMessage -Type INFO -FileOnly -Message $totalsLine
     if ($errors.Count -gt 0) {
-        Write-Host "RUN STATUS: INCOMPLETE - $($errors.Count) check(s) above could not complete (see TOOL ERRORS)" -ForegroundColor DarkYellow
+        Write-Host "RUN STATUS: COMPLETED with $($errors.Count) check error$(if ($errors.Count -ne 1) { 's' }) (see TOOL ERRORS)" -ForegroundColor DarkYellow
     } else {
         Write-Host 'RUN STATUS: SUCCESS - all checks completed' -ForegroundColor Green
     }
@@ -2427,7 +2427,7 @@ function Get-VcfUpgradePrecheckUpgradeReviewAction {
         .OUTPUTS
         [String] The action, or an empty string when the warning has no review action.
         .EXAMPLE
-        Get-VcfUpgradePrecheckUpgradeReviewAction -Result ([PSCustomObject]@{ CheckId = 'nsxt_backup_history'; Status = 'Warning' })
+        Get-VcfUpgradePrecheckUpgradeReviewAction -Result ([PSCustomObject]@{ CheckId = 'sddc_root_password_expiration'; Status = 'Warning' })
         .NOTES
         Row-based actions require a warning row with qualifying evidence.
     #>
@@ -2439,9 +2439,6 @@ function Get-VcfUpgradePrecheckUpgradeReviewAction {
     )
 
     $checkId = $Result.CheckId
-    if ($checkId -cin @('sddc_manager_backup', 'vcenter_recent_backup', 'nsxt_backup_history', 'fleet_backup', 'aria_ops_for_networks_recent_backup')) {
-        return 'Confirm that you can restore the affected component from a backup stored outside it.'
-    }
     if ($checkId -cin @('vcf_management_https_certificate', 'vcf_automation_certificate_expiration', 'ops_certificate_expiration', 'nsxt_certificate_expiration', 'sddc_root_password_expiration', 'vcenter_password_policy_expiry')) {
         return 'Check the required certificate or account against the upgrade and rollback dates. Renew or rotate it if needed.'
     }
@@ -2496,11 +2493,135 @@ function Get-VcfUpgradePrecheckHtmlUnassessedCheckCount {
     if ($Execution.status -eq 'completed_with_errors') { return $Execution.crashedCheckIds.Count }
     return 0
 }
+function Get-VcfUpgradePrecheckBackupRestoreEntry {
+    <#
+        .SYNOPSIS
+        Identifies restore targets and their configuration evidence in a serialized result.
+        .PARAMETER Result
+        A report check result, including older results without configuration evidence.
+        .OUTPUTS
+        [PSCustomObject] Restore target, evidence state, and optional Broadcom article.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Result
+    )
+
+    if ($Result.Status -ceq 'Skipped') { return }
+    $rows = $Result.Rows
+    $state = 'Not assessed'
+    switch -CaseSensitive ($Result.CheckId) {
+        'fleet_backup' {
+            if (-not $rows) {
+                return [PSCustomObject]@{ Name = 'VCF Fleet Manager backups'; State = $state }
+            }
+            $articles = @{
+                'Fleet Manager (Management Node)' = '420088'
+                'VCF Automation' = '418029'
+                'VCF Identity Broker' = '436356'
+            }
+            foreach ($row in $rows) {
+                if ($row.Component -ceq 'Fleet Manager (Management Node)') {
+                    [PSCustomObject]@{ Name = $row.Component; State = 'Not assessed'; Article = $articles[$row.Component] }
+                    continue
+                }
+                if ($row.Component -isnot [String] -or [String]::IsNullOrWhiteSpace($row.Component) -or
+                    ($row.ScheduleEnabled -is [Bool] -and -not $row.ScheduleEnabled) -or $row.BackupLocation -ceq 'Not configured') { continue }
+                $state = 'Not assessed'
+                if ($row.ScheduleEnabled -is [Bool] -and $row.ScheduleEnabled -and $row.BackupLocation -is [String] -and
+                    -not [String]::IsNullOrWhiteSpace($row.BackupLocation) -and $row.BackupLocation -cne 'Not readable') {
+                    $state = 'Configured'
+                }
+                [PSCustomObject]@{ Name = $row.Component; State = $state; Article = $articles[$row.Component] }
+            }
+            return
+        }
+        { $_ -cin @('sddc_manager_backup', 'nsxt_backup_history') } {
+            $target = ($rows | Where-Object Name -CEQ 'Backup destination' | Select-Object -First 1).'Backup Target'
+            if ($target -ceq 'Not configured') { return }
+            if ($target -is [String] -and $target -match '^\S+/') { $state = 'Configured' }
+            if ($Result.CheckId -ceq 'sddc_manager_backup') {
+                return [PSCustomObject]@{ Name = 'SDDC Manager'; State = $state; Article = '430076' }
+            }
+            return [PSCustomObject]@{ Name = 'NSX Manager'; State = $state; Article = '403734' }
+        }
+        'vcenter_recent_backup' {
+            $evidence = $rows | Where-Object Type -CEQ 'Backup configuration' | Select-Object -First 1
+            if ($evidence) { $state = $evidence.Status }
+            if ($state -cne 'Configured' -and ($rows | Where-Object Status -CEQ 'SUCCEEDED' | Select-Object -First 1)) {
+                $state = 'Backup reported'
+            }
+            return [PSCustomObject]@{ Name = 'vCenter'; State = $state; Article = '318731' }
+        }
+        'aria_ops_for_networks_recent_backup' {
+            $type = ($rows | Where-Object Setting -CEQ 'File Server Type' | Select-Object -First 1).Value
+            if ($type -ceq 'Not configured') { return }
+            $requiredSettings = @{ LOCAL = @('Directory'); SSH = @('Server', 'Directory'); FTP = @('Server', 'Directory'); S3 = @('Organization ID') }
+            if ($type -cin @('LOCAL', 'SSH', 'FTP', 'S3')) {
+                $settings = @($rows | Where-Object { $_.Value -is [String] -and -not [String]::IsNullOrWhiteSpace($_.Value) } | ForEach-Object Setting)
+                if (-not ($requiredSettings[$type] | Where-Object { $_ -cnotin $settings })) { $state = 'Configured' }
+            }
+            return [PSCustomObject]@{ Name = 'Aria Operations for Networks configuration'; State = $state; Article = '404282' }
+        }
+    }
+    if (-not $Result.TargetComponent) { return }
+    switch ($Result.TargetType) {
+        'ariaautomation' { return [PSCustomObject]@{ Name = 'Aria Automation'; State = $state; Article = '389217'; ProductOnly = $true } }
+        'ariaoperations' { return [PSCustomObject]@{ Name = 'Aria Operations'; State = $state; Article = '441149'; ProductOnly = $true } }
+        'arialogs' { return [PSCustomObject]@{ Name = 'Aria Operations for Logs'; State = $state; Article = '451583'; ProductOnly = $true } }
+        'VCF Operations' { return [PSCustomObject]@{ Name = 'VCF Operations cluster'; State = $state; Article = '426935'; ProductOnly = $true } }
+    }
+}
+function Format-VcfUpgradePrecheckHtmlBackupRestore {
+    <#
+        .SYNOPSIS
+        Formats non-blocking backup restore guidance and coverage gaps.
+        .PARAMETER Results
+        The report's serialized check results.
+        .OUTPUTS
+        [String] The restore review markup or an empty string.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$Results
+    )
+
+    $items = [System.Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+    foreach ($result in $Results) {
+        $target = @($result.Domain, $result.TargetComponent).Where({ $_ }) -join ' / '
+        foreach ($entry in (Get-VcfUpgradePrecheckBackupRestoreEntry -Result $result)) {
+            if ($entry.State -ceq 'Not configured') { continue }
+            $label = $entry.Name
+            if ($target -and -not $entry.ProductOnly) { $label += " ($target)" }
+            $action = 'Test restoring the backup you plan to use for recovery.'
+            if ($entry.State -cnotin @('Configured', 'Backup reported')) {
+                if ($items.Contains($label)) { continue }
+                $action = 'Backup configuration not assessed. Check your backup system for a recovery point to test.'
+            }
+            $link = ''
+            if ($entry.Article) {
+                $link = ' <a href="https://knowledge.broadcom.com/external/article/' + $entry.Article +
+                    '" target="_blank" rel="noopener noreferrer">Broadcom backup and restore guidance</a>'
+            }
+            $items[$label] = '<li><strong>' + (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $label) + '</strong> ' + $action + $link + '</li>'
+        }
+    }
+    if ($items.Count -eq 0) { return '' }
+    $open = if ($items.Count -le 5) { ' open' } else { '' }
+    return '<details class="readiness-attention"' + $open + "><summary>Backup restore tests ($($items.Count))</summary>" +
+        '<p>Before upgrading, follow the restore procedure for your installed release in an isolated environment. ' +
+        'Use a backup you can access independently of the source system. Verify that the recovered service or configuration works.</p>' +
+        '<ul>' + ($items.Values -join '') + '</ul></details>'
+}
 function Format-VcfUpgradePrecheckHtmlUpgradeReview {
 
     <#
         .SYNOPSIS
-        Formats upgrade review warnings, unverified prerequisites, and unassessed coverage.
+        Formats upgrade review warnings, restore tests, unverified prerequisites, and unassessed coverage.
         .DESCRIPTION
         Mirrors buildUpgradeReviewHtml in Tools/ui/report-render.js.
         .PARAMETER Execution
@@ -2549,10 +2670,12 @@ function Format-VcfUpgradePrecheckHtmlUpgradeReview {
         $noun = if ($unverified -eq 1) { 'prerequisite' } else { 'prerequisites' }
         $html += "<p class=`"readiness-attention`">Could not verify $unverified upgrade $noun. Review the check errors.</p>"
     }
-    if ($items.Count -eq 0) { return $html }
-    $open = if ($items.Count -le 5) { ' open' } else { '' }
-    return $html + '<details class="readiness-attention"' + $open + "><summary>Review before upgrade ($($items.Count))</summary><ul>" +
-        ($items -join '') + '</ul></details>'
+    if ($items.Count -gt 0) {
+        $open = if ($items.Count -le 5) { ' open' } else { '' }
+        $html += '<details class="readiness-attention"' + $open + "><summary>Review before upgrade ($($items.Count))</summary><ul>" +
+            ($items -join '') + '</ul></details>'
+    }
+    return $html + (Format-VcfUpgradePrecheckHtmlBackupRestore -Results $Results)
 }
 function Format-VcfUpgradePrecheckHtmlReadinessSummary {
 
@@ -2665,7 +2788,7 @@ function Format-VcfUpgradePrecheckHtmlRunSummary {
 
     $toolErrorCount = [Int]$Report.summary.error
     $runStatusText = if ($toolErrorCount -gt 0) {
-        "&#9888; Incomplete - $toolErrorCount check(s) could not complete"
+        "&#9888; Completed with $toolErrorCount check error$(if ($toolErrorCount -ne 1) { 's' })"
     } else {
         'Success - all checks completed'
     }
@@ -2673,6 +2796,8 @@ function Format-VcfUpgradePrecheckHtmlRunSummary {
     if ($incompleteExecution) {
         $runStatusText = 'Incomplete - selected checks remain unassessed'
         if ($execution.status -eq 'cancelled') { $runStatusText = 'Cancelled - selected checks may remain unassessed' }
+    } elseif ($execution.status -eq 'completed_with_errors' -and @($Report.results).Where({ $_.ProcessFailure -eq $true }, 'First').Count -gt 0) {
+        $runStatusText = 'Completed after a process failure'
     }
     $runStatusColor = if ($toolErrorCount -gt 0 -or $incompleteExecution) { 'var(--warning-text)' } else { 'var(--pass-text)' }
     $operationsRowHtml = ''

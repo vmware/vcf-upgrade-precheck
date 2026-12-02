@@ -922,11 +922,11 @@
     }
     .chk-mini-link:disabled { color: var(--muted); opacity: 1; }
     .pw-wrap { position: relative; }
-    .pw-wrap input { width: 100%; padding-right: 64px; }
+    .pw-wrap input { width: 100%; padding-right: max(64px, calc(45px + var(--pw-eye-shift, 0px))); }
     .pw-wrap input.input-rejected { border-color: var(--fail); box-shadow: 0 0 0 1px var(--fail); }
     .pw-eye {
         position: absolute;
-        right: 7px;
+        right: calc(7px + var(--pw-eye-shift, 0px));
         top: 50%;
         transform: translateY(-50%);
         width: 32px;
@@ -1651,7 +1651,8 @@
         color: var(--text);
         border: 1px solid var(--control-border);
         border-radius: var(--radius-md);
-        padding: var(--space-2) var(--space-3);
+        padding-block: var(--space-2);
+        padding-left: var(--space-3);
         font-size: var(--fs-sm);
     }
     .queue-strip { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }

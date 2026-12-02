@@ -310,7 +310,7 @@ function Get-VcfUpgradePrecheckPersistedVIServerMode {
     Param ()
 
     foreach ($scope in 'User', 'AllUsers') {
-        $scopeMode = [String](Get-PowerCLIConfiguration -Scope $scope -ErrorAction SilentlyContinue).DefaultVIServerMode
+        $scopeMode = [String](Get-PowerCLIConfiguration -Scope $scope -ErrorAction Stop).DefaultVIServerMode
         if (-not [String]::IsNullOrWhiteSpace($scopeMode) -and $scopeMode -ne 'Unset') {
             return $scopeMode
         }
@@ -352,8 +352,8 @@ function Test-VcfUpgradePrecheckDependency {
 
         .DESCRIPTION
         Collects every unmet requirement before returning, rather than failing fast on the first miss, so
-        a user sees the full remediation list in one pass. PowerShell version, VCF.PowerCLI, and
-        PowerCLI's DefaultVIServerMode session setting are hard requirements (checks cannot run
+        a user sees the full remediation list in one pass. PowerShell version, a loadable VCF PowerCLI
+        Core module, and PowerCLI's persisted DefaultVIServerMode are hard requirements (checks cannot run
         without them - VCF Upgrade PreCheck connects to more than one vCenter Server in the same session).
         Python 3.13 or later is also a hard requirement: a missing, outdated, or unreadable
         interpreter makes IsSatisfied false. Discoverable VMware 13.3 modules also block
@@ -396,9 +396,17 @@ function Test-VcfUpgradePrecheckDependency {
     }
 
     if ($vcfPowerCli -and $conflictingModules.Count -eq 0) {
-        $viServerMode = Get-VcfUpgradePrecheckPersistedVIServerMode
-        if ($viServerMode -ne 'Multiple') {
-            $findings.Add("PowerCLI DefaultVIServerMode is `"$viServerMode`" at User/AllUsers scope, not `"Multiple`" (required to connect to more than one vCenter Server; scans run in separate PowerShell processes that ignore Session-scope changes). Run: Set-PowerCLIConfiguration -DefaultVIServerMode Multiple -Scope User")
+        try {
+            $powerCliOperation = 'load VMware.VimAutomation.Core'
+            Import-Module -Name 'VMware.VimAutomation.Core' -ErrorAction Stop
+            $powerCliOperation = 'read the persisted PowerCLI configuration'
+            $viServerMode = Get-VcfUpgradePrecheckPersistedVIServerMode
+            if ($viServerMode -ne 'Multiple') {
+                $findings.Add("PowerCLI DefaultVIServerMode is `"$viServerMode`" at User/AllUsers scope, not `"Multiple`" (required to connect to more than one vCenter Server; scans run in separate PowerShell processes that ignore Session-scope changes). Run: Set-PowerCLIConfiguration -DefaultVIServerMode Multiple -Scope User")
+                $hardRequirementsMet = $false
+            }
+        } catch {
+            $findings.Add("VCF.PowerCLI $($vcfPowerCli.Version) was found, but PreCheck could not $powerCliOperation. $($_.Exception.Message) Use a fresh PowerShell 7 window to verify the installation with Import-Module -Name VMware.VimAutomation.Core -ErrorAction Stop. For installation repair, see https://developer.broadcom.com/powercli/installation-guide.")
             $hardRequirementsMet = $false
         }
     }

@@ -3050,8 +3050,8 @@
       "requiresConnections": [
         "VCenter"
       ],
-      "information": "Checks whether installed workload Kubernetes releases are compatible with the selected VCF 9.1 Supervisor builds.",
-      "validationCriteria": "Uses the saved vCenter guest-cluster verdict for the intended Supervisor build. A saved Pass warns because present workload inventory is unverified. A saved failure on the intended build fails. An unresolved intended build, missing evidence, or a PowerCLI read failure reports Error. Alternative builds are listed separately.",
+      "information": "Reports vCenter's recorded workload Kubernetes compatibility for the selected VCF 9.1 Supervisor build.",
+      "validationCriteria": "Uses the saved vCenter guest-cluster verdict for the intended Supervisor build. A saved Pass warns because current workload inventory is unverified. An unresolved build or incomplete evidence also warns. A saved failure on the intended build fails. PowerCLI read failures report Error. Alternative builds are listed separately.",
       "remediation": "On the Supervisor Updates tab in vSphere Client, run the upgrade precheck for the intended build when it becomes available. After it completes, rerun this check. If it flags incompatible workloads, see [Broadcom KB 371838: Supervisor Upgrade Pre-Check Failure Guide](https://knowledge.broadcom.com/external/article/371838)."
     },
     "vcenter_vsphere_supervisor_cluster_version": {

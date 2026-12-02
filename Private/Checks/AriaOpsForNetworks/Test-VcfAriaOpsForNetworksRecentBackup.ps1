@@ -101,17 +101,17 @@ function Test-VcfAriaOpsForNetworksRecentBackup {
             continue
         }
 
+        $configRows = Get-VcfUpgradePrecheckAriaOpsForNetworksBackupConfigRowsSafe -Session $target.Session
         try {
             $backup = Get-VcfUpgradePrecheckAriaOpsForNetworksBackupStatus -Session $target.Session
         } catch {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
-                -Exception "Failed to query $component for backup status: $($_.Exception.Message)" `
+                -Exception "Failed to query $component for backup status: $($_.Exception.Message)" -Rows $configRows `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
 
-        $configRows = Get-VcfUpgradePrecheckAriaOpsForNetworksBackupConfigRowsSafe -Session $target.Session
         $status = "$($backup.status)".Trim().ToUpperInvariant()
         if (-not $status) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `

@@ -36,7 +36,7 @@ Use VCF Upgrade PreCheck to assess a vSphere 8.x, VCF 5.2, or VCF 9.0 environmen
 
 ## Install and launch
 
-1. Check the [prerequisites](#prerequisites) and [configure PowerCLI](#configure-powercli-for-multiple-vcenter-connections).
+1. Check the [prerequisites](#prerequisites). [Install VCF PowerCLI](#install-vcf-powercli) if needed, then [configure it for multiple vCenter connections](#configure-powercli-for-multiple-vcenter-connections).
 2. Choose an [installation method](#installation).
 3. In a fresh PowerShell session, run `Initialize-VcfUpgradePrecheck`. When it succeeds, run `Start-VcfUpgradePrecheckServer` to open the app. See [Initialize and launch](#initialize-and-launch).
 
@@ -45,12 +45,22 @@ Use VCF Upgrade PreCheck to assess a vSphere 8.x, VCF 5.2, or VCF 9.0 environmen
 ### Prerequisites
 
 - [PowerShell 7.4 or later](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell).
-- [VCF PowerCLI 9.0 or later](https://developer.broadcom.com/powercli/installation-guide). Use 9.1.1 or later when possible.
+- [VCF PowerCLI 9.0 or later](#install-vcf-powercli).
 - [Python 3.13 or later](#installing-python) available from the PowerShell session that runs VCF Upgrade PreCheck.
 - A recent version of the Chrome, Firefox, or Safari web browser on the same workstation as VCF Upgrade PreCheck.
 - [Network access](#network-access), [component accounts](#access-rights) to the VCF/vSphere components.
 
 For the workstation that runs scans, use 8 GB of installed RAM as a starting point and aim to have 3 GB available when you start a scan. The memory a scan needs depends on how many hosts and VMs it covers and how many hosts it checks in parallel. On Windows, VCF Upgrade PreCheck also checks available memory at scan launch. If a scan runs low on memory, reduce **Host scan parallelism** in [Settings](#settings) or scan fewer workload domains at a time.
+
+### Install VCF PowerCLI
+
+You can use your existing VCF PowerCLI installation if it’s version 9.0 or later. For a new online installation, run this command to install the latest stable release from PowerShell Gallery.
+
+```powershell
+Install-Module -Name VCF.PowerCLI -Repository PSGallery
+```
+
+For an offline installation, use the current release ZIP and follow Broadcom’s offline installation steps. [Download the latest VCF PowerCLI ZIP](https://developer.broadcom.com/tools/vcf-powercli/latest/) · [Broadcom PowerCLI installation guide](https://developer.broadcom.com/powercli/installation-guide)
 
 <a id="enabling-multiple-vcenter-connections"></a>
 <a id="enable-multiple-vcenter-connections"></a>
@@ -470,6 +480,24 @@ Start a new PowerShell session afterward.
 ## Troubleshoot
 
 Use the symptom to find the next step. Follow the [support disclosure procedure](#support-disclosure-procedure) before sharing diagnostics, logs, or findings.
+
+### Fix a PowerCLI module import error
+
+If setup can’t load `VMware.VimAutomation.Core`, reproduce the import error in a fresh PowerShell session.
+
+1. Sign in as the account that runs PreCheck and start PowerShell with `pwsh -NoProfile`. Run these commands to list the installed versions and see the full import error.
+
+   ```powershell
+   Get-Module -ListAvailable VCF.PowerCLI, VMware.VimAutomation.Core,
+       VMware.VimAutomation.Common, VMware.VimAutomation.Sdk |
+       Select-Object Name, Version, Path | Format-List
+   Import-Module -Name VMware.VimAutomation.Core -ErrorAction Stop
+   ```
+
+2. If the import fails, read the module name and version in the error’s manifest path. That path can identify a dependency outside the list above. Installing an older release with `-RequiredVersion` can pull in dependencies from newer builds.
+3. If a dependency is missing or comes from a different build, clean up the installation and reinstall the latest release. See the [Broadcom PowerCLI installation guide](https://developer.broadcom.com/powercli/installation-guide) and [online and offline install options](#install-vcf-powercli).
+
+Once Core imports, [verify the saved connection mode](#configure-powercli-for-multiple-vcenter-connections) and rerun `Initialize-VcfUpgradePrecheck`.
 
 <a id="launching-vcf-upgrade-precheck"></a>
 <a id="get-the-session-token"></a>

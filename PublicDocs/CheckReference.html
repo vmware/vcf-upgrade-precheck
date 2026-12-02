@@ -5479,10 +5479,8 @@ Supervisors are enabled on any cluster in this vCenter.</li>
 Release Compatibility</h4>
 <ul>
 <li><strong>Source environments:</strong> VCF 9.0</li>
-<li><strong>Purpose:</strong> Checks whether installed vSphere
-Kubernetes Releases (VKr) are compatible with the selected VCF 9.1
-Supervisor builds. Reads the saved vCenter guest-cluster compatibility
-verdict for each exact target.</li>
+<li><strong>Purpose:</strong> Reports vCenter's saved guest-cluster
+compatibility verdict for each exact VCF 9.1 Supervisor target.</li>
 <li><strong>Blocks upgrade?</strong> No</li>
 <li><strong>Informational only check?</strong> No</li>
 <li><strong>Notes:</strong>
@@ -5491,15 +5489,14 @@ verdict for each exact target.</li>
 installed. VKS installation alone does not establish that workload
 clusters exist.</li>
 <li>Uses PowerCLI and the existing vCenter connection. A saved Pass
-appears as a warning because workload inventory may have changed. A
-saved failure on the intended target reports Fail. Missing or incomplete
-evidence and PowerCLI read failures report Error with distinct
-details.</li>
+appears as a warning because workload inventory may have changed.
+Missing or incomplete evidence also warns. A saved failure on the
+intended target reports Fail. PowerCLI read failures report Error.</li>
 <li>If vCenter has no saved precheck for the selected build, run the
 Supervisor upgrade precheck in vSphere Client once that build is
 available. Rerun this check after the precheck completes.</li>
 <li>When several Supervisor builds are reachable and the intended build
-is unresolved, the scan reports <strong>Error</strong> and lists the
+is unresolved, the scan reports <strong>Warning</strong> and lists the
 saved verdicts for the alternative builds. Confirm the intended build in
 vCenter and run its Supervisor upgrade precheck. For direct PowerCLI
 use, supply the exact build with

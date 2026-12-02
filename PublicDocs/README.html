@@ -363,6 +363,8 @@ and launch</a>
 <ul>
 <li><a href="#prerequisites"
 id="toc-prerequisites">Prerequisites</a></li>
+<li><a href="#install-vcf-powercli"
+id="toc-install-vcf-powercli">Install VCF PowerCLI</a></li>
 <li><a href="#configure-vcfpowercli-for-multiple-vcenter-connections"
 id="toc-configure-vcfpowercli-for-multiple-vcenter-connections">Configure
 VCF.PowerCLI for multiple vCenter connections</a></li>
@@ -441,6 +443,9 @@ remove the workspace and user settings</a></li>
 </ul></li>
 <li><a href="#troubleshoot" id="toc-troubleshoot">Troubleshoot</a>
 <ul>
+<li><a href="#fix-a-powercli-module-import-error"
+id="toc-fix-a-powercli-module-import-error">Fix a PowerCLI module import
+error</a></li>
 <li><a href="#open-or-sign-in-to-the-browser"
 id="toc-open-or-sign-in-to-the-browser">Open or sign in to the
 browser</a></li>
@@ -475,9 +480,10 @@ macOS, or Linux workstation.</p>
 <p><a id="get-started"></a></p>
 <h2 id="install-and-launch">Install and launch</h2>
 <ol type="1">
-<li>Check the <a href="#prerequisites">prerequisites</a> and <a
-href="#configure-powercli-for-multiple-vcenter-connections">configure
-PowerCLI</a>.</li>
+<li>Check the <a href="#prerequisites">prerequisites</a>. <a
+href="#install-vcf-powercli">Install VCF PowerCLI</a> if needed, then <a
+href="#configure-powercli-for-multiple-vcenter-connections">configure it
+for multiple vCenter connections</a>.</li>
 <li>Choose an <a href="#installation">installation method</a>.</li>
 <li>In a fresh PowerShell session, run
 <code>Initialize-VcfUpgradePrecheck</code>. When it succeeds, run
@@ -490,9 +496,7 @@ href="#initialize-and-launch">Initialize and launch</a>.</li>
 <li><a
 href="https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell">PowerShell
 7.4 or later</a>.</li>
-<li><a
-href="https://developer.broadcom.com/powercli/installation-guide">VCF
-PowerCLI 9.0 or later</a>. Use 9.1.1 or later when possible.</li>
+<li><a href="#install-vcf-powercli">VCF PowerCLI 9.0 or later</a>.</li>
 <li><a href="#installing-python">Python 3.13 or later</a> available from
 the PowerShell session that runs VCF Upgrade PreCheck.</li>
 <li>A recent version of the Chrome, Firefox, or Safari web browser on
@@ -509,6 +513,18 @@ checks available memory at scan launch. If a scan runs low on memory,
 reduce <strong>Host scan parallelism</strong> in <a
 href="#settings">Settings</a> or scan fewer workload domains at a
 time.</p>
+<h3 id="install-vcf-powercli">Install VCF PowerCLI</h3>
+<p>You can use your existing VCF PowerCLI installation if it’s version
+9.0 or later. For a new online installation, run this command to install
+the latest stable release from PowerShell Gallery.</p>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>Install-Module <span class="op">-</span>Name VCF<span class="op">.</span><span class="fu">PowerCLI</span> <span class="op">-</span>Repository PSGallery</span></code></pre></div>
+<p>For an offline installation, use the current release ZIP and follow
+Broadcom’s offline installation steps. <a
+href="https://developer.broadcom.com/tools/vcf-powercli/latest/">Download
+the latest VCF PowerCLI ZIP</a> · <a
+href="https://developer.broadcom.com/powercli/installation-guide">Broadcom
+PowerCLI installation guide</a></p>
 <p><a id="enabling-multiple-vcenter-connections"></a>
 <a id="enable-multiple-vcenter-connections"></a>
 <a id="configure-powercli-for-multiple-vcenter-connections"></a></p>
@@ -518,12 +534,12 @@ VCF.PowerCLI for multiple vCenter connections</h3>
 <p>Sign in to the workstation as the account that will run VCF Upgrade
 PreCheck. From PowerShell, check its saved setting for multiple vCenter
 connections.</p>
-<div class="sourceCode" id="cb1"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="op">(</span>Get-PowerCLIConfiguration <span class="op">-</span>Scope User<span class="op">).</span><span class="fu">DefaultVIServerMode</span></span></code></pre></div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="op">(</span>Get-PowerCLIConfiguration <span class="op">-</span>Scope User<span class="op">).</span><span class="fu">DefaultVIServerMode</span></span></code></pre></div>
 <p>If the saved value is anything other than <code>Multiple</code>, set
 it before continuing. Scans use the saved setting.</p>
-<div class="sourceCode" id="cb2"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>Set-PowerCLIConfiguration <span class="op">-</span>Scope User <span class="op">-</span>DefaultVIServerMode Multiple</span></code></pre></div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>Set-PowerCLIConfiguration <span class="op">-</span>Scope User <span class="op">-</span>DefaultVIServerMode Multiple</span></code></pre></div>
 <h3 id="installation">Installation</h3>
 <ul>
 <li><a href="#install-from-the-powershell-gallery">PowerShell
@@ -537,8 +553,8 @@ repository and run the installer from the default branch checkout.</li>
 <h4 id="install-from-the-powershell-gallery">Install from the PowerShell
 Gallery</h4>
 <p>In PowerShell 7.4 or later, run the following command.</p>
-<div class="sourceCode" id="cb3"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>Install-Module <span class="op">-</span>Name VcfUpgradePreCheck <span class="op">-</span>Repository PSGallery</span></code></pre></div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>Install-Module <span class="op">-</span>Name VcfUpgradePreCheck <span class="op">-</span>Repository PSGallery</span></code></pre></div>
 <p><a id="install-from-the-partner-provided-zip"></a></p>
 <h4 id="install-from-a-github-release-zip">Install from a GitHub release
 ZIP</h4>
@@ -547,23 +563,23 @@ ZIP</h4>
 href="https://github.com/vmware/vcf-upgrade-precheck/releases/latest/download/VcfUpgradePrecheck.zip">Download
 the latest VCF Upgrade PreCheck ZIP</a>. Set <code>$zipPath</code> to
 the downloaded file, then extract it and locate the installer.</p>
-<div class="sourceCode" id="cb4"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="va">$zipPath</span> <span class="op">=</span> <span class="st">&#39;path_to_downloaded_zip&#39;</span></span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="va">$folderName</span> <span class="op">=</span> <span class="st">&quot;VcfUpgradePrecheck-</span><span class="op">$([</span>Guid<span class="op">]::</span>NewGuid<span class="op">()</span><span class="st">)&quot;</span></span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="va">$extractPath</span> <span class="op">=</span> <span class="fu">Join-Path</span> <span class="op">([</span>System<span class="op">.</span><span class="fu">IO</span><span class="op">.</span><span class="fu">Path</span><span class="op">]::</span>GetTempPath<span class="op">())</span> <span class="va">$folderName</span></span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>Expand-Archive <span class="op">-</span>LiteralPath <span class="va">$zipPath</span> <span class="op">-</span>DestinationPath <span class="va">$extractPath</span></span>
-<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a><span class="va">$installerName</span> <span class="op">=</span> <span class="st">&#39;Install-VcfUpgradePrecheckModule.ps1&#39;</span></span>
-<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a><span class="va">$installer</span> <span class="op">=</span> <span class="fu">Get-ChildItem</span> <span class="va">$extractPath</span> <span class="op">-</span>Filter <span class="va">$installerName</span> <span class="op">-</span>Recurse <span class="op">-</span>File <span class="op">|</span></span>
-<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    <span class="fu">Select-Object</span> <span class="op">-</span>First <span class="dv">1</span> <span class="op">-</span>ExpandProperty FullName</span></code></pre></div></li>
-<li><p>Run the installer. It prints the installed version and path.</p>
 <div class="sourceCode" id="cb5"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>pwsh <span class="op">-</span>File <span class="va">$installer</span></span></code></pre></div>
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="va">$zipPath</span> <span class="op">=</span> <span class="st">&#39;path_to_downloaded_zip&#39;</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="va">$folderName</span> <span class="op">=</span> <span class="st">&quot;VcfUpgradePrecheck-</span><span class="op">$([</span>Guid<span class="op">]::</span>NewGuid<span class="op">()</span><span class="st">)&quot;</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="va">$extractPath</span> <span class="op">=</span> <span class="fu">Join-Path</span> <span class="op">([</span>System<span class="op">.</span><span class="fu">IO</span><span class="op">.</span><span class="fu">Path</span><span class="op">]::</span>GetTempPath<span class="op">())</span> <span class="va">$folderName</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>Expand-Archive <span class="op">-</span>LiteralPath <span class="va">$zipPath</span> <span class="op">-</span>DestinationPath <span class="va">$extractPath</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="va">$installerName</span> <span class="op">=</span> <span class="st">&#39;Install-VcfUpgradePrecheckModule.ps1&#39;</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="va">$installer</span> <span class="op">=</span> <span class="fu">Get-ChildItem</span> <span class="va">$extractPath</span> <span class="op">-</span>Filter <span class="va">$installerName</span> <span class="op">-</span>Recurse <span class="op">-</span>File <span class="op">|</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    <span class="fu">Select-Object</span> <span class="op">-</span>First <span class="dv">1</span> <span class="op">-</span>ExpandProperty FullName</span></code></pre></div></li>
+<li><p>Run the installer. It prints the installed version and path.</p>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>pwsh <span class="op">-</span>File <span class="va">$installer</span></span></code></pre></div>
 <p>On Windows, if the <code>RemoteSigned</code> execution policy blocks
 the downloaded installer, verify that the ZIP came from the official
 release link, then unblock the installer and retry.</p>
-<div class="sourceCode" id="cb6"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Unblock-File</span> <span class="op">-</span>LiteralPath <span class="va">$installer</span></span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>pwsh <span class="op">-</span>File <span class="va">$installer</span></span></code></pre></div></li>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Unblock-File</span> <span class="op">-</span>LiteralPath <span class="va">$installer</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>pwsh <span class="op">-</span>File <span class="va">$installer</span></span></code></pre></div></li>
 </ol>
 <h4 id="install-from-a-git-clone">Install from a Git clone</h4>
 <p>A clone starts on the repository’s default branch. For the latest
@@ -572,21 +588,21 @@ href="#install-from-the-powershell-gallery">PowerShell Gallery</a> or
 the <a href="#install-from-a-github-release-zip">GitHub release ZIP</a>.
 To install from the repository, clone it and change to its
 directory.</p>
-<div class="sourceCode" id="cb7"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>git clone https<span class="op">://</span>github<span class="op">.</span><span class="fu">com</span><span class="op">/</span>vmware<span class="op">/</span>vcf-upgrade-precheck<span class="op">.</span><span class="fu">git</span></span>
-<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="fu">Set-Location</span> <span class="op">./</span>vcf-upgrade-precheck</span></code></pre></div>
-<p>Run the installer from the repository directory.</p>
 <div class="sourceCode" id="cb8"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>pwsh <span class="op">-</span>File <span class="op">./</span>Install-VcfUpgradePrecheckModule<span class="op">.</span><span class="fu">ps1</span></span></code></pre></div>
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>git clone https<span class="op">://</span>github<span class="op">.</span><span class="fu">com</span><span class="op">/</span>vmware<span class="op">/</span>vcf-upgrade-precheck<span class="op">.</span><span class="fu">git</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="fu">Set-Location</span> <span class="op">./</span>vcf-upgrade-precheck</span></code></pre></div>
+<p>Run the installer from the repository directory.</p>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>pwsh <span class="op">-</span>File <span class="op">./</span>Install-VcfUpgradePrecheckModule<span class="op">.</span><span class="fu">ps1</span></span></code></pre></div>
 <h3 id="initialize-and-launch">Initialize and launch</h3>
 <ol type="1">
 <li><p>Open a fresh PowerShell session. Run this command to set up the
 workspace and check prerequisites.</p>
-<div class="sourceCode" id="cb9"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>Initialize-VcfUpgradePrecheck</span></code></pre></div></li>
-<li><p>After initialization succeeds, start the app.</p>
 <div class="sourceCode" id="cb10"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>Start-VcfUpgradePrecheckServer</span></code></pre></div></li>
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>Initialize-VcfUpgradePrecheck</span></code></pre></div></li>
+<li><p>After initialization succeeds, start the app.</p>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>Start-VcfUpgradePrecheckServer</span></code></pre></div></li>
 <li><p>On first launch, <strong>Share usage statistics with
 Broadcom</strong> is selected. Clear the checkbox before choosing
 <strong>Continue</strong> to opt out. You can change your choice in
@@ -1278,18 +1294,18 @@ directory.</li>
 The refresh replaces the bundled tools, data, and documentation. Saved
 environments, settings, and separately downloaded compatibility data are
 stored under <code>Config</code>.</p>
-<div class="sourceCode" id="cb11"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>Initialize-VcfUpgradePrecheck <span class="op">-</span>RefreshTools <span class="op">-</span>RefreshData</span></code></pre></div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>Initialize-VcfUpgradePrecheck <span class="op">-</span>RefreshTools <span class="op">-</span>RefreshData</span></code></pre></div>
 <p>After the refresh succeeds, start the server and reload the browser
 tab.</p>
-<div class="sourceCode" id="cb12"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>Start-VcfUpgradePrecheckServer</span></code></pre></div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>Start-VcfUpgradePrecheckServer</span></code></pre></div>
 <h4 id="recover-from-an-older-installed-copy">Recover from an older
 installed copy</h4>
 <p>If the module warns about ignored check files or a scan reports an
 unknown parameter, list the installed versions and module paths.</p>
-<div class="sourceCode" id="cb13"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Get-Module</span> <span class="op">-</span>Name VcfUpgradePreCheck <span class="op">-</span>ListAvailable <span class="op">|</span> <span class="fu">Select-Object</span> Version<span class="op">,</span> Path</span></code></pre></div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Get-Module</span> <span class="op">-</span>Name VcfUpgradePreCheck <span class="op">-</span>ListAvailable <span class="op">|</span> <span class="fu">Select-Object</span> Version<span class="op">,</span> Path</span></code></pre></div>
 <p>Identify the directory containing the stale module file. If it came
 from the PowerShell Gallery and that version appears at only one path,
 run
@@ -1300,8 +1316,8 @@ directory. Keep your scan workspace. Reinstall from your chosen source
 if needed.</p>
 <p>Open a fresh PowerShell session and verify the version and path
 PowerShell loads before refreshing the workspace again.</p>
-<div class="sourceCode" id="cb14"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Import-Module</span> <span class="op">-</span>Name VcfUpgradePreCheck <span class="op">-</span>PassThru <span class="op">|</span> <span class="fu">Select-Object</span> Version<span class="op">,</span> Path</span></code></pre></div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Import-Module</span> <span class="op">-</span>Name VcfUpgradePreCheck <span class="op">-</span>PassThru <span class="op">|</span> <span class="fu">Select-Object</span> Version<span class="op">,</span> Path</span></code></pre></div>
 <h3 id="remove-vcf-upgrade-precheck">Remove VCF Upgrade PreCheck</h3>
 <p>Stop the server with <code>Stop-VcfUpgradePrecheckServer</code>. If
 you installed from the PowerShell Gallery, open a fresh PowerShell
@@ -1310,10 +1326,10 @@ session and run
 <p>For an installation from a ZIP or Git clone, remove the copy that the
 installer placed in the first directory listed in
 <code>$env:PSModulePath</code>.</p>
-<div class="sourceCode" id="cb15"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Remove-Module</span> VcfUpgradePrecheck <span class="op">-</span>Force <span class="op">-</span>ErrorAction SilentlyContinue</span>
-<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="va">$moduleDir</span> <span class="op">=</span> <span class="fu">Join-Path</span> <span class="op">((</span><span class="va">$env</span><span class="op">:</span><span class="va">PSModulePath</span> <span class="op">-split</span> <span class="op">[</span>System<span class="op">.</span><span class="fu">IO</span><span class="op">.</span><span class="fu">Path</span><span class="op">]::</span>PathSeparator<span class="op">)[</span><span class="dv">0</span><span class="op">])</span> <span class="st">&#39;VcfUpgradePrecheck&#39;</span></span>
-<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="fu">Remove-Item</span> <span class="op">-</span>LiteralPath <span class="va">$moduleDir</span> <span class="op">-</span>Recurse <span class="op">-</span>Force</span></code></pre></div>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Remove-Module</span> VcfUpgradePrecheck <span class="op">-</span>Force <span class="op">-</span>ErrorAction SilentlyContinue</span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="va">$moduleDir</span> <span class="op">=</span> <span class="fu">Join-Path</span> <span class="op">((</span><span class="va">$env</span><span class="op">:</span><span class="va">PSModulePath</span> <span class="op">-split</span> <span class="op">[</span>System<span class="op">.</span><span class="fu">IO</span><span class="op">.</span><span class="fu">Path</span><span class="op">]::</span>PathSeparator<span class="op">)[</span><span class="dv">0</span><span class="op">])</span> <span class="st">&#39;VcfUpgradePrecheck&#39;</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a><span class="fu">Remove-Item</span> <span class="op">-</span>LiteralPath <span class="va">$moduleDir</span> <span class="op">-</span>Recurse <span class="op">-</span>Force</span></code></pre></div>
 <h4 id="optional-remove-the-workspace-and-user-settings">Optional:
 remove the workspace and user settings</h4>
 <p>Removing the module leaves your workspace in place, so a later
@@ -1324,9 +1340,9 @@ saved settings as well:</p>
 environments, configuration, scan results, and logs in the workspace.
 Back up anything you need first.</p>
 </blockquote>
-<div class="sourceCode" id="cb16"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="va">$workspace</span> <span class="op">=</span> <span class="va">$env</span><span class="op">:</span><span class="va">VcfUpgradePrecheckBaseDirectory</span>   <span class="co"># default: ~/VcfUpgradePrecheck</span></span>
-<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="fu">Remove-Item</span> <span class="op">-</span>LiteralPath <span class="va">$workspace</span> <span class="op">-</span>Recurse <span class="op">-</span>Force</span></code></pre></div>
+<div class="sourceCode" id="cb17"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="va">$workspace</span> <span class="op">=</span> <span class="va">$env</span><span class="op">:</span><span class="va">VcfUpgradePrecheckBaseDirectory</span>   <span class="co"># default: ~/VcfUpgradePrecheck</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="fu">Remove-Item</span> <span class="op">-</span>LiteralPath <span class="va">$workspace</span> <span class="op">-</span>Recurse <span class="op">-</span>Force</span></code></pre></div>
 <p>During setup, <code>Initialize-VcfUpgradePrecheck</code> adds a line
 to your PowerShell profile that sets
 <code>VcfUpgradePrecheckBaseDirectory</code> to your workspace path in
@@ -1347,6 +1363,35 @@ to clear the user-level variable.</li>
 <p>Use the symptom to find the next step. Follow the <a
 href="#support-disclosure-procedure">support disclosure procedure</a>
 before sharing diagnostics, logs, or findings.</p>
+<h3 id="fix-a-powercli-module-import-error">Fix a PowerCLI module import
+error</h3>
+<p>If setup can’t load <code>VMware.VimAutomation.Core</code>, reproduce
+the import error in a fresh PowerShell session.</p>
+<ol type="1">
+<li><p>Sign in as the account that runs PreCheck and start PowerShell
+with <code>pwsh -NoProfile</code>. Run these commands to list the
+installed versions and see the full import error.</p>
+<div class="sourceCode" id="cb18"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Get-Module</span> <span class="op">-</span>ListAvailable VCF<span class="op">.</span><span class="fu">PowerCLI</span><span class="op">,</span> VMware<span class="op">.</span><span class="fu">VimAutomation</span><span class="op">.</span><span class="fu">Core</span><span class="op">,</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>    VMware<span class="op">.</span><span class="fu">VimAutomation</span><span class="op">.</span><span class="fu">Common</span><span class="op">,</span> VMware<span class="op">.</span><span class="fu">VimAutomation</span><span class="op">.</span><span class="fu">Sdk</span> <span class="op">|</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>    <span class="fu">Select-Object</span> Name<span class="op">,</span> Version<span class="op">,</span> Path <span class="op">|</span> <span class="fu">Format-List</span></span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a><span class="fu">Import-Module</span> <span class="op">-</span>Name VMware<span class="op">.</span><span class="fu">VimAutomation</span><span class="op">.</span><span class="fu">Core</span> <span class="op">-</span>ErrorAction Stop</span></code></pre></div></li>
+<li><p>If the import fails, read the module name and version in the
+error’s manifest path. That path can identify a dependency outside the
+list above. Installing an older release with
+<code>-RequiredVersion</code> can pull in dependencies from newer
+builds.</p></li>
+<li><p>If a dependency is missing or comes from a different build, clean
+up the installation and reinstall the latest release. See the <a
+href="https://developer.broadcom.com/powercli/installation-guide">Broadcom
+PowerCLI installation guide</a> and <a
+href="#install-vcf-powercli">online and offline install
+options</a>.</p></li>
+</ol>
+<p>Once Core imports, <a
+href="#configure-powercli-for-multiple-vcenter-connections">verify the
+saved connection mode</a> and rerun
+<code>Initialize-VcfUpgradePrecheck</code>.</p>
 <p><a id="launching-vcf-upgrade-precheck"></a>
 <a id="get-the-session-token"></a></p>
 <h3 id="open-or-sign-in-to-the-browser">Open or sign in to the
@@ -1381,9 +1426,9 @@ start or the page won't load</h3>
 Upgrade PreCheck. If you chose another port, pass it to
 <code>Get-VcfUpgradePrecheckServerDiagnostic</code> using
 <code>-Port</code>.</p>
-<div class="sourceCode" id="cb17"><pre
-class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a>Get-VcfUpgradePrecheckServerStatus</span>
-<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>Get-VcfUpgradePrecheckServerDiagnostic</span></code></pre></div>
+<div class="sourceCode" id="cb19"><pre
+class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>Get-VcfUpgradePrecheckServerStatus</span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>Get-VcfUpgradePrecheckServerDiagnostic</span></code></pre></div>
 <p>If the diagnostic reports a port conflict, start VCF Upgrade PreCheck
 on a different port. If the server is listening, follow <a
 href="#open-or-sign-in-to-the-browser">Open or sign in to the

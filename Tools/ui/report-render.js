@@ -195,12 +195,6 @@
                     return /^\/infra\//.test(row.ConnectivityPath || "") ||
                         (row.UnsupportedFeatures && ["None configured", "Unknown"].indexOf(row.UnsupportedFeatures) === -1);
                 }) ? "Review connection interruption and feature resets for the affected load balancers." : "";
-            case "sddc_manager_backup":
-            case "vcenter_recent_backup":
-            case "nsxt_backup_history":
-            case "fleet_backup":
-            case "aria_ops_for_networks_recent_backup":
-                return "Confirm that you can restore the affected component from a backup stored outside it.";
             case "vcf_management_https_certificate":
             case "vcf_automation_certificate_expiration":
             case "ops_certificate_expiration":
@@ -211,6 +205,93 @@
             default:
                 return "";
         }
+    }
+
+    function backupRestoreEntries(result) {
+        if (result.status === "Skipped") return [];
+        var rows = Array.isArray(result.rows) ? result.rows : [];
+        var evidence;
+        switch (result.checkId) {
+            case "fleet_backup":
+                var articles = new Map([
+                    ["Fleet Manager (Management Node)", "420088"],
+                    ["VCF Automation", "418029"],
+                    ["VCF Identity Broker", "436356"]
+                ]);
+                if (!rows.length) return [["VCF Fleet Manager backups", "Not assessed"]];
+                return rows.filter(function (row) {
+                    return row && typeof row.Component === "string" && row.Component.trim() &&
+                        (row.Component === "Fleet Manager (Management Node)" ||
+                            (row.ScheduleEnabled !== false && row.BackupLocation !== "Not configured"));
+                }).map(function (row) {
+                    var configured = row.Component !== "Fleet Manager (Management Node)" &&
+                        row.ScheduleEnabled === true && typeof row.BackupLocation === "string" &&
+                        row.BackupLocation.trim() && row.BackupLocation !== "Not readable";
+                    return [row.Component, configured ? "Configured" : "Not assessed", articles.get(row.Component)];
+                });
+            case "sddc_manager_backup":
+            case "nsxt_backup_history":
+                evidence = rows.find(function (row) { return row && row.Name === "Backup destination"; });
+                var target = evidence && evidence["Backup Target"];
+                var state = target === "Not configured" ? target :
+                    typeof target === "string" && /^\S+\//.test(target) ? "Configured" : "Not assessed";
+                return result.checkId === "sddc_manager_backup"
+                    ? [["SDDC Manager", state, "430076"]]
+                    : [["NSX Manager", state, "403734"]];
+            case "vcenter_recent_backup":
+                evidence = rows.find(function (row) { return row && row.Type === "Backup configuration"; });
+                if (evidence && evidence.Status === "Configured") return [["vCenter", "Configured", "318731"]];
+                if (rows.some(function (row) { return row && row.Status === "SUCCEEDED"; })) {
+                    return [["vCenter", "Backup reported", "318731"]];
+                }
+                return [["vCenter", evidence ? evidence.Status : "Not assessed", "318731"]];
+            case "aria_ops_for_networks_recent_backup":
+                evidence = rows.find(function (row) { return row && row.Setting === "File Server Type"; });
+                var type = evidence && evidence.Value;
+                var requiredSettings = { LOCAL: ["Directory"], SSH: ["Server", "Directory"], FTP: ["Server", "Directory"], S3: ["Organization ID"] };
+                var complete = Object.hasOwn(requiredSettings, type) && requiredSettings[type].every(function (setting) {
+                    return rows.some(function (row) { return row && row.Setting === setting && typeof row.Value === "string" && row.Value.trim(); });
+                });
+                return [["Aria Operations for Networks configuration",
+                    complete ? "Configured" : type === "Not configured" ? type : "Not assessed",
+                    "404282"]];
+            default:
+                if (!result.targetComponent) return [];
+                switch (String(result.targetType || "").toLowerCase()) {
+                    case "ariaautomation": return [["Aria Automation", "Not assessed", "389217", true]];
+                    case "ariaoperations": return [["Aria Operations", "Not assessed", "441149", true]];
+                    case "arialogs": return [["Aria Operations for Logs", "Not assessed", "451583", true]];
+                    case "vcf operations": return [["VCF Operations cluster", "Not assessed", "426935", true]];
+                    default: return [];
+                }
+        }
+    }
+
+    function buildBackupRestoreHtml(results) {
+        var items = new Map();
+        var escape = VcfUpgradePrecheckUI.escapeHtml;
+        results.forEach(function (result) {
+            var target = [result.domain, result.targetComponent].filter(Boolean).join(" / ");
+            backupRestoreEntries(result).forEach(function (entry) {
+                var [name, state, article, productOnly] = entry;
+                if (state === "Not configured") return;
+                var label = name + (target && !productOnly ? " (" + target + ")" : "");
+                var hasBackup = state === "Configured" || state === "Backup reported";
+                if (!hasBackup && items.has(label)) return;
+                var action = hasBackup
+                    ? "Test restoring the backup you plan to use for recovery."
+                    : "Backup configuration not assessed. Check your backup system for a recovery point to test.";
+                var link = article ? ' <a href="https://knowledge.broadcom.com/external/article/' + article +
+                    '" target="_blank" rel="noopener noreferrer">Broadcom backup and restore guidance</a>' : "";
+                items.set(label, "<li><strong>" + escape(label) + "</strong> " + action + link + "</li>");
+            });
+        });
+        if (!items.size) return "";
+        return '<details class="readiness-attention"' + (items.size <= 5 ? " open" : "") +
+            "><summary>Backup restore tests (" + items.size + ")</summary>" +
+            "<p>Before upgrading, follow the restore procedure for your installed release in an isolated environment. " +
+            "Use a backup you can access independently of the source system. Verify that the recovered service or configuration works.</p>" +
+            "<ul>" + Array.from(items.values()).join("") + "</ul></details>";
     }
 
     VcfUpgradePrecheckUI.buildUpgradeReviewHtml = function (results, execution) {
@@ -236,9 +317,11 @@
             html += '<p class="readiness-attention">Could not verify ' +
                 plural(unverified, "upgrade prerequisite") + ". Review the check errors.</p>";
         }
-        if (!warnings.length) return html;
-        return html + '<details class="readiness-attention"' + (warnings.length <= 5 ? " open" : "") +
-            "><summary>Review before upgrade (" + warnings.length + ")</summary><ul>" + warnings.join("") + "</ul></details>";
+        if (warnings.length) {
+            html += '<details class="readiness-attention"' + (warnings.length <= 5 ? " open" : "") +
+                "><summary>Review before upgrade (" + warnings.length + ")</summary><ul>" + warnings.join("") + "</ul></details>";
+        }
+        return html + buildBackupRestoreHtml(results);
     };
     // TEST-EXTRACT-READINESS-END
 
@@ -1141,8 +1224,10 @@
         var runIncompleteElement = document.getElementById("run-incomplete-banner");
         var errorCount = (report.summary || {}).error || 0;
         var execution = report.execution || {};
+        var unassessedCount = VcfUpgradePrecheckUI.unassessedCheckCount(execution);
+        var processFailure = (execution.crashedCheckIds || []).length > 0 ||
+            (report.results || []).some(function (row) { return row.ProcessFailure === true; });
         if (execution.status === "cancelled") {
-            var unassessedCount = (execution.unassessedCheckIds || []).length;
             runIncompleteElement.textContent = "Scan cancelled. Completed findings were retained. " +
                 (unassessedCount > 0
                     ? unassessedCount + " selected check" + (unassessedCount === 1 ? " remains" : "s remain") + " unassessed."
@@ -1157,13 +1242,21 @@
                 ? "Other checks could not be assessed. Automatic recovery applies only to the check identified in the retry notice; see the Error tile for retained failures."
                 : "";
             runIncompleteElement.classList.toggle("hidden", !otherErrors);
-        } else if (execution.status === "failed" || execution.status === "completed_with_errors") {
+        } else if (execution.status === "failed" || (execution.status === "completed_with_errors" && processFailure)) {
             runIncompleteElement.textContent = (execution.status === "failed" ? "Scan interrupted. " : "Scan continued after a process failure. ") +
                 VcfUpgradePrecheckUI.processFailureCheckText(execution.crashedCheckIds, report.results) + " " +
                 (execution.reason || "Some checks could not be assessed.") + " " + VcfUpgradePrecheckUI.processFailureGuidance;
             runIncompleteElement.classList.remove("hidden");
+        } else if (execution.status === "completed_with_errors" && unassessedCount > 0) {
+            runIncompleteElement.textContent = "Scan incomplete. " + plural(unassessedCount, "selected check") +
+                (unassessedCount === 1 ? " remains" : " remain") + " unassessed. Completed findings were retained.";
+            runIncompleteElement.classList.remove("hidden");
         } else if (errorCount > 0) {
-            runIncompleteElement.textContent = errorCount + " check" + (errorCount === 1 ? "" : "s") + " did not complete - see the Error tile below";
+            var onlyError = errorCount === 1 && results.find(function (result) { return result.status === "Error"; });
+            runIncompleteElement.textContent = (onlyError && onlyError.displayName
+                ? onlyError.displayName + " returned an error."
+                : plural(errorCount, "check") + (errorCount === 1 ? " returned an error." : " returned errors.")) +
+                " See the Error tile for details.";
             runIncompleteElement.classList.remove("hidden");
         } else {
             runIncompleteElement.classList.add("hidden");

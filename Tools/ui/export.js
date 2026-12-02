@@ -303,7 +303,9 @@
         var completed = report.completedAt ? new Date(report.completedAt).getTime() : NaN;
         var elapsed = !isNaN(started) && !isNaN(completed) && completed >= started ? formatExportElapsed(completed - started) : "\u2014";
         var errorCount = Number((report.summary || {}).error || 0);
-        var statusText = errorCount > 0 ? "\u26A0 Incomplete - " + errorCount + " check(s) could not complete" : "Success - all checks completed";
+        var statusText = errorCount > 0
+            ? "\u26A0 Completed with " + errorCount + " check error" + (errorCount === 1 ? "" : "s")
+            : "Success - all checks completed";
         var execution = report.execution || {};
         var incompleteExecution = ["cancelled", "failed", "running"].includes(execution.status) ||
             VcfUpgradePrecheckUI.unassessedCheckCount(execution) > 0;
@@ -311,6 +313,10 @@
             statusText = "Cancelled - selected checks may remain unassessed";
         } else if (incompleteExecution) {
             statusText = "Incomplete - selected checks remain unassessed";
+        } else if (execution.status === "completed_with_errors" && (report.results || []).some(function (row) {
+            return row.ProcessFailure === true;
+        })) {
+            statusText = "Completed after a process failure";
         }
         var inventory = report.scope && report.scope.inventory;
         var scannedRow = inventory

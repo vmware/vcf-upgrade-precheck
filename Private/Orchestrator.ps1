@@ -2121,7 +2121,9 @@ function Invoke-VcfUpgradePrecheck {
     $runElapsed = (Get-Date) - $startedAt
     $runElapsedText = "{0}m {1}s" -f [Int][Math]::Floor($runElapsed.TotalMinutes), $runElapsed.Seconds
     $runToolErrorCount = $finalReport.summary.error
-    $runStatusText = if ($runToolErrorCount -gt 0) { "INCOMPLETE - $runToolErrorCount check(s) could not complete (see TOOL ERRORS)" } else { 'SUCCESS' }
+    $runStatusText = if ($runToolErrorCount -gt 0) {
+        "COMPLETED with $runToolErrorCount check error$(if ($runToolErrorCount -ne 1) { 's' }) (see TOOL ERRORS)"
+    } else { 'SUCCESS' }
     Write-LogMessage -Type INFO -Message "Run `"$runId`" complete in $runElapsedText. Status: $runStatusText. Report written to `"$reportPath`"."
 
     $reportPath = Publish-VcfUpgradePrecheckFinalReportFile -Report $finalReport -ReportPath $reportPath -RunId $runId

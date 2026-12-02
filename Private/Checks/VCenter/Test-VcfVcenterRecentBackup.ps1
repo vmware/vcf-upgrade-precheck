@@ -293,6 +293,61 @@ function Get-VcfUpgradePrecheckVcenterBackupCombinedOutcome {
     $detail = "$($history.Detail) Destination isolation: $(($isolation | ForEach-Object { "$($_.'Job ID'): $($_.Status)" }) -join '; ')."
     return [PSCustomObject]@{ Status = $status; Detail = $detail; Rows = @($history.Rows) + $isolation }
 }
+function Get-VcfUpgradePrecheckVcenterBackupSchedule {
+    <#
+        .SYNOPSIS
+        Reads the backup schedule map from the vCenter appliance SDK.
+        .PARAMETER Server
+        The connected vCenter FQDN.
+        .OUTPUTS
+        [System.Collections.IDictionary] The schedule map.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([System.Collections.IDictionary])]
+    Param (
+        [Parameter(Mandatory = $true)] [String]$Server
+    )
+
+    return Invoke-ListRecoveryBackupSchedules -Server $Server -ErrorAction Stop
+}
+function Get-VcfUpgradePrecheckVcenterBackupScheduleRow {
+    <#
+        .SYNOPSIS
+        Reports whether vCenter has an active file-based backup schedule with a destination.
+        .PARAMETER Server
+        The connected vCenter FQDN.
+        .OUTPUTS
+        [PSCustomObject] Backup configuration evidence without location or credential details.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [String]$Server
+    )
+
+    $state = 'Not assessed'
+    try {
+        $schedules = Get-VcfUpgradePrecheckVcenterBackupSchedule -Server $Server
+        if ($schedules -is [System.Collections.IDictionary]) {
+            $state = 'Not configured'
+            foreach ($schedule in $schedules.Values) {
+                if ($schedule.Enable -is [Bool] -and -not $schedule.Enable) { continue }
+                $location = $null
+                if ($schedule.Enable -is [Bool] -and $schedule.Enable -and $null -ne $schedule.RecurrenceInfo -and
+                    [Uri]::TryCreate([String]$schedule.Location, [UriKind]::Absolute, [Ref]$location) -and $location.Host) {
+                    $state = 'Configured'
+                    break
+                }
+                $state = 'Not assessed'
+            }
+        }
+    } catch {
+        $state = 'Not assessed'
+    }
+    return [PSCustomObject]@{ 'Job ID' = ''; Status = $state; Type = 'Backup configuration'; 'Completed (UTC)' = ''; Target = '' }
+}
 function Test-VcfVcenterRecentBackup {
 
     <#
@@ -302,7 +357,8 @@ function Test-VcfVcenterRecentBackup {
         .DESCRIPTION
         Reads the current and historical backup jobs from every vCenter
         (GET /api/appliance/recovery/backup/job/details) via Get-VcfUpgradePrecheckApplianceBackupJobDetail
-        and evaluates the most recent job with a SUCCEEDED status. The job end time is used, falling
+        and evaluates the most recent job with a SUCCEEDED status. Reads the schedule for restore
+        guidance. The job end time is used, falling
         back to the start time when it is missing.
 
         Outcome behavior (per vCenter):
@@ -349,9 +405,11 @@ function Test-VcfVcenterRecentBackup {
         param($Context, $VCenterFqdn)
         try {
             $details = Get-VcfUpgradePrecheckApplianceBackupJobDetail -Server $VCenterFqdn
-            return Get-VcfUpgradePrecheckVcenterBackupCombinedOutcome -Context $Context -JobDetails $details -MaxBackupAgeHours $MaxBackupAgeHours -Now ([DateTime]::UtcNow)
+            $outcome = Get-VcfUpgradePrecheckVcenterBackupCombinedOutcome -Context $Context -JobDetails $details -MaxBackupAgeHours $MaxBackupAgeHours -Now ([DateTime]::UtcNow)
         } catch {
-            return [PSCustomObject]@{ Status = 'Fail'; Detail = 'Could not verify complete vCenter backup history. Check API access and review backup jobs in VAMI, then rerun.'; Rows = @() }
+            $outcome = [PSCustomObject]@{ Status = 'Fail'; Detail = 'Could not verify complete vCenter backup history. Check API access and review backup jobs in VAMI, then rerun.'; Rows = @() }
         }
+        $outcome.Rows = @($outcome.Rows) + (Get-VcfUpgradePrecheckVcenterBackupScheduleRow -Server $VCenterFqdn)
+        return $outcome
     }
 }

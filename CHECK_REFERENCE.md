@@ -2086,14 +2086,14 @@ This read-only precheck does not deploy a recovery appliance, start a restore, o
 #### Workload Kubernetes Release Compatibility
 
 * **Source environments:** VCF 9.0
-* **Purpose:** Checks whether installed vSphere Kubernetes Releases (VKr) are compatible with the selected VCF 9.1 Supervisor builds. Reads the saved vCenter guest-cluster compatibility verdict for each exact target.
+* **Purpose:** Reports vCenter's saved guest-cluster compatibility verdict for each exact VCF 9.1 Supervisor target.
 * **Blocks upgrade?** No
 * **Informational only check?** No
 * **Notes:**
   * Applies to VCF 9 environments with an enabled Supervisor and VKS installed. VKS installation alone does not establish that workload clusters exist.
-  * Uses PowerCLI and the existing vCenter connection. A saved Pass appears as a warning because workload inventory may have changed. A saved failure on the intended target reports Fail. Missing or incomplete evidence and PowerCLI read failures report Error with distinct details.
+  * Uses PowerCLI and the existing vCenter connection. A saved Pass appears as a warning because workload inventory may have changed. Missing or incomplete evidence also warns. A saved failure on the intended target reports Fail. PowerCLI read failures report Error.
   * If vCenter has no saved precheck for the selected build, run the Supervisor upgrade precheck in vSphere Client once that build is available. Rerun this check after the precheck completes.
-  * When several Supervisor builds are reachable and the intended build is unresolved, the scan reports **Error** and lists the saved verdicts for the alternative builds. Confirm the intended build in vCenter and run its Supervisor upgrade precheck. For direct PowerCLI use, supply the exact build with `Test-VcfVcenterVkrCompatibility -SupervisorTargetBuild`.
+  * When several Supervisor builds are reachable and the intended build is unresolved, the scan reports **Warning** and lists the saved verdicts for the alternative builds. Confirm the intended build in vCenter and run its Supervisor upgrade precheck. For direct PowerCLI use, supply the exact build with `Test-VcfVcenterVkrCompatibility -SupervisorTargetBuild`.
   * Review the details for any incompatible workload and resolve it before upgrading the Supervisor. [Broadcom workload compatibility guidance](https://knowledge.broadcom.com/external/article/371838)
 
 #### vSphere Supervisor Health

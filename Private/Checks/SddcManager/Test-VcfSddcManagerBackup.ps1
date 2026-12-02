@@ -68,6 +68,7 @@ function Test-VcfSddcManagerBackup {
     $catalogEntry = (Get-VcfUpgradePrecheckCatalog)[$checkId]
     $displayName = if ([String]::IsNullOrEmpty($DisplayName)) { $catalogEntry.displayName } else { $DisplayName }
 
+    $configResults = @()
     try {
         $now = [DateTime]::UtcNow
         $configResults = @(Get-VcfSddcManagerBackupConfigurationStatus -Config (Get-VcfSddcManagerBackupConfig) -Context $Context)
@@ -85,7 +86,7 @@ function Test-VcfSddcManagerBackup {
             -Detail $detail -Rows $rows -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Error -TargetComponent $Context.SddcManagerFqdn `
-            -Exception $_.Exception.Message -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
+            -Exception $_.Exception.Message -Rows $configResults -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
     }
 }
 function Get-VcfSddcManagerBackupConfig {
