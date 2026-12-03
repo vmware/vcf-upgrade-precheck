@@ -21,10 +21,6 @@ body:
           required: true
         - label: Vote on this issue by adding a 👍 [reaction](https://blog.github.com/2016-03-10-add-reactions-to-pull-requests-issues-and-comments/) to the original issue initial description to help the maintainers prioritize.
           required: false
-        - label: Do not leave "+1" or other comments that do not add relevant information or questions.
-          required: false
-        - label: If you are interested in working on this issue or have submitted a pull request, please leave a comment.
-          required: false
   - type: input
     id: version-vcf
     attributes:
@@ -90,7 +86,7 @@ body:
         Link to a GitHub Gist. Please do not paste the debug output in the
         issue.
     validations:
-      required: true
+      required: false
   - type: textarea
     id: expected-behavior
     attributes:
@@ -101,27 +97,27 @@ body:
         This should be a description of how the functionality you tried to use
         is supposed to work.
     validations:
-      required: true
+      required: false
   - type: textarea
     id: actual-behavior
     attributes:
       label: Actual Behavior
       description: What actually happened that's different from the expected behavior?
     validations:
-      required: true
+      required: false
   - type: textarea
     id: steps-to-reproduce
     attributes:
       label: Steps to Reproduce
       description: Please provide the steps to reproduce the issue.
     validations:
-      required: true
+      required: false
   - type: textarea
     id: logs
     attributes:
       label: Log Fragments and Files
       description: >
-        Please include appropriate redacted log fragments from the logs direcgtory.
+        Please include appropriate redacted log fragments from the logs
     validations:
       required: false
   - type: textarea
