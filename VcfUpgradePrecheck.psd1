@@ -908,6 +908,7 @@
         'Tools\vcf_upgrade_precheck_server\log_scrub.py'
         'Tools\vcf_upgrade_precheck_server\logs.py'
         'Tools\vcf_upgrade_precheck_server\paths.py'
+        'Tools\vcf_upgrade_precheck_server\powershell.py'
         'Tools\vcf_upgrade_precheck_server\permissions.py'
         'Tools\vcf_upgrade_precheck_server\security_events.py'
         'Tools\vcf_upgrade_precheck_server\session_auth.py'

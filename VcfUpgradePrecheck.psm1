@@ -272,6 +272,7 @@ $Script:CHECK_TOOL_FILE_NAMES = @(
     'vcf_upgrade_precheck_server/log_scrub.py'
     'vcf_upgrade_precheck_server/logs.py'
     'vcf_upgrade_precheck_server/paths.py'
+    'vcf_upgrade_precheck_server/powershell.py'
     'vcf_upgrade_precheck_server/permissions.py'
     'vcf_upgrade_precheck_server/security_events.py'
     'vcf_upgrade_precheck_server/session_auth.py'

@@ -36,6 +36,7 @@ import threading
 from pathlib import Path
 
 from vcf_upgrade_precheck_server.json_utils import _extract_json_object
+from vcf_upgrade_precheck_server.powershell import POWERSHELL_SCRIPT_COMMAND, powershell_script_env
 
 logger = logging.getLogger("VcfUpgradePrecheck-Server")
 
@@ -125,16 +126,16 @@ class Vcf9DiscoveryProcesses:
         })
         if base_directory is not None:
             child_env["VcfUpgradePrecheckBaseDirectory"] = str(base_directory)
-        args = ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(DISCOVERY_SCRIPT),
-                "-Stage", stage, "-Fqdn", body["fqdn"]]
+        parameters = {"Stage": stage, "Fqdn": body["fqdn"]}
         if stage == "Operations":
-            args.extend(["-Username", body["username"]])
+            parameters["Username"] = body["username"]
+        child_env = powershell_script_env(child_env, DISCOVERY_SCRIPT, parameters)
         with self._lock:
             if body["requestId"] in self._processes:
                 raise ValueError("Discovery request ID is already active.")
             self._processes[body["requestId"]] = None
         try:
-            process = subprocess.Popen(args, env=child_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            process = subprocess.Popen(POWERSHELL_SCRIPT_COMMAND, env=child_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                        text=True, **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
         except OSError:
             with self._lock:

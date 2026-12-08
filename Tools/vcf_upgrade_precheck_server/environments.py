@@ -603,13 +603,16 @@ def _is_valid_host_or_ip(value: str) -> bool:
         except ValueError:
             return False
         return True
-    if re.fullmatch(r"\d+(\.\d+){3}", candidate):
+    if len(candidate) > 253:
+        return False
+    labels = candidate.split(".")
+    if len(labels) == 4 and all(label.isdecimal() for label in labels):
         try:
             ipaddress.IPv4Address(candidate)
         except ValueError:
             return False
         return True
-    return len(candidate) <= 253 and all(_HOST_LABEL_PATTERN.match(label) for label in candidate.split("."))
+    return all(_HOST_LABEL_PATTERN.match(label) for label in labels)
 
 
 def _validate_certificate_fqdns(endpoint: dict) -> str:

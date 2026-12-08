@@ -160,7 +160,8 @@ _CREDENTIAL_LINE_PATTERNS = [
     (re.compile(r'''(?i)((?<![\w-])(?:--password|-guestpassword|-w|-p)(?:\s+|=)|(?<![\w"'])\b''' + _SECRET_FIELD + r'''\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)'''), r"\1REDACTED"),
     (re.compile(r"(?i)(https?://[^/\s:@]+:)[^@\s/]+(@)"), r"\1REDACTED\2"),
 ]
-_JSON_STRING_FIELD = re.compile(r'(?P<prefix>(?P<key>"(?:\\.|[^"\\])*")\s*:\s*)"(?:\\.|[^"\\])*"')
+_JSON_QUOTE_OR_ESCAPE = re.compile(r'\\[^\n]|"')
+_JSON_WHITESPACE = re.compile(r"\s*")
 
 
 def is_credential_field(key):
@@ -170,12 +171,40 @@ def is_credential_field(key):
     return normalized.endswith(("password", "passwd", "pwd", "token", "secret", "apikey")) or normalized in ("authorization", "cookie", "setcookie")
 
 
-def _redact_json_string(match):
-    key = match['key']
-    key = json.loads(key) if "\\" in key else key[1:-1]
-    if is_credential_field(key):
-        return match['prefix'] + '"REDACTED"'
-    return match[0]
+def _redact_json_strings(text):
+    quotes = (match.start() for match in _JSON_QUOTE_OR_ESCAPE.finditer(text) if match[0] == '"')
+    parts = []
+    copied = 0
+    start = next(quotes, None)
+    for end in quotes:
+        if start is None:
+            start = end
+            continue
+        colon = _JSON_WHITESPACE.match(text, end + 1).end()
+        if text[colon:colon + 1] != ":":
+            start = end
+            continue
+        value_quote = _JSON_WHITESPACE.match(text, colon + 1).end()
+        if text[value_quote:value_quote + 1] != '"':
+            start = end
+            continue
+        value_start = next(quotes)
+        value_end = next(quotes, None)
+        if value_end is None:
+            break
+        key = text[start:end + 1]
+        try:
+            key = json.loads(key) if "\\" in key else key[1:-1]
+        except json.JSONDecodeError:
+            key = ""
+        if is_credential_field(key):
+            parts.extend((text[copied:value_start + 1], "REDACTED"))
+            copied = value_end
+        start = None
+    if parts:
+        parts.append(text[copied:])
+        return "".join(parts)
+    return text
 
 
 class CredentialRedactingFilter(logging.Filter):
@@ -647,7 +676,7 @@ def _scrub_domain_suffixes(text: str, identifier_map: dict, domain_suffixes: set
 
 def redact_credentials(text: str, irreversible_redactions: set = None) -> str:
     """Remove credential values while preserving infrastructure identifiers."""
-    decoded_keys = _JSON_STRING_FIELD.sub(_redact_json_string, text)
+    decoded_keys = _redact_json_strings(text)
     if irreversible_redactions is not None and decoded_keys != text:
         irreversible_redactions.add("Credential values and Authorization headers")
     text = decoded_keys

@@ -34,6 +34,8 @@ import sys
 import threading
 import time
 
+from vcf_upgrade_precheck_server.powershell import POWERSHELL_SCRIPT_COMMAND, powershell_script_env
+
 logger = logging.getLogger("VcfUpgradePrecheck-Server")
 logger.setLevel(logging.DEBUG)
 GATE_ENV = "VCF_UPGRADE_PRECHECK_MEMORY_JOB_GATE"
@@ -206,23 +208,32 @@ def _start_credential_writer(process, credential_input):
     process.stdin = None
 
 
-def launch_scan_process(args, *, credential_input=None, **kwargs):
-    """Gate module loading until Windows has attached its aggregate memory limit."""
-    environment = kwargs.get("env") or os.environ
-    run_id = environment.get("VCF_UPGRADE_PRECHECK_SUPERVISED_RUN")
+def launch_scan_process(launcher_args, *, credential_input=None, env=None, **kwargs):
+    """Launch a PowerShell scan with named parameters passed in the environment."""
+    _, _, _, _, script, *script_args = launcher_args
+    parameters = {}
+    tokens = iter(script_args)
+    for name in tokens:
+        parameters[name.removeprefix("-")] = True if name in {"-SkipAllChecks", "-DisableGuestOsChecks"} else next(tokens)
+    environment = powershell_script_env(env or os.environ, script, parameters)
+    return _launch_scan_command(POWERSHELL_SCRIPT_COMMAND, credential_input=credential_input, env=environment, **kwargs)
+
+
+def _launch_scan_command(command, *, credential_input=None, env, **kwargs):
+    """Start the child and deliver the Windows admission line and credentials in order."""
+    run_id = env.get("VCF_UPGRADE_PRECHECK_SUPERVISED_RUN")
     windows_job = sys.platform == "win32" and run_id
     if not windows_job and credential_input is None:
-        return subprocess.Popen(args, **kwargs)
-    job = _scan_memory_job(environment) if windows_job else None
+        return subprocess.Popen(command, env=env, **kwargs)
+    job = _scan_memory_job(env) if windows_job else None
     process = None
     try:
         if job is not None:
-            environment = dict(environment)
-            environment[GATE_ENV] = run_id
-            environment.pop("VCF_UPGRADE_PRECHECK_SCAN_MEMORY_BUDGET_BYTES", None)
-            kwargs["env"] = environment
+            env = dict(env)
+            env[GATE_ENV] = run_id
+            env.pop("VCF_UPGRADE_PRECHECK_SCAN_MEMORY_BUDGET_BYTES", None)
         kwargs["stdin"] = subprocess.PIPE
-        process = subprocess.Popen(args, **kwargs)
+        process = subprocess.Popen(command, env=env, **kwargs)
         if job is not None:
             job.assign(process.pid)
             process._vcf_memory_job = job

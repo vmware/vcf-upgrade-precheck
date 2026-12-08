@@ -163,6 +163,7 @@ from vcf_upgrade_precheck_server.environments import (
     reject_unsafe_cli_value,
 )
 from vcf_upgrade_precheck_server.memory_limits import DEFAULT_SCAN_MEMORY_MIB, MIN_SCAN_MEMORY_MIB, MAX_SCAN_MEMORY_MIB, launch_scan_process as _launch_process, release_scan_process, sample_scan_memory
+from vcf_upgrade_precheck_server.powershell import POWERSHELL_SCRIPT_COMMAND, powershell_script_env
 from vcf_upgrade_precheck_server.json_utils import _extract_json_object, _finalize_report_journal, _load_json_file, _load_latest_findings_json, _report_file_version
 from vcf_upgrade_precheck_server.run_recovery import (
     CHECK_END_PREFIX, CHECK_START_PREFIX, launch_completion_failure, record_process_cancellation, active_recovery_status, annotate_recovered_report, completed_ids, crash_recovery_plan, discard_host_checkpoints, persist_reports,
@@ -2444,7 +2445,7 @@ def _launcher_target_args(item: dict) -> list:
 
 
 def _build_run_launcher_args(base_directory: Path, item: dict, run_id: str, *, settings=None) -> list:
-    """Join list parameters because pwsh -File binds later bare values positionally."""
+    """Build the scan launch specification using the launcher scripts' comma-separated parameters."""
     if settings is None:
         settings = _load_settings(base_directory)
     if item.get("environmentType") == "VCF9":
@@ -3371,7 +3372,8 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             try:
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/zip")
-                self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+                header_name = name.replace("\n", "").replace("\r", "")
+                self.send_header("Content-Disposition", f'attachment; filename="{header_name}"')
                 self.send_header("Content-Length", str(os.fstat(archive.fileno()).st_size))
                 self.end_headers()
                 while chunk := archive.read(CHUNK_BYTES):
@@ -4854,31 +4856,26 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         # call - otherwise a poll landing before pwsh starts up reads the previous run's stale
         # "pass" phases and the browser flashes green checkmarks it hasn't actually earned yet.
         _reset_credential_progress(self.base_directory, credential_attempt_id)
-        tcp_timeout_seconds = _get_tcp_timeout_seconds(self.base_directory)
+        parameters = {"ConnectivityTimeoutSeconds": str(_get_tcp_timeout_seconds(self.base_directory))}
         if is_vsphere:
-            args = [
-                "pwsh", "-NoProfile", "-NonInteractive", "-File", str(VALIDATE_VSPHERE_CREDENTIALS_SCRIPT),
-                "-VCenterFqdn", fqdn, "-VCenterUser", username,
-                "-ConnectivityTimeoutSeconds", str(tcp_timeout_seconds),
-            ]
+            script = VALIDATE_VSPHERE_CREDENTIALS_SCRIPT
+            parameters.update(VCenterFqdn=fqdn, VCenterUser=username)
             if run_target.get("nsxManagerFqdn"):
-                args.extend(["-NsxManagerFqdn", run_target["nsxManagerFqdn"], "-NsxManagerUser", run_target["nsxManagerUser"]])
+                parameters.update(NsxManagerFqdn=run_target["nsxManagerFqdn"], NsxManagerUser=run_target["nsxManagerUser"])
         else:
-            args = [
-                "pwsh", "-NoProfile", "-NonInteractive", "-File", str(VALIDATE_CREDENTIALS_SCRIPT),
-                "-SddcManagerFqdn", fqdn,
-                "-SddcManagerUser", username,
-                "-ConnectivityTimeoutSeconds", str(tcp_timeout_seconds),
-            ]
+            script = VALIDATE_CREDENTIALS_SCRIPT
+            parameters.update(SddcManagerFqdn=fqdn, SddcManagerUser=username)
+        env = powershell_script_env(env, script, parameters)
 
-        # User-configurable rather than derived from tcp_timeout_seconds - this run walks SDDC
+        # User-configurable rather than derived from the TCP timeout - this run walks SDDC
         # Manager, NSX Manager, every Aria endpoint, and guestOS root credential probes across
         # potentially several appliance nodes, so a single TCP-connect budget is too small to
         # size the whole sequence's timeout off of.
         subprocess_timeout_seconds = _get_credential_check_timeout_seconds(self.base_directory)
         try:
             completed = _run_powershell(
-                args, env=env, input=_credential_input(credentials), capture_output=True, text=True,
+                POWERSHELL_SCRIPT_COMMAND,
+                env=env, input=_credential_input(credentials), capture_output=True, text=True,
                 timeout=subprocess_timeout_seconds, **_NO_WINDOW_KWARGS,
             )
         except subprocess.TimeoutExpired:

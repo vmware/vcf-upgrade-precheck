@@ -32,6 +32,7 @@ import json
 import io
 import os
 import re
+import string
 import sys
 import tempfile
 import threading
@@ -50,6 +51,8 @@ MAX_DEPTH = 64
 MAX_EXPORT_BYTES = 2 * 1024 * 1024 * 1024
 MAX_ENTRY_BYTES = 128 * 1024 * 1024
 MAX_EXPORT_FILES = 3000
+_EXPORT_NAME_CHARACTERS = frozenset(string.ascii_letters + string.digits + "_-")
+_EXPORT_EXTENSIONS = frozenset(("json", "csv", "html"))
 EXPORT_TTL_SECONDS = 600
 SECRET_FIELDS = frozenset(("password", "pwd", "token", "secret", "apikey", "api_key", "accesstoken",
                            "refreshtoken", "clientsecret", "authorization", "cookie", "set-cookie",
@@ -319,6 +322,14 @@ def text_batches(source):
         yield "".join(parts)
 
 
+def _valid_export_filename(name):
+    stem, _, extension = name.rpartition(".")
+    parts = stem.split("/")
+    return extension in _EXPORT_EXTENSIONS and len(parts) <= 2 and all(
+        part and _EXPORT_NAME_CHARACTERS.issuperset(part) for part in parts
+    )
+
+
 class ExportStore:
     def __init__(self):
         self.lock = threading.RLock()
@@ -368,7 +379,7 @@ class ExportStore:
     def append(self, token, workspace, name, source, length):
         entry = self.claim(token, workspace)
         try:
-            if len(name) > 512 or not re.fullmatch(r"[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)?\.(?:json|csv|html)", name):
+            if len(name) > 512 or not _valid_export_filename(name):
                 raise ValueError("Invalid report export filename")
             if name in entry["names"] or len(entry["names"]) >= MAX_EXPORT_FILES:
                 raise ValueError("Duplicate filename or too many report export files")
