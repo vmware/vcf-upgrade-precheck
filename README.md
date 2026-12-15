@@ -2,29 +2,33 @@
 
 [![PS Version](https://img.shields.io/powershellgallery/v/VcfUpgradePreCheck?label=Version)](https://www.powershellgallery.com/packages/VcfUpgradePreCheck)
 [![PS Gallery Downloads](https://img.shields.io/badge/dynamic/xml?url=https%3A%2F%2Fwww.powershellgallery.com%2Fapi%2Fv2%2FFindPackagesById%28%29%3Fid%3D%27VcfUpgradePreCheck%27&query=sum%28%2F%2F*%5Blocal-name%28%29%3D%27VersionDownloadCount%27%5D%29&label=PS%20Gallery%20Downloads)](https://www.powershellgallery.com/packages/VcfUpgradePreCheck)
-[![Downloads](https://img.shields.io/github/downloads/vmware/vcf-upgrade-precheck/total?label=Github%20Release%20Downloads)](https://github.com/vmware/vcf-upgrade-precheck/releases)
+[![Downloads](https://img.shields.io/github/downloads/vmware/vcf-upgrade-precheck/total?label=GitHub%20Release%20Downloads)](https://github.com/vmware/vcf-upgrade-precheck/releases)
 [![Changelog](https://img.shields.io/badge/Changelog-Read-blue)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/License-Broadcom-green.svg)](LICENSE.md)
 
-Use VCF Upgrade PreCheck to assess a vSphere 8.x, VCF 5.2, or VCF 9.0 environment before upgrading to VMware Cloud Foundation (VCF) 9.1. The report shows which findings could block the upgrade, which need review, and which checks couldn’t verify a prerequisite. Run it from a Windows, macOS, or Linux workstation.
+Use VCF Upgrade PreCheck from a Windows, macOS, or Linux workstation. Assess vSphere 8.x, VMware Cloud Foundation (VCF) 5.2, or VCF 9.0 before upgrading to VCF 9.1. You can also check infrastructure and management service health on an installed VCF 9.1 fleet. Upgrade reports identify potential blockers, items to review, and prerequisites the scan couldn’t verify.
 
 <!-- BEGIN README-MD-ONLY -->
 
 <!-- markdownlint-configure-file { "MD033": { "allowed_elements": ["a"] } } -->
 
 - [Install and launch](#install-and-launch)
-  - [Installation](#installation)
+  - [Choose a native installation method](#choose-a-native-installation-method)
     - [PowerShell Gallery](#install-from-the-powershell-gallery)
     - [GitHub release ZIP](#install-from-a-github-release-zip)
     - [Git clone](#install-from-a-git-clone)
+    - [Docker](#docker)
   - [Initialize and launch](#initialize-and-launch)
 - [Add an environment](#add-an-environment)
+  - [Add an installed VCF 9.1 fleet](#add-an-installed-vcf-91-fleet)
 - [Run a scan](#run-a-scan)
+- [Scan an installed VCF 9.1 fleet](#scan-an-installed-vcf-91-fleet)
 - [Health checks](#health-checks)
 - [Review results](#review-results)
 - [Deployment requirements](#deployment-requirements)
 - [Check coverage](#check-coverage)
-- [Settings](#settings)
+- [Test Log Management on VCF 9.1](#test-log-management-on-vcf-91)
+- [Configure scan and data settings](#configure-scan-and-data-settings)
 - [Update or remove VCF Upgrade PreCheck](#update-or-remove-vcf-upgrade-precheck)
 - [Troubleshoot](#troubleshoot)
 - [Local browser access and support exports](#local-browser-access-and-support-exports)
@@ -36,8 +40,18 @@ Use VCF Upgrade PreCheck to assess a vSphere 8.x, VCF 5.2, or VCF 9.0 environmen
 
 ## Install and launch
 
-1. Check the [prerequisites](#prerequisites). [Install VCF PowerCLI](#install-vcf-powercli) if needed, then [configure it for multiple vCenter connections](#configure-powercli-for-multiple-vcenter-connections).
-2. Choose an [installation method](#installation).
+<!-- BEGIN README-MD-ONLY -->
+
+<a id="docker"></a>
+
+Choose a native installation or [run VCF Upgrade PreCheck in Docker](docker/README.md). Docker supplies PowerShell, Python, and VCF PowerCLI in the image. For Docker, follow the linked guide from download through browser sign-in.
+
+<!-- END README-MD-ONLY -->
+
+For a native installation, use the PowerShell Gallery unless you need an offline ZIP or a repository checkout.
+
+1. Check the [prerequisites](#prerequisites). [Install VCF PowerCLI](#install-vcf-powercli) if needed. Then [configure it for multiple vCenter connections](#configure-powercli-for-multiple-vcenter-connections).
+2. Choose a [native installation method](#choose-a-native-installation-method).
 3. In a fresh PowerShell session, run `Initialize-VcfUpgradePrecheck`. When it succeeds, run `Start-VcfUpgradePrecheckServer` to open the app. See [Initialize and launch](#initialize-and-launch).
 
 <a id="software"></a>
@@ -48,7 +62,7 @@ Use VCF Upgrade PreCheck to assess a vSphere 8.x, VCF 5.2, or VCF 9.0 environmen
 - [VCF PowerCLI 9.0 or later](#install-vcf-powercli).
 - [Python 3.13 or later](#installing-python) available from the PowerShell session that runs VCF Upgrade PreCheck.
 - A recent version of the Chrome, Firefox, or Safari web browser on the same workstation as VCF Upgrade PreCheck.
-- [Network access](#network-access), [component accounts](#access-rights) to the VCF/vSphere components.
+- [Network access](#network-access) and [component accounts](#access-rights) for the systems you plan to scan.
 
 For the workstation that runs scans, use 8 GB of installed RAM as a starting point and aim to have 3 GB available when you start a scan. The memory a scan needs depends on how many hosts and VMs it covers and how many hosts it checks in parallel. On Windows, VCF Upgrade PreCheck also checks available memory at scan launch. If a scan runs low on memory, reduce **Host scan parallelism** in [Settings](#settings) or scan fewer workload domains at a time.
 
@@ -80,7 +94,9 @@ If the saved value is anything other than `Multiple`, set it before continuing. 
 Set-PowerCLIConfiguration -Scope User -DefaultVIServerMode Multiple
 ```
 
-### Installation
+<a id="installation"></a>
+
+### Choose a native installation method
 
 - [PowerShell Gallery](#install-from-the-powershell-gallery). Install the published module from PowerShell.
 - [GitHub release ZIP](#install-from-a-github-release-zip). Download and extract the published ZIP, then run the bundled installer.
@@ -101,12 +117,12 @@ Install-Module -Name VcfUpgradePreCheck -Repository PSGallery
 1. [Download the latest VCF Upgrade PreCheck ZIP](https://github.com/vmware/vcf-upgrade-precheck/releases/latest/download/VcfUpgradePrecheck.zip). Set `$zipPath` to the downloaded file, then extract it and locate the installer.
 
    ```powershell
-   $zipPath = 'path_to_downloaded_zip'
+   $zipPath = 'your_downloaded_zip_path'
    $folderName = "VcfUpgradePrecheck-$([Guid]::NewGuid())"
    $extractPath = Join-Path ([System.IO.Path]::GetTempPath()) $folderName
    Expand-Archive -LiteralPath $zipPath -DestinationPath $extractPath
-   $installerName = 'Install-VcfUpgradePrecheckModule.ps1'
-   $installer = Get-ChildItem $extractPath -Filter $installerName -Recurse -File |
+   $scriptName = 'Install-VcfUpgradePrecheckModule.ps1'
+   $installer = Get-ChildItem $extractPath -Filter $scriptName -File -Recurse |
        Select-Object -First 1 -ExpandProperty FullName
    ```
 
@@ -168,14 +184,16 @@ To restart an existing VCF Upgrade PreCheck server, run `Start-VcfUpgradePrechec
    - **vSphere 8.0** covers vCenter 8.x with optional NSX Manager. Choose **Converge** to converge your existing vSphere environment, with optional Aria components. Choose **Import** to import its vCenter as a workload domain, with optional NSX Manager.
    - **VCF 5.2** covers VMware Cloud Foundation 5.2.x. VCF Upgrade PreCheck discovers Aria Suite Lifecycle through SDDC Manager when it’s deployed.
    - **VCF 9.0** covers a fleet managed by VCF Operations. VCF Upgrade PreCheck discovers its SDDC Managers, Fleet Manager, and management appliances during setup.
-3. Decide whether to leave **Enable guest OS checks** selected. These checks use VMware Tools and vSphere Guest Operations. Clear it if VMware Tools or the required credentials are unavailable.
+   - **VCF 9.1** covers an installed fleet. VCF Upgrade PreCheck discovers its SDDC Managers, management VCF Services Platform (VSP), and management appliances during setup.
+3. Decide whether to leave **Enable guest OS checks** selected. These guest operating system (OS) checks use VMware Tools and vSphere Guest Operations. Clear it if VMware Tools or the required credentials are unavailable.
 4. Select **Next**, then follow the setup instructions for your environment below.
 
 ### vSphere 8.0 and VCF 5.2
 
-1. Enter the fully qualified domain name (FQDN) and username for vCenter or SDDC Manager. For vSphere, keep the local vSphere single sign-on domain `vsphere.local` unless yours differs. Enter any NSX Manager details on the next step.
-2. If you use Aria with vSphere **Converge** or VCF 5.2, follow [Configure Aria components](#configure-aria-components) on the **Aria Components** step. Otherwise, continue to **Review**.
-3. Review the environment and select **Save**. VCF Upgrade PreCheck asks for passwords at scan time.
+1. Enter the fully qualified domain name (FQDN) and username for vCenter or SDDC Manager. For vSphere, use the user principal name (UPN), such as `administrator@vsphere.local`. Keep the local vSphere single sign-on domain `vsphere.local` unless yours differs. Enter any NSX Manager details on the next step.
+2. For vSphere **Import**, you can fill in the **Destination SDDC Manager** step. Enter its FQDN and username, then supply its password at scan time. This lets the scan check whether the source vCenter virtual machine (VM) connects to the destination management domain’s `VM_MANAGEMENT` port group. See the [check reference](CHECK_REFERENCE.md).
+3. If you use Aria with vSphere **Converge** or VCF 5.2, follow [Configure Aria components](#configure-aria-components) on the **Aria Components** step. Otherwise, continue to **Review**.
+4. Review the environment and select **Save**. VCF Upgrade PreCheck asks for passwords at scan time.
 
 ### VCF 9.0
 
@@ -187,7 +205,18 @@ To restart an existing VCF Upgrade PreCheck server, run `Start-VcfUpgradePrechec
 <a id="edit-an-environment"></a>
 <a id="delete-an-environment"></a>
 
-VCF Upgrade PreCheck uses the VCF Operations and Fleet Manager passwords for discovery. Enter them again when you start the scan. To edit or delete a saved configuration, find it under **Settings & Environments**. Deleting it leaves earlier reports and logs in the workspace.
+### Add an installed VCF 9.1 fleet
+
+Use the **VCF 9.1** environment type to run health checks on an installed fleet.
+
+1. Enter the VCF Operations FQDN, username, and password. Select **Connect and discover**, then review the discovered SDDC Managers and management VSP.
+2. Select **Continue to SDDC Managers**. Enter a username for each discovered manager, then select **Next**.
+3. In the **VCF Fleet Lifecycle** step, review the discovered management VSP endpoint and username. Enter that account’s password and select **Connect and discover**.
+4. Review the discovered appliances. Enter the requested usernames for VCF Automation or VCF Operations for Networks if you plan to use those sign-ins. Select **Continue to Review**, then **Save**.
+
+Enter the discovery passwords again when you [scan the fleet](#scan-an-installed-vcf-91-fleet).
+
+For VCF 9.0, enter the VCF Operations and Fleet Manager discovery passwords again at scan time. To edit or delete a saved configuration, open **Settings & Environments**. Deleting a configuration leaves earlier reports and logs in the workspace.
 
 ## Run a scan
 
@@ -221,20 +250,37 @@ For a VCF 9.0 upgrade, compare the expected Fleet imports from your report with 
 
 ### Health checks
 
-Use **Customize Checks** to change the check selection, or **Choose domains…** to limit a VCF 5.2 or 9.0 scan to specific workload domains. Select multiple environments to queue one scan per environment. After a fix, use the rerun option in **Health checks** to run selected checks that reported a Warning, Fail, or Error in the previous scan.
+Use **Customize Checks** to change the check selection. Use **Choose domains…** to limit a VCF 5.2, 9.0, or 9.1 scan to specific workload domains. Select multiple environments to queue one scan per environment. After a fix, select **Rerun only previous errors, warnings, and failures** in **Health checks**.
+
+## Scan an installed VCF 9.1 fleet
+
+Use this workflow after you [add the installed fleet](#add-an-installed-vcf-91-fleet). Before scanning, make sure the workstation can reach the required services and that their APIs accept the configured credentials.
+
+- VCF Operations, the management VSP, and each SDDC Manager configured for the environment
+- VCF Automation, if you configured a sign-in for it
+- The vCenter `/sdk` API and NSX Manager for each domain that SDDC Manager manages, including domains outside the scan selection
+
+VCF Upgrade PreCheck uses the credentials stored in SDDC Manager to sign in to vCenter and NSX Manager. If vCenter answers on port 443 but `/sdk` is unavailable, restore the vCenter API before retrying. If you supply an SDDC Manager root password for guest OS checks, the appliance VM also needs running VMware Tools.
+
+1. In **Run Scan**, select the saved **VCF 9.1** environment. Enter the requested passwords, including the management VSP password.
+2. Select **Run Recommended Scan**. To choose checks individually, open **Customize Checks**, select the infrastructure and VCF Management Services checks you need, then select **Run Selected Checks**.
+3. Review the results after **Credential Check** passes and the scan runs.
+
+To assess a specific Fleet Lifecycle patch plan, use `Invoke-VcfUpgradePrecheckVcf9Check` in PowerShell. Pass the existing plan’s universally unique identifier (UUID) to `-FleetPlanId`. See **VCF 9.1 Fleet Patch Readiness** in the [check reference](CHECK_REFERENCE.md) for the other parameters and assessment criteria.
 
 <a id="reading-results"></a>
 
 ## Review results
 
-Start with the upgrade summary. Expand a finding to see its evidence, affected component or domain, and remediation.
+Start with the report summary. For installed VCF 9.1 fleets, look for **Review patch readiness** and blocking fleet health findings. Expand a finding to see its evidence, affected component or domain, and remediation.
 
 <a id="review-check-results"></a>
 
 | What you see                        | What to do                                                                                                                                     |
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Must resolve before VCF upgrade** | Fix the failed blocking check and rerun it.                                                                                                    |
-| **Review before upgrade**           | Review maintenance, recovery, and expiration warnings before deciding whether to proceed.                                                      |
+| **Review before upgrade**           | Review warnings and any gaps in coverage. Open checks that couldn’t run or that couldn’t verify a prerequisite.                               |
+| **Warning**                         | Review the advisory, the affected scope, and any follow-up in the finding.                                                                      |
 | **Error**                           | Read why VCF Upgrade PreCheck couldn’t evaluate the check. Restore access or verify the prerequisite through the appropriate product workflow. |
 | **Skipped**                         | Open the result to see whether the check was outside the selected scope or whether evidence was unavailable.                                   |
 | **Fail**                            | Review the criteria and remediation for the failed check.                                                                                      |
@@ -249,16 +295,28 @@ Use **Blocking only** to focus on failed blocking checks. Use the status, compon
 
 See the [check reference](CHECK_REFERENCE.md) for individual checks, including **VCF 9.1 Password Complexity**.
 
+### Filter VM findings
+
+Open a VM check in the report. Use **Search VM names** with the filters next to it. The report shows findings that match all active filters.
+
+- **VM Virtual Hardware Compatibility.** Choose an exact **Hardware version**, such as `vmx-14`, or choose **vmx-14 or newer**. If you set a custom scan minimum, **Detail** shows it next to the default. Each finding shows the VM’s hardware version and the minimum the check used for that VM.
+- **Deprecated VM Network Adapters.** Leave **All adapters** selected or choose an **Adapter type**, such as **E1000e**, to show matching adapter findings.
+- **VMware Tools Compatibility.** Combine **Tools release** with **Tools status**. For example, choose `13.0.x` and **Update available**. You can also select an exact release or a reported version number. **Informational** means VMware Tools isn’t installed.
+
+These filters also work in HTML reports. Select **Show all** to clear filters for the open check.
+
 <a id="exporting-your-report"></a>
 <a id="report-dates-and-guest-os-checks"></a>
 
 ### Export a report
 
+Choose a format for the open report.
+
 - **HTML** downloads a filterable report.
-- **ZIP** downloads HTML, JSON, and CSV copies. It also includes the resource estimate if you saved one in this browser session.
+- **ZIP** downloads HTML, JSON, and CSV copies. A single-report ZIP also includes the environment’s resource estimate if you saved it in this browser session.
 - **PDF** opens the browser’s print dialog. Choose **Save as PDF** to create the file.
 
-If a ZIP export exceeds a limit, export fewer reports at a time. If a completed scan has JSON findings but no HTML report, use the retained JSON under `Findings`.
+A report ZIP allows up to 128 MiB per file, 2 GiB of file contents, and 3,000 files. Export fewer reports if the archive exceeds its total size or file count limit. If one file exceeds 128 MiB, narrow the scan scope to produce a smaller report. If a completed scan has JSON findings but no HTML report, use the retained JSON under `Findings`.
 
 ## Deployment requirements
 
@@ -275,7 +333,11 @@ See [Prerequisites](#prerequisites) for supported platforms and software version
 
 ### Network access
 
-Allow the VCF Upgrade PreCheck workstation to reach the HTTPS ports for your environment. Guest OS checks also use HTTPS to reach the ESX host running the appliance VM for file transfers. You can keep SSH port 22 closed for VCF Upgrade PreCheck.
+Allow the VCF Upgrade PreCheck workstation to reach the HTTPS ports for your environment. You can keep SSH port 22 closed for VCF Upgrade PreCheck.
+
+For guest OS checks with VCF PowerCLI 9 and ESX 8.0 or later, allow outbound TCP 443 to the management interfaces of the hosts that can run the appliance VMs. Guest file transfers connect directly to those hosts even when PowerCLI connects through vCenter. Trust the certificate chain for each host in the scan runner’s trust store. [Broadcom KB 431327](https://knowledge.broadcom.com/external/article/431327)
+
+For management API connections, check **Insecure TLS Settings** under **Advanced settings** > **Usage & overrides**. The status reflects PowerCLI’s Transport Layer Security (TLS) certificate setting, `InvalidCertificateAction`, when the server starts. Guest file transfers still require trusted ESX certificates when PowerCLI allows untrusted certificates. [PowerCLI certificate settings](https://developer.broadcom.com/powercli/latest/vmware.vimautomation.core/commands/set-powercliconfiguration)
 
 | Component                      | Port                  | VCF 5.2  | VCF 9.0  | vSphere 8.x |
 | ------------------------------ | --------------------- | -------- | -------- | ----------- |
@@ -340,27 +402,48 @@ The vRealize Automation (vRA) 8.x to Automation 9.1 migration workflow requires 
 
 ### Configure Aria components
 
-Use these requirements on the **Aria Components** step for vSphere **Converge** or VCF 5.2. All VMs for a component must reside in one vCenter.
+Use the **Aria Components** step to add appliances to a vSphere **Converge** or VCF 5.2 environment.
 
 Select a component type and choose **Add component**. Enter its **Display Name**, **FQDN**, and **Username**. For Aria Operations, Aria Automation, and Aria Operations for Logs, enter the node FQDN for one VM or the load balancer FQDN for two or more. For Aria Operations for Networks, enter the FQDN of one platform appliance.
 
-- Enter each Aria VM name exactly as it appears in the vCenter inventory, separated by commas. Required VM tiers must be filled even when guest OS checks are off; those checks run only when enabled. The form checks each VM tier separately:
-  - **Aria Automation:** Enter one or three application node VM names.
-  - **Aria Operations:** Enter one to 16 cluster node VM names. You may also enter up to 200 cloud proxy VM names; leave that field blank if you have none.
-  - **Aria Operations for Logs:** Enter one to 18 primary and worker node VM names. You may also enter up to 20 log forwarder cloud proxy VM names; leave that field blank if you have none.
-  - **Aria Operations for Networks:** Enter one to 15 platform appliance VM names and at least one collector appliance VM name. Collector appliances have no configured limit.
-  - **VMware Identity Manager (vIDM):** Enter one or three appliance VM names.
-- **Shell passwords:** This section appears after you enter more than one appliance VM for the component. With guest OS checks enabled, select **Appliances use different shell passwords** on a component if its appliances use different passwords. This setting applies only to that component. At scan time, enter a shell password for every named VM in the component. Leave the option cleared to keep the existing shared-password entry. API account passwords are entered separately, and single-appliance components keep their existing entry.
-- **Certificate names (optional):** Each certificate check fails when the certificate's Common Name or Subject Alternative Names omit a name you enter in this field. Leave it empty to skip the name check. Aria Operations for Logs has no such field. The field appears only when you enter two or more VM names for Aria Operations or Aria Automation. With one VM name, the checks use the node FQDN you entered above. The label depends on the component:
-  - Aria Operations: **FQDNs for Load Balancer and Cluster Nodes**
-  - Aria Automation: **FQDNs for Load Balancer and Application Nodes**
-  - Aria Operations for Networks: **FQDNs and IPs for Platform Appliances**
-- Existing environments with a single VM name list show those names in the first tier when edited. Review the tiers before saving, especially for Aria Operations for Networks, whose collector names must be entered separately.
-- With guest OS checks enabled, choose the **vCenter hosting the Aria VMs**. Use the source vCenter in vSphere mode or the management vCenter in VCF 5.2 when it hosts those VMs. To use a different shared vCenter, select **Use one other vCenter for all components** and enter its FQDN and username.
-- If the Aria components use different vCenters, select **Choose a vCenter for each component** and enter a vCenter FQDN and username for each component.
-- If you use another vCenter for Aria guest OS checks, you can scan those VMs now. Before the VCF 9.1 upgrade, move the core Aria appliance VMs to the management vCenter. Collectors, cloud proxies, and log forwarders do not need to move for this upgrade path.
+For VMware Identity Manager (vIDM), the endpoint can be a load balancer. Allow HTTPS on ports 443 and 8443.
 
-For VMware Identity Manager (vIDM), the endpoint can be a load balancer. Checks need ports 443 and 8443. For guest OS checks, enter the VM names and hosting vCenter.
+#### Enter appliance VM names
+
+Enter each name as it appears in the vCenter inventory. Separate names with commas and fill in the required VM lists even if guest OS checks are off.
+
+| Component | Required VM names | Optional VM names |
+| --- | --- | --- |
+| Aria Automation | One or three application nodes | |
+| Aria Operations | One to 16 cluster nodes | Up to 200 cloud proxies |
+| Aria Operations for Logs | One to 18 primary and worker nodes | Up to 20 log forwarder cloud proxies |
+| Aria Operations for Networks | One to 15 platform appliances and at least one collector appliance | Additional collector appliances, with no configured limit |
+| VMware Identity Manager | One or three appliance VMs | |
+
+When you edit an environment saved with a single VM list, the form puts those names in the first list. Verify each list before saving. For Aria Operations for Networks, move collector names to the collector list.
+
+#### Choose how to enter shell passwords
+
+For guest OS checks, select **Appliances use different shell passwords** if a component’s appliances use different passwords. The section appears when you enter more than one appliance VM. At scan time, enter a shell password for each named VM in that component. Leave the option cleared to enter one shared shell password. Enter the API account password separately.
+
+#### Enter certificate names
+
+Enter the names that the certificate must include in its Common Name or Subject Alternative Names. Leave the optional field empty to skip the name check. For Aria Operations and Aria Automation, the field appears when you enter two or more VM names. For one VM, the check uses the node FQDN.
+
+| Component | Field |
+| --- | --- |
+| Aria Operations | **FQDNs for Load Balancer and Cluster Nodes** |
+| Aria Automation | **FQDNs for Load Balancer and Application Nodes** |
+| Aria Operations for Networks | **FQDNs and IPs for Platform Appliances** |
+| Aria Operations for Logs | No certificate name list |
+
+#### Choose the vCenters that host the Aria VMs
+
+With guest OS checks enabled, choose the **vCenter hosting the Aria VMs**. Use the source vCenter in vSphere mode or the management vCenter in VCF 5.2 when it hosts those VMs. For another shared vCenter, select **Use one other vCenter for all components** and enter its FQDN and username. If the components use different vCenters, select **Choose a vCenter for each component** and enter each vCenter’s FQDN and username.
+
+If cloud proxies or collectors use another vCenter, select **Add cloud proxy vCenter** or **Add collector vCenter**. Enter that vCenter’s FQDN, username, and VM names. Add a group for each additional vCenter and enter any remaining proxies or collectors in the default vCenter list. **Credential Check** verifies guest access through the vCenter assigned to each VM.
+
+You can scan VMs on another vCenter now. Before the VCF 9.1 upgrade, move the core Aria appliance VMs to the management vCenter. Collectors, cloud proxies, and log forwarders can stay on their existing vCenters.
 
 <a id="check-details"></a>
 <a id="supported-components-by-environment-type"></a>
@@ -369,17 +452,46 @@ For VMware Identity Manager (vIDM), the endpoint can be a load balancer. Checks 
 
 ## Check coverage
 
-The catalog contains more than 200 health and compatibility checks across vSphere 8.x, VCF 5.2, and VCF 9.0. The checks that run depend on the selected environment, components, and scan scope.
+The catalog contains more than 200 health and compatibility checks. The checks that run depend on the selected environment, components, and scan scope.
 
 | Source environment | Core scope                                                             | Optional components                                                   |
 | ------------------ | ---------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | vSphere 8.x        | vCenter and ESX                                                        | NSX and supported Aria components on **Converge**. NSX on **Import**. |
 | VCF 5.2            | SDDC Manager, vCenter, ESX, and NSX                                    | Supported Aria components                                             |
 | VCF 9.0            | SDDC Manager, vCenter, ESX, NSX, VCF Operations, and VCF Fleet Manager | VCF Automation                                                        |
+| Installed VCF 9.1  | Infrastructure and management service health across SDDC Manager, vCenter, ESX, NSX, VCF Operations, and the management VSP | VCF Automation and VCF Operations for Networks |
 
 Use **Health checks** to see what applies to your selection. See the [check reference](CHECK_REFERENCE.md) for coverage totals, criteria, and remediation.
 
-## Settings
+## Test Log Management on VCF 9.1
+
+Run these PowerShell diagnostics to send test logs. Existing forwarding or alert rules can match the test records.
+
+Connect to VCF Operations with an account that can access Log Management. Replace `ops.example.com` with your Operations hostname. Each diagnostic prompts before it sends a test log. Add `-WhatIf` to preview the action.
+
+```powershell
+Import-Module VcfUpgradePrecheck
+$opsConnection = Connect-VcfOpsServer -Server ops.example.com `
+    -Credential (Get-Credential) -NotDefault
+```
+
+Use the exact name of a configured forwarder to send one test message. The result reports the TLS handshake outcome when the forwarder uses TLS. Check the destination to confirm receipt. [Forwarder test API](https://developer.broadcom.com/xapis/log-management-api/latest/api/v2/logs/forwarders/test/post/) · [Configure forwarding to an external syslog server (KB 423960)](https://knowledge.broadcom.com/external/article/423960/how-to-forward-logs-from-vcf-operations.html)
+
+```powershell
+Invoke-VcfUpgradePrecheckLogManagementDiagnostic -Connection $opsConnection `
+    -ForwarderName 'Security syslog'
+```
+
+Use `-Ingestion` to submit one uniquely tagged event and search for it in Log Management. VCF Upgrade PreCheck reports a warning if the event does not appear after six searches. Use the returned `SampleId` to look for the event later. [Troubleshoot ingestion failures (KB 423987)](https://knowledge.broadcom.com/external/article/423987/ingestion-troubleshooting.html)
+
+```powershell
+Invoke-VcfUpgradePrecheckLogManagementDiagnostic -Connection $opsConnection `
+    -Ingestion
+```
+
+<a id="settings"></a>
+
+## Configure scan and data settings
 
 <a id="run-options"></a>
 <a id="expiration-warnings"></a>
@@ -389,7 +501,19 @@ Use **Health checks** to see what applies to your selection. See the [check refe
 <a id="hardware-collection-troubleshooting"></a>
 <a id="usage-and-overrides"></a>
 
-Open **Settings & Environments** > **Advanced settings**. Select **Save** to apply changes. Use this panel to configure thresholds, timeouts, host parallelism, and scan memory.
+Open **Settings & Environments** > **Advanced settings**. Select **Save** to apply changes.
+
+- In **Scan timing and resources**, set connection and credential check timeouts, host parallelism, scan memory, and SDDC Manager wait budgets.
+- In **Alert and alarm checks**, set the shared lookback window for Aria Operations alerts and NSX Manager alarms.
+- In **Virtual hardware**, compare hardware versions, set the scan minimum, or enable advisory warnings for E1000 and E1000e adapters.
+
+### Set minimum VMware Tools versions
+
+Open **Settings & Environments** > **Advanced settings** > **Minimum VMware Tools versions** to set the VMware Tools policy for all environments.
+
+Choose a minimum for **11.x**, **12.x**, or **13.x**, then select **Save**. If you previously used environment-level minimums, choose the shared values here. Each list shows releases compatible with both destination products. The options label compatible releases that Broadcom hasn’t tested. Leave a family at **No minimum** to use compatibility alone.
+
+The report records the active minimums and warns when a reported release falls below its family’s minimum. If a change to the target release or matrix makes a saved minimum unavailable, review it in **Advanced settings**. Check Broadcom advisories separately for security patch requirements. See **VMware Tools Compatibility** in the [check reference](CHECK_REFERENCE.md).
 
 ### Data updates
 
@@ -409,7 +533,7 @@ Broadcom receives launch and scan activity, the tool version, collection day, bu
 
 ### Update an installation
 
-Stop the server with `Stop-VcfUpgradePrecheckServer` before you update the module.
+Stop the server with `Stop-VcfUpgradePrecheckServer` before you update the module. If you started the server with `-Port`, pass the same port to the stop command.
 
 - **PowerShell Gallery.** Run `Update-Module -Name VcfUpgradePreCheck`.
 - **GitHub release ZIP.** [Run the installer from the new ZIP](#install-from-a-github-release-zip). Use this method to update a ZIP install or install a newer release alongside a Gallery version.
@@ -449,7 +573,7 @@ Import-Module -Name VcfUpgradePreCheck -PassThru | Select-Object Version, Path
 
 ### Remove VCF Upgrade PreCheck
 
-Stop the server with `Stop-VcfUpgradePrecheckServer`. If you installed from the PowerShell Gallery, open a fresh PowerShell session and run `Uninstall-Module -Name VcfUpgradePreCheck -AllVersions`.
+Stop the server with `Stop-VcfUpgradePrecheckServer`. If you started the server with `-Port`, pass the same port to the stop command. If you installed from the PowerShell Gallery, open a fresh PowerShell session and run `Uninstall-Module -Name VcfUpgradePreCheck -AllVersions`.
 
 For a ZIP or Git clone install, list the installed versions and their paths.
 
@@ -461,12 +585,20 @@ Close every PowerShell session that uses the module. Delete only the version fol
 
 #### Optional: remove the workspace and user settings
 
-Removing the module leaves your workspace in place, so a later reinstall picks up your saved environments and results. To delete your saved settings as well:
+Removing the module leaves your workspace in place, so a later reinstall picks up your saved environments and results. You can delete the workspace separately.
 
 > **Warning:** This permanently deletes saved environments, configuration, scan results, and logs in the workspace. Back up anything you need first.
 
+The default workspace is `~/VcfUpgradePrecheck`. Print the saved path and confirm it points to the workspace you intend to remove.
+
 ```powershell
-$workspace = $env:VcfUpgradePrecheckBaseDirectory   # default: ~/VcfUpgradePrecheck
+$workspace = $env:VcfUpgradePrecheckBaseDirectory
+$workspace
+```
+
+After verifying the path, delete the workspace.
+
+```powershell
 Remove-Item -LiteralPath $workspace -Recurse -Force
 ```
 
@@ -487,7 +619,7 @@ Use the symptom to find the next step. Follow the [support disclosure procedure]
 
 If setup can’t load `VMware.VimAutomation.Core`, reproduce the import error in a fresh PowerShell session.
 
-1. Sign in as the account that runs PreCheck and start PowerShell with `pwsh -NoProfile`. Run these commands to list the installed versions and see the full import error.
+1. Sign in as the account that runs VCF Upgrade PreCheck and start PowerShell with `pwsh -NoProfile`. Run these commands to list the installed versions and see the full import error.
 
    ```powershell
    Get-Module -ListAvailable VCF.PowerCLI, VMware.VimAutomation.Core,

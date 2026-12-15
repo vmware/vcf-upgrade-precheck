@@ -216,6 +216,7 @@ function Test-VcfVsanHclCompliance {
         $vcenterFqdns = Get-VcfUpgradePrecheckExecutionVCenterFqdn -Context $Context
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Area vSAN -Status Error `
+            -Remediation 'Review the target discovery error and verify the selected vCenter targets in the scan setup. Rerun the check.' `
             -Exception $_.Exception.Message -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
     }
 
@@ -236,12 +237,21 @@ function Test-VcfVsanHclCompliance {
             $hosts = @($state.Hosts)
             $skippedClusters = @($state.SkippedClusterNames)
 
+            if ($hosts.Count -gt 0 -and $null -eq $referenceData) {
+                $referenceData = Get-VcfUpgradePrecheckVsanHclReferenceData -Refresh
+            }
             if ($hosts.Count -eq 0 -and $skippedClusters.Count -gt 0) {
                 [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Skipped'; Detail = 'No vSAN-enabled cluster found on this vCenter.'; SkipReasonTag = 'no vSAN cluster'; HostDetails = @(); HostDetailsLabel = 'Hosts'; SkippedClusters = $skippedClusters }
             } elseif ($hosts.Count -eq 0) {
-                [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Fail'; Detail = 'No ESX hosts found.'; HostDetails = @(); HostDetailsLabel = 'Hosts' }
+                [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Fail'; Detail = 'No ESX hosts found.'; Remediation = "Verify that $vcenterFqdn manages the ESX hosts in scope and that the scan account can list them. Rerun the check."; HostDetails = @(); HostDetailsLabel = 'Hosts' }
+            } elseif (-not (Test-VcfUpgradePrecheckVsanHclTargetCoverage -EsxVersion $targetEsxVersion -Feed $referenceData.Feed)) {
+                [PSCustomObject]@{
+                    VCenterFqdn = $vcenterFqdn; Status = 'Warning'
+                    Detail = "The packaged vSAN HCL data does not cover ESX $targetEsxVersion. Hardware compatibility for this target is unverified."
+                    Remediation = 'Check the target release in the Broadcom Compatibility Guide or refresh the local vSAN HCL data.'
+                    HostDetails = @(); HostDetailsLabel = 'Hosts'; SkippedClusters = $skippedClusters
+                }
             } else {
-                if ($null -eq $referenceData) { $referenceData = Get-VcfUpgradePrecheckVsanHclReferenceData -Refresh }
                 $hostDetails = @(Invoke-VcfUpgradePrecheckPerHostParallel -Context $Context -VCenterFqdn $vcenterFqdn -WorkItem $hosts `
                     -CommandName 'Get-VcfUpgradePrecheckVsanHclHostDetail' -CommandParameters @{ Context = $Context; EsxVersion = $targetEsxVersion; ReferenceData = $referenceData } `
                     -WorkItemParameterName VMHost -MaxConcurrentHosts $assessmentConcurrency -SkipVCenterConnection:$skipAssessmentConnection)
@@ -283,11 +293,13 @@ function Test-VcfVsanHclCompliance {
                     $detail += " Skipped - no vSAN: $($skippedClusters -join ', ')."
                 }
 
-                [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $status; Detail = $detail; HostDetails = $sortedHostDetails; HostDetailsLabel = 'Hosts'; SkippedClusters = $skippedClusters }
+                $skipReasonTag = if ($status -eq 'Skipped' -and $nestedHosts.Count -gt 0 -and $nestedHosts.Count -eq $hostDetails.Count) { 'lab system' } else { '' }
+                [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $status; Detail = $detail; HostDetails = $sortedHostDetails; HostDetailsLabel = 'Hosts'; SkippedClusters = $skippedClusters; SkipReasonTag = $skipReasonTag }
             }
         } catch {
             Write-LogMessage -Type DEBUG -Message "vSAN HCL failure on '$vcenterFqdn': $($_.Exception.Message) (errorId=$($_.FullyQualifiedErrorId)). Stack trace: $($_.ScriptStackTrace)"
-            [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Error'; Detail = $_.Exception.Message; HostDetails = @(); HostDetailsLabel = 'Hosts' }
+            $failure = Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_ -Target $vcenterFqdn -Evidence 'vSAN hardware inventory'
+            [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $failure.Status; Detail = $failure.Detail; Remediation = $failure.Remediation; HostDetails = @(); HostDetailsLabel = 'Hosts' }
         }
         $outcome | Add-Member -NotePropertyName StartedAt -NotePropertyValue $iterationStartedAt -Force
         $outcome | Add-Member -NotePropertyName CompletedAt -NotePropertyValue (Get-Date) -Force
@@ -405,10 +417,11 @@ function Get-VcfUpgradePrecheckVsanHclHostDetail {
         [Parameter()] [PSObject]$ReferenceData
     )
 
+    $identity = Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $VMHost
     $unavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -VMHost $VMHost
     if ($unavailableReason) {
         return [PSCustomObject]@{
-            HostName = $VMHost.Name; ClusterName = $VMHost.Parent.Name; Status = 'Skipped'; Detail = $unavailableReason
+            HostName = $VMHost.Name; HostId = $identity.HostId; ClusterName = $VMHost.Parent.Name; ClusterId = $identity.ClusterId; Status = 'Skipped'; Detail = $unavailableReason
             Components = @(); NotListedComponents = @(); NotVerifiableOfflineComponents = @(); FirmwareNotCertifiedComponents = @()
             VsanModeNotCertifiedComponents = @(); IncompatibleWithTargetReleaseComponents = @(); NoCommonFirmwareComponents = @()
         }
@@ -419,7 +432,7 @@ function Get-VcfUpgradePrecheckVsanHclHostDetail {
     $nestedLabReason = Get-VcfUpgradePrecheckNestedLabHostReason -HardwareDetail $cachedDeviceDetail
     if ($nestedLabReason) {
         return [PSCustomObject]@{
-            HostName = $VMHost.Name; ClusterName = $VMHost.Parent.Name; Status = 'Skipped'
+            HostName = $VMHost.Name; HostId = $identity.HostId; ClusterName = $VMHost.Parent.Name; ClusterId = $identity.ClusterId; Status = 'Skipped'
             Detail = $nestedLabReason; SkipReasonTag = 'nested lab environment'
             Components = @(); NotListedComponents = @(); NotVerifiableOfflineComponents = @(); FirmwareNotCertifiedComponents = @()
             VsanModeNotCertifiedComponents = @(); IncompatibleWithTargetReleaseComponents = @(); NoCommonFirmwareComponents = @()
@@ -445,7 +458,7 @@ function Get-VcfUpgradePrecheckVsanHclHostDetail {
     }
     if ($collectionError) {
         return [PSCustomObject]@{
-            HostName=$VMHost.Name; ClusterName=$VMHost.Parent.Name; Status='Error'; Detail=$collectionError
+            HostName = $VMHost.Name; HostId = $identity.HostId; ClusterName = $VMHost.Parent.Name; ClusterId = $identity.ClusterId; Status='Error'; Detail=$collectionError
             Components=@(); NotListedComponents=@(); NotVerifiableOfflineComponents=@(); FirmwareNotCertifiedComponents=@()
             VsanModeNotCertifiedComponents=@(); IncompatibleWithTargetReleaseComponents=@(); NoCommonFirmwareComponents=@()
         }
@@ -503,7 +516,9 @@ function Get-VcfUpgradePrecheckVsanHclHostDetail {
 
     return [PSCustomObject]@{
         HostName                       = $VMHost.Name
+        HostId                         = $identity.HostId
         ClusterName                    = $cluster
+        ClusterId                      = $identity.ClusterId
         Components                     = Group-VcfUpgradePrecheckVsanHclComponentsByModel -Components $components
         NotListedComponents            = @($components | Where-Object { $_.Status -eq 'NotListed' -and $_.CurrentlyUsedByvSAN } | Select-Object -ExcludeProperty SupportedVsanTypes -Property *)
         NotVerifiableOfflineComponents = @($components | Where-Object { $_.Status -eq 'NotVerifiableOffline' -and $_.CurrentlyUsedByvSAN } | Select-Object -ExcludeProperty SupportedVsanTypes -Property *)

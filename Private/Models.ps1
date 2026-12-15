@@ -96,7 +96,7 @@ function New-VcfUpgradePrecheckResult {
         Likewise selects validationCriteriaByEnvironment when -ValidationCriteria is not supplied.
 
         .PARAMETER Remediation
-        Guidance for resolving a Warning/Fail status.
+        Guidance for resolving a Warning, Fail or Error status. Custom errors without guidance get a framework action.
 
         .PARAMETER StartedAt
         UTC timestamp when the check began.
@@ -212,6 +212,9 @@ function New-VcfUpgradePrecheckResult {
     $resolvedValidationCriteria = if ($PSBoundParameters.ContainsKey('ValidationCriteria')) { $ValidationCriteria } elseif (-not [String]::IsNullOrWhiteSpace($catalogValidationCriteria)) { $catalogValidationCriteria } else { $null }
     $catalogRemediation = Get-VcfUpgradePrecheckRemediation -CatalogEntry $catalogEntry -EnvironmentType $EnvironmentType
     $resolvedRemediation = if ($PSBoundParameters.ContainsKey('Remediation')) { $Remediation } elseif (-not [String]::IsNullOrWhiteSpace($catalogRemediation)) { $catalogRemediation } else { $null }
+    if ($resolvedArea -ceq 'Custom' -and $Status -ceq 'Error' -and -not $resolvedRemediation -and $null -eq $RemediationLink) {
+        $resolvedRemediation = "Review the reported error and rerun the check. If the error persists, share the finding and affected endpoint with the owner of extension '$CheckId'."
+    }
     $resolvedInformation = if ($PSBoundParameters.ContainsKey('Information')) { $Information } elseif ($catalogEntry -and -not [String]::IsNullOrWhiteSpace($catalogEntry.information)) { [String]$catalogEntry.information } else { $null }
 
     if ([String]::IsNullOrWhiteSpace($resolvedArea) -or $resolvedArea -notin $validAreas) {
@@ -271,6 +274,27 @@ function New-VcfUpgradePrecheckResult {
         HostDetailsLabel   = $HostDetailsLabel
         SkippedClusters    = @($SkippedClusters)
     }
+}
+function Resolve-VcfUpgradePrecheckEvidenceStatus {
+    <#
+        .SYNOPSIS
+        Rolls up check evidence while preserving confirmed failures.
+        .PARAMETER Status
+        Status values from the findings and collection steps.
+        .EXAMPLE
+        Resolve-VcfUpgradePrecheckEvidenceStatus -Status @('Pass', 'Error', 'Skipped')
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [String[]]$Status
+    )
+
+    foreach ($value in 'Fail', 'Error', 'Warning', 'Pass', 'Skipped') {
+        if ($value -in $Status) { return $value }
+    }
+    return 'Error'
 }
 function Get-VcfUpgradePrecheckBlockingStatusFromCatalog {
 
@@ -442,7 +466,7 @@ function New-VcfUpgradePrecheckContext {
         instead, so one real outage produces one Error plus N Skipped rows rather than N
         identical Error rows.
 
-        UnavailableEsxHosts retains confirmed host reachability failures for this run.
+        UnavailableEsxHosts retains vCenter-observed host failures by owning endpoint and managed object ID.
         UnavailableEsxHostFailures records causes already surfaced by a host request or the
         connectivity check, so dependent checks do not repeat the same failure.
         UnavailableEsxDirectHosts separately suppresses repeated direct API probes; a blocked
@@ -464,13 +488,15 @@ function New-VcfUpgradePrecheckContext {
         ApplianceVmResolutionCache retains scalar fallback identity descriptors per vCenter
         connection within one run. Disconnect discards them; DNS and candidate VM state remain fresh.
 
-        InventorySnapshotCache holds successful host, VM, and extension snapshots per vCenter.
+        InventorySnapshotCache holds complete host, VM, extension, and NSX topology snapshots.
+        VmCompatibilityInventory temporarily retains projected VM properties for a second selected check.
+        VsanFullMigrationPlanCache retains recent scalar evacuation plans until headroom consumes them.
         Stable inventory consumers opt in with Context; volatile state readers remain uncached.
         Entries serialize concurrent first reads and are replaced by Refresh or a session change.
 
         EsxHostHardwareDetailCache caches the per-host network/storage adapter collection (VID/
         DID/SSID/SVID, driver, firmware) done by Get-VcfUpgradePrecheckCachedHostHardwareDetail, keyed by
-        vCenter FQDN + host name. Get-VcfUpgradePrecheckVMHostNetworkDevice/Get-VcfUpgradePrecheckVMHostStorageAdapter
+        owning vCenter, managed object ID, and collection section. Get-VcfUpgradePrecheckVMHostNetworkDevice/Get-VcfUpgradePrecheckVMHostStorageAdapter
         are expensive per-host esxcli round-trips (Private/IoDeviceCompatibility.ps1) - both
         Test-VcfEsxIoDeviceCompatibility and Test-VcfVsanHclCompliance need the same raw device data, so
         they share this cache instead of each independently re-scanning every host.
@@ -480,15 +506,15 @@ function New-VcfUpgradePrecheckContext {
         across checks and process recovery; device objects are released after publication.
 
         VsanDiskGroupInventoryCache holds plain OSA membership evidence (HasGroups and canonical
-        device names) per vCenter FQDN + host name. Host-scoped reads isolate inventory failures;
+        device names) by owning vCenter and managed object ID. Host-scoped reads isolate inventory failures;
         native disk group and SDK objects are released after membership is projected.
 
-        VsanInUseDeviceNameCache caches, per vCenter FQDN + host name, the storage controller and
+        VsanInUseDeviceNameCache caches, by owning vCenter and managed object ID, the storage controller and
         network adapter device names currently used by vSAN on that host (Get-VcfUpgradePrecheckVsanControllerListForHost/
         Get-VcfUpgradePrecheckVsanNetworkListForHost esxcli round-trips), so Get-VcfUpgradePrecheckVsanHclHostInUseDeviceName
         only pays for those calls once per host per run.
 
-        VsanEsaMemberDiskNameCache caches, per vCenter FQDN + host name, the canonical names of
+        VsanEsaMemberDiskNameCache caches, by owning vCenter and managed object ID, the canonical names of
         drives esxcli reports as "Used by this host" (Get-VcfUpgradePrecheckVsanStoragePoolListForHost) - a vSAN
         ESA storage pool has no disk groups, so Get-VcfUpgradePrecheckVsanHclHostMemberDiskCanonicalName
         falls back to this esxcli-derived membership when no OSA disk groups were found
@@ -517,6 +543,9 @@ function New-VcfUpgradePrecheckContext {
         Settings                  = $Settings
         Mode                       = 'VCF5'
         MigrationPath              = ''
+        VmwareToolsMinimumVersions = $null
+        ImportSddcManagerFqdn      = $null
+        ImportSddcManagerCredential = $null
         SddcManagerFqdn            = $null
         SddcManagerConnection      = $null
         SddcManagerRootCredential  = $null
@@ -581,6 +610,9 @@ function New-VcfUpgradePrecheckContext {
         OutputPath                 = $null
         AriaOpsCollectorIdentityCache = [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]::new([StringComparer]::OrdinalIgnoreCase)
         ApplianceVmResolutionCache = [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]::new([StringComparer]::OrdinalIgnoreCase)
+        RunCheckIds               = @()
+        VmCompatibilityInventory = [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]::new([StringComparer]::OrdinalIgnoreCase)
+        VsanFullMigrationPlanCache = [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]::new([StringComparer]::OrdinalIgnoreCase)
         InventorySnapshotCache    = [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]::new([StringComparer]::OrdinalIgnoreCase)
         EsxHostHardwareDetailCache = [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]::new()
         HardwareInventoryScopes   = [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]::new()

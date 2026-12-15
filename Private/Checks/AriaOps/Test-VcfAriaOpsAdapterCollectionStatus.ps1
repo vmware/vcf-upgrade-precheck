@@ -51,7 +51,7 @@ function Test-VcfAriaOpsAdapterCollectionStatus {
         - Fail: Returns 'Fail' for a target if one or more adapter instances report no resource
           in a collecting state.
         - Fail: Returns 'Fail' for a target if connecting or querying it fails, or the API
-          returns no adapter instance data or no usable collection state.
+          returns missing or incomplete adapter inventory or no usable collection state.
 
         Builds a detailed breakdown table ('Rows') of every adapter instance's Name,
         AdapterKindKey, ResourceCount, receiving/nonreceiving/unknown counts, and Status.
@@ -99,7 +99,8 @@ function Test-VcfAriaOpsAdapterCollectionStatus {
 
         if ($target.ConnectError) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
-                -TargetComponent $target.Fqdn -Exception $target.ConnectError `
+                -TargetComponent $target.Fqdn -Remediation "Verify network access and the configured Operations credentials for $($target.Fqdn), then rerun the check." `
+                -Exception $target.ConnectError `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
@@ -109,15 +110,17 @@ function Test-VcfAriaOpsAdapterCollectionStatus {
         } catch {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
+                -Remediation "Verify that the scan account can read the adapter inventory on $($target.Fqdn), then rerun the check." `
                 -Exception "Failed to query $component for adapter instances: $($_.Exception.Message)" `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
 
         $adapters = @($response.AdapterInstancesInfoDto | Where-Object { $null -ne $_ })
-        if ($adapters.Count -eq 0) {
+        if ($response.AdapterInstancesInfoDto -isnot [Collections.IList] -or $adapters.Count -eq 0) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
+                -Remediation "Verify that the scan account can read the adapter inventory on $($target.Fqdn), then rerun the check." `
                 -Exception "No adapter instance data returned from the $component API." `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
@@ -128,14 +131,17 @@ function Test-VcfAriaOpsAdapterCollectionStatus {
         $rows = @(Get-VcfUpgradePrecheckOperationsAdapterRowSet -Adapter $adapters -Mode Aria -CredentialInfo $target.CredentialInfo -MaxConcurrentAdapters $MaxConcurrentAdapters)
         $states = @($rows | ForEach-Object { $_.Status })
         $activeRows = @($rows | Where-Object { $_.Status -ne 'Skipped' })
-        $status = if ('Fail' -in $states -or 'Error' -in $states) { 'Fail' } elseif ($activeRows.Count -eq 0) { 'Skipped' } else { 'Pass' }
+        $incomplete = $null -in $response.AdapterInstancesInfoDto
+        $status = if ($incomplete -or 'Fail' -in $states -or 'Error' -in $states) { 'Fail' } elseif ($activeRows.Count -eq 0) { 'Skipped' } else { 'Pass' }
         if ($status -eq 'Pass') {
             $detail = "All $($activeRows.Count) $component adapter instance(s) with monitored resources have at least one resource receiving data."
         } elseif ($status -eq 'Skipped') {
             $detail = 'No adapter instances have associated monitored resources.'
         } else {
             $names = @($rows | Where-Object { $_.Status -in @('Fail', 'Error') } | ForEach-Object { $_.Name })
-            $detail = "Adapter collection requires review: $($names -join ', ')."
+            $detail = 'Adapter collection requires review.'
+            if ($names.Count -gt 0) { $detail = "Adapter collection requires review: $($names -join ', ')." }
+            if ($incomplete) { $detail += ' Aria Operations returned incomplete adapter inventory.' }
         }
 
         New-VcfUpgradePrecheckResult -CheckId $checkId -Status $status `

@@ -27,6 +27,7 @@
         hardwareCollectionMode: "Automatic",
         scanMemoryLimitMiB: 3072,
         scanMemoryAutomatic: true,
+        warnOnE1000Adapters: false,
         ariaOpsAlertLookbackDays: 30,
         healthSummaryMaxPollAttempts: 24,
         preUpgradeCheckSetMaxPollAttempts: 40,
@@ -83,12 +84,13 @@
         hardwareCollectionMode: "Hardware collection mode",
         scanMemoryLimitMiB: "Scan memory limit",
         ariaOpsAlertLookbackDays: "Alert and alarm window",
-        healthSummaryMaxPollAttempts: "SDDC Manager health poll budget",
-        preUpgradeCheckSetMaxPollAttempts: "SDDC Manager pre-upgrade poll budget"
+        healthSummaryMaxPollAttempts: "Health Summary wait budget",
+        preUpgradeCheckSetMaxPollAttempts: "Pre-upgrade assessment wait budget"
     };
 
     var CHECKBOXES = {
         scanMemoryAutomatic: "scan-memory-automatic-checkbox",
+        warnOnE1000Adapters: "warn-on-e1000-adapters-checkbox",
         vsanHclAutoCheckForUpdates: "vsan-hcl-auto-check-checkbox",
         telemetry: "telemetry-checkbox",
         skipAllChecks: "skip-all-checks-checkbox"
@@ -99,21 +101,26 @@
         utilization: "utilization-settings-state",
         licenseUtilization: "license-utilization-settings-state",
         snapshot: "snapshot-settings-state",
+        vmHardware: "vm-hardware-settings-state",
         timeouts: "timeouts-settings-state",
+        alertAlarm: "alert-alarm-settings-state",
         data: "data-settings-state",
-        privacy: "privacy-settings-state"
+        privacy: "privacy-settings-state",
+        vmwareTools: "vmware-tools-settings-state"
     };
     var GROUP_KEYS = {
         expiration: ["passwordWarningThresholdDays", "certificateWarningThresholdDays", "licenseWarningThresholdDays"],
         utilization: ["datastoreFreeThresholdPercent", "vsanDatastoreFreeThresholdPercent", "memoryWarningThresholdPercent", "memoryCriticalThresholdPercent"],
         licenseUtilization: ["licenseUtilizationWarningPercent", "licenseUtilizationCriticalPercent"],
+        vmHardware: ["warnOnE1000Adapters"],
+        alertAlarm: ["ariaOpsAlertLookbackDays"],
         data: ["vsanHclAutoCheckForUpdates"],
         privacy: ["skipAllChecks"]
     };
     var TIMEOUT_KEYS = [
         "tcpTimeoutSeconds", "credentialCheckTimeoutSeconds", "vsanHclMaxConcurrentHosts",
         "hardwareCollectionMode", "scanMemoryLimitMiB", "scanMemoryAutomatic",
-        "ariaOpsAlertLookbackDays", "healthSummaryMaxPollAttempts", "preUpgradeCheckSetMaxPollAttempts"
+        "healthSummaryMaxPollAttempts", "preUpgradeCheckSetMaxPollAttempts"
     ];
 
     function groupOf(key) {
@@ -122,30 +129,240 @@
         return Object.keys(GROUP_KEYS).find(function (group) { return GROUP_KEYS[group].indexOf(key) !== -1; }) || null;
     }
 
+    var toolsFields = ["11", "12", "13"].map(function (family) {
+        var id = "vmware-tools-minimum-" + family;
+        DEFAULTS[id] = "";
+        return { key: id, id: id, checkbox: false, group: "vmwareTools", family: family };
+    });
+
     var SETTING_FIELDS = Object.keys(INPUTS).map(function (key) { return { key: key, id: INPUTS[key], checkbox: false, group: groupOf(key) }; })
         .concat(Object.keys(CHECKBOXES).map(function (key) { return { key: key, id: CHECKBOXES[key], checkbox: true, group: groupOf(key) }; }))
         .concat([
+            { key: "vmHardwareMinimumVersion", id: "vm-hardware-minimum", checkbox: false, group: "vmHardware" },
             { key: "vcfDestinationRelease", id: "vcf-destination-release-input", checkbox: false },
             { key: "logViewLevel", id: "log-view-level-select", checkbox: false }
-        ]);
+        ]).concat(toolsFields);
 
     var hasUnsavedChanges = false;
     var invalidFieldIds = [];
+    var vmHardwareCatalog;
+    var vmHardwareMinimum = element("vm-hardware-minimum");
+    var vmHardwareCompareFrom = element("vm-hardware-compare-from");
+    var vmHardwareCompareTo = element("vm-hardware-compare-to");
 
     function element(id) {
         return document.getElementById(id);
     }
 
+    var toolsMinimumSection = element("vmware-tools-minimum");
+    var toolsMinimumStatus = element("vmware-tools-minimum-status");
+    var destinationSelect = element("vcf-destination-release-input");
+    var toolsMinimumRequest;
+    var savedToolsMinimums = {};
+
+    function readToolsMinimums() {
+        var floors = {};
+        toolsFields.forEach(function (field) {
+            var value = element(field.id).value;
+            if (value) floors[field.family] = value;
+        });
+        return floors;
+    }
+
+    function renderToolsMinimumOptions(floors, versions) {
+        toolsFields.forEach(function (field) {
+            var select = element(field.id);
+            var selected = floors[field.family] || "";
+            select.replaceChildren(new Option("No minimum", ""));
+            (versions || []).forEach(function (entry) {
+                if (entry.version.startsWith(field.family + ".")) {
+                    select.add(new Option(entry.version + (entry.tested ? "" : " (compatible, untested)"), entry.version));
+                }
+            });
+            if (selected && !Array.from(select.options).some(function (option) { return option.value === selected; })) {
+                var unavailable = new Option(selected + (versions ? " (unavailable)" : ""), selected);
+                unavailable.disabled = true;
+                select.add(unavailable);
+            }
+            select.value = selected;
+        });
+    }
+
+    function loadToolsMinimumOptions() {
+        if (!toolsMinimumSection.open) return;
+        var destination = destinationSelect.value || DEFAULTS.vcfDestinationRelease;
+        renderToolsMinimumOptions(readToolsMinimums());
+        toolsMinimumStatus.textContent = "Loading compatible versions…";
+        var request = VcfUpgradePrecheckUI.fetchJson("/api/vmware-tools-floor-options?destination=" + encodeURIComponent(destination));
+        toolsMinimumRequest = request;
+        request.then(function (data) {
+            if (toolsMinimumRequest !== request) return;
+            var floors = readToolsMinimums();
+            renderToolsMinimumOptions(floors, data.versions);
+            var unavailable = Object.values(floors).some(function (version) {
+                return !data.versions.some(function (entry) { return entry.version === version; });
+            });
+            var targets = data.destinations;
+            var message = data.versions.length ? "Destinations: ESX " + targets.ESX + " and vCenter " + targets.vCenter + "."
+                : "No compatible minimum versions are available for the selected destinations.";
+            toolsMinimumStatus.textContent = message + (unavailable ? " Review the selected minimum versions." : "");
+        }).catch(function () {
+            if (toolsMinimumRequest !== request) return;
+            toolsMinimumStatus.textContent = "Could not load compatible versions. Reopen this section to retry.";
+        });
+    }
+
+    VcfUpgradePrecheckUI.loadVmwareToolsSettings = function (floors) {
+        savedToolsMinimums = floors || {};
+        renderToolsMinimumOptions(savedToolsMinimums);
+        loadToolsMinimumOptions();
+    };
+
+    function hardwareVersionLabel(version) {
+        return "Version " + version;
+    }
+
+    function esxReleaseLabel(release) {
+        var parts = release.split(".");
+        return "ESX " + parts.slice(0, 2).join(".") + (Number(parts[2]) ? " Update " + parts[2] : "");
+    }
+
+    function hardwareFeatureValue(value) {
+        if (value === true) return "Supported";
+        if (value === false) return "Unsupported";
+        if (value === null) return "Unspecified";
+        if (typeof value === "object") {
+            return Object.entries(value).map(function (entry) {
+                return entry[1] + " on " + esxReleaseLabel(entry[0]);
+            }).join(" · ");
+        }
+        return String(value);
+    }
+
+    function renderVmHardwareComparison() {
+        var table = element("vm-hardware-comparison-table");
+        var status = element("vm-hardware-comparison-status");
+        var notes = element("vm-hardware-comparison-notes");
+        var first = vmHardwareCompareFrom.value;
+        var second = vmHardwareCompareTo.value;
+        table.replaceChildren();
+        var comparison = element("vm-hardware-comparison-scroll");
+        comparison.hidden = first === second;
+        notes.hidden = true;
+        if (comparison.hidden) {
+            status.textContent = "Select two different versions to compare.";
+            return;
+        }
+
+        var addRow = function (section, values, header) {
+            var row = section.insertRow();
+            values.forEach(function (value, index) {
+                var cell = VcfUpgradePrecheckUI.el(header || index === 0 ? "th" : "td", null, value);
+                if (header || index === 0) cell.scope = header ? "col" : "row";
+                row.appendChild(cell);
+            });
+        };
+        var level = function (version) {
+            return vmHardwareCatalog.versions.find(function (entry) { return String(entry.version) === version; });
+        };
+        addRow(table.createTHead(), ["Feature", hardwareVersionLabel(first), hardwareVersionLabel(second)], true);
+        var body = table.createTBody();
+        addRow(body, ["Minimum ESX release", esxReleaseLabel(level(first).minimumEsx), esxReleaseLabel(level(second).minimumEsx)]);
+        var changes = 0;
+        var noteNumbers = new Set();
+        vmHardwareCatalog.features.forEach(function (feature) {
+            var left = hardwareFeatureValue(feature.values[first]);
+            var right = hardwareFeatureValue(feature.values[second]);
+            if (left === right) return;
+            changes++;
+            var references = (feature.notes || []).map(function (note) {
+                noteNumbers.add(note);
+                return "[" + note + "]";
+            }).join(" ");
+            addRow(body, [feature.name + (references ? " " + references : ""), left, right]);
+        });
+        status.textContent = changes === 1 ? "1 feature difference" : changes + " feature differences";
+        var noteList = notes.querySelector("ul");
+        noteList.replaceChildren();
+        Array.from(noteNumbers).sort(function (a, b) { return a - b; }).forEach(function (number) {
+            noteList.appendChild(VcfUpgradePrecheckUI.el("li", null, "[" + number + "] " + vmHardwareCatalog.notes[number]));
+        });
+        notes.hidden = !noteNumbers.size;
+    }
+
+    function renderVmHardwareMinimumHint() {
+        if (!vmHardwareCatalog) return;
+        var index = vmHardwareCatalog.versions.findIndex(function (entry) {
+            return String(entry.version) === vmHardwareMinimum.value;
+        });
+        var level = vmHardwareCatalog.versions[index];
+        var prior = vmHardwareCatalog.versions[index - 1];
+        var hint = level.version === vmHardwareCatalog.defaultVersion
+            ? "The check reports versions below " + level.version + " or above the recorded ESX host’s limit as Critical."
+            : "The check warns when a supported hardware version falls below the scan minimum. Version "
+                + level.version + " requires " + esxReleaseLabel(level.minimumEsx) + " or later.";
+        if (prior && prior.minimumEsx.localeCompare(vmHardwareCatalog.minimumScanEsx, undefined, { numeric: true }) >= 0) {
+            hint += " The check uses the highest supported version on older hosts. For example, it uses version "
+                + prior.version + " on " + esxReleaseLabel(prior.minimumEsx) + " and reports the adjustment.";
+        }
+        element("vm-hardware-scan-hint").textContent = hint;
+    }
+
+    VcfUpgradePrecheckUI.loadVmHardwareSettings = function (catalog, selectedVersion) {
+        vmHardwareCatalog = catalog;
+        if (!catalog) {
+            vmHardwareMinimum.replaceChildren();
+            vmHardwareMinimum.disabled = true;
+            element("vm-hardware-scan-hint").textContent = "The virtual hardware compatibility catalog is unavailable.";
+            element("vm-hardware-comparison").hidden = true;
+            element("vm-hardware-upgrade-guidance").hidden = true;
+            return;
+        }
+        DEFAULTS.vmHardwareMinimumVersion = catalog.defaultVersion;
+        var compareFrom = vmHardwareCompareFrom.value;
+        var compareTo = vmHardwareCompareTo.value;
+        var lastVersion = catalog.versions[catalog.versions.length - 1].version;
+        [vmHardwareMinimum, vmHardwareCompareFrom, vmHardwareCompareTo].forEach(function (select) {
+            select.replaceChildren();
+            catalog.versions.forEach(function (level) {
+                var label = hardwareVersionLabel(level.version);
+                if (select === vmHardwareMinimum && level.version === catalog.defaultVersion) label += " (minimum supported by ESX 9.1)";
+                select.add(new Option(label, level.version));
+            });
+        });
+        vmHardwareMinimum.value = selectedVersion || catalog.defaultVersion;
+        vmHardwareMinimum.disabled = false;
+        vmHardwareCompareFrom.value = compareFrom || catalog.defaultVersion;
+        vmHardwareCompareTo.value = compareTo || lastVersion;
+        element("vm-hardware-source").href = catalog.source;
+        element("vm-hardware-comparison").hidden = false;
+        var guidance = element("vm-hardware-upgrade-guidance");
+        var guidanceText = element("vm-hardware-upgrade-text");
+        guidanceText.textContent = catalog.upgradeGuidance.text;
+        catalog.upgradeGuidance.links.forEach(function (link) {
+            var anchor = VcfUpgradePrecheckUI.el("a", null, link.label);
+            anchor.href = link.url;
+            anchor.target = "_blank";
+            anchor.rel = "noopener noreferrer";
+            guidanceText.append(" ", anchor, ".");
+        });
+        guidance.hidden = false;
+        renderVmHardwareMinimumHint();
+        renderVmHardwareComparison();
+    };
+
     function isCustomized(field) {
         var control = element(field.id);
         if (field.checkbox) return control.checked !== DEFAULTS[field.key];
-        if (field.key === "vcfDestinationRelease" && !control.value) return false;
+        if (["vcfDestinationRelease", "vmHardwareMinimumVersion"].includes(field.key) && !control.value) return false;
         return String(control.value) !== String(DEFAULTS[field.key]);
     }
 
     function defaultText(field) {
         if (field.checkbox) return DEFAULTS[field.key] ? "on" : "off";
-        return String(DEFAULTS[field.key]);
+        if (field.group === "vmwareTools") return "No minimum";
+        if (field.key.endsWith("MaxPollAttempts")) return DEFAULTS[field.key] + " attempts";
+        return String(DEFAULTS[field.key] ?? "");
     }
 
     function markCustomizedFields() {
@@ -171,6 +388,7 @@
     function refreshState() {
         var automaticMemory = element(CHECKBOXES.scanMemoryAutomatic).checked;
         element(INPUTS.scanMemoryLimitMiB).disabled = automaticMemory;
+        renderVmHardwareMinimumHint();
         var count = markCustomizedFields();
         var text = "defaults";
         if (hasUnsavedChanges) text = "unsaved changes";
@@ -227,7 +445,10 @@
     }
 
     function setDefaults() {
-        element("vcf-destination-release-input").value = DEFAULTS.vcfDestinationRelease;
+        if (vmHardwareCatalog) vmHardwareMinimum.value = vmHardwareCatalog.defaultVersion;
+        destinationSelect.value = DEFAULTS.vcfDestinationRelease;
+        toolsFields.forEach(function (field) { element(field.id).value = ""; });
+        loadToolsMinimumOptions();
         element("log-view-level-select").value = DEFAULTS.logViewLevel;
         Object.keys(INPUTS).forEach(function (key) {
             element(INPUTS[key]).value = DEFAULTS[key];
@@ -237,6 +458,7 @@
         VcfUpgradePrecheckUI.previewVsanHclUpdateSetting();
         element("skip-all-checks-checkbox").checked = DEFAULTS.skipAllChecks;
         element(CHECKBOXES.scanMemoryAutomatic).checked = DEFAULTS.scanMemoryAutomatic;
+        element(CHECKBOXES.warnOnE1000Adapters).checked = DEFAULTS.warnOnE1000Adapters;
         clearFieldErrors();
         hasUnsavedChanges = true;
         refreshState();
@@ -253,15 +475,10 @@
     }
 
     function formSnapshot() {
-        var ids = Object.keys(INPUTS).map(function (key) { return INPUTS[key]; })
-            .concat(["vcf-destination-release-input", "log-view-level-select"]);
-        var values = ids.map(function (id) { return element(id).value; });
-        return JSON.stringify(values.concat([
-            element("vsan-hcl-auto-check-checkbox").checked,
-            element("telemetry-checkbox").checked,
-            element(CHECKBOXES.scanMemoryAutomatic).checked,
-            element("skip-all-checks-checkbox").checked
-        ]));
+        return JSON.stringify(SETTING_FIELDS.map(function (field) {
+            var control = element(field.id);
+            return field.checkbox ? control.checked : control.value;
+        }));
     }
 
     function integerSetting(key, minimum, maximum) {
@@ -289,6 +506,7 @@
             hardwareCollectionMode: element(INPUTS.hardwareCollectionMode).value,
             scanMemoryLimitMiB: integerSetting("scanMemoryLimitMiB", 1024, 8192),
             scanMemoryAutomatic: element(CHECKBOXES.scanMemoryAutomatic).checked,
+            warnOnE1000Adapters: element(CHECKBOXES.warnOnE1000Adapters).checked,
             ariaOpsAlertLookbackDays: integerSetting("ariaOpsAlertLookbackDays", 1, 365),
             healthSummaryMaxPollAttempts: integerSetting("healthSummaryMaxPollAttempts", 12, 60),
             preUpgradeCheckSetMaxPollAttempts: integerSetting("preUpgradeCheckSetMaxPollAttempts", 20, 80),
@@ -312,6 +530,11 @@
             telemetryConsentVersion: VcfUpgradePrecheckUI.telemetryConsentVersion,
             skipAllChecks: element("skip-all-checks-checkbox").checked
         };
+        if (vmHardwareMinimum.value) settings.vmHardwareMinimumVersion = Number(vmHardwareMinimum.value);
+        var floors = readToolsMinimums();
+        if (toolsFields.some(function (field) { return floors[field.family] !== savedToolsMinimums[field.family]; })) {
+            settings.vmwareToolsMinimumVersions = floors;
+        }
         if (["DEBUG", "INFO", "WARNING"].indexOf(settings.logViewLevel) === -1) {
             throw new Error("Live log detail must be DEBUG, INFO, or WARNING.");
         }
@@ -344,20 +567,27 @@
             return;
         }
         var saveButton = element("advanced-settings-save-button");
+        var cancelButton = element("advanced-settings-cancel-button");
+        var submittedForm = formSnapshot();
         saveButton.disabled = true;
+        cancelButton.disabled = true;
         fetch("/api/settings", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(Object.assign({}, settings, { uiAction: "save" }))
+            body: JSON.stringify(Object.assign({}, settings, {
+                uiAction: "save", expectedSettingsRevision: VcfUpgradePrecheckUI.settingsRevision
+            }))
         }).then(function (response) {
             return response.json().then(function (body) {
                 if (!response.ok) throw new Error(body.error || "Settings could not be saved.");
+                VcfUpgradePrecheckUI.settingsRevision = body.settingsRevision;
+                if (settings.vmwareToolsMinimumVersions) savedToolsMinimums = body.vmwareToolsMinimumVersions;
                 VcfUpgradePrecheckUI.logViewLevel = settings.logViewLevel;
                 VcfUpgradePrecheckUI.renderFilteredLiveLog();
                 setStatus("Settings saved and active.", false);
-                hasUnsavedChanges = false;
+                hasUnsavedChanges = formSnapshot() !== submittedForm;
                 refreshState();
-                VcfUpgradePrecheckUI.clearVsanHclUpdateDraft();
+                if (!hasUnsavedChanges) VcfUpgradePrecheckUI.clearVsanHclUpdateDraft();
                 if (settings.vsanHclAutoCheckForUpdates) {
                     return Promise.all([VcfUpgradePrecheckUI.checkVsanHclUpdateNow(), VcfUpgradePrecheckUI.checkInteropUpdateNow()]);
                 }
@@ -367,6 +597,7 @@
             setStatus(error.message || "Settings could not be saved.", true);
         }).then(function () {
             saveButton.disabled = false;
+            cancelButton.disabled = false;
         });
     }
 
@@ -395,6 +626,10 @@
         refreshState();
     }
 
+    toolsMinimumSection.addEventListener("toggle", loadToolsMinimumOptions);
+    destinationSelect.addEventListener("change", loadToolsMinimumOptions);
+    vmHardwareCompareFrom.addEventListener("change", renderVmHardwareComparison);
+    vmHardwareCompareTo.addEventListener("change", renderVmHardwareComparison);
     element("advanced-settings-panel").addEventListener("input", onFieldEdited);
     element("advanced-settings-panel").addEventListener("change", onFieldEdited);
     VcfUpgradePrecheckUI.refreshAdvancedSettingsState = refreshState;

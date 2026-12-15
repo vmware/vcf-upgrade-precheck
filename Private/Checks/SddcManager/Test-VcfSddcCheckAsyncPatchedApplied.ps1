@@ -95,6 +95,7 @@ for f in `$files; do grep 'apTool' -A 15 -B 1 "`$f" | grep -e 'bundleId' -e 'id'
         if ($output -match 'CHECK_NO_FILES') {
             return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Warning `
                 -TargetComponent $vmName -Detail 'Async-patch tool log directory exists but contains no upgrade_history files.' `
+                -Remediation 'Verify patch history in SDDC Manager and compare installed component builds with the intended target release.' `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName
         }
 

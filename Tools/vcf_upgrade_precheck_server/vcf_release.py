@@ -27,11 +27,12 @@
 """VCF destination-release version/family lookup helpers for Start-VcfUpgradePrecheckServer.py."""
 
 import logging
+import re
 import sys
 from pathlib import Path
 
-from vcf_upgrade_precheck_server.interop_update import resolve_interop_data_file
-from vcf_upgrade_precheck_server.json_utils import _load_json_file
+from vcf_upgrade_precheck_server.interop_update import interop_read_transaction, resolve_interop_data_file
+from vcf_upgrade_precheck_server.json_utils import ReportSizeLimitError, _load_json_file
 from vcf_upgrade_precheck_server.paths import _config_dir
 
 MODULE_DIR = Path(__file__).resolve().parent.parent
@@ -76,6 +77,11 @@ def _families_from_versions(versions):
 
 
 def _fetch_vcf_destination_release_options(base_directory=None, app_version=None, shipped_version=None):
+    with interop_read_transaction():
+        return _read_vcf_destination_release_options(base_directory, app_version, shipped_version)
+
+
+def _read_vcf_destination_release_options(base_directory, app_version, shipped_version):
     """List of published SDDC Manager release versions >= VCF_DESTINATION_RELEASE_FLOOR, read from
     the shipped Interop Matrix snapshot (_INTEROP_MATRIX_SDDC_MANAGER_DATA_FILE) or, when base_directory
     is given and a verified downloaded bundle is newer than the shipped data, that bundle's copy, for the UI's
@@ -142,3 +148,90 @@ def _get_vcf_destination_release(base_directory: Path, *, settings: dict | None 
     if settings is None:
         settings = _load_json_file(_config_dir(base_directory) / "settings.json") or {}
     return settings.get("VcfDestinationRelease") or "latest"
+
+
+def _read_tools_interop_snapshot(base_directory, app_version, shipped_version, product):
+    file_name = f"{product}.json"
+    shipped_path = MODULE_DIR.parent / "Data" / "Interoperability" / file_name
+    try:
+        with interop_read_transaction():
+            path = resolve_interop_data_file(
+                base_directory, "Interoperability", file_name, shipped_path, app_version, shipped_version,
+            )
+            payload = _load_json_file(path)
+    except (OSError, ValueError, ReportSizeLimitError):
+        logger.warning("Could not read interoperability data for %s", product)
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _tools_destination_version(snapshot, destination):
+    family = None if destination == "latest" else _parse_dotted_version(destination)
+    candidates = {}
+    for product in snapshot.get("upgradeProducts") or []:
+        for entry in (product, *(product.get("releases") or [])):
+            raw = entry.get("version") or ""
+            parts = []
+            for group in re.findall(r"\d+", raw.split("-", 1)[0])[:4]:
+                if len(group) >= 7:
+                    break
+                parts.append(int(group))
+            if not parts:
+                continue
+            version = tuple((parts + [0] * 4)[:4])
+            if destination == "latest" or version[:3] == family:
+                candidates[raw] = version
+    return max(candidates, key=candidates.get, default=None)
+
+
+def _tools_compatible_versions(releases, version):
+    if not version:
+        return {}
+    rows = [row for row in releases if row.get("version") == version]
+    if not rows:
+        parsed = _parse_dotted_version(version)
+        if not parsed:
+            return {}
+        normalized = (*parsed, 0, 0)[:4]
+        for row in releases:
+            candidate = _parse_dotted_version(row.get("version") or "")
+            if candidate and (*candidate, 0, 0)[:4] == normalized:
+                rows.append(row)
+    if len(rows) != 1:
+        return {}
+    seen = set()
+    versions = {}
+    for cell in rows[0].get("tools") or []:
+        match = re.fullmatch(r"(\d+\.\d+\.\d+)(?:\.0)?", cell.get("version") or "")
+        if not match:
+            continue
+        release = match[1]
+        if release in seen:
+            versions.pop(release, None)
+        elif cell.get("status") in (1, 3):
+            versions[release] = cell["status"]
+        seen.add(release)
+    return versions
+
+
+def _vmware_tools_floor_options(base_directory, destination, app_version, shipped_version):
+    """Return releases with positive matrix verdicts for both component destinations."""
+    matrix = _read_tools_interop_snapshot(base_directory, app_version, shipped_version, "VmwareTools")
+    destinations, compatible = {}, []
+    targets = matrix.get("targets") if matrix.get("toolsProductId") == 139 else None
+    if not isinstance(targets, dict):
+        targets = {}
+    for product, label in (("Esx", "ESX"), ("Vcenter", "vCenter")):
+        version = destination
+        if destination == "latest" or len(destination.split(".")) == 3:
+            snapshot = _read_tools_interop_snapshot(base_directory, app_version, shipped_version, product)
+            version = _tools_destination_version(snapshot, destination)
+        destinations[label] = version
+        compatible.append(_tools_compatible_versions(targets.get(product) or [], version))
+    esx, vcenter = compatible
+    versions = [
+        {"version": version, "tested": esx[version] == vcenter[version] == 1}
+        for version in sorted(esx.keys() & vcenter.keys(), key=_parse_dotted_version, reverse=True)
+        if version.split(".", 1)[0] in ("11", "12", "13")
+    ]
+    return {"destinations": destinations, "versions": versions}

@@ -270,8 +270,8 @@ function Get-VcfUpgradePrecheckDistributedNetworkHostRow {
     )
 
     $rows=@()
-    if (-not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -VMHost $WorkItem.VMHost)) {
-        $notAssessed=New-VcfUpgradePrecheckDistributedNetworkRow -HostName $WorkItem.VMHost.Name -Kind 'Collection' -Traffic 'Inventory' -Verdict @{Status='Skipped';Detail=(Get-VcfUpgradePrecheckHostNotAssessedDetail -Context $Context -VMHost $WorkItem.VMHost)}
+    if (-not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $Server -VMHost $WorkItem.VMHost)) {
+        $notAssessed=New-VcfUpgradePrecheckDistributedNetworkRow -HostName $WorkItem.VMHost.Name -Kind 'Collection' -Traffic 'Inventory' -Verdict @{Status='Skipped';Detail=(Get-VcfUpgradePrecheckHostNotAssessedDetail -Context $Context -Server $Server -VMHost $WorkItem.VMHost)}
         $notAssessed.Cluster=[String]$WorkItem.VMHost.Parent.Name
         return [PSCustomObject]@{Index=$WorkItem.Index;Rows=@($notAssessed)}
     }
@@ -391,7 +391,7 @@ function Get-VcfUpgradePrecheckDistributedNetworkHostBatch {
     for ($offset=0; $offset -lt $WorkItem.Count; $offset+=$BatchSize) {
         $last=[Math]::Min($offset+$BatchSize,$WorkItem.Count)-1
         $batch=@($WorkItem[$offset..$last])
-        $active=@($batch | Where-Object { Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -VMHost $_.VMHost })
+        $active=@($batch | Where-Object { Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $Server -VMHost $_.VMHost })
         $views=[PSCustomObject]@{Hosts=@{};Nics=@{};Vms=@{}}
         try {
             $collectionError=$null
@@ -484,7 +484,11 @@ function Get-VcfUpgradePrecheckDistributedNetworkWitnessTarget {
                 }
             } catch {
                 Write-LogMessage -Type DEBUG -Message "Witness discovery could not resolve a configured target: $($_.Exception.Message)"
-                $rows.Add((New-VcfUpgradePrecheckDistributedNetworkRow -HostName ([String]$config.Cluster.Name) -Kind 'Witness discovery' -Traffic 'Witness coverage' -Verdict @{Status='Warning';Detail='vCenter could not identify a single witness appliance for this cluster, so its VM adapters were not checked.'}))
+                $rows.Add((New-VcfUpgradePrecheckDistributedNetworkRow -HostName ([String]$config.Cluster.Name) -Kind 'Witness discovery' -Traffic 'Witness coverage' -Verdict @{
+                    Status = 'Warning'
+                    Detail = 'vCenter could not identify a single witness appliance for this cluster, so its VM adapters were not checked.'
+                    Remediation = 'Verify the configured witness VM and its hosting vCenter, then rerun the check.'
+                }))
             }
         }
     } catch {

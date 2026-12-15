@@ -64,7 +64,7 @@ function Test-VcfNsxtComputeManagerStatus {
     }
 
     try {
-        $computeManagers = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $nsxFqdn -Path '/api/v1/fabric/compute-managers')
+        $computeManagers = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $nsxFqdn -Path '/api/v1/fabric/compute-managers' -ReuseTopology)
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
             -TargetComponent $nsxFqdn -Exception $_.Exception.Message `

@@ -49,6 +49,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from vcf_upgrade_precheck_server.workspace_lock import exclusive_file_lock, server_workspace_lock
+from vcf_upgrade_precheck_server.server_process import identity_path, process_identity, read_server_identity, signal_server_process
+
 _ENV_VAR_BASE_DIR  = "VcfUpgradePrecheckBaseDirectory"
 _SERVER_SCRIPT     = Path(__file__).parent / "Start-VcfUpgradePrecheckServer.py"
 _PID_FILENAME      = "vcf-upgrade-precheck-server.pid"
@@ -89,9 +92,20 @@ def get_pid_file(base_dir: Path) -> Path:
 def read_pid(pid_file: Path) -> "int | None":
     """Read and return the integer PID from pid_file, or None if reading fails."""
     try:
-        return int(pid_file.read_text(encoding="utf-8").strip())
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+        return pid if pid > 0 else None
     except (OSError, ValueError):
         return None
+
+
+def _remove_stale_pid_file(base_directory: Path, pid_file: Path, expected_pid, expected_identity=None) -> None:
+    try:
+        with server_workspace_lock(base_directory):
+            if read_pid(pid_file) == expected_pid and read_server_identity(pid_file, expected_pid) == expected_identity:
+                pid_file.unlink(missing_ok=True)
+                identity_path(pid_file).unlink(missing_ok=True)
+    except BlockingIOError:
+        pass
 
 
 def is_running(pid: int) -> bool:
@@ -107,16 +121,21 @@ def is_running(pid: int) -> bool:
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
         STILL_ACTIVE = 259
 
-        handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        kernel = ctypes.windll.kernel32
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not handle:
             return False
         try:
             exit_code = wintypes.DWORD()
-            if not ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+            if not kernel.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
                 return False
             return exit_code.value == STILL_ACTIVE
         finally:
-            ctypes.windll.kernel32.CloseHandle(handle)
+            kernel.CloseHandle(handle)
 
     try:
         os.kill(pid, 0)
@@ -195,14 +214,15 @@ def cmd_start(port: int, no_browser: bool) -> None:
 
     if pid_file.exists():
         existing_pid = read_pid(pid_file)
-        if existing_pid and is_running(existing_pid):
+        identity = read_server_identity(pid_file, existing_pid)
+        if existing_pid and identity and identity == process_identity(existing_pid) and is_running(existing_pid):
             print(
                 f"[ERROR] This workspace already has a running server (PID {existing_pid}). "
                 "Stop it before starting another instance.",
                 file=sys.stderr,
             )
             sys.exit(1)
-        pid_file.unlink(missing_ok=True)
+        _remove_stale_pid_file(base_dir, pid_file, existing_pid, identity)
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as _probe:
         _probe.settimeout(0.5)
@@ -318,12 +338,17 @@ def cmd_stop() -> None:
         _report_orphaned_runs(base_dir)
         return
 
-    if not is_running(pid):
-        print(f"Server process {pid} is not running. Removing stale PID file.")
-        pid_file.unlink(missing_ok=True)
+    identity = read_server_identity(pid_file, pid)
+    if not identity or identity != process_identity(pid) or not is_running(pid):
+        print(f"No verified server process for PID {pid}. Removing the stale PID record if the workspace is free.")
+        _remove_stale_pid_file(base_dir, pid_file, pid, identity)
         _report_orphaned_runs(base_dir)
         return
 
+    _stop_owned_server(base_dir, pid_file, pid, identity)
+
+
+def _stop_owned_server(base_dir: Path, pid_file: Path, pid: int, identity: str) -> None:
     print(f"Stopping server (PID {pid})...")
     graceful_signal_sent = True
     expected_signal_failure = None
@@ -335,9 +360,13 @@ def cmd_stop() -> None:
             # and that launcher is orphaned. CTRL_BREAK_EVENT reaches a real Python signal
             # handler (registered for SIGBREAK), but only because the server was started
             # with CREATE_NEW_PROCESS_GROUP (see _start_background above).
-            os.kill(pid, signal.CTRL_BREAK_EVENT)
+            signal_server_process(pid, identity, signal.CTRL_BREAK_EVENT)
         else:
-            os.kill(pid, signal.SIGTERM)
+            signal_server_process(pid, identity, signal.SIGTERM)
+    except ProcessLookupError:
+        _remove_stale_pid_file(base_dir, pid_file, pid, identity)
+        _report_orphaned_runs(base_dir)
+        return
     except OSError as exc:
         # GenerateConsoleCtrlEvent (behind CTRL_BREAK_EVENT) fails with WinError 87 whenever
         # the target pid isn't a signalable console process group - e.g. a stale/untracked
@@ -355,29 +384,31 @@ def cmd_stop() -> None:
         print(f"Forcing termination of PID {pid}...")
         try:
             if sys.platform == "win32":
-                os.kill(pid, signal.SIGTERM)
+                signal_server_process(pid, identity, signal.SIGTERM)
             else:
-                os.kill(pid, signal.SIGKILL)
+                signal_server_process(pid, identity, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         except OSError as exc:
             if expected_signal_failure is not None:
                 print(f"[WARNING] Graceful signal to PID {pid} failed: {expected_signal_failure}", file=sys.stderr)
             print(f"[ERROR] Could not force-terminate PID {pid}: {exc}", file=sys.stderr)
             sys.exit(1)
         time.sleep(1.0)
-        if is_running(pid):
+        if process_identity(pid) == identity and is_running(pid):
             if expected_signal_failure is not None:
                 print(f"[WARNING] Graceful signal to PID {pid} failed: {expected_signal_failure}", file=sys.stderr)
             print(f"[ERROR] PID {pid} is still running after forced termination. Try Stop-VcfUpgradePrecheckServer again.", file=sys.stderr)
             sys.exit(1)
-        pid_file.unlink(missing_ok=True)
+        _remove_stale_pid_file(base_dir, pid_file, pid, identity)
         print("Server force-stopped.")
         _report_orphaned_runs(base_dir)
         return
 
     deadline = time.monotonic() + _STOP_TIMEOUT_SECS
     while time.monotonic() < deadline:
-        if not is_running(pid):
-            pid_file.unlink(missing_ok=True)
+        if process_identity(pid) != identity or not is_running(pid):
+            _remove_stale_pid_file(base_dir, pid_file, pid, identity)
             if sys.platform == "win32":
                 # Pause briefly on Windows to allow OS socket cleanup after process exit
                 time.sleep(0.5)
@@ -389,13 +420,19 @@ def cmd_stop() -> None:
     print(f"[WARNING] Server did not exit within {_STOP_TIMEOUT_SECS}s. Forcing termination...")
     try:
         if sys.platform == "win32":
-            os.kill(pid, signal.SIGTERM)
+            signal_server_process(pid, identity, signal.SIGTERM)
         else:
-            os.kill(pid, signal.SIGKILL)
-    except OSError:
+            signal_server_process(pid, identity, signal.SIGKILL)
+    except ProcessLookupError:
         pass
+    except OSError as exc:
+        print(f"[ERROR] Could not force-terminate PID {pid}: {exc}", file=sys.stderr)
+        sys.exit(1)
     time.sleep(1.0)
-    pid_file.unlink(missing_ok=True)
+    if process_identity(pid) == identity and is_running(pid):
+        print(f"[ERROR] PID {pid} is still running after forced termination.", file=sys.stderr)
+        sys.exit(1)
+    _remove_stale_pid_file(base_dir, pid_file, pid, identity)
     print("Server force-stopped.")
     _report_orphaned_runs(base_dir)
 
@@ -410,9 +447,10 @@ def cmd_status() -> None:
         print(json.dumps({"running": False, "pid": None, "port": 8766}))
         return
 
-    running = is_running(pid)
+    identity = read_server_identity(pid_file, pid)
+    running = bool(identity and identity == process_identity(pid) and is_running(pid))
     if not running:
-        pid_file.unlink(missing_ok=True)
+        _remove_stale_pid_file(base_dir, pid_file, pid, identity)
 
     print(json.dumps({"running": running, "pid": pid, "port": 8766}))
 
@@ -466,19 +504,23 @@ def main() -> None:
             _usage()
             sys.exit(1)
 
-    if cmd == "start":
-        cmd_start(port, no_browser)
-    elif cmd == "stop":
-        cmd_stop()
-    elif cmd == "status":
-        cmd_status()
-    elif cmd == "restart":
-        cmd_stop()
-        time.sleep(0.5)
-        cmd_start(port, no_browser)
-    else:
+    if cmd not in {"start", "stop", "status", "restart"}:
         print(f"[ERROR] Unknown command: '{cmd}'", file=sys.stderr)
         _usage()
+        sys.exit(1)
+    if cmd == "status":
+        cmd_status()
+        return
+
+    base_directory = _get_base_dir()
+    try:
+        with exclusive_file_lock(base_directory / "Run" / ".server-manager.lock", timeout=_START_WAIT_SECS):
+            if cmd in {"stop", "restart"}:
+                cmd_stop()
+            if cmd in {"start", "restart"}:
+                cmd_start(port, no_browser)
+    except BlockingIOError:
+        print("[ERROR] Another server lifecycle command is still in progress.", file=sys.stderr)
         sys.exit(1)
 
 

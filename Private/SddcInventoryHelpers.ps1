@@ -26,6 +26,40 @@
 #
 # =============================================================================
 #region SDDC Manager inventory
+function Get-VcfUpgradePrecheckSddcTaskPage {
+    <#
+        .SYNOPSIS
+        Reads one task page from SDDC Manager.
+        .DESCRIPTION
+        Enforces the native one-based page number before sending the request.
+        .PARAMETER Connection
+        Explicit owning SDDC Manager connection. When omitted, the SDK uses its default connection.
+        .PARAMETER PageNumber
+        One-based SDDC Manager task page number.
+        .PARAMETER PageSize
+        Number of records requested, up to the endpoint's limit of 100.
+        .PARAMETER TaskName
+        Optional server-side task name filter.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckSddcTaskPage -PageNumber 1 -PageSize 100 -TaskName 'backup'
+        .NOTES
+        Page zero aliases page one on SDDC Manager, which can duplicate the first page and hide later records.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSObject])]
+    Param (
+        [Parameter()] [ValidateNotNull()] [PSObject]$Connection,
+        [Parameter(Mandatory)] [ValidateRange(1, [Int]::MaxValue)] [Int]$PageNumber,
+        [Parameter(Mandatory)] [ValidateRange(1, 100)] [Int]$PageSize,
+        [Parameter()] [ValidateNotNullOrEmpty()] [String]$TaskName
+    )
+
+    $request = @{ PageNumber = $PageNumber; PageSize = $PageSize; ErrorAction = 'Stop' }
+    if ($PSBoundParameters.ContainsKey('Connection')) { $request.Server = $Connection }
+    if ($PSBoundParameters.ContainsKey('TaskName')) { $request.TaskName = $TaskName }
+    return Invoke-VcfGetTasks @request
+}
 function Assert-VcfUpgradePrecheckSddcInventoryPage {
     <#
         .SYNOPSIS
@@ -49,7 +83,7 @@ function Assert-VcfUpgradePrecheckSddcInventoryPage {
         [Parameter(Mandatory = $true)] [AllowNull()] [PSObject]$Page
     )
 
-    if ($null -eq $Page -or $null -eq $Page.Elements) { throw [IO.InvalidDataException]::new('Component inventory is unavailable.') }
+    if ($Page.Elements -isnot [Collections.IList]) { throw [IO.InvalidDataException]::new('Component inventory is unavailable or malformed.') }
     $items = @($Page.Elements)
     if (($items.Count -eq 0 -and -not $AllowEmpty) -or $items.Count -gt 1000 -or @($items | Where-Object { $null -eq $_ }).Count -gt 0) {
         throw [IO.InvalidDataException]::new('Component inventory is empty, incomplete or exceeds the work budget.')
@@ -182,8 +216,10 @@ function Get-VcfUpgradePrecheckCredentialInventoryRecord {
     $metadata = $Page.PageMetadata
     if ($RequireMetadata -and $null -eq $metadata) { throw [IO.InvalidDataException]::new('Credential inventory has no completeness metadata.') }
     $elements = @()
-    if ($null -ne $Page.Elements) { $elements = @($Page.Elements) }
-    elseif ($null -eq $metadata -or $metadata.TotalElements -ne 0) { throw [IO.InvalidDataException]::new('Credential inventory has no complete elements list.') }
+    if ($Page.Elements -is [Collections.IList]) { $elements = @($Page.Elements) }
+    elseif ($null -ne $Page.Elements -or $null -eq $metadata -or $metadata.TotalElements -ne 0) {
+        throw [IO.InvalidDataException]::new('Credential inventory has no complete elements list.')
+    }
     if ($elements.Count -gt $MaximumRecords) { throw [IO.InvalidDataException]::new('Credential inventory exceeds the record budget.') }
     if ($null -ne $metadata) {
         $total = $metadata.TotalElements

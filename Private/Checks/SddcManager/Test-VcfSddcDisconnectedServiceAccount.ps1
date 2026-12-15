@@ -57,11 +57,13 @@ function Get-VcfSddcServiceAccountConnectivityCache {
     $headers = @{ Authorization = "Bearer $($connection.SessionSecret)"; Accept = 'application/json' }
     $connectivityResponse = Invoke-RestMethod -Uri $uri -Method Get -Headers $headers `
         -SkipCertificateCheck:$Context.AllowInsecureTls -TimeoutSec 60 -ErrorAction Stop
-    if ($null -eq $connectivityResponse -or $null -eq $connectivityResponse.Elements) {
+    if ($connectivityResponse.Elements -isnot [Collections.IList]) {
         throw [System.InvalidOperationException]::new('SDDC Manager did not return service-account connectivity inventory.')
     }
-    $connectivityAccounts = @($connectivityResponse.Elements | Where-Object { $_ })
-    if ($null -ne $connectivityResponse.PageMetadata -and $connectivityResponse.PageMetadata.TotalElements -gt $connectivityAccounts.Count) {
+    $connectivityAccounts = $connectivityResponse.Elements
+    $metadata = $connectivityResponse.PageMetadata
+    if ($null -in $connectivityAccounts -or ($null -ne $metadata -and
+        (($null -ne $metadata.TotalElements -and $metadata.TotalElements -ne $connectivityAccounts.Count) -or $metadata.TotalPages -gt 1))) {
         throw [System.InvalidOperationException]::new('SDDC Manager returned incomplete service-account connectivity inventory.')
     }
     $totalElements = if ($null -ne $connectivityResponse.PageMetadata) { $connectivityResponse.PageMetadata.TotalElements } else { 'n/a' }
@@ -299,11 +301,13 @@ function Test-VcfSddcDisconnectedServiceAccount {
         $queryArgs = @{ AccountType = 'SERVICE'; PageSize = 0; ErrorAction = 'Stop' }
         if ($null -ne $Context.SddcManagerConnection) { $queryArgs.Server = $Context.SddcManagerConnection }
         $response = Invoke-VcfGetCredentials @queryArgs
-        if ($null -eq $response -or $null -eq $response.Elements) {
+        if ($response.Elements -isnot [Collections.IList]) {
             throw [System.InvalidOperationException]::new('SDDC Manager did not return service-account inventory.')
         }
-        $accounts = @($response.Elements | Where-Object { $_ })
-        if ($null -ne $response.PageMetadata -and $response.PageMetadata.TotalElements -gt $accounts.Count) {
+        $accounts = @($response.Elements | Where-Object { $null -ne $_ })
+        $metadata = $response.PageMetadata
+        if ($accounts.Count -ne $response.Elements.Count -or ($null -ne $metadata -and
+            (($null -ne $metadata.TotalElements -and $metadata.TotalElements -ne $accounts.Count) -or $metadata.TotalPages -gt 1))) {
             throw [System.InvalidOperationException]::new('SDDC Manager returned incomplete service-account inventory.')
         }
         $connectivityById = @{}

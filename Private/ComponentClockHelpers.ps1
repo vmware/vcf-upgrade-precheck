@@ -131,6 +131,77 @@ VCF_COMPONENT_CLOCK
     }
     return ConvertTo-VcfUpgradePrecheckComponentClockSample -AfterMs $after -BeforeMs $before -EpochMs ($evidence.epochSeconds * 1000) -Identity $manager
 }
+function Get-VcfUpgradePrecheckVsphereHostClockView {
+
+    <#
+        .SYNOPSIS
+        Resolves host clock views in bounded vCenter inventory batches.
+        .DESCRIPTION
+        Preserves inventory order. A failed batch leaves its hosts and subsequent batches unverified.
+        Live clock sampling stays with the caller so each request has its own timing interval.
+        .PARAMETER Context
+        Run context for host reachability.
+        .PARAMETER Server
+        Owning vCenter.
+        .PARAMETER VMHost
+        Hosts to resolve.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckVsphereHostClockView -Context $context -Server 'vc.example.com' -VMHost $hosts
+        .NOTES
+        Hosts without a PowerCLI ID retain the caller's individual lookup path.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter(Mandatory = $true)] [String]$Server,
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$VMHost
+    )
+
+    $batchSize = 32
+    $failed = $false
+    $seen = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+    for ($offset = 0; $offset -lt $VMHost.Count; $offset += $batchSize) {
+        $last = [Math]::Min($offset + $batchSize, $VMHost.Count) - 1
+        $batch = @($VMHost[$offset..$last])
+        $hostIds = @(
+            foreach ($hostObject in $batch) {
+                if ($hostObject.Id -and $hostObject.Name -and $seen.Add([String]$hostObject.Name) -and
+                    (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -VMHost $hostObject)) { [String]$hostObject.Id }
+            }
+        )
+        $clockIdByHost = @{}
+        $clockViews = @{}
+        if (-not $failed -and $hostIds.Count) {
+            try {
+                $uniqueIds = @($hostIds | Select-Object -Unique)
+                $references = @(
+                    foreach ($hostView in @(Get-View -Id $uniqueIds -Server $Server -Property ConfigManager.DateTimeSystem -ErrorAction Stop)) {
+                        $reference = $hostView.ConfigManager.DateTimeSystem
+                        if ($hostView.MoRef.Value -and $reference.Value) {
+                            $clockIdByHost["HostSystem-$($hostView.MoRef.Value)"] = [String]$reference.Value
+                            $reference
+                        }
+                    }
+                )
+                if ($references.Count) {
+                    $uniqueReferences = @($references | Sort-Object -Property Value -Unique)
+                    foreach ($view in @(Get-View -Id $uniqueReferences -Server $Server -Property DateTimeInfo -ErrorAction Stop)) {
+                        if ($view.MoRef.Value) { $clockViews[[String]$view.MoRef.Value] = $view }
+                    }
+                }
+            } catch {
+                $failed = $true
+                $clockViews.Clear()
+            }
+        }
+        foreach ($hostObject in $batch) {
+            $clockId = [String]$clockIdByHost[[String]$hostObject.Id]
+            [PSCustomObject]@{ VMHost = $hostObject; View = $clockViews[$clockId] }
+        }
+    }
+}
 function Get-VcfUpgradePrecheckVsphereComponentClockSample {
     <#
         .SYNOPSIS
@@ -138,6 +209,8 @@ function Get-VcfUpgradePrecheckVsphereComponentClockSample {
         .DESCRIPTION
         Calls ServiceInstance.CurrentTime or HostDateTimeSystem.QueryDateTime under the
         existing bounded-execution helper. View lookup is included in timing uncertainty.
+        .PARAMETER HostClockView
+        A date-time system view already resolved in the owning vCenter.
         .PARAMETER Server
         Explicit owning vCenter endpoint.
         .PARAMETER Stopwatch
@@ -153,6 +226,7 @@ function Get-VcfUpgradePrecheckVsphereComponentClockSample {
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     Param (
+        [Parameter()] [AllowNull()] [PSObject]$HostClockView,
         [Parameter(Mandatory = $true)] [String]$Server,
         [Parameter(Mandatory = $true)] [Diagnostics.Stopwatch]$Stopwatch,
         [Parameter(Mandatory = $false)] [PSObject]$VMHost
@@ -165,12 +239,17 @@ function Get-VcfUpgradePrecheckVsphereComponentClockSample {
     if ($isHost) {
         $identity = [String]$VMHost.Name
         if (-not (Test-VcfUpgradePrecheckVMHostIsResponding -VMHost $VMHost)) { throw [System.InvalidOperationException]::new('Host clock is unavailable.') }
-        $viewId = $VMHost.ExtensionData.ConfigManager.DateTimeSystem
-        if ($null -eq $viewId) { throw [System.InvalidOperationException]::new('Host date-time system is missing.') }
+        if ($PSBoundParameters.ContainsKey('HostClockView')) {
+            if ($null -eq $HostClockView) { throw [System.InvalidOperationException]::new('Host date-time system is missing from the batch inventory.') }
+        } else {
+            $viewId = $VMHost.ExtensionData.ConfigManager.DateTimeSystem
+            if ($null -eq $viewId) { throw [System.InvalidOperationException]::new('Host date-time system is missing.') }
+        }
     }
     $before = $Stopwatch.Elapsed.TotalMilliseconds
-    $view = Get-View -Id $viewId -Server $Server -ErrorAction Stop
-    $responses = @(Invoke-VcfUpgradePrecheckWithTimeout -TimeoutSeconds 30 -ArgumentList @($view, $isHost) -ScriptBlock {
+    $clockView = $HostClockView
+    if ($null -eq $clockView) { $clockView = Get-View -Id $viewId -Server $Server -ErrorAction Stop }
+    $responses = @(Invoke-VcfUpgradePrecheckWithTimeout -TimeoutSeconds 30 -ArgumentList @($clockView, $isHost) -ScriptBlock {
         Param ($View, $IsHost)
         if ($IsHost) { return [PSCustomObject]@{ Time = $View.QueryDateTime() } }
         return [PSCustomObject]@{ Time = $View.CurrentTime() }

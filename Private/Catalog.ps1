@@ -237,8 +237,8 @@ function Get-VcfUpgradePrecheckNotApplicability {
         Applies the catalog's declarative applicability fields. A check whose
         SupportedEnvironmentTypes is non-empty runs only for those environment types, and a
         check whose RequiresEndpoints is non-empty runs only when every listed endpoint role
-        is available. Both fields absent (the default for every check) means the check always
-        applies. Kind is 'mode' when the environment type itself rules the check out (including
+        is available. In vSphere mode, NSX checks require a configured NSX Manager before
+        catalog applicability is evaluated. Kind is 'mode' when the environment type rules the check out (including
         a missing sddc_manager role, which only an SDDC Manager-less environment type lacks) and
         'endpoint' when an optional endpoint the environment type supports was not supplied.
 
@@ -265,6 +265,10 @@ function Get-VcfUpgradePrecheckNotApplicability {
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$EnvironmentType,
         [Parameter(Mandatory = $false)] [AllowEmptyCollection()] [String[]]$AvailableEndpointRole = @()
     )
+
+    if ($EnvironmentType -eq 'vSphere' -and $Check.Area -eq 'NSX' -and 'nsx_manager' -notin $AvailableEndpointRole) {
+        return [PSCustomObject]@{ Kind = 'endpoint'; Reason = 'No NSX Manager configured' }
+    }
 
     $supportedTypes = @($Check.SupportedEnvironmentTypes | Where-Object { -not [String]::IsNullOrWhiteSpace($_) })
     if ($supportedTypes.Count -gt 0 -and $EnvironmentType -notin $supportedTypes) {

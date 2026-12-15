@@ -1,0 +1,7 @@
+services:
+  vcf-upgrade-precheck:
+    image: ${PRECHECK_SMOKE_IMAGE:?Set the image under test}
+    network_mode: none
+    ports: !reset []
+    environment:
+      VCF_UPGRADE_PRECHECK_TELEMETRY: "off"

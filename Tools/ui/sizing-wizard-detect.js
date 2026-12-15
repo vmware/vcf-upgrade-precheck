@@ -51,6 +51,8 @@
         field.className = "field";
         var label = document.createElement("label");
         label.textContent = labelText;
+        if (select.id) label.htmlFor = select.id;
+        else select.setAttribute("aria-label", labelText);
         field.appendChild(label);
         field.appendChild(select);
         return field;
@@ -94,27 +96,16 @@
         var sspRef = VcfUpgradePrecheckUI._sizing.sizingReferenceData.securityServicesPlatform || {};
         var supervisorRef = VcfUpgradePrecheckUI._sizing.sizingReferenceData.supervisor || {};
 
-        VcfUpgradePrecheckUI._sizing.getSizingPlatformDomainEntries().forEach(function (domain) {
+        VcfUpgradePrecheckUI._sizing.getSizingPlatformDomainEntries().forEach(function (domain, index) {
             var card = document.createElement("div");
             card.className = "chk-area-group sizing-vcenter-block";
             card.style.marginBottom = "20px";
-            if (VcfUpgradePrecheckUI._sizing.collapsedSizingPlatformDomains[domain.domainKey] !== false) {
-                card.classList.add("collapsed");
-            }
-
-            var header = document.createElement("div");
-            header.className = "chk-area-header";
-            header.appendChild(VcfUpgradePrecheckUI.el("span", "chk-area-toggle", "▼"));
-            header.appendChild(VcfUpgradePrecheckUI.el("span", null, domain.displayName));
-            header.addEventListener("click", function () {
-                var collapsed = card.classList.toggle("collapsed");
-                VcfUpgradePrecheckUI._sizing.collapsedSizingPlatformDomains[domain.domainKey] = !collapsed;
-            });
-            card.appendChild(header);
-
-            var body = document.createElement("div");
-            body.className = "chk-area-items";
-            card.appendChild(body);
+            var body = VcfUpgradePrecheckUI.el("div", "chk-area-items");
+            body.id = "sizing-platform-domain-" + index;
+            VcfUpgradePrecheckUI._sizing.buildSizingDisclosure(card, body, domain.displayName,
+                VcfUpgradePrecheckUI._sizing.collapsedSizingPlatformDomains[domain.domainKey] !== false, function (collapsed) {
+                    VcfUpgradePrecheckUI._sizing.collapsedSizingPlatformDomains[domain.domainKey] = collapsed;
+                });
 
             var hint = document.createElement("p");
             hint.className = "chk-count";
@@ -235,29 +226,38 @@
         });
     }
 
+    VcfUpgradePrecheckUI._sizing.showSizingScanPrerequisite = function () {
+        var status = "sizing-not-evaluated";
+        var scan = document.getElementById("sizing-detect-button");
+        var password = document.getElementById("sizing-detect-password");
+        if (scan.classList.contains("is-busy")) {
+            VcfUpgradePrecheckUI.setPrerequisiteNotice(status);
+        } else if (!document.getElementById("sizing-detect-environment").value) {
+            VcfUpgradePrecheckUI.setPrerequisiteNotice(status, "VCF 5.2 environment required",
+                "Add a VCF 5.2 environment to use the Management Resources Upgrade Estimator.",
+                "Go to environment setup", function () { return VcfUpgradePrecheckUI.environmentSetupTarget(); });
+        } else if (!password.value) {
+            VcfUpgradePrecheckUI.setPrerequisiteNotice(status, "Inventory scan required",
+                "Enter the environment password and select Scan to enable Next.",
+                "Go to password", function () { return password; });
+        } else {
+            VcfUpgradePrecheckUI.setPrerequisiteNotice(status, "Inventory scan required",
+                "Scan the selected environment to collect inventory and enable Next.",
+                "Go to Scan", function () { return scan; });
+        }
+    };
+
     VcfUpgradePrecheckUI._sizing.updateSizingGateState = function () {
         var detectRow = document.getElementById("sizing-detect-row");
-        var notEvaluatedBox = document.getElementById("sizing-not-evaluated");
         var rowsContainer = document.getElementById("sizing-form-rows");
         var detectButton = document.getElementById("sizing-detect-button");
-        document.getElementById("sizingNextButton").disabled = !VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated;
-
-        if (VcfUpgradePrecheckUI.environments.length === 0) {
-            detectButton.disabled = true;
-            notEvaluatedBox.textContent = "Add an Environment above before estimating upgrade resources - the estimator needs to evaluate what's actually deployed (workload domains, Supervisor, etc.) first.";
-            rowsContainer.innerHTML = "";
-            return;
+        var eligible = Boolean(document.getElementById("sizing-detect-environment").value);
+        VcfUpgradePrecheckUI._sizing.updateSizingNextButton();
+        detectButton.disabled = !eligible || VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated || detectButton.classList.contains("is-busy");
+        detectRow.classList.toggle("hidden", !eligible);
+        if (!VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated && !detectButton.classList.contains("is-busy")) {
+            rowsContainer.replaceChildren();
         }
-
-        detectButton.disabled = VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated;
-        detectRow.classList.remove("hidden");
-        if (!VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated) {
-            notEvaluatedBox.textContent = "Select the Environment to upgrade and click Scan to connect to its vCenter Server instances and read back the host count, VM count, and Supervisor/services state used to size the upgrade.";
-            rowsContainer.innerHTML = "";
-            return;
-        }
-
-        notEvaluatedBox.textContent = "";
     }
 
     VcfUpgradePrecheckUI._sizing.humanizeSizingComponentKey = function (key) {
@@ -272,13 +272,16 @@
         return VcfUpgradePrecheckUI._sizing.humanizeSizingTierLabel(sizeKey.replace(/_/g, "-"));
     }
 
-    VcfUpgradePrecheckUI._sizing.loadSizingOptions = function () {
+    function loadSizingOptions(generation) {
         var rowsContainer = document.getElementById("sizing-form-rows");
-        return fetch("/api/sizing/options").then(function (response) {
-            return response.json();
-        }).then(function (data) {
+        return VcfUpgradePrecheckUI.fetchJson("/api/sizing/options", true).then(function (data) {
+            if (generation !== VcfUpgradePrecheckUI._sizing.sizingGeneration) return;
             var components = data.components || {};
             var reference = data.reference || {};
+            var vcenter = reference.vcenter || {};
+            if (!Object.keys(components).length || !Object.keys(vcenter.cpuCores || {}).length || !Object.keys(vcenter.storageGb || {}).length) {
+                throw new Error("Sizing reference data is unavailable. Restore the sizing data files and try again.");
+            }
             VcfUpgradePrecheckUI._sizing.sizingComponentsByKey = components;
             VcfUpgradePrecheckUI._sizing.sizingReferenceData = reference;
             rowsContainer.innerHTML = "";
@@ -328,7 +331,7 @@
                         // No installer screen exists ahead of the real upgrade wizard to read the
                         // tier off of, so this estimator prompts for the counts itself (manually,
                         // or prefilled by the Scan button above) and derives the tier - see
-                        // Get-VcfUpgradePrecheckVCenterSizeTier / brownfield-upgrade-treatment.json's notes
+                        // Get-VcfUpgradePrecheckVCenterSizeTier / ComponentUpgradeCoexistence.json's notes
                         // on managementDomainVcenter/workloadDomainVcenter.
                         var hostCountInput = document.createElement("input");
                         hostCountInput.type = "number";
@@ -408,18 +411,14 @@
 
                 rowsContainer.appendChild(row);
             });
-        }).catch(function (error) {
-            rowsContainer.innerHTML = "";
-            var errorDiv = document.createElement("div");
-            errorDiv.className = "chk-count";
-            errorDiv.textContent = "Could not load sizing options: " + error;
-            rowsContainer.appendChild(errorDiv);
         });
     }
 
     VcfUpgradePrecheckUI._sizing.sizingComponentEstimateDebounce = null;
+    var componentEstimateRevision = 0;
 
     VcfUpgradePrecheckUI._sizing.scheduleSizingComponentEstimate = function () {
+        componentEstimateRevision++;
         if (VcfUpgradePrecheckUI._sizing.sizingComponentEstimateDebounce) {
             clearTimeout(VcfUpgradePrecheckUI._sizing.sizingComponentEstimateDebounce);
         }
@@ -431,6 +430,8 @@
     // so this calls /api/sizing/estimate and feeds the result into the shared running-total sidebar
     // instead of computing sizes locally.
     VcfUpgradePrecheckUI._sizing.refreshSizingComponentEstimate = function () {
+        var generation = VcfUpgradePrecheckUI._sizing.sizingGeneration;
+        var revision = componentEstimateRevision;
         var errorBox = document.getElementById("sizing-error");
         errorBox.textContent = "";
 
@@ -484,6 +485,7 @@
                 return data;
             });
         }).then(function (estimate) {
+            if (generation !== VcfUpgradePrecheckUI._sizing.sizingGeneration || revision !== componentEstimateRevision) return;
             (estimate.Components || []).forEach(function (row) {
                 var displayName = VcfUpgradePrecheckUI._sizing.humanizeSizingComponentKey(row.ComponentKey);
                 var selection = selections.filter(function (s) { return s.ComponentKey === row.ComponentKey; })[0];
@@ -493,46 +495,47 @@
             });
             VcfUpgradePrecheckUI._sizing.renderSizingMoreBreakdown();
         }).catch(function (error) {
-            errorBox.textContent = error.message || String(error);
+            if (generation === VcfUpgradePrecheckUI._sizing.sizingGeneration && revision === componentEstimateRevision) {
+                errorBox.textContent = error.message || String(error);
+            }
         });
     }
 
+    var sizingEnvironmentSelect = document.getElementById("sizing-detect-environment");
+    var sizingTargetKey = "";
+
     VcfUpgradePrecheckUI.renderSizingEnvironmentSelect = function () {
-        var select = document.getElementById("sizing-detect-environment");
-        var previousValue = select.value;
-        select.innerHTML = "";
-        VcfUpgradePrecheckUI.environments.filter(function (environment) {
-            return !VcfUpgradePrecheckUI.environmentRunTarget(environment).isVSphere;
+        var previousValue = sizingEnvironmentSelect.value;
+        var eligible = VcfUpgradePrecheckUI.environments.filter(function (environment) {
+            return environment.environmentType === undefined || environment.environmentType === "VCF5";
         }).sort(function (a, b) {
             return a.name.localeCompare(b.name);
-        }).forEach(function (environment) {
+        });
+        sizingEnvironmentSelect.replaceChildren(...eligible.map(function (environment) {
             var option = document.createElement("option");
             option.value = environment.id;
             option.textContent = environment.name;
-            select.appendChild(option);
-        });
-        if (previousValue) {
-            select.value = previousValue;
-        }
-        if (select.value !== previousValue) {
-            VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated = false;
-            VcfUpgradePrecheckUI._sizing.sizingMaxStepReached = 0;
-        }
-        VcfUpgradePrecheckUI._sizing.updateSizingGateState();
-        VcfUpgradePrecheckUI._sizing.updateSizingDetectPasswordLabel();
-    }
+            return option;
+        }));
+        if (eligible.some(function (environment) { return environment.id === previousValue; })) sizingEnvironmentSelect.value = previousValue;
+        updateSizingTarget();
+    };
 
     VcfUpgradePrecheckUI._sizing.sizingDetectPasswordField = VcfUpgradePrecheckUI.buildPasswordField("sizing-detect-password", "Password");
     VcfUpgradePrecheckUI._sizing.sizingDetectPasswordField.style.minWidth = "160px";
     document.getElementById("sizing-detect-password-wrap").appendChild(VcfUpgradePrecheckUI._sizing.sizingDetectPasswordField);
 
-    VcfUpgradePrecheckUI._sizing.updateSizingDetectPasswordLabel = function () {
-        var environmentId = document.getElementById("sizing-detect-environment").value;
-        var environment = VcfUpgradePrecheckUI.environments.filter(function (e) { return e.id === environmentId; })[0];
-        var label = VcfUpgradePrecheckUI._sizing.sizingDetectPasswordField.querySelector("label");
-        if (label) {
-            label.textContent = environment ? "Password for " + VcfUpgradePrecheckUI.environmentRunTarget(environment).username + " (API/UI)" : "Password";
+    function updateSizingTarget() {
+        var environment = VcfUpgradePrecheckUI.environments.find(function (entry) { return entry.id === sizingEnvironmentSelect.value; });
+        var target = environment ? VcfUpgradePrecheckUI.environmentRunTarget(environment) : null;
+        var key = target ? JSON.stringify([environment.id, target.fqdn, target.username]) : "";
+        if (key !== sizingTargetKey) {
+            sizingTargetKey = key;
+            VcfUpgradePrecheckUI._sizing.resetSizingWizard();
         }
+        VcfUpgradePrecheckUI._sizing.updateSizingGateState();
+        var label = VcfUpgradePrecheckUI._sizing.sizingDetectPasswordField.querySelector("label");
+        label.textContent = target ? "Password for " + target.username + " (API/UI)" : "Password";
     }
 
     // The detected current tier is only a floor driven by today's live host/VM count, not a hard
@@ -557,76 +560,72 @@
         });
     }
 
-    VcfUpgradePrecheckUI._sizing.detectSizingValues = function () {
+    function applySizingDetection(snapshot) {
+        document.querySelectorAll(".sizing-hostcount-input").forEach(function (input) { input.value = snapshot.hostCount; });
+        document.querySelectorAll(".sizing-vmcount-input").forEach(function (input) { input.value = snapshot.virtualMachineCount; });
+        document.querySelectorAll(".sizing-detection-checkbox").forEach(function (checkbox) { checkbox.checked = !!snapshot.supervisorPresent; });
+        VcfUpgradePrecheckUI._sizing.applyDetectedVCenterSizeTier(snapshot);
+        VcfUpgradePrecheckUI._sizing.scheduleSizingComponentEstimate();
+    }
+
+    VcfUpgradePrecheckUI._sizing.detectSizingValues = async function () {
         var errorBox = document.getElementById("sizing-detect-error");
-        var environmentId = document.getElementById("sizing-detect-environment").value;
-        var password = document.getElementById("sizing-detect-password").value;
+        var environmentId = sizingEnvironmentSelect.value;
+        var passwordField = document.getElementById("sizing-detect-password");
+        var detectButton = document.getElementById("sizing-detect-button");
+        if (detectButton.disabled) return;
         errorBox.textContent = "";
 
-        if (!environmentId) {
-            errorBox.textContent = "Add an Environment first to use live auto-detection.";
-            return;
-        }
-        if (!password) {
-            errorBox.textContent = "Enter the Environment's password to auto-detect.";
+        if (!passwordField.value) {
+            errorBox.textContent = "Enter the environment’s password to start the scan.";
+            passwordField.focus();
             return;
         }
 
-        var detectButton = document.getElementById("sizing-detect-button");
+        var generation = VcfUpgradePrecheckUI._sizing.sizingGeneration;
         var statusBox = document.getElementById("sizing-detect-status");
         detectButton.disabled = true;
-        detectButton.classList.add("running");
-        statusBox.classList.add("hidden");
+        detectButton.classList.add("is-busy");
+        VcfUpgradePrecheckUI._sizing.updateSizingNextButton();
+        statusBox.textContent = "Elapsed time 0s";
+        statusBox.classList.remove("hidden");
         var detectStartTime = Date.now();
         var detectTimer = setInterval(function () {
-            var runningSeconds = ((Date.now() - detectStartTime) / 1000).toFixed(1);
-            detectButton.textContent = "Scanning... (" + runningSeconds + "s)";
-        }, 100);
+            var runningSeconds = Math.floor((Date.now() - detectStartTime) / 1000);
+            statusBox.textContent = "Elapsed time " + runningSeconds + "s";
+        }, 1000);
+        VcfUpgradePrecheckUI._sizing.sizingDetectTimer = detectTimer;
 
-        fetch("/api/sizing/detect", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ environmentId: environmentId, password: password })
-        }).then(function (response) {
-            return response.json().then(function (data) {
-                if (!response.ok) {
-                    throw new Error(data.error || "Sizing detection failed");
-                }
-                return data;
+        try {
+            var response = await fetch("/api/sizing/detect", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ environmentId: environmentId, password: passwordField.value })
             });
-        }).then(function (data) {
+            var data = await response.json();
+            if (generation !== VcfUpgradePrecheckUI._sizing.sizingGeneration) return;
+            if (!response.ok) throw new Error(data.error || "Sizing detection failed");
+            await loadSizingOptions(generation);
+            if (generation !== VcfUpgradePrecheckUI._sizing.sizingGeneration) return;
+            applySizingDetection(data.managementDomainVCenter || {});
             VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated = true;
             VcfUpgradePrecheckUI._sizing.sizingEnvironmentId = environmentId;
             VcfUpgradePrecheckUI._sizing.sizingDetectedData = data;
-            VcfUpgradePrecheckUI._sizing.updateSizingGateState();
             VcfUpgradePrecheckUI._sizing.renderSizingStepper();
-            var managementSnapshot = data.managementDomainVCenter || {};
-            VcfUpgradePrecheckUI._sizing.loadSizingOptions().then(function () {
-                document.querySelectorAll(".sizing-hostcount-input").forEach(function (input) {
-                    input.value = managementSnapshot.hostCount;
-                });
-                document.querySelectorAll(".sizing-vmcount-input").forEach(function (input) {
-                    input.value = managementSnapshot.virtualMachineCount;
-                });
-                document.querySelectorAll(".sizing-detection-checkbox").forEach(function (checkbox) {
-                    checkbox.checked = !!managementSnapshot.supervisorPresent;
-                });
-                VcfUpgradePrecheckUI._sizing.applyDetectedVCenterSizeTier(managementSnapshot);
-                VcfUpgradePrecheckUI._sizing.scheduleSizingComponentEstimate();
-            });
             var elapsedSeconds = ((Date.now() - detectStartTime) / 1000).toFixed(1);
             statusBox.textContent = "Scan completed in " + elapsedSeconds + "s";
-            statusBox.classList.remove("hidden");
-        }).catch(function (error) {
-            errorBox.textContent = error.message || String(error);
-        }).finally(function () {
-            clearInterval(detectTimer);
-            detectButton.classList.remove("running");
-            detectButton.textContent = "Scan";
-            if (!VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated) {
-                detectButton.disabled = false;
+        } catch (error) {
+            if (generation === VcfUpgradePrecheckUI._sizing.sizingGeneration) {
+                statusBox.classList.add("hidden");
+                errorBox.textContent = error.message || String(error);
             }
-        });
+        } finally {
+            clearInterval(detectTimer);
+            if (generation === VcfUpgradePrecheckUI._sizing.sizingGeneration) {
+                detectButton.classList.remove("is-busy");
+                VcfUpgradePrecheckUI._sizing.updateSizingGateState();
+            }
+        }
     }
 
     document.getElementById("sizing-card-header").addEventListener("click", function () {
@@ -648,15 +647,8 @@
         event.returnValue = "";
     });
     document.getElementById("sizing-detect-button").addEventListener("click", VcfUpgradePrecheckUI._sizing.detectSizingValues);
-    document.getElementById("sizing-detect-environment").addEventListener("change", function () {
-        VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated = false;
-        VcfUpgradePrecheckUI._sizing.sizingMaxStepReached = 0;
-        document.getElementById("sizing-detect-button").disabled = false;
-        document.getElementById("sizing-detect-status").classList.add("hidden");
-        VcfUpgradePrecheckUI._sizing.updateSizingGateState();
-        VcfUpgradePrecheckUI._sizing.renderSizingStepper();
-        VcfUpgradePrecheckUI._sizing.updateSizingDetectPasswordLabel();
-    });
+    document.getElementById("sizing-detect-password").addEventListener("input", VcfUpgradePrecheckUI._sizing.updateSizingNextButton);
+    sizingEnvironmentSelect.addEventListener("change", updateSizingTarget);
     document.getElementById("sizingNextButton").addEventListener("click", function () {
         VcfUpgradePrecheckUI._sizing.showSizingStep(Math.min(VcfUpgradePrecheckUI._sizing.sizingStepIndex + 1, VcfUpgradePrecheckUI._sizing.SIZING_STEPS.length - 1));
     });

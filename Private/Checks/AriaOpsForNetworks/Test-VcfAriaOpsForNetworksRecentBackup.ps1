@@ -96,7 +96,8 @@ function Test-VcfAriaOpsForNetworksRecentBackup {
 
         if ($target.ConnectError) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
-                -TargetComponent $target.Fqdn -Exception $target.ConnectError `
+                -TargetComponent $target.Fqdn -Remediation "Verify network access and the configured Networks credentials for $($target.Fqdn), then rerun the check." `
+                -Exception $target.ConnectError `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
@@ -107,6 +108,7 @@ function Test-VcfAriaOpsForNetworksRecentBackup {
         } catch {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
+                -Remediation "Verify that the scan account can read backup history on $($target.Fqdn), then rerun the check." `
                 -Exception "Failed to query $component for backup status: $($_.Exception.Message)" -Rows $configRows `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
@@ -134,7 +136,8 @@ function Test-VcfAriaOpsForNetworksRecentBackup {
 
         if ($status -eq 'IN_PROGRESS') {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Warning `
-                -TargetComponent $target.Fqdn -Detail 'A backup job is currently in progress; the last completed backup cannot be confirmed. Re-run the check after it finishes.' -Rows $detailRows `
+                -TargetComponent $target.Fqdn -Detail 'A backup job is running. The latest completed backup is unverified.' -Rows $detailRows `
+                -Remediation 'Wait for the running backup to finish. Verify its completion in Aria Operations for Networks, then rerun this check.' `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
@@ -149,6 +152,7 @@ function Test-VcfAriaOpsForNetworksRecentBackup {
         if (-not $updatedAt) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn -Exception "$component returned an unrecognized backup timestamp `"$($backup.status_updated_timestamp)`"." -Rows $detailRows `
+                -Remediation "Verify the latest successful backup time on $($target.Fqdn) and check the appliance clock. Rerun the check." `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
@@ -156,6 +160,7 @@ function Test-VcfAriaOpsForNetworksRecentBackup {
         if ($ageHours -lt 0) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn -Exception 'The reported backup timestamp is in the future. Verify appliance time and the backup status, then rerun.' -Rows $detailRows `
+                -Remediation "Correct any clock skew on $($target.Fqdn) and verify the latest successful backup time, then rerun the check." `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }

@@ -4,9 +4,17 @@
 
     var ARIA_SUBAREA_ORDER = ["Aria Components Common", "Aria Operations for Logs", "Aria Operations for Networks", "Aria Operations", "Aria Automation", "Aria Suite Lifecycle"];
 
+    var scanChecksByArea = {};
+
     VcfUpgradePrecheckUI.loadChecks = function () {
         return VcfUpgradePrecheckUI.fetchJson("/api/checks").then(function (data) {
             VcfUpgradePrecheckUI.checksByArea = data.areas || {};
+            scanChecksByArea = {};
+            Object.keys(VcfUpgradePrecheckUI.checksByArea).forEach(function (area) {
+                scanChecksByArea[area] = (VcfUpgradePrecheckUI.checksByArea[area] || []).filter(function (check) {
+                    return check.id !== "fleet91_patch_readiness";
+                });
+            });
             VcfUpgradePrecheckUI.rootCredentialCheckIds = data.rootCredentialCheckIds || [];
             VcfUpgradePrecheckUI.sddcManagerRootCredentialCheckIds = data.sddcManagerRootCredentialCheckIds || [];
             VcfUpgradePrecheckUI.renderRunScanEnvironmentList();
@@ -25,8 +33,8 @@
 
     function totalCheckCount() {
         var count = 0;
-        Object.keys(VcfUpgradePrecheckUI.checksByArea).forEach(function (area) {
-            if (area !== "Custom") count += (VcfUpgradePrecheckUI.checksByArea[area] || []).length;
+        Object.keys(scanChecksByArea).forEach(function (area) {
+            if (area !== "Custom") count += (scanChecksByArea[area] || []).length;
         });
         return count;
     }
@@ -59,8 +67,8 @@
         }
         var checkCount = 0;
         var selectedCount = 0;
-        Object.keys(VcfUpgradePrecheckUI.checksByArea).forEach(function (area) {
-            (VcfUpgradePrecheckUI.checksByArea[area] || []).forEach(function (check) {
+        Object.keys(scanChecksByArea).forEach(function (area) {
+            (scanChecksByArea[area] || []).forEach(function (check) {
                 var isNewSinceSave = knownAtSave ? !knownAtSave[check.id] : !savedCheckIds[check.id];
                 var isSelected = area === "Custom" ? VcfUpgradePrecheckUI.extensionEnabledCheckIds.indexOf(check.id) !== -1 : (!!savedCheckIds[check.id] || (isNewSinceSave && !check.optionalDiagnostic));
                 VcfUpgradePrecheckUI.checkSelectionState[check.id] = isSelected;
@@ -87,7 +95,7 @@
     function renderComponentCheckboxes() {
         var container = document.getElementById("component-checkboxes");
         container.innerHTML = "";
-        Object.keys(VcfUpgradePrecheckUI.checksByArea).sort().forEach(function (area) {
+        Object.keys(scanChecksByArea).sort().forEach(function (area) {
             var item = VcfUpgradePrecheckUI.el("label", "checkbox-group-item");
             var input = document.createElement("input");
             input.type = "checkbox";
@@ -134,10 +142,14 @@
     VcfUpgradePrecheckUI.domainsByManager = {}; // {environmentId: {manager fqdn (lowercase): [domain names]}} for VCF 9 environments
 
     VcfUpgradePrecheckUI.isManagerScopedDomain = function (domain) {
-        return domain.environmentType === "VCF9" && !!domain.sddcManagerFqdn;
+        return ["VCF9", "VCF9.1"].indexOf(domain.environmentType) !== -1 && !!domain.sddcManagerFqdn;
     }
 
+    var domainRevision = 0;
+    var domainLoad = 0;
+
     VcfUpgradePrecheckUI.recordEnvironmentDomains = function (environmentId, domains) {
+        domainRevision++;
         var named = (domains || []).filter(function (domain) { return domain && domain.name; });
         delete VcfUpgradePrecheckUI.domainsByEnvironment[environmentId];
         delete VcfUpgradePrecheckUI.domainsByManager[environmentId];
@@ -255,8 +267,12 @@
     // Domains remembered from each environment's last successful discovery, so the selector is
     // populated without re-authenticating. The cache is authoritative: it already includes every
     // discovery made this session, and the server drops entries for deleted or re-targeted environments.
-    VcfUpgradePrecheckUI.loadDiscoveredDomains = function () {
+    VcfUpgradePrecheckUI.loadDiscoveredDomains = function (isCurrent) {
+        var load = ++domainLoad;
+        var revision = domainRevision;
         return VcfUpgradePrecheckUI.fetchJson("/api/discovered-domains").then(function (data) {
+            if (load !== domainLoad || (isCurrent && !isCurrent())) return;
+            if (revision !== domainRevision) return VcfUpgradePrecheckUI.loadDiscoveredDomains(isCurrent);
             var cached = data.environments || {};
             var domains = [];
             VcfUpgradePrecheckUI.domainsByEnvironment = {};
@@ -291,6 +307,7 @@
         document.getElementById("domain-scope-label").textContent = !inputs.length || selected === inputs.length
             ? "Scope: All domains" : "Scope: " + selected + " of " + inputs.length + " discovered domains";
         document.getElementById("domain-checkboxes").classList.toggle("hidden", !inputs.length);
+        if (VcfUpgradePrecheckUI.refreshScanActionAvailability) VcfUpgradePrecheckUI.refreshScanActionAvailability();
     }
     document.getElementById("domain-checkboxes").addEventListener("change", updateDomainScopeLabel);
 
@@ -315,7 +332,7 @@
             .map(function (environment) { return environment.environmentType || "VCF5"; });
     }
 
-    var ENVIRONMENT_TYPE_LABELS = { VCF5: "VCF 5.2", VCF9: "VCF 9.0", vSphere: "vSphere 8.0" };
+    var ENVIRONMENT_TYPE_LABELS = { VCF5: "VCF 5.2", VCF9: "VCF 9.0", "VCF9.1": "VCF 9.1", vSphere: "vSphere 8.0" };
 
     function supportsSelectedVcf9Modes(check, modes) {
         if (modes.length === 0) return true;
@@ -412,7 +429,7 @@
         var container = document.getElementById("check-checkboxes");
         var allowRootChecks = anyEnvironmentAllowsRootChecks();
         var hasRootChecks = selectedAreas.some(function (area) {
-            return (VcfUpgradePrecheckUI.checksByArea[area] || []).some(function (check) {
+            return (scanChecksByArea[area] || []).some(function (check) {
                 return VcfUpgradePrecheckUI.rootCredentialCheckIds.indexOf(check.id) !== -1;
             });
         });
@@ -433,7 +450,7 @@
         }
 
         selectedAreas.slice().sort().forEach(function (area) {
-            var checks = VcfUpgradePrecheckUI.checksByArea[area] || [];
+            var checks = scanChecksByArea[area] || [];
             if (checks.length === 0) return;
 
             var isAriaSuiteArea = area === "Aria Suite";
@@ -562,20 +579,25 @@
         updateChecksCardSummary();
     }
 
-    VcfUpgradePrecheckUI.refreshScanActionPriority = function () {
-        if (VcfUpgradePrecheckUI.isRunning) return;
-        var selected = VcfUpgradePrecheckUI.checkedValues("check-checkboxes", ".chk-area-items ").sort();
+    VcfUpgradePrecheckUI.recommendedScanCheckIds = function () {
         var modes = selectedRunEnvironmentTypes();
         var allowRoot = anyEnvironmentAllowsRootChecks();
         var recommended = [];
-        Object.keys(VcfUpgradePrecheckUI.checksByArea || {}).forEach(function (area) {
-            (VcfUpgradePrecheckUI.checksByArea[area] || []).forEach(function (check) {
+        Object.keys(scanChecksByArea).forEach(function (area) {
+            (scanChecksByArea[area] || []).forEach(function (check) {
                 if (check.executionAvailable === false || !supportsSelectedVcf9Modes(check, modes)) return;
                 var enabled = !check.optionalDiagnostic && (allowRoot || VcfUpgradePrecheckUI.rootCredentialCheckIds.indexOf(check.id) === -1);
                 if (enabled) recommended.push(check.id);
             });
         });
-        var customized = JSON.stringify(selected) !== JSON.stringify(recommended.sort());
+        return recommended;
+    };
+
+    VcfUpgradePrecheckUI.refreshScanActionPriority = function () {
+        if (VcfUpgradePrecheckUI.scanActionsBusy()) return;
+        var selected = VcfUpgradePrecheckUI.checkedValues("check-checkboxes", ".chk-area-items ").sort();
+        var recommended = VcfUpgradePrecheckUI.recommendedScanCheckIds().sort();
+        var customized = JSON.stringify(selected) !== JSON.stringify(recommended);
         var selectedButton = document.getElementById("health-check-button");
         var recommendedAction = document.getElementById("recommended-scan-action");
         var selectedAction = selectedButton.parentElement;
@@ -595,7 +617,14 @@
         var summary = selected + " selected · " + available + " applicable · " + notApplicable + " not applicable";
         if (cannotRun) summary += " · " + cannotRun + " cannot run in this tool";
         document.getElementById("checks-card-summary").textContent = summary;
+        var placementSelected = allInputs.some(function (input) {
+            return input.value === "vcenter_adoption_appliance_placement" && input.checked && !input.disabled;
+        });
+        document.getElementById("run-scan-environment-list").querySelectorAll(".run-scan-import-destination").forEach(function (group) {
+            group.classList.toggle("hidden", !placementSelected);
+        });
         VcfUpgradePrecheckUI.refreshScanActionPriority();
+        VcfUpgradePrecheckUI.refreshScanActionAvailability();
         VcfUpgradePrecheckUI.selectedChecksRunLabel = "Run Selected Checks (" + selected + ")";
         var runButton = document.getElementById("health-check-button");
         if (runButton.textContent.indexOf("Run Selected Checks") === 0) {
@@ -710,8 +739,8 @@
     document.getElementById("include-optional-diagnostics").addEventListener("change", function () {
         var checked = this.checked;
         var allowRootChecks = anyEnvironmentAllowsRootChecks();
-        Object.keys(VcfUpgradePrecheckUI.checksByArea).forEach(function (area) {
-            (VcfUpgradePrecheckUI.checksByArea[area] || []).forEach(function (check) {
+        Object.keys(scanChecksByArea).forEach(function (area) {
+            (scanChecksByArea[area] || []).forEach(function (check) {
                 var requiresRoot = VcfUpgradePrecheckUI.rootCredentialCheckIds.indexOf(check.id) !== -1;
                 if (!check.optionalDiagnostic || check.executionAvailable === false || (!allowRootChecks && requiresRoot)) return;
                 VcfUpgradePrecheckUI.checkSelectionState[check.id] = checked;
@@ -746,8 +775,11 @@
 
     document.getElementById("run-recommended-scan-button").addEventListener("click", function () {
         if (VcfUpgradePrecheckUI.isRunning) return;
+        var wasFocused = this === document.activeElement;
         clearFiltersAndSelectAll();
-        document.getElementById("health-check-button").click();
+        var scanButton = document.getElementById("health-check-button");
+        if (wasFocused) scanButton.focus({ preventScroll: true });
+        scanButton.click();
     });
 
     document.getElementById("customize-checks-link").addEventListener("click", function (event) {
@@ -766,8 +798,8 @@
             return VcfUpgradePrecheckUI.checkSelectionState[checkId];
         });
         var catalogCheckIds = [];
-        Object.keys(VcfUpgradePrecheckUI.checksByArea).forEach(function (area) {
-            (VcfUpgradePrecheckUI.checksByArea[area] || []).forEach(function (check) { catalogCheckIds.push(check.id); });
+        Object.keys(scanChecksByArea).forEach(function (area) {
+            (scanChecksByArea[area] || []).forEach(function (check) { catalogCheckIds.push(check.id); });
         });
 
         VcfUpgradePrecheckUI.postJson("/api/settings", {
@@ -776,7 +808,7 @@
             defaultCheckCatalogIds: catalogCheckIds,
         }).then(function () {
             var partnerIds = selectedCheckIds.filter(function (id) { return id.indexOf("custom.") === 0; });
-            var knownPartnerIds = (VcfUpgradePrecheckUI.checksByArea.Custom || []).map(function (check) { return check.id; });
+            var knownPartnerIds = (scanChecksByArea.Custom || []).map(function (check) { return check.id; });
             (VcfUpgradePrecheckUI.extensionEnabledCheckIds || []).forEach(function (id) {
                 if (knownPartnerIds.indexOf(id) === -1 && partnerIds.indexOf(id) === -1) partnerIds.push(id);
             });
@@ -950,15 +982,36 @@
         });
     };
 
+    function showExtensionTestEnvironmentPrerequisite(message) {
+        if (!VcfUpgradePrecheckUI.environments.length) {
+            VcfUpgradePrecheckUI.setPrerequisiteNotice("extension-test-prerequisite", "Environment required",
+                "Add an environment, select it in Run Scan, then validate this package again.",
+                "Go to environment setup", VcfUpgradePrecheckUI.environmentSetupTarget);
+            return;
+        }
+        VcfUpgradePrecheckUI.setPrerequisiteNotice("extension-test-prerequisite", "One environment required",
+            message, "Go to Run Scan", function () {
+                return document.querySelector("#run-scan-environment-list input:checked") ||
+                    document.querySelector("#run-scan-environment-list input[type=checkbox]") ||
+                    document.getElementById("run-scan-heading");
+            });
+    }
+
+    var extensionPackageRevision = 0;
     function validateExtensionPackage() {
-        var path = document.getElementById("extension-package-path").value.trim();
+        var pathInput = document.getElementById("extension-package-path");
+        var path = pathInput.value.trim();
+        var revision = extensionPackageRevision;
+        var isCurrent = function () { return revision === extensionPackageRevision && pathInput.value.trim() === path; };
         var result = document.getElementById("extension-validation-result");
         if (!path || extensionValidationRunning) return;
         result.replaceChildren();
+        VcfUpgradePrecheckUI.setPrerequisiteNotice("extension-test-prerequisite");
         extensionValidationRunning = true;
         VcfUpgradePrecheckUI.updateExtensionValidationAvailability();
         result.appendChild(VcfUpgradePrecheckUI.el("p", null, "Package validation: running"));
         VcfUpgradePrecheckUI.postJson("/api/extensions/validate", { packagePath: path }).then(function (response) {
+            if (!isCurrent()) return;
             result.replaceChildren();
             if (response.settings.status !== "Valid") {
                 result.appendChild(VcfUpgradePrecheckUI.el("p", null, "Package validation: settings invalid"));
@@ -989,12 +1042,19 @@
             }
             var selectedEnvironments = Array.prototype.slice.call(document.querySelectorAll("#run-scan-environment-list input[type=checkbox]:checked"));
             if (selectedEnvironments.length !== 1) {
-                result.appendChild(VcfUpgradePrecheckUI.el("p", null, "Select one environment in Run Scan, then validate this package again to choose its endpoint."));
+                showExtensionTestEnvironmentPrerequisite("Select one environment in Run Scan, then validate this package again to choose its endpoint.");
                 return;
             }
             var selectedEnvironmentId = selectedEnvironments[0].value;
             result.appendChild(VcfUpgradePrecheckUI.el("p", null, "Enter the selected environment's passwords in Run Scan, then choose one matching endpoint."));
             return VcfUpgradePrecheckUI.fetchJson("/api/extensions/test-targets?packagePath=" + encodeURIComponent(path)).then(function (targetResponse) {
+                if (!isCurrent()) return;
+                var current = document.querySelectorAll("#run-scan-environment-list input[type=checkbox]:checked");
+                if (current.length !== 1 || current[0].value !== selectedEnvironmentId) {
+                    result.replaceChildren();
+                    showExtensionTestEnvironmentPrerequisite("Select one environment in Run Scan, then validate this package again.");
+                    return;
+                }
                 var targets = (targetResponse.targets || []).filter(function (item) { return item.environmentId === selectedEnvironmentId; });
                 if (!targets.length) {
                     var selectedEnvironment = (VcfUpgradePrecheckUI.environments || []).filter(function (item) { return item.id === selectedEnvironmentId; })[0];
@@ -1027,15 +1087,25 @@
                 var selectButton = VcfUpgradePrecheckUI.el("button", "secondary", "Test this package");
                 selectButton.type = "button";
                 selectButton.addEventListener("click", function () {
+                    if (!isCurrent()) return;
                     var currentEnvironments = Array.prototype.slice.call(document.querySelectorAll("#run-scan-environment-list input[type=checkbox]:checked"));
                     var stages = document.getElementById("extension-run-stages");
                     stages.replaceChildren();
-                    if (VcfUpgradePrecheckUI.isRunning || document.getElementById("health-check-button").disabled) {
+                    VcfUpgradePrecheckUI.setPrerequisiteNotice("extension-test-prerequisite");
+                    if (VcfUpgradePrecheckUI.scanActionsBusy()) {
                         stages.appendChild(VcfUpgradePrecheckUI.el("p", null, "Wait for the current run or credential check to finish."));
                         return;
                     }
                     if (currentEnvironments.length !== 1 || currentEnvironments[0].value !== selectedEnvironmentId) {
-                        stages.appendChild(VcfUpgradePrecheckUI.el("p", null, "Select the same single environment in Run Scan, then validate the package again."));
+                        showExtensionTestEnvironmentPrerequisite("Select the same single environment in Run Scan, then validate the package again.");
+                        return;
+                    }
+                    var missing = VcfUpgradePrecheckUI.missingScanPasswords([descriptor.id]);
+                    if (missing.length) {
+                        var first = missing.find(function (entry) { return entry.input; });
+                        VcfUpgradePrecheckUI.setPrerequisiteNotice("extension-test-prerequisite", "Passwords required",
+                            "Enter the required passwords in Run Scan, then try again.", "Go to missing password",
+                            first && function () { return first.input; });
                         return;
                     }
                     var environment = (VcfUpgradePrecheckUI.environments || []).filter(function (item) { return item.id === selectedEnvironmentId; })[0];
@@ -1066,15 +1136,23 @@
                     document.getElementById("health-check-button").click();
                 });
                 result.appendChild(selectButton);
-            }).catch(function (error) { result.appendChild(VcfUpgradePrecheckUI.el("p", null, "Endpoint selection unavailable: " + error.message)); });
+            }).catch(function (error) {
+                if (isCurrent()) result.appendChild(VcfUpgradePrecheckUI.el("p", null, "Endpoint selection unavailable: " + error.message));
+            });
         }).catch(function (error) {
+            if (!isCurrent()) return;
             result.replaceChildren(VcfUpgradePrecheckUI.el("p", null, "Package validation unavailable: " + error.message));
         }).finally(function () {
             extensionValidationRunning = false;
             VcfUpgradePrecheckUI.updateExtensionValidationAvailability();
         });
     }
-    document.getElementById("extension-package-path").addEventListener("input", VcfUpgradePrecheckUI.updateExtensionValidationAvailability);
+    document.getElementById("extension-package-path").addEventListener("input", function () {
+        extensionPackageRevision++;
+        document.getElementById("extension-validation-result").replaceChildren();
+        VcfUpgradePrecheckUI.setPrerequisiteNotice("extension-test-prerequisite");
+        VcfUpgradePrecheckUI.updateExtensionValidationAvailability();
+    });
     document.getElementById("extension-validate-button").addEventListener("click", validateExtensionPackage);
     document.getElementById("extension-refresh-button").addEventListener("click", function () {
         var button = this;

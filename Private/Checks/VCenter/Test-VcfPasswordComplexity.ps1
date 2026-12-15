@@ -507,29 +507,33 @@ function Get-VcfUpgradePrecheckPasswordComplexityGuestRow {
     foreach ($specification in $specifications) {
         foreach ($endpoint in $specification.Endpoints) {
             if (-not $endpoint) { continue }
-            foreach ($vmName in @($endpoint.VmNames | Where-Object { $_ })) {
-                $vcenterKey = [String]$endpoint.VCenterFqdn
-                $vmKey = ''
-                $password = $null
-                $credential = $null
-                if ($vcenterKey) {
-                    $vcenterKey = $vcenterKey.ToLowerInvariant()
-                    $vmKey = "$vcenterKey|$($vmName.ToLowerInvariant())"
-                    if ($Context.AriaVmRootCredentials.ContainsKey($vmKey)) {
-                        $credential = $Context.AriaVmRootCredentials[$vmKey]
-                    } elseif ($Context.AriaVCenterRootCredentials.ContainsKey($vcenterKey)) {
-                        $credential = $Context.AriaVCenterRootCredentials[$vcenterKey]
+            foreach ($group in Get-VcfUpgradePrecheckAriaGuestVmGroup -Endpoint $endpoint) {
+                foreach ($vmName in $group.VmNames) {
+                    $vcenterKey = [String]$group.VCenterFqdn
+                    $vmKey = ''
+                    $password = $null
+                    $credential = $null
+                    if ($vcenterKey) {
+                        $vcenterKey = $vcenterKey.ToLowerInvariant()
+                        $vmKey = "$vcenterKey|$($vmName.ToLowerInvariant())"
+                        if ($Context.AriaVmRootCredentials.ContainsKey($vmKey)) {
+                            $credential = $Context.AriaVmRootCredentials[$vmKey]
+                        } elseif ($Context.AriaVCenterRootCredentials.ContainsKey($vcenterKey)) {
+                            $credential = $Context.AriaVCenterRootCredentials[$vcenterKey]
+                        }
                     }
+                    if ($credential -and $credential.UserName -eq $specification.Account) { $password = $credential.GetNetworkCredential().Password }
+                    $component = $specification.Component
+                    $policyKey = $specification.PolicyKey
+                    if ($component -eq 'Aria Operations' -and $Context.AriaOpsCollectorVmNames.ContainsKey($vmKey)) {
+                        $component = 'Aria Operations Collector'
+                        $policyKey = 'CollectorRoot'
+                    }
+                    $target = $vmName
+                    if ($endpoint.ProxyVCenterGroups) { $target = "$vmName ($($group.VCenterFqdn))" }
+                    $rows.Add((New-VcfUpgradePrecheckPasswordComplexityRow -Account $specification.Account -Component $component -Password $password -PolicyKey $policyKey -Source 'Entered appliance guest credential' -Target $target))
+                    Remove-Variable -Name password, credential -ErrorAction SilentlyContinue
                 }
-                if ($credential -and $credential.UserName -eq $specification.Account) { $password = $credential.GetNetworkCredential().Password }
-                $component = $specification.Component
-                $policyKey = $specification.PolicyKey
-                if ($component -eq 'Aria Operations' -and $Context.AriaOpsCollectorVmNames.ContainsKey($vmKey)) {
-                    $component = 'Aria Operations Collector'
-                    $policyKey = 'CollectorRoot'
-                }
-                $rows.Add((New-VcfUpgradePrecheckPasswordComplexityRow -Account $specification.Account -Component $component -Password $password -PolicyKey $policyKey -Source 'Entered appliance guest credential' -Target $vmName))
-                Remove-Variable -Name password, credential -ErrorAction SilentlyContinue
             }
         }
     }
@@ -711,7 +715,7 @@ function Get-VcfUpgradePrecheckPasswordComplexityEsxClusterMap {
 
     <#
         .SYNOPSIS
-        Maps ESX host names to their vCenter clusters for result grouping.
+        Maps unique ESX host names and aliases to scoped inventory identities.
 
         .PARAMETER Context
         Current scan context.
@@ -728,6 +732,7 @@ function Get-VcfUpgradePrecheckPasswordComplexityEsxClusterMap {
 
     $byHost = @{}
     $clusterCounts = @{}
+    $seenHosts = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
     $hostEntries = [System.Collections.Generic.List[PSCustomObject]]::new()
     try {
         if ($Context.Mode -eq 'vSphere') {
@@ -737,37 +742,45 @@ function Get-VcfUpgradePrecheckPasswordComplexityEsxClusterMap {
         }
     } catch {
         Write-LogMessage -Type WARNING -Message 'Could not resolve vCenter inventory for ESX password result grouping.'
-        return [PSCustomObject]@{ ByHost = $byHost; ClusterCounts = $clusterCounts; Hosts = $hostEntries.ToArray() }
+        return [PSCustomObject]@{ Complete = $false; ByHost = $byHost; ClusterCounts = $clusterCounts; Hosts = $hostEntries.ToArray() }
     }
+    $complete = $vcenters.Count -gt 0
     foreach ($vcenter in $vcenters) {
         try {
             Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vcenter
             $hosts = @(Get-VcfUpgradePrecheckVMHostInventory -Server $vcenter)
             foreach ($hostItem in $hosts) {
-                if (-not $hostItem.Name -or -not $hostItem.Parent.Name) { continue }
-                $clusterId = if ($hostItem.Parent.Id) { [String]$hostItem.Parent.Id } else { [String]$hostItem.Parent.Name }
-                $clusterKey = "$vcenter|$clusterId"
+                $identity = Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $hostItem
+                $hostId = $identity.HostId
+                if ($hostId -and $hostId -cnotlike 'HostSystem-*') { $hostId = "HostSystem-$hostId" }
+                if ($hostId -and -not $seenHosts.Add("$vcenter|$hostId")) { continue }
+                $hostName = ([String]$hostItem.Name).TrimEnd('.')
+                if (-not $hostName) { $complete = $false; continue }
+                $clusterName = [String]$hostItem.Parent.Name
+                $clusterId = $identity.ClusterId
+                if (-not $clusterId) { $clusterId = $clusterName }
+                $clusterKey = if ($clusterId) { "$vcenter|$clusterId" } else { '' }
                 $entry = [PSCustomObject]@{
-                    Host = [String]$hostItem.Name; Cluster = [String]$hostItem.Parent.Name; VCenter = [String]$vcenter; ClusterKey = $clusterKey
-                    UnavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -VMHost $hostItem
+                    Host = $hostName; HostId = $hostId; Cluster = $clusterName; VCenter = [String]$vcenter; ClusterKey = $clusterKey
+                    UnavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -Server $vcenter -VMHost $hostItem
                 }
-                $hostEntries.Add($entry)
-                if (-not $clusterCounts.ContainsKey($clusterKey)) { $clusterCounts[$clusterKey] = 0 }
-                $clusterCounts[$clusterKey]++
-                $hostNames = @($entry.Host.ToLowerInvariant(), $entry.Host.Split('.')[0].ToLowerInvariant()) | Select-Object -Unique
+                if ($clusterKey) {
+                    $hostEntries.Add($entry)
+                    if (-not $clusterCounts.ContainsKey($clusterKey)) { $clusterCounts[$clusterKey] = 0 }
+                    $clusterCounts[$clusterKey]++
+                }
+                $hostNames = @($hostName, $hostName.Split('.')[0]) | Select-Object -Unique
                 foreach ($name in $hostNames) {
-                    if ($byHost.ContainsKey($name) -and $byHost[$name].Host -ne $entry.Host) {
-                        $byHost[$name] = $null
-                    } elseif (-not $byHost.ContainsKey($name)) {
-                        $byHost[$name] = $entry
-                    }
+                    if ($byHost.ContainsKey($name)) { $byHost[$name] = $null }
+                    else { $byHost[$name] = $entry }
                 }
             }
         } catch {
+            $complete = $false
             Write-LogMessage -Type WARNING -Message "Could not read ESX host inventory from $vcenter for password result grouping."
         }
     }
-    return [PSCustomObject]@{ ByHost = $byHost; ClusterCounts = $clusterCounts; Hosts = $hostEntries.ToArray() }
+    return [PSCustomObject]@{ Complete = $complete; ByHost = $byHost; ClusterCounts = $clusterCounts; Hosts = $hostEntries.ToArray() }
 }
 function Get-VcfUpgradePrecheckPasswordComplexityDictionaryDetail {
 
@@ -860,7 +873,7 @@ function Get-VcfUpgradePrecheckPasswordComplexityEsxDictionaryEvidence {
 
     $enforced = $false
     try {
-        $value = Get-VcfUpgradePrecheckEsxPasswordQualityControl -Server $Server -HostName $WorkItem.Host
+        $value = Get-VcfUpgradePrecheckEsxPasswordQualityControl -Server $Server -HostId $WorkItem.HostId
         $enforced = Test-VcfUpgradePrecheckEsxPasswordQualityControl -Value $value
     } catch {
         Write-LogMessage -Type WARNING -Message "Could not read the password quality policy from ESX host $($WorkItem.Host)."
@@ -906,17 +919,26 @@ function Update-VcfUpgradePrecheckPasswordComplexityEsxDictionaryRow {
     $pendingRows = [System.Collections.Generic.List[Object]]::new()
     foreach ($row in $Rows) {
         if ($row.Component -ne 'ESX' -or $row.Account -ne 'root' -or $row.Status -ne 'Warning' -or $row.Detail -ne $pendingDetail) { continue }
-        $hostEntry = $Inventory.ByHost[([String]$row.Target).ToLowerInvariant()]
+        $target = ([String]$row.Target).TrimEnd('.')
+        $hostEntry = $Inventory.ByHost[$target]
+        if ($Inventory.Complete -eq $false -or ($Inventory.ByHost.ContainsKey($target) -and -not $hostEntry)) {
+            $row.Detail = "Could not verify a unique ESX host identity. $pendingDetail"
+            continue
+        }
         if (-not $hostEntry) { continue }
         if ($hostEntry.UnavailableReason) {
             $row.Status = 'Skipped'; $row.Detail = [String]$hostEntry.UnavailableReason
             continue
         }
-        $hostKey = "$($hostEntry.VCenter)|$($hostEntry.Host)"
+        if (-not $hostEntry.HostId) {
+            $row.Detail = "Could not verify the ESX host managed-object ID. $pendingDetail"
+            continue
+        }
+        $hostKey = "$($hostEntry.VCenter)|$($hostEntry.HostId)"
         $pendingRows.Add([PSCustomObject]@{ Row = $row; HostKey = $hostKey })
         if (-not $pendingHosts.ContainsKey($hostKey)) {
             $pendingHosts[$hostKey] = [PSCustomObject]@{
-                Host = $hostEntry.Host; HostKey = $hostKey; VCenter = $hostEntry.VCenter
+                Host = $hostEntry.Host; HostId = $hostEntry.HostId; HostKey = $hostKey; VCenter = $hostEntry.VCenter
                 VMHost = [PSCustomObject]@{ Name = $hostEntry.Host }
             }
         }
@@ -973,11 +995,12 @@ function Compress-VcfUpgradePrecheckPasswordComplexityEsxRow {
     )
 
     $inventory = Get-VcfUpgradePrecheckPasswordComplexityEsxClusterMap -Context $Context
-    if ($inventory.ByHost.Count -eq 0) { return $Rows }
     Update-VcfUpgradePrecheckPasswordComplexityEsxDictionaryRow -Context $Context -Inventory $inventory -Rows $Rows -MaxConcurrentHosts $MaxConcurrentHosts
+    if ($inventory.ByHost.Count -eq 0 -or $inventory.Complete -eq $false) { return $Rows }
     $workingRows = [System.Collections.Generic.List[PSCustomObject]]::new([PSCustomObject[]]$Rows)
     $apiOnly = $Context.Mode -eq 'VCF9'
     foreach ($hostEntry in $inventory.Hosts) {
+        if (-not $inventory.ByHost[$hostEntry.Host]) { continue }
         $shortName = $hostEntry.Host.Split('.')[0]
         $expectedAccounts = @('root', "svc-vcf-$shortName")
         if ($apiOnly) {
@@ -1000,10 +1023,10 @@ function Compress-VcfUpgradePrecheckPasswordComplexityEsxRow {
         if ($row.Component -ne 'ESX') { continue }
         $family = if ($row.Account -eq 'root') { 'root' } elseif ($row.Account -like 'svc-vcf-*') { 'svc-vcf-<host>' } else { '' }
         if (-not $family) { continue }
-        $hostKey = ([String]$row.Target).ToLowerInvariant()
+        $hostKey = ([String]$row.Target).TrimEnd('.')
         if (-not $inventory.ByHost.ContainsKey($hostKey)) { continue }
         $hostEntry = $inventory.ByHost[$hostKey]
-        if (-not $hostEntry) { continue }
+        if (-not $hostEntry.ClusterKey) { continue }
         $mapped.Add([PSCustomObject]@{ Index = $i; Row = $row; Host = $hostEntry.Host; Cluster = $hostEntry.Cluster; VCenter = $hostEntry.VCenter; ClusterKey = $hostEntry.ClusterKey; Family = $family })
     }
     $replacements = @{}

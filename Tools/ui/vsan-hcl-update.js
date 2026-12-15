@@ -211,6 +211,7 @@
     }
 
     function renderVsanHclUpdateState(state) {
+        if (state.stateRevision < savedState.stateRevision) return;
         savedState = state;
         if (draftEnabled !== null) {
             state = Object.assign({}, state, { enabled: draftEnabled });
@@ -295,8 +296,11 @@
 
     VcfUpgradePrecheckUI.refreshVsanHclUpdateStatus = function (pollsRemaining) {
         var remaining = pollsRemaining === undefined ? MAX_POLLS : pollsRemaining;
+        var previous = savedState;
         return fetchState("/api/vsan-hcl-update").then(function (result) {
             var current = result.body;
+            if (savedState !== previous && !(current.stateRevision > savedState.stateRevision)) return;
+            if (current.stateRevision < savedState.stateRevision) return;
             var pending = current.enabled && current.status === "notChecked";
             if (pending && remaining === 0) {
                 current.status = "unknown";
@@ -304,7 +308,9 @@
             }
             renderVsanHclUpdateState(current);
             if (pending && remaining > 0) {
-                setTimeout(function () { VcfUpgradePrecheckUI.refreshVsanHclUpdateStatus(remaining - 1); }, POLL_INTERVAL_MS);
+                setTimeout(function () {
+                    if (savedState === current) VcfUpgradePrecheckUI.refreshVsanHclUpdateStatus(remaining - 1);
+                }, POLL_INTERVAL_MS);
             }
         }).catch(function (error) {
             console.warn("Failed to read the vSAN HCL update status:", error);
@@ -332,17 +338,17 @@
         var button = document.getElementById("data-update-check-button");
         var status = document.getElementById("vsan-hcl-update-status");
         button.disabled = true;
-        var saved = draftEnabled === null || draftEnabled === savedState.enabled ? Promise.resolve() :
-            fetch("/api/settings", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ vsanHclAutoCheckForUpdates: draftEnabled })
+        var enabled = draftEnabled;
+        var revision = VcfUpgradePrecheckUI.settingsRevision;
+        var saved = enabled === null || enabled === savedState.enabled ? Promise.resolve() :
+            VcfUpgradePrecheckUI.postJson("/api/settings", {
+                vsanHclAutoCheckForUpdates: enabled, expectedSettingsRevision: revision
             }).then(function (response) {
-                if (!response.ok) {
-                    throw new Error("The setting could not be saved.");
+                if (VcfUpgradePrecheckUI.settingsRevision === revision) {
+                    VcfUpgradePrecheckUI.settingsRevision = response.settingsRevision;
                 }
-                savedState = Object.assign({}, savedState, { enabled: draftEnabled });
-                VcfUpgradePrecheckUI.clearVsanHclUpdateDraft();
+                savedState = Object.assign({}, savedState, { enabled: enabled });
+                if (draftEnabled === enabled) VcfUpgradePrecheckUI.clearVsanHclUpdateDraft();
             });
         return saved.then(function () {
             return Promise.all([checkNow(), VcfUpgradePrecheckUI.checkInteropUpdateNow()]);
@@ -362,9 +368,7 @@
         return fetchState("/api/vsan-hcl-update/apply", { method: "POST" }).then(function (result) {
             if (result.ok) {
                 renderVsanHclUpdateState(result.body);
-            }
-            if (result.ok && result.body.updated) {
-                showUpdateResult("vsan-hcl", "Updated vSAN HCL data.", true);
+                showUpdateResult("vsan-hcl", result.body.updated ? "Updated vSAN HCL data." : result.body.message, true);
                 return;
             }
             status.textContent = result.body.message || result.body.error || "The update did not complete.";

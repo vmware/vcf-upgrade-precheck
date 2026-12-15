@@ -231,4 +231,260 @@ function Test-VcfVcenterUpdateReadiness {
         return [PSCustomObject]@{ Status = $status; Detail = 'Review the appliance update and migration status before starting another upgrade.'; Rows = $rows }
     }
 }
+function Test-VcfVcenterPatchTimeZone {
+    <#
+        .SYNOPSIS
+        Checks the vCenter appliance time zone for the 9.1.1.0 precheck in KB 455439.
+        .PARAMETER Context
+        Current scan context.
+        .PARAMETER VcfDestinationRelease
+        Selected destination release.
+        .EXAMPLE
+        Test-VcfVcenterPatchTimeZone -Context $context -VcfDestinationRelease '9.1.1.0'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSObject[]])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Context,
+        [Parameter()] [String]$VcfDestinationRelease = 'latest'
+    )
+
+    $checkId = 'vcenter_patch_timezone'
+    $target = $VcfDestinationRelease
+    if ($target -in @('latest', '9.1.1')) {
+        $target = Resolve-VcfUpgradePrecheckInteropMatrixReleaseInFamily -Component VCENTER -Family $target
+        if (-not $target) {
+            $now = Get-Date
+            return New-VcfUpgradePrecheckResult -CheckId $checkId -EnvironmentType $Context.Mode -Status Error `
+                -Detail 'Could not resolve the selected vCenter destination release.' -StartedAt $now -CompletedAt $now
+        }
+    }
+    if ($target -notmatch '\A9\.1\.1(?:\.0)?(?:[.-]\d{7,10})?\z') {
+        $now = Get-Date
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -EnvironmentType $Context.Mode -Status Skipped `
+            -SkipReasonTag 'Outside affected destination' -Detail 'This check applies to the vCenter 9.1.1.0 patch.' -StartedAt $now -CompletedAt $now
+    }
+    return Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId $checkId -Area vCenter -Body {
+        param($Context, $VCenterFqdn)
+
+        $version = Get-VcfUpgradePrecheckObservedVCenterVersion -Server $VCenterFqdn
+        if ($version -notmatch '\A\d+\.\d+\.\d+(?:\.\d+)?(?:[.-]\d{7,10})?\z') {
+            return [PSCustomObject]@{ Status = 'Error'; Detail = 'Could not verify the installed vCenter release.' }
+        }
+        if ($version -notmatch '\A9\.(?:0\.\d+|1\.0)(?:\.\d+)?(?:[.-]\d{7,10})?\z') {
+            return [PSCustomObject]@{ Status = 'Skipped'; SkipReasonTag = 'Outside affected source'; Detail = "vCenter $version is outside the source releases in KB 455439." }
+        }
+
+        try {
+            $timeZone = (Invoke-GetSystemTime -Server $VCenterFqdn -ErrorAction Stop).Timezone
+        } catch {
+            return [PSCustomObject]@{ Status = 'Error'; Detail = 'Could not read the vCenter appliance time zone. Check access to the appliance time API.' }
+        }
+        $zone = $null
+        if ($timeZone -isnot [String] -or -not [TimeZoneInfo]::TryFindSystemTimeZoneById($timeZone, [Ref]$zone)) {
+            return [PSCustomObject]@{ Status = 'Error'; Detail = 'The appliance API returned no usable time zone.' }
+        }
+        $status = 'Pass'
+        $detail = "The vCenter appliance time zone is $timeZone."
+        if ($timeZone -cnotin @('UTC', 'Etc/UTC', 'Etc/GMT', 'GMT')) {
+            $status = 'Fail'
+            $detail = "vCenter uses $timeZone. Set the appliance time zone to UTC before retrying the 9.1.1.0 patch precheck."
+        }
+        return [PSCustomObject]@{ Status = $status; Detail = $detail; Rows = @([PSCustomObject]@{
+            VCenter = $VCenterFqdn; SourceVersion = $version; TargetVersion = '9.1.1.0'; TimeZone = $timeZone; Status = $status
+        }) }
+    }
+}
+function Get-VcfUpgradePrecheckVcenterLicenseOrderFinding {
+
+    <#
+        .SYNOPSIS
+        Evaluates vCenter licensing and Operations registration for a standalone 9.1 upgrade.
+        .DESCRIPTION
+        Reads only the relevant license edition and registered Operations version.
+        .PARAMETER Context
+        The connected scan context.
+        .PARAMETER VCenterFqdn
+        The vCenter to assess.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckVcenterLicenseOrderFinding -Context $context -VCenterFqdn 'vc.example.com'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Context,
+        [Parameter(Mandatory)] [String]$VCenterFqdn
+    )
+
+    $row = [PSCustomObject]@{ Status = 'Warning'; Detail = 'Could not verify the vCenter source release.'; SourceVersion = ''; LicenseState = 'Unverified'; OperationsVersion = '' }
+    $service = Get-View -Server $VCenterFqdn -Id ServiceInstance -Property Content.About, Content.LicenseManager -ErrorAction Stop
+    $row.SourceVersion = [String]$service.Content.About.Version
+    $source = $null
+    if (-not [Version]::TryParse($row.SourceVersion, [Ref]$source)) { return $row }
+    if ($source.Major -ne 9) {
+        $row.Status = 'Skipped'
+        $row.Detail = 'The licensing sequence check applies to vCenter 9.x sources.'
+        return $row
+    }
+
+    $row.Detail = 'Could not verify a unique assigned vCenter license edition.'
+    $uuid = [String]$service.Content.About.InstanceUuid
+    if (-not $uuid -or -not $service.Content.LicenseManager) { return $row }
+    $manager = Get-View -Server $VCenterFqdn -Id $service.Content.LicenseManager -Property LicenseAssignmentManager -ErrorAction Stop
+    if (-not $manager.LicenseAssignmentManager) { return $row }
+    $assignments = Get-View -Server $VCenterFqdn -Id $manager.LicenseAssignmentManager -ErrorAction Stop
+    $assigned = @($assignments.QueryAssignedLicenses($uuid) | Where-Object EntityId -EQ $uuid)
+    if ($assigned.Count -ne 1 -or -not $assigned[0].AssignedLicense.EditionKey) { return $row }
+    if ($assigned[0].AssignedLicense.EditionKey -ieq 'eval') {
+        $row.LicenseState = 'Evaluation'
+        $row.Status = 'Skipped'
+        $row.Detail = 'vCenter is in evaluation mode.'
+        return $row
+    }
+
+    $row.LicenseState = 'Assigned'
+    $registration = @(Get-VcfUpgradePrecheckVCenterExtension -Context $Context -Server $VCenterFqdn |
+        Where-Object Key -CEQ 'com.vmware.vrops.license.managed')
+    if ($registration.Count -eq 0) {
+        $row.Detail = 'vCenter has an assigned license and no Operations licensing registration. Verify the intended Operations and License Server before upgrading.'
+        return $row
+    }
+    $row.Detail = 'Could not verify a unique Operations version from the vCenter licensing registration.'
+    if ($registration.Count -ne 1) { return $row }
+    $row.OperationsVersion = [String]$registration[0].Version
+    $operationsVersion = $null
+    if (-not [Version]::TryParse($row.OperationsVersion, [Ref]$operationsVersion)) { return $row }
+    $row.Detail = 'Upgrade the registered VCF Operations instance to 9.1 before the standalone vCenter upgrade.'
+    if ($operationsVersion -ge [Version]'9.1') {
+        $row.Status = 'Pass'
+        $row.Detail = 'The vCenter licensing registration reports Operations 9.1 or later.'
+    }
+    return $row
+}
+function Test-VcfUpgradePrecheckVcenterLicenseServerConnection {
+
+    <#
+        .SYNOPSIS
+        Probes the intended License Server from the target vCenter appliance.
+        .DESCRIPTION
+        Uses VMware Tools guest operations and returns only the result of a TCP 443 connection.
+        .PARAMETER Context
+        The connected scan context.
+        .PARAMETER LicenseServer
+        The intended License Server hostname or IP address.
+        .PARAMETER VCenterFqdn
+        The vCenter that will use the License Server.
+        .EXAMPLE
+        Test-VcfUpgradePrecheckVcenterLicenseServerConnection -Context $context -LicenseServer 'license.example.com' -VCenterFqdn 'vc.example.com'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Context,
+        [Parameter(Mandatory)] [String]$LicenseServer,
+        [Parameter(Mandatory)] [String]$VCenterFqdn
+    )
+
+    $row = [PSCustomObject]@{ Status = 'Warning'; Detail = 'Could not verify License Server TCP 443 from the vCenter appliance.' }
+    if ($LicenseServer -notmatch '\A[a-zA-Z0-9.:-]{1,253}\z' -or [Uri]::CheckHostName($LicenseServer) -eq 'Unknown') { return $row }
+    try {
+        $management = Get-VcfUpgradePrecheckPrimaryVCenterFqdn -Context $Context
+        $root = Get-VcfUpgradePrecheckComponentCredential -Context $Context -ResourceType VCENTER -AccountType USER -Fqdn $VCenterFqdn -Username root
+        Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $management
+        $scriptText = "command -v python3 >/dev/null || exit 1; if python3 -c 'import socket, sys; socket.create_connection((sys.argv[1], 443), timeout=5).close()' '$LicenseServer' 2>/dev/null; then echo REACHABLE; else echo UNREACHABLE; fi"
+        $probe = Invoke-VcfApplianceCommand -Context $Context -VmName ($VCenterFqdn -split '\.')[0] -Fqdn $VCenterFqdn -Server $management -Credential $root -ScriptText $scriptText
+        if ($probe.Success -eq $true -and $probe.ExitCode -eq 0) {
+            switch (([String]$probe.ScriptOutput).Trim()) {
+                'REACHABLE' {
+                    $row.Status = 'Pass'
+                    $row.Detail = 'The License Server accepts TCP 443 from the vCenter appliance.'
+                }
+                'UNREACHABLE' {
+                    $row.Detail = 'The vCenter appliance could not connect to the License Server on TCP 443. Check DNS and routing or firewall rules.'
+                }
+            }
+        }
+    } catch {
+        Write-LogMessage -Type DEBUG -Message "Could not verify the License Server path ($($_.Exception.GetType().Name))."
+    }
+    return $row
+}
+function Test-VcfVcenterLicenseUpgradeReadiness {
+
+    <#
+        .SYNOPSIS
+        Checks the Operations licensing dependency for standalone vCenter upgrades to 9.1.
+        .DESCRIPTION
+        Reports the upgrade ordering evidence and can check an explicit License Server from each appliance.
+        .PARAMETER Context
+        The connected scan context.
+        .PARAMETER LicenseServerByVCenter
+        Optional mapping of vCenter FQDNs to their intended License Server endpoints. Requires guest access.
+        .PARAMETER VcfDestinationRelease
+        Selected vCenter release family or latest.
+        .EXAMPLE
+        Test-VcfVcenterLicenseUpgradeReadiness -Context $context -VcfDestinationRelease '9.1.2'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSObject[]])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Context,
+        [Parameter()] [Hashtable]$LicenseServerByVCenter = @{},
+        [Parameter()] [String]$VcfDestinationRelease = 'latest'
+    )
+
+    $target = $VcfDestinationRelease
+    if ($target -eq 'latest') {
+        $target = Resolve-VcfUpgradePrecheckInteropMatrixReleaseInFamily -Component VCENTER -Family 'latest'
+    }
+    return Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'vcenter_license_upgrade_readiness' -Area vCenter -Body {
+        param($Context, $VCenterFqdn)
+
+        if ($target -notmatch '^9\.1\.\d+(?:[.-]\d+)*$') {
+            return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'Select a vCenter 9.1.x target to run this check.'; SkipReasonTag = 'Outside affected destination' }
+        }
+        $order = Get-VcfUpgradePrecheckVcenterLicenseOrderFinding -Context $Context -VCenterFqdn $VCenterFqdn
+        $rows = @([PSCustomObject]@{
+            VCenter = $VCenterFqdn
+            Check = 'Operations licensing registration'
+            SourceVersion = $order.SourceVersion
+            TargetVersion = $target
+            LicenseState = $order.LicenseState
+            OperationsVersion = $order.OperationsVersion
+            Finding = $order.Detail
+            Status = $order.Status
+        })
+        $detail = $order.Detail
+        $status = $order.Status
+        $endpoint = [String]$LicenseServerByVCenter[$VCenterFqdn]
+        if ($endpoint) {
+            $connectivity = Test-VcfUpgradePrecheckVcenterLicenseServerConnection -Context $Context -LicenseServer $endpoint -VCenterFqdn $VCenterFqdn
+            $rows += [PSCustomObject]@{
+                VCenter = $VCenterFqdn
+                Check = 'License Server connectivity'
+                LicenseServer = $endpoint
+                Port = 443
+                ProbeOrigin = 'vCenter appliance'
+                Finding = $connectivity.Detail
+                Status = $connectivity.Status
+            }
+            if ($connectivity.Status -eq 'Warning' -or $status -eq 'Skipped') { $status = $connectivity.Status }
+        } elseif ($status -ne 'Skipped') {
+            $connectivityDetail = 'No License Server address was supplied. Verify TCP 443 connectivity from the vCenter appliance.'
+            $rows += [PSCustomObject]@{
+                VCenter = $VCenterFqdn
+                Check = 'License Server connectivity'
+                Finding = $connectivityDetail
+                Status = 'Warning'
+            }
+            $detail = "$connectivityDetail $detail"
+            $status = 'Warning'
+        }
+        return [PSCustomObject]@{ Status = $status; Detail = $detail; Rows = $rows }
+    }
+}
 #endregion

@@ -285,6 +285,24 @@
         return node;
     }
 
+    VcfUpgradePrecheckUI.setPrerequisiteNotice = function (id, title = "", message = "", shortcutLabel, resolveTarget) {
+        var status = document.getElementById(id);
+        var notice = status.closest(".prerequisite-notice");
+        var heading = notice.querySelector("strong");
+        var shortcut = notice.querySelector("button");
+        notice.classList.toggle("prerequisite-active", Boolean(message));
+        if (heading.textContent !== title) heading.textContent = title;
+        if (status.textContent !== message) status.textContent = message;
+        shortcut.classList.toggle("hidden", !resolveTarget);
+        shortcut.textContent = shortcutLabel || "";
+        shortcut.onclick = resolveTarget ? function () {
+            var target = resolveTarget();
+            if (!target) return;
+            target.scrollIntoView({ block: "center" });
+            target.focus({ preventScroll: true });
+        } : null;
+    };
+
     // Replaces an element's content with a fixed, compile-time SVG icon constant (never
     // user-controlled data) via DOMParser rather than assigning markup as a string, so
     // no HTML-assignment site anywhere in this file needs auditing for untrusted content.
@@ -294,85 +312,53 @@
         target.appendChild(document.importNode(parsed, true));
     }
 
-    VcfUpgradePrecheckUI.renderTextWithLinks = function (text) {
-        // Parse text and convert markdown links [text](url) and https:// URLs into clickable links.
-        // Returns a document fragment containing text nodes and anchor elements.
-        if (!text) return document.createDocumentFragment();
-
+    // TEST-EXTRACT-CHECKTEXTLINKS-START
+    VcfUpgradePrecheckUI.renderTextWithLinks = function (text, broadcomOnly) {
         var fragment = document.createDocumentFragment();
+        if (!text) return fragment;
+        text = String(text);
+
         var lastIndex = 0;
-        var markdownRegex = /\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g;
-        var urlRegex = /(https:\/\/[^\s]+)/g;
-
-        // First pass: handle markdown links
-        var workingText = text;
-        var markdownMatches = [];
+        var links = /\[([^[\]\r\n]+)\]\((https?:\/\/[^\s<>"'()]+)\)|(https:\/\/[^\s<>"'()[\]]+)/gi;
         var match;
-
-        while ((match = markdownRegex.exec(text)) !== null) {
-            markdownMatches.push({
-                start: match.index,
-                end: match.index + match[0].length,
-                text: match[1],
-                url: match[2],
-                isMarkdown: true
-            });
-        }
-
-        // Second pass: handle plain URLs, skipping regions covered by markdown links
-        urlRegex.lastIndex = 0;
-        while ((match = urlRegex.exec(text)) !== null) {
-            // Skip if this URL is part of a markdown link
-            var inMarkdown = markdownMatches.some(function(md) {
-                return match.index >= md.start && match.index < md.end;
-            });
-            if (!inMarkdown) {
-                markdownMatches.push({
-                    start: match.index,
-                    end: match.index + match[0].length,
-                    text: match[1],
-                    url: match[1],
-                    isMarkdown: false
-                });
-            }
-        }
-
-        // Sort matches by position
-        markdownMatches.sort(function(a, b) { return a.start - b.start; });
-
-        // Build fragment with matches
-        lastIndex = 0;
-        for (var i = 0; i < markdownMatches.length; i++) {
-            var m = markdownMatches[i];
-
-            // Add text before this match
-            if (m.start > lastIndex) {
-                fragment.appendChild(document.createTextNode(text.substring(lastIndex, m.start)));
-            }
-
-            // Add the link
+        while ((match = links.exec(text)) !== null) {
+            var url = match[2] || match[3].replace(/[.,;:!?]+$/, "");
+            if (broadcomOnly && !/^https:\/\/knowledge\.broadcom\.com(?:[/?#]|$)/i.test(url)) continue;
+            if (match.index > lastIndex) fragment.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
             var link = document.createElement("a");
-            link.href = m.url;
+            link.href = url;
             link.target = "_blank";
             link.rel = "noopener noreferrer";
-            link.textContent = m.text;
+            link.textContent = match[1] || url;
             fragment.appendChild(link);
-
-            lastIndex = m.end;
+            lastIndex = match.index + (match[2] ? match[0].length : url.length);
         }
 
-        // Add remaining text
-        if (lastIndex < text.length) {
-            fragment.appendChild(document.createTextNode(text.substring(lastIndex)));
-        }
-
-        // If no links were found, just return a text node
-        if (fragment.childNodes.length === 0) {
-            fragment.appendChild(document.createTextNode(text));
-        }
-
+        if (lastIndex < text.length) fragment.appendChild(document.createTextNode(text.slice(lastIndex)));
         return fragment;
-    }
+    };
+
+    VcfUpgradePrecheckUI.appendCheckText = function (element, value) {
+        if (value === undefined || value === null) return;
+        var text = String(value);
+        if (/https:\/\/knowledge\.broadcom\.com/i.test(text)) {
+            element.appendChild(VcfUpgradePrecheckUI.renderTextWithLinks(text, true));
+        } else {
+            element.appendChild(document.createTextNode(text));
+        }
+    };
+
+    VcfUpgradePrecheckUI.checkTextToHtml = function (value) {
+        if (typeof value !== "string" || !/https:\/\/knowledge\.broadcom\.com/i.test(value)) return VcfUpgradePrecheckUI.escapeHtml(value);
+        return VcfUpgradePrecheckUI.textWithLinksToHtml(value, true);
+    };
+
+    VcfUpgradePrecheckUI.textWithLinksToHtml = function (text, broadcomOnly) {
+        var holder = document.createElement("div");
+        holder.appendChild(VcfUpgradePrecheckUI.renderTextWithLinks(text, broadcomOnly));
+        return holder.outerHTML.slice("<div>".length, -"</div>".length);
+    };
+    // TEST-EXTRACT-CHECKTEXTLINKS-END
 
     // A fetch() call rejects with a bare TypeError ("Failed to fetch"/"NetworkError...") when the
     // request never got a response at all - the local VcfUpgradePrecheck server isn't running, crashed,
@@ -393,15 +379,27 @@
         return err;
     }
 
-    VcfUpgradePrecheckUI.fetchJson = function (url, suppressErrorBanner) {
-        return fetch(url).then(function (resp) {
+    VcfUpgradePrecheckUI.fetchJson = function (url, suppressErrorBanner, { retryIfBusy = false } = {}) {
+        async function fetchResponse() {
+            var response = await fetch(url);
+            if (!retryIfBusy || response.status !== 429) return response;
+            var retryAfter = response.headers.get("Retry-After");
+            if (!/^\d+$/.test(retryAfter) || Number(retryAfter) > 5) return response;
+            if (response.body) await response.body.cancel();
+            await new Promise(function (resolve) { setTimeout(resolve, Number(retryAfter) * 1000); });
+            return fetch(url);
+        }
+
+        return fetchResponse().then(function (resp) {
             if (!resp.ok) {
                 var errorMsg = resp.status + " " + resp.statusText + " from " + url;
                 console.error("[VcfUpgradePrecheck API Error]", errorMsg);
+                var error = new Error(errorMsg);
+                error.status = resp.status;
                 if (resp.body && resp.body.cancel) {
-                    return resp.body.cancel().then(function () { throw new Error(errorMsg); });
+                    return resp.body.cancel().then(function () { throw error; });
                 }
-                throw new Error(errorMsg);
+                throw error;
             }
             return resp.json().catch(function(parseErr) {
                 console.error("[VcfUpgradePrecheck JSON Parse Error]", "Failed to parse response from " + url, parseErr);
@@ -431,7 +429,12 @@
         }
         return fetch(url, options).then(function (resp) {
             return resp.json().then(function (data) {
-                if (!resp.ok) throw new Error(data.error || (resp.status + " " + resp.statusText));
+                if (!resp.ok) {
+                    var error = new Error(data.error || (resp.status + " " + resp.statusText));
+                    error.status = resp.status;
+                    error.batchId = data.batchId;
+                    throw error;
+                }
                 return data;
             });
         }).catch(function (err) { throw VcfUpgradePrecheckUI.toFriendlyFetchError(err); });
@@ -605,7 +608,7 @@
             ManifestSequence: "Sequence", ManifestPublishedUtc: "Published (UTC)", ManifestAgeDays: "Age (days)",
             NodeHealth: "Node health", ServiceHealth: "Service health", UnhealthyServices: "Unhealthy services",
             ServiceEvidenceComplete: "Service evidence complete", ContainsSANStatus: "Name / SAN status",
-            MinimumDirectUpgradeVersion: "Min. direct upgrade", ReadyforUpgrade: "Upgrade ready",
+            MinimumDirectUpgradeVersion: "Minimum source version", ReadyforUpgrade: "Upgrade ready",
             InstalledVersion: "Installed version", DestinationVersion: "Target version", FailureReason: "Failure reason",
             ExpectedBomVersion: "Expected BOM", MigrationTargetComponent: "Migration target",
             MigrationTargetVersion: "Migration version", ContainsNamesStatus: "Name status",
@@ -699,15 +702,17 @@
     }
 
     VcfUpgradePrecheckUI.renderErrorCell = function (td, value) {
-        var groups = VcfUpgradePrecheckUI.groupErrorMessages(value);
+        var groups = /https:\/\/knowledge\.broadcom\.com/i.test(value) ? null : VcfUpgradePrecheckUI.groupErrorMessages(value);
         if (!groups) {
-            td.textContent = value === undefined || value === null ? "" : value;
+            VcfUpgradePrecheckUI.appendCheckText(td, value);
             return;
         }
         var list = document.createElement("ul");
         list.className = "error-message-list";
         groups.forEach(function (group) {
-            list.appendChild(VcfUpgradePrecheckUI.el("li", null, VcfUpgradePrecheckUI.buildErrorGroupLine(group)));
+            var item = VcfUpgradePrecheckUI.el("li");
+            VcfUpgradePrecheckUI.appendCheckText(item, VcfUpgradePrecheckUI.buildErrorGroupLine(group));
+            list.appendChild(item);
         });
         td.appendChild(list);
     }
@@ -782,10 +787,10 @@
 
     VcfUpgradePrecheckUI.renderDetailsListItem = function (item) {
         var li = document.createElement("li");
-        if (/^https:\/\/[^\s]+$/.test(item)) {
+        if (/^https:\/\/[^\s]+$/.test(item) && !/^https:\/\/knowledge\.broadcom\.com/i.test(item)) {
             li.appendChild(VcfUpgradePrecheckUI.renderTextWithLinks(item));
         } else {
-            li.textContent = item;
+            VcfUpgradePrecheckUI.appendCheckText(li, item);
         }
         return li;
     };
@@ -804,7 +809,9 @@
         (value.preview || []).forEach(function (line) {
             var entry = VcfUpgradePrecheckUI.el("span", "cell-details-preview");
             entry.appendChild(VcfUpgradePrecheckUI.el("strong", null, line.label));
-            entry.appendChild(VcfUpgradePrecheckUI.el("span", null, line.text));
+            var text = VcfUpgradePrecheckUI.el("span");
+            VcfUpgradePrecheckUI.appendCheckText(text, line.text);
+            entry.appendChild(text);
             summary.appendChild(entry);
         });
         details.appendChild(summary);
@@ -837,7 +844,9 @@
                         var tr = document.createElement("tr");
                         cells.forEach(function (cellText, index) {
                             var statusClass = group.columns[index] === "Status" ? VcfUpgradePrecheckUI.rowStatusClass(cellText, "Status") : null;
-                            tr.appendChild(VcfUpgradePrecheckUI.el("td", statusClass, cellText));
+                            var cell = VcfUpgradePrecheckUI.el("td", statusClass);
+                            VcfUpgradePrecheckUI.appendCheckText(cell, cellText);
+                            tr.appendChild(cell);
                         });
                         tbody.appendChild(tr);
                     });
@@ -883,14 +892,14 @@
                 var tableRows = group.rows.map(function (cells) {
                     return "<tr>" + cells.map(function (cellText, index) {
                         var statusClass = group.columns[index] === "Status" ? VcfUpgradePrecheckUI.rowStatusClass(cellText, "Status") : null;
-                        return "<td" + (statusClass ? " class=\"" + statusClass + "\"" : "") + ">" + VcfUpgradePrecheckUI.escapeHtml(cellText) + "</td>";
+                        return "<td" + (statusClass ? " class=\"" + statusClass + "\"" : "") + ">" + VcfUpgradePrecheckUI.checkTextToHtml(cellText) + "</td>";
                     }).join("") + "</tr>";
                 }).join("");
                 return "<div class=\"cell-details-label\">" + VcfUpgradePrecheckUI.escapeHtml(group.label) + "</div><table class=\"cell-details-table\"><thead><tr>" + head + "</tr></thead><tbody>" + tableRows + "</tbody></table>";
             }
             var items = group.items.map(function (item) {
-                var encoded = VcfUpgradePrecheckUI.escapeHtml(item);
-                if (/^https:\/\/[^\s]+$/.test(item)) {
+                var encoded = VcfUpgradePrecheckUI.checkTextToHtml(item);
+                if (/^https:\/\/[^\s]+$/.test(item) && !/^https:\/\/knowledge\.broadcom\.com/i.test(item)) {
                     encoded = '<a href="' + encoded + '" target="_blank" rel="noopener noreferrer">' + encoded + '</a>';
                 }
                 return "<li>" + encoded + "</li>";
@@ -903,7 +912,7 @@
         }).join("");
         var badgeLine = badges ? "<span class=\"cell-badges\">" + badges + "</span>" : "";
         var preview = (value.preview || []).map(function (line) {
-            return '<span class="cell-details-preview"><strong>' + VcfUpgradePrecheckUI.escapeHtml(line.label) + '</strong><span>' + VcfUpgradePrecheckUI.escapeHtml(line.text) + '</span></span>';
+            return '<span class="cell-details-preview"><strong>' + VcfUpgradePrecheckUI.escapeHtml(line.label) + '</strong><span>' + VcfUpgradePrecheckUI.checkTextToHtml(line.text) + '</span></span>';
         }).join("");
         var heading = VcfUpgradePrecheckUI.escapeHtml(value.summary) + badgeLine + preview;
         var content = (value.action ? VcfUpgradePrecheckUI.upgradeActionToHtml(value.action) : "") + body;
@@ -1002,7 +1011,6 @@
                 if ((row.Status || row.OverallStatus) !== "Pass") messages.push(row.Detail, row.NameDetail);
                 return messages;
             }).filter(Boolean)));
-            if (node.role === "PROXY_VM") findings.push("The expiry check covers platform certificates.");
             function evidence(row) {
                 return [
                     row.IssuedTo || "—",
@@ -1061,19 +1069,24 @@
         var definitions = new Map();
         rows.forEach(function (row) {
             var name = text(row[nameKey], "N/A");
-            if (!definitions.has(name)) definitions.set(name, { levels: new Map(), entries: new Map() });
+            if (!definitions.has(name)) definitions.set(name, { levels: new Map(), entries: new Map(), verification: [] });
             var definition = definitions.get(name);
             var level = text(row.Criticality, "UNKNOWN").toUpperCase();
             var resource = text(row.Resource, "N/A");
             var start = text(row[startKey], "");
+            if (row.Action) definition.verification.push([resource, level, start, row["Alert ID"] || "", row.Action]);
             definition.levels.set(level, (definition.levels.get(level) || 0) + 1);
             var key = resource + "\u0000" + level;
-            if (!definition.entries.has(key)) definition.entries.set(key, { resource: resource, level: level, hits: 0, first: null, last: null });
+            if (!definition.entries.has(key)) definition.entries.set(key, { resource: resource, level: level, hits: 0, first: null, last: null, firstTime: null, lastTime: null });
             var entry = definition.entries.get(key);
             entry.hits += 1;
-            if (start === "") return;
-            if (entry.first === null || start < entry.first) entry.first = start;
-            if (entry.last === null || start > entry.last) entry.last = start;
+            var utc = /^(?!0000)\d{4}-\d{2}-\d{2}(?:[ T](\d{2}:\d{2}:\d{2})(?:\.(\d{1,7}))?Z)?$/.exec(start);
+            if (!utc) return;
+            var instant = Date.parse(start.replace(" ", "T"));
+            if (!Number.isFinite(instant) || new Date(instant).toISOString().slice(0, 10) !== start.slice(0, 10)) return;
+            var time = start.slice(0, 10) + "T" + (utc[1] || "00:00:00") + "." + (utc[2] || "").padEnd(7, "0");
+            if (entry.firstTime === null || time < entry.firstTime || (time === entry.firstTime && start < entry.first)) { entry.first = start; entry.firstTime = time; }
+            if (entry.lastTime === null || time > entry.lastTime || (time === entry.lastTime && start > entry.last)) { entry.last = start; entry.lastTime = time; }
         });
         return Array.from(definitions.keys()).sort(compare).map(function (name) {
             var definition = definitions.get(name);
@@ -1085,7 +1098,11 @@
             }).map(function (entry) {
                 return [entry.resource, entry.level, String(entry.hits), entry.first || "N/A", entry.last || "N/A"];
             });
-            var cell = { kind: "details", open: false, summary: name, badges: badges, groups: [{ label: "Affected resources", columns: ["Resource", "Criticality", "Hits", "First seen", "Last seen"], rows: tableRows }] };
+            var groups = [{ label: "Affected resources", columns: ["Resource", "Criticality", "Hits", "First seen", "Last seen"], rows: tableRows }];
+            if (definition.verification.length) {
+                groups.push({ label: "Alerts to verify", columns: ["Resource", "Criticality", "Started (UTC)", "Alert ID", "Action"], rows: definition.verification });
+            }
+            var cell = { kind: "details", open: false, summary: name, badges: badges, groups: groups };
             var grouped = {};
             grouped[nameKey] = cell;
             return grouped;
@@ -1552,6 +1569,7 @@
     VcfUpgradePrecheckUI.sortResultRows = function (result) {
         var rows = result.rows;
         if (!Array.isArray(rows) || rows.length < 2) return rows;
+        if (result.checkId === "esx_manager_dns_readiness") return sortRowsByText(rows, ["Object"]);
         if (result.checkId === "aria_ops_upgrade_health") return sortRowsByText(rows, ["Node", "Check"]);
         if (result.checkId === "ops_certificate_expiration") return sortRowsByText(rows, ["Component", "Endpoint"]);
         if (result.checkId === "ops_health") return sortRowsByText(rows, ["Node", "Service"]);
@@ -1628,6 +1646,19 @@
         var coverageRows = rows.filter(function (row) { return row.Assessment === "Supplemental coverage"; });
         rows = rows.filter(function (row) { return row.Assessment !== "Supplemental coverage" && row.Assessment !== "Overall/category collection"; });
         rows.forEach(function (row) {
+            if (!row.Assessment && Object.prototype.hasOwnProperty.call(row, "OverallHealthStatus")) {
+                var health = String(row.OverallHealthStatus || "").toLowerCase();
+                var status = "Warning";
+                if (["green", "passed", "info"].includes(health)) status = "Pass";
+                if (["red", "failed"].includes(health)) status = "Fail";
+                row = {
+                    ClusterName: row.ClusterName,
+                    Assessment: "Overall/category health",
+                    Status: status,
+                    Detail: row.OverallHealthDescription,
+                    SubTasks: row.SubTasks
+                };
+            }
             var name = row.ClusterName || "Not tied to a cluster";
             if (!clusters.has(name)) clusters.set(name, { HostName: name, rows: [], overall: null, tests: [] });
             var cluster = clusters.get(name);
@@ -1702,7 +1733,7 @@
             }
             var subTasks = target.overall && target.overall.SubTasks;
             var subTaskText = Array.isArray(subTasks) ? subTasks.join("; ") : String(subTasks || "");
-            if (target.overall && target.overall.Status !== "Pass" && target.overall.Detail) {
+            if (target.overall && target.overall.Detail && (target.overall.Status !== "Pass" || !target.tests.length)) {
                 body.appendChild(VcfUpgradePrecheckUI.el("div", "rows-caption", target.overall.Detail));
             }
             if (subTaskText && subTaskText !== "N/A") {
@@ -1985,9 +2016,26 @@
         var table = VcfUpgradePrecheckUI.renderRowsTable(displayRows, true);
         table.classList.add("fleet-backup-table");
         wrap.appendChild(table);
-        if (displayRows.some(function (row) { return row.Result === "Not configured"; })) {
-            wrap.appendChild(VcfUpgradePrecheckUI.el("p", "fleet-backup-remediation",
-                "Application-level backups are not configured for these components. This may be expected if you use image-based backups, which PreCheck cannot verify."));
+        var notConfigured = new Set(displayRows.filter(function (row) { return row.Result === "Not configured"; })
+            .map(function (row) { return row.Component; }));
+        if (notConfigured.size) {
+            var notes = ["Application-level backups are not configured for these components. Confirm the backup method is supported for each component and planned upgrade."];
+            if (notConfigured.has("Fleet Manager (Management Node)")) {
+                notes.push("For the Management Node on VCF Operations 9.0.0.0 or 9.0.1.0, use an image-based backup stored outside the appliance. For other builds, open a Broadcom Support case with the installed build and recovery scenario. Confirm the supported backup and restore procedure before relying on the backup. [Management Node backup guidance (KB 420088)](https://knowledge.broadcom.com/external/article/420088)");
+            }
+            var sftpComponents = Array.from(notConfigured).filter(function (component) {
+                return component === "VCF Automation" || component === "VCF Identity Broker";
+            });
+            if (sftpComponents.length) {
+                notes.push("Configure native SFTP backups for " + sftpComponents.join(" and ") +
+                    ". Verify a fresh backup in the repository and use the documented component restore procedure. [Configure SFTP backups (KB 455965)](https://knowledge.broadcom.com/external/article/455965)");
+            }
+            notes.push("Verify you can retrieve a current backup while the source is offline and test an isolated restore.");
+            notes.forEach(function (note) {
+                var paragraph = VcfUpgradePrecheckUI.el("p", "fleet-backup-remediation");
+                paragraph.appendChild(VcfUpgradePrecheckUI.renderTextWithLinks(note));
+                wrap.appendChild(paragraph);
+            });
         }
         if (displayRows.some(function (row) { return ["Fail", "Warning", "Error"].includes(row.Result); }) && result.remediation) {
             wrap.appendChild(VcfUpgradePrecheckUI.el("p", "fleet-backup-label", "Next steps"));
@@ -2118,6 +2166,7 @@
     };
 
     VcfUpgradePrecheckUI.renderRowKbLinks = function (column, value) {
+        if (typeof value === "string" && /https:\/\/knowledge\.broadcom\.com/i.test(value)) return VcfUpgradePrecheckUI.renderTextWithLinks(value, true);
         if (typeof value !== "string" || !["Detail", "Action", "BiosRecommendation"].includes(column)) return null;
         var pattern = column === "BiosRecommendation" ? /(?<!\[)\bKB (313152)\b/ : /(?<!\[)\bKB (454682|327195)\b/;
         var parts = value.split(pattern);
@@ -2214,7 +2263,7 @@
                 if (column === "Error") {
                     var groups = VcfUpgradePrecheckUI.groupErrorMessages(value);
                     if (groups) {
-                        var items = groups.map(function (group) { return "<li>" + VcfUpgradePrecheckUI.escapeHtml(VcfUpgradePrecheckUI.buildErrorGroupLine(group)) + "</li>"; }).join("");
+                        var items = groups.map(function (group) { return "<li>" + VcfUpgradePrecheckUI.checkTextToHtml(VcfUpgradePrecheckUI.buildErrorGroupLine(group)) + "</li>"; }).join("");
                         return "<td" + classAttr + "><ul class=\"error-message-list\">" + items + "</ul></td>";
                     }
                 }
@@ -2229,6 +2278,10 @@
     // <details> per host, a key/value summary table for scalar fields, and a rows-table per
     // array-valued field (NetworkAdapters, StorageAdapters, ScsiDevices, etc.).
     VcfUpgradePrecheckUI.hostDetailFieldLabel = function (fieldName, host) {
+        if (fieldName === "DB free bytes") return "Free space on /storage/db";
+        if (fieldName === "Package requirement bytes") return "Upgrade package space requirement";
+        if (fieldName === "PostgreSQL data" || fieldName === "PostgreSQL replication") return fieldName;
+        if (fieldName === "FailureReasons" && host && host["DB free bytes"] !== undefined) return "Findings";
         if (fieldName === "CpuCompatibility") {
             return "VCF 9.1 CPU Compatibility";
         }
@@ -2402,6 +2455,13 @@
         if (fieldName === "CpuDeprecationStatus" && value === "None") {
             return "Not Deprecated";
         }
+        if (fieldName === "DB free bytes" || fieldName === "Package requirement bytes") {
+            var bytes = String(value);
+            if (/^\d+$/.test(bytes)) {
+                var gib = (Number(bytes) / (1024 ** 3)).toFixed(2);
+                return gib + " GiB (" + bytes.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + " bytes)";
+            }
+        }
         return value;
     }
 
@@ -2426,12 +2486,23 @@
     };
 
     VcfUpgradePrecheckUI.splitHostDetailFields = function (host) {
+        if (host["Virtual Hardware"] !== undefined && host["Effective Minimum"] !== undefined) {
+            var labels = { "Virtual Hardware": "Hardware version", "Effective Minimum": "Minimum used", Detail: "Finding" };
+            return {
+                summaryFields: Object.keys(labels).filter(function (key) {
+                    return host[key] !== undefined;
+                }).map(function (key) {
+                    return [key, host[key], labels[key]];
+                }),
+                arrayFields: []
+            };
+        }
         var summaryFields = [];
         var arrayFields = [];
         var comparison = host.BiosCertificationComparison;
         var recommendation = VcfUpgradePrecheckUI.biosRecommendation(comparison);
         Object.keys(host).forEach(function (key) {
-            if (key === "HostName" || key === "ClusterName" || key === "GroupName" || key === "BiosCertificationComparison") return;
+            if (key === "HostName" || key === "ClusterName" || key === "ClusterId" || key === "GroupName" || key === "BiosCertificationComparison" || (key === "Status" && host["VM ID"])) return;
             if (comparison && comparison.RecommendedRevision && (key === "Note" || key === "BiosRemediation")) return;
             if (Array.isArray(host[key])) {
                 if (key === "Components" && host[key].length && host[key][0].CurrentlyUsedByvSAN !== undefined) {
@@ -2479,24 +2550,20 @@
     }
 
     VcfUpgradePrecheckUI.groupHostDetailsByCluster = function (hostDetails) {
-        var clusters = Object.create(null);
-        var order = [];
+        var clusters = new Map();
         hostDetails.forEach(function (host) {
             var clusterName = host.ClusterName || VcfUpgradePrecheckUI.UNGROUPED_CLUSTER_LABEL;
-            if (!clusters[clusterName]) {
-                clusters[clusterName] = [];
-                order.push(clusterName);
-            }
-            clusters[clusterName].push(host);
+            var key = host.ClusterId ? "id:" + host.ClusterId : "name:" + clusterName;
+            if (!clusters.has(key)) clusters.set(key, { key: key, clusterName: clusterName, hosts: [] });
+            clusters.get(key).hosts.push(host);
         });
-        order.sort(function (a, b) { return a.localeCompare(b); });
-        return order.map(function (clusterName) {
-            var hosts = clusters[clusterName].slice().sort(function (a, b) {
-                return String(a.HostName).localeCompare(String(b.HostName));
-            });
-            return { clusterName: clusterName, hosts: hosts };
+        return Array.from(clusters.values()).sort(function (a, b) {
+            return a.clusterName.localeCompare(b.clusterName) || a.key.localeCompare(b.key);
+        }).map(function (group) {
+            group.hosts.sort(function (a, b) { return String(a.HostName).localeCompare(String(b.HostName)); });
+            return group;
         });
-    }
+    };
 
     VcfUpgradePrecheckUI.performanceNow = function () {
         return typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -2585,9 +2652,13 @@
         var lead = VcfUpgradePrecheckUI.biosRecommendationLead(fieldName, value, host);
         var statusClass = VcfUpgradePrecheckUI.hostDetailFieldClass(fieldName, fieldValue, host);
         var cell = VcfUpgradePrecheckUI.el("td", statusClass);
-        if (lead) cell.appendChild(VcfUpgradePrecheckUI.el("strong", null, lead));
+        if (lead) {
+            var emphasis = VcfUpgradePrecheckUI.el("strong");
+            VcfUpgradePrecheckUI.appendCheckText(emphasis, lead);
+            cell.appendChild(emphasis);
+        }
         var remainder = value.slice(lead.length);
-        var links = fieldName === "BiosRecommendation" && VcfUpgradePrecheckUI.renderRowKbLinks(fieldName, remainder);
+        var links = VcfUpgradePrecheckUI.renderRowKbLinks(fieldName, remainder);
         cell.appendChild(links || document.createTextNode(remainder));
         return cell;
     };
@@ -2599,7 +2670,7 @@
         summaryTable.className = "host-detail-summary";
         fields.summaryFields.forEach(function (pair) {
             var tr = document.createElement("tr");
-            tr.appendChild(VcfUpgradePrecheckUI.el("th", null, VcfUpgradePrecheckUI.hostDetailFieldLabel(pair[0], host)));
+            tr.appendChild(VcfUpgradePrecheckUI.el("th", null, pair[2] || VcfUpgradePrecheckUI.hostDetailFieldLabel(pair[0], host)));
             tr.appendChild(VcfUpgradePrecheckUI.renderHostDetailSummaryCell(pair[0], pair[1], host));
             summaryTable.appendChild(tr);
         });
@@ -2625,6 +2696,12 @@
     VcfUpgradePrecheckUI.renderHostDetailCard = function (host, hostKey, eager) {
         var details = document.createElement("details");
         details.className = "host-details";
+        if (host["Virtual Hardware"] !== undefined) details.dataset.virtualHardware = host["Virtual Hardware"];
+        if (host["VMware Tools"] !== undefined) {
+            details.dataset.toolsRelease = host["Tools Release"] || "";
+            details.dataset.vmwareTools = host["VMware Tools"] || "";
+            details.dataset.toolsUpdate = host["Tools Update"] || "";
+        }
         details.open = !!VcfUpgradePrecheckUI.expandedHostKeys[hostKey];
         var body = null;
         function loadBody() {
@@ -2644,7 +2721,8 @@
         });
         var summary = VcfUpgradePrecheckUI.el("summary", null, host.HostName);
         if (host.Status) {
-            summary.appendChild(VcfUpgradePrecheckUI.el("span", VcfUpgradePrecheckUI.hostStatusBadgeClass(host.Status), host.Status));
+            var statusLabel = VcfUpgradePrecheckUI.hostDetailStatusLabel(host.Status, host["VM ID"] ? "VMs" : "");
+            summary.appendChild(VcfUpgradePrecheckUI.el("span", VcfUpgradePrecheckUI.hostStatusBadgeClass(host.Status), statusLabel));
         }
         var cpuStatus = VcfUpgradePrecheckUI.hostCpuStatus(host);
         if (cpuStatus) {
@@ -2909,7 +2987,7 @@
             rows.some(function (row) { return row.Status === "Pass" || row.Status === "Informational"; }) ? "Pass" : "Skipped";
     };
 
-    VcfUpgradePrecheckUI.CLUSTER_STATUS_BADGE_CLASS = { Pass: "cluster-badge compatible", Warning: "cluster-badge deprecated", Fail: "cluster-badge unsupported", Error: "cluster-badge error", Skipped: "cluster-badge neutral", Informational: "cluster-badge neutral" };
+    VcfUpgradePrecheckUI.CLUSTER_STATUS_BADGE_CLASS = { Pass: "cluster-badge compatible", Warning: "cluster-badge deprecated", Fail: "cluster-badge unsupported", Error: "cluster-badge error", Skipped: "cluster-badge neutral", Informational: "cluster-badge informational" };
 
     VcfUpgradePrecheckUI.hostStatusBadgeClass = function (status) {
         return VcfUpgradePrecheckUI.CLUSTER_STATUS_BADGE_CLASS[status] || VcfUpgradePrecheckUI.CLUSTER_STATUS_BADGE_CLASS.Error;
@@ -2951,6 +3029,8 @@
         var BARS = ".host-summary-bar";
         var CHIPS = ".host-summary-bar > .cluster-badge";
         var HIDE_PASS_ABOVE = 20;
+        var vmSearchValues = new WeakMap();
+        var vmSearchDisclosures = new WeakMap();
         function chipKey(chip) {
             if (chip.hasAttribute("data-chip-key")) return chip.getAttribute("data-chip-key");
             var status = (chip.getAttribute("data-chip-status") || "").toLowerCase();
@@ -2993,6 +3073,38 @@
             }
             return rows;
         }
+        function vmEvidence(item) {
+            if (!vmSearchValues.has(item)) {
+                var name = item.firstElementChild.firstChild.textContent.trim();
+                var release = item.dataset.toolsRelease || "";
+                var tools = item.dataset.vmwareTools || "";
+                var update = item.dataset.toolsUpdate || "";
+                var hardware = item.dataset.virtualHardware;
+                if (!item.hasAttribute("data-vmware-tools") && !item.hasAttribute("data-virtual-hardware")) {
+                    item.querySelectorAll(".host-detail-summary tr").forEach(function (row) {
+                        if (row.cells[0].textContent === "Tools Release") release = row.cells[1].textContent;
+                        if (row.cells[0].textContent === "VMware Tools") tools = row.cells[1].textContent;
+                        if (row.cells[0].textContent === "Tools Update") update = row.cells[1].textContent;
+                        if (["Virtual Hardware", "Hardware version"].includes(row.cells[0].textContent)) hardware = row.cells[1].textContent;
+                    });
+                }
+                release = release.trim();
+                var releaseFamily = /^(\d+\.\d+)(?:\.|$)/.exec(release);
+                var reportedVersion = tools.match(/\bversion:\s*(\S+)/i);
+                var hardwareVersion = /^vmx-(\d{1,9})$/i.exec((hardware || "").trim());
+                if (hardware !== undefined) hardware = hardwareVersion ? Number(hardwareVersion[1]) : null;
+                vmSearchValues.set(item, {
+                    name: name.toLowerCase(),
+                    toolsRelease: release,
+                    toolsFamily: releaseFamily ? releaseFamily[1] + ".x" : "",
+                    toolsVersion: reportedVersion ? reportedVersion[1] : "",
+                    hardware: hardware,
+                    status: tools.split(/,| \(Guest Managed\)/)[0],
+                    update: update
+                });
+            }
+            return vmSearchValues.get(item);
+        }
         function hiddenText(bar, items, rows) {
             var hidden = items.filter(function (item) {
                 return item.classList.contains("summary-filter-hidden") && !(item.parentElement && item.parentElement.closest(".summary-filter-hidden"));
@@ -3009,24 +3121,53 @@
         }
         function apply(bar) {
             var off = offKeys(bar);
+            var search = bar.querySelector(".vm-summary-search");
+            var query = search ? search.value.trim().toLowerCase() : "";
+            var toolsFilter = bar.querySelector(".vm-tools-filter");
+            var toolsStatus = toolsFilter ? toolsFilter.value : "";
+            var toolsReleaseFilter = bar.querySelector(".vm-tools-release-filter");
+            var [toolsReleaseField, toolsReleaseValue] = toolsReleaseFilter ? toolsReleaseFilter.value.split(":") : [];
+            var hardwareFilter = bar.querySelector(".vm-hardware-filter");
+            var hardwareSelection = hardwareFilter ? hardwareFilter.value : "";
+            var hardwareMinimum = hardwareSelection.startsWith("min:") ? Number(hardwareSelection.slice(4)) : null;
+            var vmFilterActive = !!(query || toolsStatus || toolsReleaseField || hardwareSelection);
             Array.prototype.forEach.call(bar.children, function (chip) {
                 if (!chipKey(chip)) return;
                 var total = chipKey(chip) === "total";
-                var active = total ? !off.length : off.indexOf(chipKey(chip)) === -1;
+                var active = total ? !off.length && !vmFilterActive : off.indexOf(chipKey(chip)) === -1;
                 chip.classList.toggle("summary-chip-off", !total && !active);
                 chip.setAttribute("aria-pressed", String(active));
                 chip.setAttribute("aria-label", chip.textContent.trim() + (total ? ". Show all results" : active ? ". Shown. Select to hide" : ". Hidden. Select to show"));
                 chip.setAttribute("title", total ? "Show all results" : active ? "Hide these results" : "Show these results");
             });
             var items = scopeItems(bar);
-            function hiddenByKey(item) {
+            function hiddenByFilter(item) {
                 var key = itemKey(item);
-                return !!key && off.indexOf(key) !== -1;
+                if (key && off.indexOf(key) !== -1) return true;
+                if (!vmFilterActive) return false;
+                var evidence = vmEvidence(item);
+                var hardware = evidence.hardware;
+                var hardwareMismatch = hardwareMinimum !== null
+                    ? typeof hardware !== "number" || hardware < hardwareMinimum
+                    : hardwareSelection && String(hardware ?? "unknown") !== hardwareSelection;
+                return (toolsStatus && evidence.status !== toolsStatus && evidence.update !== toolsStatus) ||
+                    (toolsReleaseField && evidence[toolsReleaseField] !== toolsReleaseValue) ||
+                    hardwareMismatch ||
+                    (query && !evidence.name.includes(query));
             }
             items.forEach(function (item) {
-                var leaves = Array.prototype.slice.call(item.querySelectorAll(ITEMS));
-                var hidden = item.hasAttribute("data-chip-key") || !leaves.length ? hiddenByKey(item) : leaves.every(hiddenByKey);
+                var leaves = Array.prototype.slice.call(item.querySelectorAll(search ? ".host-details" : ITEMS));
+                var hidden = item.hasAttribute("data-chip-key") || !leaves.length ? hiddenByFilter(item) : leaves.every(hiddenByFilter);
                 item.classList.toggle("summary-filter-hidden", hidden);
+                if (search && leaves.length) {
+                    if (vmFilterActive) {
+                        if (!vmSearchDisclosures.has(item)) vmSearchDisclosures.set(item, item.open);
+                        if (!hidden) item.open = true;
+                    } else if (vmSearchDisclosures.has(item)) {
+                        item.open = vmSearchDisclosures.get(item);
+                        vmSearchDisclosures.delete(item);
+                    }
+                }
             });
             items.forEach(function (item) {
                 var heading = item.firstElementChild;
@@ -3053,7 +3194,6 @@
                 if (heading.parentElement !== firstRow) firstRow.prepend(heading);
                 heading.rowSpan = visibleRows.length || group.rows.length;
             });
-            var hidden = hiddenText(bar, items, rows);
             var visibility = bar.querySelector(".summary-filter-status");
             if (!visibility) {
                 visibility = doc.createElement("span");
@@ -3068,45 +3208,212 @@
             var nounMatch = totalChip && totalChip.textContent.trim().match(/^\d+ (.+) Total$/);
             var noun = nounMatch ? nounMatch[1].toLowerCase() : leaves.length ? "groups" : "rows";
             var visibilityText = counted.length ? "Showing " + visibleCount + " of " + counted.length + " " + noun + " · " : "";
-            visibilityText += hidden ? hidden + " hidden by filters" : "Filters active";
+            if (search) {
+                visibilityText = visibleCount ? "Showing " + visibleCount + " of " + counted.length + " VMs" : "No VMs match the current filters.";
+            } else {
+                var hidden = hiddenText(bar, items, rows);
+                visibilityText += hidden ? hidden + " hidden by filters" : "Filters active";
+            }
             if (visibility.textContent !== visibilityText) visibility.textContent = visibilityText;
-            visibility.hidden = !off.length;
+            var filtered = !!(off.length || vmFilterActive);
+            visibility.hidden = !filtered;
             var reset = bar.querySelector(".summary-show-all");
             if (!reset) {
                 reset = doc.createElement("button");
                 reset.type = "button";
                 reset.className = "summary-show-all";
                 reset.addEventListener("click", function () {
-                    bar.setAttribute("data-chips-off", "");
-                    apply(bar);
+                    resetBar(bar);
+                    if (search) search.focus();
                 });
                 bar.appendChild(reset);
             }
-            reset.hidden = !off.length;
+            reset.hidden = !filtered;
             if (reset.textContent !== "Show all") reset.textContent = "Show all";
-            bar.classList.toggle("summary-hint-active", off.length > 0);
-            bar.setAttribute("data-chip-hint", off.length ? "" : "Select a status to filter results");
+            bar.classList.toggle("summary-hint-active", filtered);
+            bar.setAttribute("data-chip-hint", filtered ? "" : "Select a status to filter results");
+        }
+        function resetBar(bar) {
+            var search = bar.querySelector(".vm-summary-search");
+            if (search) search.value = "";
+            bar.querySelectorAll(".vm-tools-filter, .vm-tools-release-filter, .vm-hardware-filter").forEach(function (filter) {
+                filter.value = "";
+            });
+            bar.setAttribute("data-chips-off", "");
+            apply(bar);
         }
         function toggle(chip) {
             var key = chipKey(chip);
             var bar = chip.parentElement;
             if (!key) return;
+            if (key === "total") {
+                resetBar(bar);
+                return;
+            }
             var off = offKeys(bar);
-            if (key === "total") off = [];
-            else if (off.indexOf(key) === -1) off.push(key);
+            if (off.indexOf(key) === -1) off.push(key);
             else off.splice(off.indexOf(key), 1);
             bar.setAttribute("data-chips-off", off.join(","));
             apply(bar);
         }
+        function appendOption(select, label, value) {
+            var option = doc.createElement("option");
+            option.value = value;
+            option.textContent = label;
+            select.appendChild(option);
+        }
+        function createVmSearch(applyFilter) {
+            var search = doc.createElement("input");
+            search.type = "search";
+            search.className = "vm-summary-search";
+            search.placeholder = "Search VM names";
+            search.setAttribute("aria-label", search.placeholder);
+            search.autocomplete = "off";
+            search.addEventListener("input", applyFilter);
+            return search;
+        }
+        function appendHardwareFilter(bar, versions) {
+            var select = doc.createElement("select");
+            select.className = "vm-hardware-filter";
+            select.setAttribute("aria-label", "Hardware version");
+            appendOption(select, "All hardware versions", "");
+
+            var sortedVersions = Array.from(new Set(versions.filter(function (version) {
+                return typeof version === "number";
+            }))).sort(function (first, second) { return first - second; });
+            if (sortedVersions.length) {
+                var exact = doc.createElement("optgroup");
+                exact.label = "Exact version";
+                var minimum = doc.createElement("optgroup");
+                minimum.label = "Version or newer";
+                sortedVersions.forEach(function (version) {
+                    var label = "vmx-" + String(version).padStart(2, "0");
+                    appendOption(exact, label, String(version));
+                    appendOption(minimum, label + " or newer", "min:" + version);
+                });
+                select.append(exact, minimum);
+            }
+            if (versions.some(function (version) { return typeof version !== "number"; })) {
+                appendOption(select, "Unknown hardware version", "unknown");
+            }
+            select.addEventListener("change", function () { apply(bar); });
+            bar.appendChild(select);
+        }
+        function appendToolsReleaseFilter(bar, evidence) {
+            var select = doc.createElement("select");
+            select.className = "vm-tools-release-filter";
+            select.setAttribute("aria-label", "Tools release");
+            appendOption(select, "All Tools releases", "");
+
+            [
+                { field: "toolsFamily", label: "Release family" },
+                { field: "toolsRelease", label: "Exact release" },
+                { field: "toolsVersion", label: "Reported version number" }
+            ].forEach(function (group) {
+                var values = Array.from(new Set(evidence.map(function (vm) {
+                    return vm[group.field];
+                }).filter(Boolean))).sort(function (first, second) {
+                    return first.localeCompare(second, undefined, { numeric: true });
+                });
+                if (!values.length) return;
+                var options = doc.createElement("optgroup");
+                options.label = group.label;
+                values.forEach(function (value) {
+                    var label = group.field === "toolsVersion" ? "Version " + value : value;
+                    appendOption(options, label, group.field + ":" + value);
+                });
+                select.appendChild(options);
+            });
+            select.addEventListener("change", function () { apply(bar); });
+            bar.appendChild(select);
+        }
         function initBar(bar) {
             if (bar.hasAttribute("data-chip-init") || !filterKeys(bar).length) return;
             bar.setAttribute("data-chip-init", "true");
-            var leaves = scopeItems(bar).filter(function (item) { return !item.querySelector(ITEMS); });
-            var hasProblem = leaves.some(function (item) { var key = itemKey(item); return key && key !== "compatible"; });
-            if (filterKeys(bar).indexOf("compatible") !== -1 && leaves.length > HIDE_PASS_ABOVE && hasProblem) {
-                bar.setAttribute("data-chips-off", "compatible");
+            var label = bar.querySelector(".host-summary-label");
+            if (label && label.textContent === "VMs") {
+                bar.removeAttribute("data-chips-off");
+                var evidence = scopeItems(bar).filter(function (item) {
+                    return item.matches(".host-details");
+                }).map(vmEvidence);
+                var versions = evidence.map(function (vm) { return vm.hardware; });
+                var hardwareReport = versions.some(function (version) { return version !== undefined; });
+                bar.appendChild(createVmSearch(function () { apply(bar); }));
+                if (hardwareReport) {
+                    appendHardwareFilter(bar, versions);
+                } else {
+                    appendToolsReleaseFilter(bar, evidence);
+                    var toolsFilter = doc.createElement("select");
+                    toolsFilter.className = "vm-tools-filter";
+                    toolsFilter.setAttribute("aria-label", "Tools status");
+                    ["All Tools statuses", "Not installed", "Not running", "Update available"].forEach(function (label, index) {
+                        appendOption(toolsFilter, label, index ? label : "");
+                    });
+                    toolsFilter.addEventListener("change", function () { apply(bar); });
+                    bar.appendChild(toolsFilter);
+                }
+            } else {
+                var leaves = scopeItems(bar).filter(function (item) { return !item.querySelector(ITEMS); });
+                var hasProblem = leaves.some(function (item) { var key = itemKey(item); return key && key !== "compatible"; });
+                if (filterKeys(bar).indexOf("compatible") !== -1 && leaves.length > HIDE_PASS_ABOVE && hasProblem) {
+                    bar.setAttribute("data-chips-off", "compatible");
+                }
             }
             apply(bar);
+        }
+        function initAdapterTable(table) {
+            var entries = [];
+            var adapterTypes = new Set();
+            Array.prototype.forEach.call(table.rows, function (row) {
+                var vm = row.querySelector('td[data-label="VM"]');
+                var adapter = row.querySelector('td[data-label="Adapter Type"]');
+                if (!vm || !adapter) return;
+                var type = adapter.textContent.trim();
+                if (type) adapterTypes.add(type);
+                entries.push({ row: row, vm: vm.textContent.trim().toLowerCase(), type: type });
+            });
+            if (!entries.length) return;
+            table.setAttribute("data-adapter-filter-init", "true");
+            var toolbar = doc.createElement("div");
+            toolbar.className = "vm-adapter-filters";
+            var search = createVmSearch(applyAdapterFilters);
+            var select = doc.createElement("select");
+            select.className = "vm-adapter-filter";
+            select.setAttribute("aria-label", "Adapter type");
+            appendOption(select, "All adapters", "");
+            Array.from(adapterTypes).sort().forEach(function (type) { appendOption(select, type, type); });
+            select.addEventListener("change", applyAdapterFilters);
+            var status = doc.createElement("span");
+            status.className = "summary-filter-status";
+            status.setAttribute("role", "status");
+            status.hidden = true;
+            var reset = doc.createElement("button");
+            reset.type = "button";
+            reset.className = "summary-show-all";
+            reset.textContent = "Show all";
+            reset.hidden = true;
+            reset.addEventListener("click", function () {
+                search.value = "";
+                select.value = "";
+                applyAdapterFilters();
+                search.focus();
+            });
+            toolbar.append(search, select, status, reset);
+            table.before(toolbar);
+
+            function applyAdapterFilters() {
+                var query = search.value.trim().toLowerCase();
+                var type = select.value;
+                var visibleCount = 0;
+                entries.forEach(function (entry) {
+                    var matches = entry.vm.includes(query) && (!type || entry.type === type);
+                    entry.row.classList.toggle("summary-filter-hidden", !matches);
+                    if (matches) visibleCount++;
+                });
+                var message = visibleCount ? "Showing " + visibleCount + " of " + entries.length + " findings" : "No findings match the current filters.";
+                if (status.textContent !== message) status.textContent = message;
+                status.hidden = reset.hidden = !query && !type;
+            }
         }
         function decorate(root) {
             Array.prototype.forEach.call(root.querySelectorAll(CHIPS), function (chip) {
@@ -3119,6 +3426,8 @@
                 chip.setAttribute("title", key === "total" ? "Show all rows" : "Click to hide or show these rows");
             });
             Array.prototype.forEach.call(root.querySelectorAll(BARS), initBar);
+            root.querySelectorAll('.result-detail .rows-table:not([data-adapter-filter-init]):has(td[data-label="Adapter Type"]):has(td[data-label="VM"])')
+                .forEach(initAdapterTable);
         }
         doc.addEventListener("click", function (event) {
             var chip = event.target.closest && event.target.closest(CHIPS);
@@ -3146,16 +3455,34 @@
         var search = doc.getElementById("report-search");
         var statuses = Array.from(doc.querySelectorAll("#tiles .export-filter-input"));
         var scopeFilters = doc.querySelectorAll("#area-tiles .export-filter-input, #domain-tiles .export-filter-input");
+        var results = doc.getElementById("results");
+        var rows = Array.from(results.querySelectorAll(":scope > .result-row"));
+        var empty = doc.createElement("div");
+        empty.className = "report-empty-state";
+        var message = doc.createElement("p");
+        message.setAttribute("role", "status");
+        var recovery = doc.createElement("button");
+        recovery.type = "button";
+        recovery.className = "result-sort-option";
+        empty.append(message, recovery);
+        results.before(empty);
+        var summary = doc.getElementById("status-filter-summary");
         var onlyBlocking = blocking.checked;
         var previousStatuses = statuses.map(function (input) { return input !== blocking && (onlyBlocking || input.checked); });
-        function updateSummary() {
-            var summary = doc.getElementById("status-filter-summary");
-            if (!summary) return;
-            if (!blocking.checked) { summary.textContent = ""; return; }
-            var count = Array.from(doc.querySelectorAll("#results > .result-row")).filter(function (row) {
+        function updateReportVisibility() {
+            function isVisible(row) {
                 return doc.defaultView.getComputedStyle(row).display !== "none";
-            }).length;
-            summary.textContent = "Showing " + count + " blocking failure" + (count === 1 ? "" : "s");
+            }
+            var count = blocking.checked ? rows.filter(isVisible).length : Number(rows.some(isVisible));
+            if (summary) summary.textContent = blocking.checked ? "Showing " + count + " blocking failure" + (count === 1 ? "" : "s") : "";
+            empty.hidden = count > 0;
+            if (count) return;
+            var searching = search && search.value.trim();
+            var text = "No findings are available for this scan.";
+            if (rows.length) text = searching ? "No findings match the current search and filters." : "No findings match the selected filters.";
+            if (message.textContent !== text) message.textContent = text;
+            recovery.textContent = searching ? "Clear search" : "Reset filters";
+            recovery.hidden = !rows.length;
         }
         statuses.forEach(function (input) {
             input.addEventListener("change", function () {
@@ -3168,8 +3495,10 @@
                     statuses.forEach(function (other) { if (other !== input) other.checked = false; });
                 }
                 onlyBlocking = blocking.checked;
+                updateReportVisibility();
             });
         });
+        scopeFilters.forEach(function (input) { input.addEventListener("change", updateReportVisibility); });
         reset.addEventListener("click", function () {
             statuses.forEach(function (input) { input.checked = input !== blocking; });
             scopeFilters.forEach(function (input) { input.checked = true; });
@@ -3178,13 +3507,22 @@
                 search.value = "";
                 search.dispatchEvent(new Event("input", { bubbles: true }));
             } else {
-                updateSummary();
+                updateReportVisibility();
             }
         });
-        doc.addEventListener("change", updateSummary);
         doc.addEventListener("input", function (event) {
-            if (event.target.id === "report-search") updateSummary();
+            if (event.target === search) updateReportVisibility();
         });
+        recovery.addEventListener("click", function () {
+            if (search && search.value.trim()) {
+                search.value = "";
+                search.dispatchEvent(new Event("input", { bubbles: true }));
+            } else {
+                reset.click();
+            }
+            (search || reset).focus();
+        });
+        updateReportVisibility();
     };
     // TEST-EXTRACT-STATUSFILTER-END
 
@@ -3344,7 +3682,7 @@
             if (status !== "Pass") label += " · " + (status === "Error" ? "Could not verify" : status === "Fail" ? "Requires changes" : status === "Skipped" ? (rows.every(function (row) { return row.Assessment === "Not applicable"; }) ? "Not applicable" : "Could not verify") : status);
             summary.appendChild(VcfUpgradePrecheckUI.networkBadge(label, status));
             var down = rows.filter(function (row) { return row.Status === "Informational"; });
-            if (down.length) summary.appendChild(VcfUpgradePrecheckUI.networkBadge("Link down: " + down.map(function (row) { return row.Interface; }).join(", ") + " · Informational", "Informational"));
+            if (down.length) summary.appendChild(VcfUpgradePrecheckUI.networkBadge("Link down: " + down.map(function (row) { return row.Interface; }).join(", ") + " · Informational", "Skipped"));
         });
         card.appendChild(summary);
         var body = VcfUpgradePrecheckUI.el("div", "host-details-body");
@@ -3748,8 +4086,8 @@
         var wrap = VcfUpgradePrecheckUI.el("div", "stored-credential-validity");
         var targets = new Map();
         rows.forEach(function (row) {
-            var key = JSON.stringify([row.Cluster || "", row.Host || ""]);
-            if (!targets.has(key)) targets.set(key, { HostName: row.Host || "Unknown host", ClusterName: row.Cluster, rows: [] });
+            var key = JSON.stringify([row.Cluster || "", row.HostId ? "id:" + row.HostId : "name:" + (row.Host || "")]);
+            if (!targets.has(key)) targets.set(key, { HostName: row.Host || "Unknown host", HostId: row.HostId, ClusterName: row.Cluster, rows: [] });
             targets.get(key).rows.push(row);
         });
         var hosts = Array.from(targets.values());
@@ -3765,7 +4103,7 @@
             cluster.appendChild(heading);
             var body = VcfUpgradePrecheckUI.el("div", "host-cluster-body");
             group.hosts.forEach(function (host) {
-                var card = VcfUpgradePrecheckUI.credentialDisclosure("host-details", key + "|" + host.HostName);
+                var card = VcfUpgradePrecheckUI.credentialDisclosure("host-details", key + "|" + (host.HostId || host.HostName));
                 var hostSummary = VcfUpgradePrecheckUI.el("summary", null, host.HostName);
                 var status = VcfUpgradePrecheckUI.networkStatus(host.rows);
                 var authentication = host.rows.every(function (row) { return row.Authentication === "Authenticated"; }) ? "Authenticated" :
@@ -3781,7 +4119,9 @@
                 card.appendChild(hostSummary);
                 var hostBody = VcfUpgradePrecheckUI.el("div", "host-details-body");
                 hostBody.appendChild(VcfUpgradePrecheckUI.renderRowsTable(host.rows.map(function (row) {
-                    return { Account: row.Account, "Session Closed": row.SessionClosed === true ? "Yes" : row.SessionClosed === false ? "No" : "Unverified", Detail: row.Detail, Status: row.Status };
+                    var fields = { Account: row.Account, "Session Closed": row.SessionClosed === true ? "Yes" : row.SessionClosed === false ? "No" : "Unverified", Detail: row.Detail, Status: row.Status };
+                    if (row.HostId) fields["Host ID"] = row.HostId;
+                    return fields;
                 })));
                 card.appendChild(hostBody);
                 body.appendChild(card);
@@ -3793,8 +4133,12 @@
     };
 
     VcfUpgradePrecheckUI.hostCountNoun = function (label) {
-        if (label === "Disks" || label === "Certificates") return label;
+        if (label === "Disks" || label === "Certificates" || label === "VMs") return label;
         return /Nodes$/i.test(label || "") ? "Nodes" : "Hosts";
+    };
+
+    VcfUpgradePrecheckUI.hostDetailStatusLabel = function (status, noun) {
+        return noun === "VMs" && status === "Fail" ? "Critical" : status;
     };
 
     VcfUpgradePrecheckUI.hostSummaryChips = function (hostDetails, label) {
@@ -3816,8 +4160,8 @@
             add(status, cpuCounts[status], status === "unsupported" ? "Incompatible" : status.charAt(0).toUpperCase() + status.slice(1));
         });
         var statusCounts = VcfUpgradePrecheckUI.clusterHostStatusCounts(hostDetails);
-        ["Pass", "Warning", "Fail", "Error", "Skipped"].forEach(function (status) {
-            add(VcfUpgradePrecheckUI.CLUSTER_STATUS_BADGE_CLASS[status].split(" ")[1], statusCounts[status], status);
+        ["Pass", "Warning", "Fail", "Error", "Skipped", "Informational"].forEach(function (status) {
+            add(VcfUpgradePrecheckUI.CLUSTER_STATUS_BADGE_CLASS[status].split(" ")[1], statusCounts[status], VcfUpgradePrecheckUI.hostDetailStatusLabel(status, noun));
         });
         var hclHosts = {};
         hostDetails.forEach(function (host) {
@@ -3893,17 +4237,17 @@
             summary.appendChild(VcfUpgradePrecheckUI.el("span", "cluster-badge " + status, String(cpuCounts[status]) + " " + VcfUpgradePrecheckUI.countNoun(cpuCounts[status], "Hosts") + " " + label));
         });
         var statusCounts = VcfUpgradePrecheckUI.clusterHostStatusCounts(group.hosts);
-        ["Pass", "Warning", "Fail", "Error", "Skipped"].forEach(function (status) {
+        ["Pass", "Warning", "Fail", "Error", "Skipped", "Informational"].forEach(function (status) {
             if (!statusCounts[status]) return;
             summary.appendChild(document.createTextNode(" "));
-            summary.appendChild(VcfUpgradePrecheckUI.el("span", VcfUpgradePrecheckUI.CLUSTER_STATUS_BADGE_CLASS[status], statusCounts[status] + " " + status));
+            summary.appendChild(VcfUpgradePrecheckUI.el("span", VcfUpgradePrecheckUI.CLUSTER_STATUS_BADGE_CLASS[status], statusCounts[status] + " " + VcfUpgradePrecheckUI.hostDetailStatusLabel(status, hostDetailsLabel)));
         });
         clusterDetails.appendChild(summary);
 
         var clusterBody = VcfUpgradePrecheckUI.el("div", "host-cluster-body");
         if (renderMembers) renderMembers(clusterBody);
         else group.hosts.forEach(function (host) {
-            var hostKey = hostKeyPrefix + "|" + host.HostName;
+            var hostKey = hostKeyPrefix + "|" + (host["VM ID"] || host.HostId || host.HostName);
             clusterBody.appendChild(VcfUpgradePrecheckUI.renderHostDetailCard(host, hostKey));
         });
         clusterDetails.appendChild(clusterBody);
@@ -3932,7 +4276,7 @@
         if (!hasClusters) return VcfUpgradePrecheckUI.renderClusterGroupDetails(group, resultKey, typeKey, typeKey, hostDetailsLabel);
         return VcfUpgradePrecheckUI.renderClusterGroupDetails(group, resultKey, typeKey, typeKey, hostDetailsLabel, function (typeBody) {
             VcfUpgradePrecheckUI.groupHostDetailsByCluster(typeGroup.hosts).forEach(function (clusterGroup) {
-                typeBody.appendChild(VcfUpgradePrecheckUI.renderClusterGroupDetails(clusterGroup, resultKey, typeKey + "|cluster|" + clusterGroup.clusterName, typeKey + "|" + clusterGroup.clusterName, hostDetailsLabel));
+                typeBody.appendChild(VcfUpgradePrecheckUI.renderClusterGroupDetails(clusterGroup, resultKey, typeKey + "|cluster|" + clusterGroup.key, typeKey + "|" + clusterGroup.key, hostDetailsLabel));
             });
         });
     }
@@ -3954,17 +4298,17 @@
             });
         } else {
             VcfUpgradePrecheckUI.groupHostDetailsByCluster(hostDetails).forEach(function (group) {
-                wrap.appendChild(VcfUpgradePrecheckUI.renderClusterGroupDetails(group, resultKey, resultKey + "|cluster|" + group.clusterName, resultKey + "|" + group.clusterName, hostDetailsLabel));
+                wrap.appendChild(VcfUpgradePrecheckUI.renderClusterGroupDetails(group, resultKey, resultKey + "|cluster|" + group.key, resultKey + "|" + group.key, hostDetailsLabel));
             });
         }
 
         return wrap;
     }
 
-    VcfUpgradePrecheckUI.hostStatusCountsBadgesHtml = function (counts) {
-        return ["Pass", "Warning", "Fail", "Error", "Skipped"].map(function (status) {
+    VcfUpgradePrecheckUI.hostStatusCountsBadgesHtml = function (counts, noun) {
+        return ["Pass", "Warning", "Fail", "Error", "Skipped", "Informational"].map(function (status) {
             if (!counts[status]) return "";
-            return " <span class=\"" + VcfUpgradePrecheckUI.CLUSTER_STATUS_BADGE_CLASS[status] + "\">" + counts[status] + " " + status + "</span>";
+            return " <span class=\"" + VcfUpgradePrecheckUI.CLUSTER_STATUS_BADGE_CLASS[status] + "\">" + counts[status] + " " + VcfUpgradePrecheckUI.hostDetailStatusLabel(status, noun) + "</span>";
         }).join("");
     }
 
@@ -3987,7 +4331,8 @@
         var fields = VcfUpgradePrecheckUI.splitHostDetailFields(host);
         var summaryRows = fields.summaryFields.map(function (pair) {
             var cell = VcfUpgradePrecheckUI.renderHostDetailSummaryCell(pair[0], pair[1], host);
-            return "<tr><th>" + VcfUpgradePrecheckUI.escapeHtml(VcfUpgradePrecheckUI.hostDetailFieldLabel(pair[0], host)) + "</th>" + cell.outerHTML + "</tr>";
+            var label = pair[2] || VcfUpgradePrecheckUI.hostDetailFieldLabel(pair[0], host);
+            return "<tr><th>" + VcfUpgradePrecheckUI.escapeHtml(label) + "</th>" + cell.outerHTML + "</tr>";
         }).join("");
         var arrayHtml = fields.arrayFields.map(function (pair) {
             var subTable = VcfUpgradePrecheckUI.rowsToHtml(pair[1]);
@@ -3995,7 +4340,8 @@
             var openAttr = VcfUpgradePrecheckUI.COLLAPSED_HOST_DETAIL_FIELDS[pair[0]] ? "" : " open";
             return "<details class=\"host-detail-field\"" + openAttr + "><summary>" + VcfUpgradePrecheckUI.escapeHtml(VcfUpgradePrecheckUI.hostDetailFieldLabel(pair[0])) + "</summary>" + subTable + "</details>";
         }).join("");
-        var statusBadgeHtml = host.Status ? "<span class=\"" + VcfUpgradePrecheckUI.hostStatusBadgeClass(host.Status) + "\">" + VcfUpgradePrecheckUI.escapeHtml(host.Status) + "</span>" : "";
+        var statusLabel = VcfUpgradePrecheckUI.hostDetailStatusLabel(host.Status, host["VM ID"] ? "VMs" : "");
+        var statusBadgeHtml = host.Status ? "<span class=\"" + VcfUpgradePrecheckUI.hostStatusBadgeClass(host.Status) + "\">" + VcfUpgradePrecheckUI.escapeHtml(statusLabel) + "</span>" : "";
         var cpuStatus = VcfUpgradePrecheckUI.hostCpuStatus(host);
         var cpuBadgeHtml = cpuStatus ? "<span class=\"cpu-status-badge " + cpuStatus + "\">" + VcfUpgradePrecheckUI.escapeHtml(VcfUpgradePrecheckUI.CPU_STATUS_LABEL[cpuStatus]) + "</span>" : "";
         var hclBadgeHtml = VcfUpgradePrecheckUI.hclStatusCountsBadgesHtml(VcfUpgradePrecheckUI.hostHclStatusCounts(host));
@@ -4015,7 +4361,7 @@
         var totalBadgeHtml = versionBadgesHtml + "<span class=\"cluster-badge neutral" + "\">" + VcfUpgradePrecheckUI.escapeHtml(hostCountLabel) + "</span>";
         var hclBadgesHtml = VcfUpgradePrecheckUI.hclStatusCountsBadgesHtml(VcfUpgradePrecheckUI.clusterHclStatusCounts(group.hosts));
         var cpuBadgesHtml = VcfUpgradePrecheckUI.cpuStatusBadgesHtml(cpuCounts);
-        var statusBadgeHtml = VcfUpgradePrecheckUI.hostStatusCountsBadgesHtml(VcfUpgradePrecheckUI.clusterHostStatusCounts(group.hosts));
+        var statusBadgeHtml = VcfUpgradePrecheckUI.hostStatusCountsBadgesHtml(VcfUpgradePrecheckUI.clusterHostStatusCounts(group.hosts), hostDetailsLabel);
         return "<details class=\"host-cluster-group\"><summary>" + VcfUpgradePrecheckUI.escapeHtml(group.clusterName) +
             " " + totalBadgeHtml + hclBadgesHtml + cpuBadgesHtml + statusBadgeHtml + "</summary>" +
             "<div class=\"host-cluster-body\">" + hostsHtml + "</div></details>";

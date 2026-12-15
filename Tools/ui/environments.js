@@ -55,7 +55,7 @@
     VcfUpgradePrecheckUI.environmentTypeBadge = function (environment) {
         var typeKey = environment.environmentType || "VCF5";
         var definition = VcfUpgradePrecheckUI.environmentTypes[typeKey];
-        return VcfUpgradePrecheckUI.el("span", "env-type-badge env-type-" + typeKey.toLowerCase(), (definition && definition.label) || typeKey);
+        return VcfUpgradePrecheckUI.el("span", "env-type-badge env-type-" + typeKey.toLowerCase().replace(".", "-"), (definition && definition.label) || typeKey);
     };
 
     function environmentRoleFields(types, typeKey) {
@@ -80,9 +80,15 @@
     }
     VcfUpgradePrecheckUI.parseDomainList = parseDomainList;
 
-    var ROLE_DISPLAY_NAMES = { vcenter: "vCenter", nsx_manager: "NSX Manager", sddc_manager: "SDDC Manager", vcf_ops: "VCF Operations", fleet_management: "VCF Fleet Manager", vcf_automation: "VCF Automation" };
+    var ROLE_DISPLAY_NAMES = { vcenter: "vCenter", nsx_manager: "NSX Manager", sddc_manager: "SDDC Manager", vcf_ops: "VCF Operations", fleet_management: "VCF Fleet Manager", vcf_automation: "VCF Automation", vcf_ops_for_networks: "VCF Operations for Networks", import_destination: "Destination SDDC Manager" };
 
-    function environmentRoleDisplayName(role) {
+    function isVcfFleetEnvironment(typeKey) {
+        return typeKey === "VCF9" || typeKey === "VCF9.1";
+    }
+    VcfUpgradePrecheckUI.isVcfFleetEnvironment = isVcfFleetEnvironment;
+
+    function environmentRoleDisplayName(role, typeKey) {
+        if (role === "fleet_management" && typeKey === "VCF9.1") return "VCF Fleet Lifecycle";
         if (ROLE_DISPLAY_NAMES[role]) {
             return ROLE_DISPLAY_NAMES[role];
         }
@@ -142,7 +148,7 @@
     }
     VcfUpgradePrecheckUI.endpointsFromFormState = endpointsFromFormState;
 
-    function vcf9OperationsEndpointState(previous, result) {
+    function vcf9OperationsEndpointState(previous, result, typeKey) {
         var existing = (previous.sddc_manager || []);
         var managers = (result.SddcManagers || []).map(function (manager) {
             var match = existing.filter(function (entry) { return entry.fqdn.toLowerCase() === manager.Fqdn.toLowerCase(); })[0];
@@ -150,17 +156,29 @@
                 instanceName: manager.InstanceName || "", ssoDomainsText: "" };
         });
         var fleet = result.FleetManagement;
+        var fleetEntries = typeKey === "VCF9.1" ? previous.fleet_management : [{ fqdn: fleet ? fleet.Fqdn : "",
+            username: "admin@local", ssoDomainsText: "" }];
+        if (typeKey === "VCF9.1" && fleet && fleet.Fqdn) {
+            var savedFleet = (fleetEntries || [])[0];
+            var savedUsername = savedFleet && savedFleet.fqdn.toLowerCase() === fleet.Fqdn.toLowerCase() ? savedFleet.username : "";
+            fleetEntries = [{ fqdn: fleet.Fqdn, username: savedUsername || fleet.Username || "admin@vsp.local", ssoDomainsText: "" }];
+        }
         return {
             vcf_ops: previous.vcf_ops,
             sddc_manager: managers,
-            fleet_management: [{ fqdn: fleet ? fleet.Fqdn : "",
-                username: "admin@local", ssoDomainsText: "" }],
-            vcf_automation: previous.vcf_automation
+            fleet_management: fleetEntries,
+            vcf_automation: previous.vcf_automation,
+            vcf_ops_for_networks: previous.vcf_ops_for_networks
         };
     }
     VcfUpgradePrecheckUI.vcf9OperationsEndpointState = vcf9OperationsEndpointState;
 
     function vcf9FleetEndpointState(previous, result) {
+        var networks = (result.ManagementEndpoints || []).filter(function (entry) { return entry.Role === "vcf_ops_for_networks"; });
+        if (result.ManagementEndpoints || result.Products) {
+            previous.vcf_ops_for_networks = vcf9NetworksEndpointState(previous.vcf_ops_for_networks,
+                networks.map(function (entry) { return entry.Fqdn; }));
+        }
         var automation = (result.ManagementEndpoints || []).filter(function (entry) { return entry.Role === "vcf_automation"; })[0];
         if (!automation && !result.AutomationFqdn) return previous;
         var fqdn = automation ? automation.Fqdn : result.AutomationFqdn;
@@ -171,6 +189,18 @@
         return previous;
     }
     VcfUpgradePrecheckUI.vcf9FleetEndpointState = vcf9FleetEndpointState;
+
+    function vcf9NetworksEndpointState(previous, addresses) {
+        var key = function (address) { return String(address || "").trim().replace(/\.$/, "").toLowerCase(); };
+        var entries = new Map();
+        addresses.forEach(function (address) {
+            var normalized = key(address);
+            if (!normalized || entries.has(normalized)) return;
+            var saved = (previous || []).find(function (entry) { return key(entry.fqdn) === normalized; });
+            entries.set(normalized, { fqdn: address, username: saved ? saved.username : "", ssoDomainsText: "" });
+        });
+        return Array.from(entries.values());
+    }
 
     function vcf9FleetComponentSummary(products, action) {
         var ordered = (products || []).slice().sort(function (left, right) {
@@ -195,6 +225,11 @@
     function vcf9ProductUsername(product, endpoints) {
         var id = String(product.id || product.Id || "").toLowerCase();
         if (id === "vrops") return ((endpoints.vcf_ops || {}).username || "").trim();
+        if (id === "vrni") {
+            var host = String(product.fqdn || product.Fqdn || product.address || product.Address || "").toLowerCase();
+            var networks = (endpoints.vcf_ops_for_networks || []).find(function (entry) { return entry.fqdn.toLowerCase() === host; });
+            return networks ? networks.username.trim() : "";
+        }
         if (id !== "vra") return "";
         var automation = endpoints.vcf_automation || {};
         var productFqdn = String(product.fqdn || product.Fqdn || "").toLowerCase();
@@ -258,12 +293,12 @@
     }
     VcfUpgradePrecheckUI.vcf9FleetComponentReviewRows = vcf9FleetComponentReviewRows;
 
-    function vcf9ConnectionReviewRows(types, state) {
+    function vcf9ConnectionReviewRows(types, state, typeKey = "VCF9") {
         var entries = [];
-        environmentRoleFields(types, "VCF9").forEach(function (field) {
+        environmentRoleFields(types, typeKey).forEach(function (field) {
             (state[field.role] || []).forEach(function (entry) {
                 if (!entry.fqdn.trim()) return;
-                var label = environmentRoleDisplayName(field.role);
+                var label = environmentRoleDisplayName(field.role, typeKey);
                 if (entry.instanceName) label += " (" + entry.instanceName + ")";
                 entries.push([label, entry.fqdn.trim(), entry.username.trim() || "Not set"]);
             });
@@ -271,7 +306,7 @@
         return [["Configured connections", {
             columns: ["Connection", "FQDN", "Username"],
             description: (state.vcf_automation || []).some(function (entry) { return !!entry.fqdn.trim(); })
-                ? "" : "VCF Automation was not discovered by Fleet Manager.",
+                ? "" : "VCF Automation was not discovered by " + (typeKey === "VCF9.1" ? "Fleet Lifecycle." : "Fleet Manager."),
             entries: entries.sort(function (a, b) {
                 return a[0].localeCompare(b[0], undefined, { sensitivity: "base", numeric: true });
             })
@@ -283,7 +318,7 @@
         var fields = environmentRoleFields(types, typeKey).filter(function (field) { return !field.flat; });
         for (var i = 0; i < fields.length; i++) {
             var field = fields[i];
-            var name = environmentRoleDisplayName(field.role);
+            var name = environmentRoleDisplayName(field.role, typeKey);
             var entries = (state[field.role] || []).filter(function (entry) { return !isBlankEndpointEntry(entry); });
             if (entries.length === 0) {
                 if (field.required) {
@@ -297,7 +332,7 @@
                     return name + (field.ssoDomains ? ": enter an FQDN, a username and a local SSO domain."
                         : ": enter both an FQDN and a username.");
                 }
-                if (typeKey === "VCF9" && field.role === "vcf_automation" &&
+                if (isVcfFleetEnvironment(typeKey) && field.role === "vcf_automation" &&
                     !/^.+@system$/i.test(entries[j].username.trim())) {
                     return name + ": enter a provider username ending in @system, such as admin@system or user@domain@system.";
                 }
@@ -314,7 +349,7 @@
         var rows = [];
         Object.keys(environment.endpoints).forEach(function (role) {
             [].concat(environment.endpoints[role]).forEach(function (entry) {
-                var row = { label: environmentRoleDisplayName(role) + " FQDN", fqdn: entry.fqdn, username: entry.username,
+                var row = { label: environmentRoleDisplayName(role, environment.environmentType) + " FQDN", fqdn: entry.fqdn, username: entry.username,
                     ssoDomains: entry.ssoDomains || [] };
                 if (entry.instanceName) row.instanceName = entry.instanceName;
                 rows.push(row);
@@ -546,10 +581,18 @@
     function vmNameCountError(integrationType, endpoint) {
         var rules = VM_NAME_COUNT_RULES[integrationType] || [];
         for (var i = 0; i < rules.length; i++) {
-            var error = vmNameFieldError(rules[i], endpoint[rules[i].key]);
+            var error = vmNameFieldError(rules[i], vmNamesForTier(endpoint, rules[i]));
             if (error) return error;
         }
         return "";
+    }
+
+    function vmNamesForTier(endpoint, rule) {
+        var names = endpoint[rule.key];
+        if (rule.key !== "vmNamesCloudProxies" && rule.key !== "vmNamesCollectorAppliances") return names;
+        return (endpoint.proxyVCenterGroups || []).reduce(function (all, group) {
+            return all.concat(group.vmNames || []);
+        }, names || []);
     }
 
     function syncVmNames(integrationType, endpoint) {
@@ -799,13 +842,118 @@
         return endpointRow;
     }
 
-    function appendIntegrationVmFields(endpointRow, integration, endpoint) {
+    function proxyVCenterKey(fqdn) {
+        return String(fqdn || "").trim().replace(/\.$/, "").toLowerCase();
+    }
+
+    function proxyVCenterError(group, groups, defaultFqdn) {
+        var server = proxyVCenterKey(group.vCenterFqdn);
+        if (!server || !group.vCenterUsername.trim()) return "Enter the vCenter FQDN and username.";
+        if (server === proxyVCenterKey(defaultFqdn) || groups.some(function (other) {
+            return other !== group && server === proxyVCenterKey(other.vCenterFqdn);
+        })) return "List the VMs hosted by " + server + " together under that vCenter.";
+        if (!group.vmNames.length) return "Enter the VM names hosted by " + server + ".";
+        if (new Set(group.vmNames.map(function (name) { return name.toLowerCase(); })).size !== group.vmNames.length) {
+            return "Each VM name must be unique on " + server + ".";
+        }
+        return "";
+    }
+
+    function appendProxyVCenterGroup(section, group, candidates, vmNameLabel, onRemove) {
+        var row = VcfUpgradePrecheckUI.el("div", "launcher-row integration-proxy-vcenter");
+        var userField = endpointInput("vCenter Username *", group.vCenterUsername, function (value) { group.vCenterUsername = value; });
+        var fqdnField = endpointInput("vCenter FQDN *", group.vCenterFqdn, function (value) {
+            group.vCenterFqdn = value;
+            var configured = candidates.find(function (candidate) { return proxyVCenterKey(candidate.fqdn) === proxyVCenterKey(value); });
+            if (configured && configured.username) {
+                group.vCenterUsername = configured.username;
+                userField.querySelector("input").value = configured.username;
+            }
+        }, true);
+        var fqdnInput = fqdnField.querySelector("input");
+        fqdnInput.dataset.proxyVcenter = "true";
+        var suggestions = document.createElement("datalist");
+        suggestions.id = fqdnInput.id + "-vcenters";
+        fqdnInput.setAttribute("list", suggestions.id);
+        Array.from(new Set(candidates.map(function (candidate) { return proxyVCenterKey(candidate.fqdn); }))).forEach(function (fqdn) {
+            if (fqdn && fqdn !== "@management-vcenter") suggestions.appendChild(new Option(fqdn, fqdn));
+        });
+        fqdnField.appendChild(suggestions);
+        var namesField = endpointInput(vmNameLabel + " *", group.vmNames.join(", "), function (value) {
+            group.vmNames = value.split(",").map(function (name) { return name.trim(); }).filter(Boolean);
+        }, false, "Enter names exactly as shown in this vCenter inventory, separated by commas.");
+        row.append(fqdnField, userField, namesField);
+        row.querySelectorAll("input").forEach(function (input) { input.required = true; });
+        var remove = VcfUpgradePrecheckUI.el("button", "danger", "Remove vCenter");
+        remove.type = "button";
+        remove.addEventListener("click", onRemove);
+        var actions = VcfUpgradePrecheckUI.el("div", "env-row-actions");
+        actions.appendChild(remove);
+        row.appendChild(actions);
+        section.appendChild(row);
+        return fqdnInput;
+    }
+
+    function appendProxyVCenterFields(section, endpoint, guestOsEnabled, isCollector) {
+        var groups = endpoint.proxyVCenterGroups || [];
+        if (!guestOsEnabled && !groups.length) return;
+        var groupSection = integrationSection(isCollector ? "Collectors on other vCenters" : "Cloud proxies on other vCenters",
+            "integration-proxy-vcenter-settings");
+        var vmNameLabel = isCollector ? "Collector VM names" : "Cloud proxy VM names";
+        var help = VcfUpgradePrecheckUI.el("p", "field-help", isCollector
+            ? "If collector VMs run on a different vCenter from the platform VMs, add that vCenter and enter its collector VM names."
+            : "If cloud proxy VMs run on a different vCenter from the cluster VMs, add that vCenter and enter its cloud proxy VM names.");
+        var shared = resolvedAriaSharedVCenter();
+        var candidates = [ariaEnvironmentVCenterSource(formEnvironmentType, formEndpointState), shared];
+        formIntegrations.forEach(function (item) {
+            (item.endpoints || []).forEach(function (entry) {
+                candidates.push({ fqdn: entry.vCenterFqdn, username: entry.vCenterUsername });
+                (entry.proxyVCenterGroups || []).forEach(function (group) {
+                    candidates.push({ fqdn: group.vCenterFqdn, username: group.vCenterUsername });
+                });
+            });
+        });
+        candidates = candidates.filter(Boolean);
+        var add = VcfUpgradePrecheckUI.el("button", "", isCollector ? "Add vCenter for collectors" : "Add vCenter for cloud proxies");
+        add.type = "button";
+        var groupRows = VcfUpgradePrecheckUI.el("div", "integration-proxy-vcenters");
+        groupSection.append(help, groupRows, add);
+        section.appendChild(groupSection);
+        var renderGroup = function (group) {
+            return appendProxyVCenterGroup(groupRows, group, candidates, vmNameLabel, function (event) {
+                groups.splice(groups.indexOf(group), 1);
+                event.currentTarget.closest(".launcher-row").remove();
+                groupSection.dispatchEvent(new Event("input", { bubbles: true }));
+                add.focus();
+            });
+        };
+        groups.forEach(renderGroup);
+        add.addEventListener("click", function () {
+            var group = { vCenterFqdn: "", vCenterUsername: "", vmNames: [] };
+            groups.push(group);
+            endpoint.proxyVCenterGroups = groups;
+            renderGroup(group).focus();
+            groupSection.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        groupSection.addEventListener("input", function () {
+            var defaultFqdn = formAriaVCenterShared ? resolvedAriaSharedVCenter().fqdn : endpoint.vCenterFqdn;
+            groupRows.querySelectorAll(".launcher-row").forEach(function (row, index) {
+                row.querySelector("input").setCustomValidity(proxyVCenterError(groups[index], groups, defaultFqdn));
+            });
+            var tier = isCollector ? "vmNamesCollectorAppliances" : "vmNamesCloudProxies";
+            section.querySelector('[data-vm-tier="' + tier + '"]').dispatchEvent(new Event("input", { bubbles: true }));
+        });
+    }
+
+    function appendIntegrationVmFields(endpointRow, integration, endpoint, guestOsEnabled) {
         var section = integrationSection("VM checks");
         var vmFields = VcfUpgradePrecheckUI.el("div", "launcher-row integration-vm-fields");
         (VM_NAME_COUNT_RULES[integration.type] || []).forEach(function (rule) {
             var vmNamesField = VcfUpgradePrecheckUI.el("div", "field");
             var vmNamesLabel = document.createElement("label");
-            vmNamesLabel.textContent = rule.label + (rule.optional ? " (optional)" : " *");
+            var isProxyTier = rule.key === "vmNamesCloudProxies" || rule.key === "vmNamesCollectorAppliances";
+            vmNamesLabel.textContent = rule.label + (isProxyTier && (guestOsEnabled || (endpoint.proxyVCenterGroups || []).length) ?
+                " on the default vCenter" : (rule.optional ? " (optional)" : " *"));
             var vmNamesInput = document.createElement("input");
             associateEnvironmentInput(vmNamesLabel, vmNamesInput);
             vmNamesInput.type = "text";
@@ -820,21 +968,25 @@
                 endpointRow.dispatchEvent(new Event("endpoint-nodes-changed"));
             });
             bindIntegrationValidation(vmNamesInput, endpoint, rule.key, function () {
-                return vmNameFieldError(rule, endpoint[rule.key]);
+                return vmNameFieldError(rule, vmNamesForTier(endpoint, rule));
             }, vmNamesHint);
             vmNamesField.appendChild(vmNamesLabel);
             vmNamesField.appendChild(vmNamesInput);
-            vmNamesInput.required = !rule.optional;
-            var help = appendIntegrationHelp(vmNamesField, vmNamesInput, "Enter names exactly as shown in vCenter, separated by commas. " +
-                (rule.allowedCounts ? "Enter " + rule.allowedCounts.join(" or ") + " VM names." :
-                    rule.max ? "Maximum: " + rule.max + "." : "") +
-                (rule.optional ? " Leave blank if none." : " Required even when guest OS checks are off."));
+            vmNamesInput.required = !rule.optional && !isProxyTier;
+            var help = appendIntegrationHelp(vmNamesField, vmNamesInput, "Enter names exactly as shown in vCenter, separated by commas." +
+                (rule.allowedCounts ? " Enter " + rule.allowedCounts.join(" or ") + " VM names." :
+                    rule.max ? " Maximum: " + rule.max + "." : "") +
+                (isProxyTier && (guestOsEnabled || (endpoint.proxyVCenterGroups || []).length) ? "" :
+                    (rule.optional ? " Leave blank if none." : " Required even when guest OS checks are off.")));
             vmNamesHint.id = vmNamesInput.id + "-error";
             vmNamesInput.setAttribute("aria-describedby", help.id + " " + vmNamesHint.id);
             vmNamesField.appendChild(vmNamesHint);
             vmFields.appendChild(vmNamesField);
         });
         section.appendChild(vmFields);
+        if (integration.type === "AriaOperations" || integration.type === "AriaOpsForNetworks") {
+            appendProxyVCenterFields(section, endpoint, guestOsEnabled, integration.type === "AriaOpsForNetworks");
+        }
         endpointRow.appendChild(section);
     }
 
@@ -936,7 +1088,7 @@
 
     function renderIntegrationEndpoint(integration, endpoint, endpointIndex, typeDisplayName, guestOsEnabled) {
         var endpointRow = integrationIdentityRow(integration, endpoint, typeDisplayName);
-        appendIntegrationVmFields(endpointRow, integration, endpoint);
+        appendIntegrationVmFields(endpointRow, integration, endpoint, guestOsEnabled);
         appendIntegrationCertificateFqdnField(endpointRow, integration, endpoint);
         appendIntegrationVCenterFields(endpointRow, endpoint, guestOsEnabled);
         if (integration.endpoints.length > 1) {
@@ -1005,7 +1157,9 @@
             shellSection.appendChild(shellHint);
             function updateShellSectionVisibility() {
                 var vmCount = integration.endpoints.reduce(function (count, endpoint) {
-                    return count + (endpoint.vmNames || []).length;
+                    return count + (endpoint.vmNames || []).length + (endpoint.proxyVCenterGroups || []).reduce(function (total, group) {
+                        return total + group.vmNames.length;
+                    }, 0);
                 }, 0);
                 shellSection.classList.toggle("hidden", vmCount < 2);
             }
@@ -1056,7 +1210,7 @@
     function updateEnvironmentPrimaryAction() {
         var button = document.getElementById("env-form-next-button");
         var step = environmentSteps()[formStep];
-        var stage = formEnvironmentType === "VCF9" && step && step.panel === 1
+        var stage = isVcfFleetEnvironment(formEnvironmentType) && step && step.panel === 1
             ? (step.role === "vcf_ops" ? "operations" : step.role === "fleet_management" ? "fleet" : null) : null;
         button.disabled = !!vcf9Discovery.running;
         button.textContent = !stage ? "Next →" : vcf9Discovery.running
@@ -1064,12 +1218,24 @@
             ? (vcf9Discovery.errors[stage] ? "Try again" : stage === "fleet" && vcf9Discovery.fleetRefreshPending
                 ? "Discover appliances" : "Connect and discover")
             : stage === "operations" ? "Continue to SDDC Managers →" : "Continue to Review →";
-        document.getElementById("env-form-cancel-button").textContent = formEnvironmentType === "VCF9"
+        document.getElementById("env-form-cancel-button").textContent = isVcfFleetEnvironment(formEnvironmentType)
             ? (VcfUpgradePrecheckUI.editingEnvironmentId ? "Discard changes" : "Discard setup") : "✕ Cancel";
     }
 
     function selectedEnvironmentTypeDefinition() {
         return VcfUpgradePrecheckUI.environmentTypes[formEnvironmentType];
+    }
+
+    var IMPORT_DESTINATION_FIELD = { role: "import_destination", required: false };
+
+    function isVsphereImport() {
+        return formEnvironmentType === "vSphere" && document.getElementById("env-form-migration-path").value === "Import";
+    }
+
+    function environmentFormEndpointFields() {
+        var fields = VcfUpgradePrecheckUI.environmentRoleFields(VcfUpgradePrecheckUI.environmentTypes, formEnvironmentType);
+        if (isVsphereImport()) fields.push(IMPORT_DESTINATION_FIELD);
+        return fields;
     }
 
     function cancelVcf9Discovery() {
@@ -1103,6 +1269,10 @@
         var role = stage === "operations" ? "vcf_ops" : "fleet_management";
         var entry = formEndpointState[role][0];
         var group = passwordInput.closest(".env-endpoint-role");
+        if (stage === "fleet" && (!entry.fqdn.trim() || (formEnvironmentType === "VCF9.1" && !entry.username.trim()))) {
+            setEnvironmentFormError("Go back to VCF Operations and discover the fleet connection again.");
+            return;
+        }
         if (!entry.fqdn.trim()) {
             setEnvironmentFormError("Enter the appliance FQDN.", group.querySelector("input[type=text]"));
             return;
@@ -1126,18 +1296,21 @@
         renderEnvironmentEndpoints();
         updateEnvironmentPrimaryAction();
         fetch("/api/vcf9/discover/" + stage, { method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ fqdn: entry.fqdn.trim(), username: stage === "operations" ? entry.username.trim() : undefined,
+            body: JSON.stringify({ fqdn: entry.fqdn.trim(), username: stage === "operations" || formEnvironmentType === "VCF9.1" ? entry.username.trim() : undefined,
+                environmentType: formEnvironmentType,
                 password: password, requestId: id }), signal: controller.signal })
             .then(function (response) { return response.json(); })
             .then(function (data) {
                 if (!vcf9Discovery.running || vcf9Discovery.running.id !== id) return;
                 if (!data.success) throw new Error(data.error || "Discovery failed.");
                 if (stage === "operations") {
-                    if (!data.result.FleetManagement || !data.result.FleetManagement.Fqdn) {
-                        throw new Error("VCF Operations did not identify a Fleet Manager. Check its inventory, then try again.");
+                    var fleet = data.result.FleetManagement;
+                    if (!fleet || !fleet.Fqdn) {
+                        var fleetName = formEnvironmentType === "VCF9.1" ? "management VSP" : "Fleet Manager";
+                        throw new Error("VCF Operations did not identify a " + fleetName + ". Check its inventory, then try again.");
                     }
                     var oldFqdns = (formEndpointState.sddc_manager || []).map(function (item) { return item.fqdn.toLowerCase(); }).filter(Boolean);
-                    formEndpointState = vcf9OperationsEndpointState(formEndpointState, data.result);
+                    formEndpointState = vcf9OperationsEndpointState(formEndpointState, data.result, formEnvironmentType);
                     formVcf9Products = [];
                     var newFqdns = formEndpointState.sddc_manager.map(function (item) { return item.fqdn.toLowerCase(); });
                     var missing = oldFqdns.filter(function (fqdn) { return newFqdns.indexOf(fqdn) === -1; });
@@ -1145,16 +1318,18 @@
                     vcf9Discovery.fleet = false;
                     vcf9Discovery.messages.operations = (data.result.OpsVersion || "VCF Operations") + " · " +
                         data.result.SddcManagers.length + " SDDC Manager" + (data.result.SddcManagers.length === 1 ? "" : "s") + " found" +
-                        (data.result.FleetManagement && data.result.FleetManagement.Fqdn ? " · Fleet Manager: " + data.result.FleetManagement.Fqdn : "") + ". " +
+                        " · " + (formEnvironmentType === "VCF9.1" ? "Management VSP: " : "Fleet Manager: ") + fleet.Fqdn + ". " +
                         (missing.length ? "Previously saved endpoints missing: " + missing.join(", ") + ". " : "") +
                         (data.result.Warnings || []).join(" ");
                 } else {
                     var savedAutomation = (formEndpointState.vcf_automation || [])[0];
                     formEndpointState = vcf9FleetEndpointState(formEndpointState, data.result);
+                    if (formEnvironmentType === "VCF9.1") entry.username = data.result.FleetManagement.Username;
                     formVcf9Products = (data.result.Products || []).map(function (product) {
                         return { id: product.Id || "", name: product.Name || "", fqdn: product.Fqdn || "",
                             version: product.Version || "", address: product.Address || "",
-                            environmentId: product.EnvironmentId || "", environmentStatus: product.EnvironmentStatus || "" };
+                            environmentId: product.EnvironmentId || "", environmentStatus: product.EnvironmentStatus || "",
+                            componentId: product.ComponentId, componentType: product.ComponentType };
                     });
                     vcf9Discovery.fleet = true;
                     vcf9Discovery.fleetRefreshPending = false;
@@ -1169,9 +1344,12 @@
                 vcf9Discovery.passwords[stage] = "";
                 setEnvironmentFormError(null);
             }).catch(function (error) {
-                if (error.name !== "AbortError") vcf9Discovery.errors[stage] = error.message;
+                if (vcf9Discovery.running && vcf9Discovery.running.id === id && error.name !== "AbortError") {
+                    vcf9Discovery.errors[stage] = error.message;
+                }
             }).finally(function () {
-                if (vcf9Discovery.running && vcf9Discovery.running.id === id) vcf9Discovery.running = null;
+                if (!vcf9Discovery.running || vcf9Discovery.running.id !== id) return;
+                vcf9Discovery.running = null;
                 renderEnvironmentEndpoints();
                 updateEnvironmentPrimaryAction();
             });
@@ -1215,6 +1393,13 @@
         return field;
     }
 
+    function discoveredEndpointField(label, value) {
+        var field = VcfUpgradePrecheckUI.el("div", "field");
+        field.appendChild(VcfUpgradePrecheckUI.el("div", "env-discovered-label", label));
+        field.appendChild(VcfUpgradePrecheckUI.el("div", "env-discovered-fqdn", value));
+        return field;
+    }
+
     var SSO_DOMAINS_TOOLTIP = "The local SSO domain(s) of this vCenter (not LDAP/AD domains), used to build SSO administrator logins. The default is vsphere.local. Separate multiple domains with commas.";
     var VCENTER_USERNAME_TOOLTIP = "The user must have administrative privileges, but may use either a local or AD/LDAP identity source.";
 
@@ -1228,7 +1413,10 @@
                 stage === "fleet" ? "Rediscover appliances" : "Edit connection");
             editButton.type = "button";
             editButton.addEventListener("click", function () {
-                if (stage === "fleet") vcf9Discovery.fleetRefreshPending = true;
+                if (stage === "fleet") {
+                    vcf9Discovery.fleetRefreshPending = true;
+                    vcf9Discovery.savedFleetEntry = Object.assign({}, entry);
+                }
                 invalidateVcf9Stage(stage, group);
                 renderEnvironmentEndpoints();
                 document.getElementById("env-discovery-" + stage).focus();
@@ -1247,38 +1435,36 @@
     function renderEndpointEntry(field, entry, index, entries, group, fqdnLabel, marker) {
         var row = VcfUpgradePrecheckUI.el("div", "launcher-row integration-endpoint-row");
         var isVCenter = field.role === "vcenter";
-        var isDiscoveredSddc = formEnvironmentType === "VCF9" && field.role === "sddc_manager";
-        var isDiscoveredAutomation = formEnvironmentType === "VCF9" && field.role === "vcf_automation" && !!entry.fqdn;
+        var isDiscoveredSddc = isVcfFleetEnvironment(formEnvironmentType) && field.role === "sddc_manager";
+        var isDiscoveredAutomation = isVcfFleetEnvironment(formEnvironmentType) && field.role === "vcf_automation" && !!entry.fqdn;
+        var isDiscoveredNetworks = isVcfFleetEnvironment(formEnvironmentType) && field.role === "vcf_ops_for_networks";
         var isDiscoveredFleet = formEnvironmentType === "VCF9" && field.role === "fleet_management";
-        if (isDiscoveredSddc || isDiscoveredFleet || isDiscoveredAutomation) {
-            var discoveredField = VcfUpgradePrecheckUI.el("div", "field");
-            discoveredField.appendChild(VcfUpgradePrecheckUI.el("div", "env-discovered-label",
-                isDiscoveredFleet ? "VCF Fleet Manager FQDN" : isDiscoveredAutomation ? "VCF Automation FQDN" :
-                    "SDDC Manager FQDN" + (entry.instanceName ? " (" + entry.instanceName + ")" : "")));
-            discoveredField.appendChild(VcfUpgradePrecheckUI.el("div", "env-discovered-fqdn", entry.fqdn));
-            row.appendChild(discoveredField);
+        var isManagementVsp = formEnvironmentType === "VCF9.1" && field.role === "fleet_management";
+        if (isDiscoveredSddc) {
+            var sddcLabel = "SDDC Manager FQDN" + (entry.instanceName ? " (" + entry.instanceName + ")" : "");
+            row.appendChild(discoveredEndpointField(sddcLabel, entry.fqdn));
+        } else if (isDiscoveredFleet || isDiscoveredAutomation || isDiscoveredNetworks || isManagementVsp) {
+            row.appendChild(discoveredEndpointField(fqdnLabel, entry.fqdn));
         } else {
-            row.appendChild(endpointInput(fqdnLabel, entry.fqdn, function (value) {
+            row.appendChild(endpointInput(fqdnLabel + marker, entry.fqdn, function (value) {
                 entry.fqdn = value;
-                if (formEnvironmentType === "VCF9" && field.role === "vcf_ops") invalidateVcf9Stage("operations", group);
-                if (formEnvironmentType === "VCF9" && field.role === "fleet_management") invalidateVcf9Stage("fleet", group);
+                if (isVcfFleetEnvironment(formEnvironmentType) && field.role === "vcf_ops") invalidateVcf9Stage("operations", group);
             }, true, null,
                 isVCenter ? "e.g. vcenter.example.com" : field.role === "vcf_ops" ? "e.g. vcfops.example.com" : null));
         }
-        if (formEnvironmentType === "VCF9" && field.role === "fleet_management") {
-            entry.username = "admin@local";
-            var fixedUser = VcfUpgradePrecheckUI.el("div", "field");
-            fixedUser.appendChild(VcfUpgradePrecheckUI.el("div", "env-discovered-label", "Username"));
-            fixedUser.appendChild(VcfUpgradePrecheckUI.el("div", "env-discovered-fqdn", "admin@local"));
-            row.appendChild(fixedUser);
+        if (isDiscoveredFleet || isManagementVsp) {
+            if (isDiscoveredFleet) entry.username = "admin@local";
+            row.appendChild(discoveredEndpointField("Username", entry.username));
         } else {
-            var usernameField = endpointInput((isVCenter ? "vCenter Username (UPN)" : isDiscoveredAutomation ? "Provider Username" : "Username") + (field.role === "vcf_automation" ? " *" :
-                field.ssoDomains || field.role === "vcf_ops" || isDiscoveredSddc ? marker : ""), entry.username, function (value) {
+            var usernameField = endpointInput((isVCenter ? "vCenter Username (UPN)" : isDiscoveredAutomation ? "Provider Username" : "Username") + (field.role === "vcf_automation" || isDiscoveredNetworks ? " *" :
+                field.ssoDomains || field.role === "vcf_ops" || field.role === "fleet_management" || isDiscoveredSddc ? marker : ""), entry.username, function (value) {
                 entry.username = value;
-                if (formEnvironmentType === "VCF9" && field.role === "vcf_ops") invalidateVcf9Stage("operations", group);
+                if (isVcfFleetEnvironment(formEnvironmentType) && field.role === "vcf_ops") invalidateVcf9Stage("operations", group);
             }, false,
                 isVCenter ? VCENTER_USERNAME_TOOLTIP : null,
-                isVCenter || isDiscoveredSddc ? "e.g. administrator@vsphere.local" : isDiscoveredAutomation ? "e.g. admin@system" : field.role === "vcf_ops" ? "e.g. admin" : null);
+                isVCenter || isDiscoveredSddc ? "e.g. administrator@vsphere.local" :
+                    isDiscoveredAutomation ? "e.g. admin@system" : isDiscoveredNetworks ? "e.g. admin@local" :
+                        field.role === "vcf_ops" ? "e.g. admin" : null);
             if (isDiscoveredAutomation) {
                 var usernameInput = usernameField.querySelector("input");
                 var examples = VcfUpgradePrecheckUI.el("div", "field-hint");
@@ -1293,7 +1479,7 @@
         if (field.ssoDomains) {
             row.appendChild(endpointInput("Local vSphere SSO Domain(s)" + marker, entry.ssoDomainsText, function (value) { entry.ssoDomainsText = value; }, false, SSO_DOMAINS_TOOLTIP));
         }
-        if (field.list && entries.length > 1 && !isDiscoveredSddc) {
+        if (field.list && entries.length > 1 && !isDiscoveredSddc && !isDiscoveredNetworks) {
             var removeButton = document.createElement("button");
             removeButton.type = "button";
             removeButton.className = "danger";
@@ -1308,7 +1494,7 @@
     }
 
     function appendVcf9DiscoveryControls(group, field, discoveryFieldsRow) {
-        if (formEnvironmentType === "VCF9" && (field.role === "vcf_ops" || field.role === "fleet_management")) {
+        if (isVcfFleetEnvironment(formEnvironmentType) && (field.role === "vcf_ops" || field.role === "fleet_management")) {
             var stage = field.role === "vcf_ops" ? "operations" : "fleet";
             var passwordField = VcfUpgradePrecheckUI.buildPasswordField("env-discovery-" + stage, "Password");
             passwordField.querySelector("label").appendChild(VcfUpgradePrecheckUI.el("span", "req-mark", " *"));
@@ -1328,6 +1514,8 @@
                 var keepButton = VcfUpgradePrecheckUI.el("button", "secondary env-discovery-keep", "Keep saved inventory");
                 keepButton.type = "button";
                 keepButton.addEventListener("click", function () {
+                    formEndpointState.fleet_management[0] = vcf9Discovery.savedFleetEntry;
+                    vcf9Discovery.passwords.fleet = "";
                     vcf9Discovery.fleet = true;
                     vcf9Discovery.fleetRefreshPending = false;
                     vcf9Discovery.errors.fleet = "";
@@ -1340,8 +1528,8 @@
     }
 
     function renderEndpointRole(container, field) {
-        var name = VcfUpgradePrecheckUI.environmentRoleDisplayName(field.role);
-        var entries = formEndpointState[field.role];
+        var name = VcfUpgradePrecheckUI.environmentRoleDisplayName(field.role, formEnvironmentType);
+        var entries = formEndpointState[field.role] || (formEndpointState[field.role] = []);
         var group = VcfUpgradePrecheckUI.el("div", "env-endpoint-role");
         group.dataset.role = field.role;
         if (entries.length === 0) {
@@ -1354,7 +1542,7 @@
                 }
             });
         }
-        if (formEnvironmentType === "VCF9" && field.role === "vcf_automation" && entries[0].fqdn) {
+        if (isVcfFleetEnvironment(formEnvironmentType) && field.role === "vcf_automation" && entries[0].fqdn) {
             var providerHint = VcfUpgradePrecheckUI.el("div", "step-hint");
             providerHint.appendChild(document.createTextNode("Enter the VCF Automation provider username ending in "));
             providerHint.appendChild(VcfUpgradePrecheckUI.el("strong", null, "@system"));
@@ -1362,20 +1550,22 @@
             group.appendChild(providerHint);
         }
         var marker = field.required ? " *" : " (optional)";
-        var fqdnLabel = name + " FQDN" + marker;
+        var isVsp = formEnvironmentType === "VCF9.1" && field.role === "fleet_management";
+        if (isVsp && !entries[0].fqdn && !entries[0].username) entries[0].username = "admin@vsp.local";
+        var fqdnLabel = (isVsp ? "Management VSP" : name) + (field.role === "vcf_ops_for_networks" ? " address" : " FQDN");
         var discoveryFieldsRow = null;
-        var discoveryStage = formEnvironmentType === "VCF9" && field.role === "vcf_ops" ? "operations"
-            : formEnvironmentType === "VCF9" && field.role === "fleet_management" ? "fleet" : null;
+        var discoveryStage = isVcfFleetEnvironment(formEnvironmentType) && field.role === "vcf_ops" ? "operations"
+            : isVcfFleetEnvironment(formEnvironmentType) && field.role === "fleet_management" ? "fleet" : null;
         if (discoveryStage && vcf9Discovery[discoveryStage] && !vcf9Discovery.running) {
             renderVcf9DiscoverySuccess(container, group, discoveryStage, entries[0]);
             return;
         }
         entries.forEach(function (entry, index) {
             var row = renderEndpointEntry(field, entry, index, entries, group, fqdnLabel, marker);
-            if (formEnvironmentType === "VCF9" && field.role === "vcf_ops") discoveryFieldsRow = row;
+            if (isVcfFleetEnvironment(formEnvironmentType) && field.role === "vcf_ops") discoveryFieldsRow = row;
             group.appendChild(row);
         });
-        if (field.list && !(formEnvironmentType === "VCF9" && field.role === "sddc_manager")) {
+        if (field.list && !(isVcfFleetEnvironment(formEnvironmentType) && ["sddc_manager", "vcf_ops_for_networks"].includes(field.role))) {
             var addButton = document.createElement("button");
             addButton.type = "button";
             addButton.className = "secondary";
@@ -1401,15 +1591,21 @@
         if (flat) {
             return;
         }
-        VcfUpgradePrecheckUI.environmentRoleFields(VcfUpgradePrecheckUI.environmentTypes, formEnvironmentType).forEach(function (field) {
+        environmentFormEndpointFields().forEach(function (field) {
             renderEndpointRole(container, field);
         });
         applyEndpointStepVisibility();
     }
 
     function renderEnvironmentTypeHelp() {
-        var definition = VcfUpgradePrecheckUI.environmentTypes[document.getElementById("env-form-type").value];
+        var type = document.getElementById("env-form-type").value;
+        var definition = VcfUpgradePrecheckUI.environmentTypes[type];
+        var isFleetHealth = type === "VCF9.1";
         document.getElementById("env-form-type-help").textContent = (definition && definition.description) || "";
+        document.getElementById("env-intro-heading").textContent = isFleetHealth
+            ? "VCF 9.1 health checks." : "Describe the environment you run today.";
+        document.getElementById("env-intro-description").textContent = isFleetHealth
+            ? "Patch assessment requires a Fleet Lifecycle plan ID." : "Built-in checks assess upgrade readiness.";
     }
 
     function populateEnvironmentTypeSelect() {
@@ -1493,6 +1689,7 @@
     });
     document.getElementById("env-form-migration-path").addEventListener("change", function () {
         if (this === environmentErrorField) setEnvironmentFormError(null);
+        renderEnvironmentEndpoints();
         renderEnvironmentStepper();
         updateEnvironmentPrimaryAction();
     });
@@ -1502,9 +1699,11 @@
         Import: "vCenter, NSX Manager (optional); Aria components are not included"
     };
     var formOriginalIntegrationCount = 0;
+    var formExpectedUpdatedAt = null;
 
     var DEFAULT_NEW_ENVIRONMENT_TYPE = "vSphere";
     var formStep = 0;
+    var environmentFormOpener = null;
 
     function environmentSteps() {
         var typeDefinition = selectedEnvironmentTypeDefinition();
@@ -1512,14 +1711,13 @@
         if (!typeDefinition || typeDefinition.flatEndpointRole) {
             steps.push({ panel: 1, label: "SDDC Manager" });
         } else {
-            VcfUpgradePrecheckUI.environmentRoleFields(VcfUpgradePrecheckUI.environmentTypes, formEnvironmentType).forEach(function (field) {
-                if (formEnvironmentType === "VCF9" && field.role === "vcf_automation") return;
-                steps.push({ panel: 1, role: field.role, label: formEnvironmentType === "VCF9" && field.role === "sddc_manager"
-                    ? "SDDC Managers" : VcfUpgradePrecheckUI.environmentRoleDisplayName(field.role), required: field.required });
+            environmentFormEndpointFields().forEach(function (field) {
+                if (isVcfFleetEnvironment(formEnvironmentType) && ["vcf_automation", "vcf_ops_for_networks"].includes(field.role)) return;
+                steps.push({ panel: 1, role: field.role, label: isVcfFleetEnvironment(formEnvironmentType) && field.role === "sddc_manager"
+                    ? "SDDC Managers" : VcfUpgradePrecheckUI.environmentRoleDisplayName(field.role, formEnvironmentType), required: field.required });
             });
         }
-        var migrationPath = document.getElementById("env-form-migration-path").value;
-        var supportsAria = formEnvironmentType !== "VCF9" && !(formEnvironmentType === "vSphere" && migrationPath === "Import");
+        var supportsAria = !isVcfFleetEnvironment(formEnvironmentType) && !isVsphereImport();
         if (supportsAria) steps.push({ panel: 2, label: "Aria Components" });
         steps.push({ panel: 3, label: "Review" });
         return steps;
@@ -1528,18 +1726,19 @@
     document.getElementById("env-discovery-cancel").addEventListener("click", function () {
         var running = vcf9Discovery.running;
         if (!running) return;
-        cancelVcf9Discovery();
         vcf9Discovery.errors[running.stage] = "Discovery canceled. Enter the password to try again.";
+        cancelVcf9Discovery();
         renderEnvironmentEndpoints();
     });
 
     function applyEndpointStepVisibility() {
         var step = environmentSteps()[formStep];
         document.querySelectorAll("#env-form-endpoints .env-endpoint-role").forEach(function (group) {
-            var showAutomation = formEnvironmentType === "VCF9" && step && step.role === "fleet_management" &&
-                vcf9Discovery.fleet && group.dataset.role === "vcf_automation" &&
-                (formEndpointState.vcf_automation || []).some(function (entry) { return !!entry.fqdn; });
-            group.classList.toggle("hidden", !showAutomation && (!step || step.role !== group.dataset.role));
+            var role = group.dataset.role;
+            var showDiscovered = isVcfFleetEnvironment(formEnvironmentType) && step && step.role === "fleet_management" &&
+                vcf9Discovery.fleet && ["vcf_automation", "vcf_ops_for_networks"].includes(role) &&
+                (formEndpointState[role] || []).some(function (entry) { return !!entry.fqdn; });
+            group.classList.toggle("hidden", !showDiscovered && (!step || step.role !== role));
         });
         var running = vcf9Discovery.running;
         var hint = document.getElementById("env-endpoints-instructions");
@@ -1548,19 +1747,25 @@
         document.getElementById("env-discovery-cancel").classList.toggle("hidden", !running);
         var status = document.getElementById("env-discovery-status");
         var message = !running ? "" : running.stage === "operations"
-            ? "Discovering SDDC Managers and Fleet Manager…"
+            ? (formEnvironmentType === "VCF9.1" ? "Discovering SDDC Managers and management VSP…" : "Discovering SDDC Managers and Fleet Manager…")
             : "Discovering management appliances…";
         if (status.textContent !== message) status.textContent = message;
         if (running) return;
         if (step && step.role) {
-            hint.textContent = formEnvironmentType === "VCF9" && step.role === "vcf_ops"
-                ? "Connect to VCF Operations to discover your SDDC Managers and Fleet Manager. The password is used once and not saved."
-                : formEnvironmentType === "VCF9" && step.role === "fleet_management"
-                ? (vcf9Discovery.fleetRefreshPending
+            hint.textContent = isVcfFleetEnvironment(formEnvironmentType) && step.role === "vcf_ops"
+                ? (formEnvironmentType === "VCF9.1"
+                    ? "Connect to VCF Operations 9.1 to discover your SDDC Managers and management VSP. The password is used once and not saved."
+                    : "Connect to VCF Operations to discover your SDDC Managers and Fleet Manager. The password is used once and not saved.")
+                : isVcfFleetEnvironment(formEnvironmentType) && step.role === "fleet_management"
+                ? (formEnvironmentType === "VCF9.1"
+                    ? "Enter the password for the management VSP account shown below to discover appliances through Fleet Lifecycle. The password is used once and not saved."
+                    : vcf9Discovery.fleetRefreshPending
                     ? "Enter the Fleet Manager password to refresh appliances. Saved inventory stays until discovery succeeds."
                     : "Connect to the Fleet Manager to discover management appliances. The password is used once and not saved.")
-                : formEnvironmentType === "VCF9" && step.role === "sddc_manager"
+                : isVcfFleetEnvironment(formEnvironmentType) && step.role === "sddc_manager"
                 ? "Enter a username for each discovered SDDC Manager. Passwords are requested at scan time and never stored."
+                : step.role === "import_destination"
+                ? "Optionally enter the destination SDDC Manager FQDN and username to verify the source vCenter VM’s VM_MANAGEMENT port group. Enter the password when you run the scan."
                 : step.required
                 ? "Enter the " + step.label + " endpoint and username. The password is requested at scan time and never stored."
                 : "The " + step.label + " server name and username are optional. To skip " + step.label + ", leave the server name blank.";
@@ -1602,9 +1807,9 @@
         var rows = [["Display Name", document.getElementById("env-form-name").value.trim()]];
         var typeDefinition = selectedEnvironmentTypeDefinition();
         rows.push(["Type", (typeDefinition && typeDefinition.label) || formEnvironmentType]);
-        if (formEnvironmentType === "VCF9") {
+        if (isVcfFleetEnvironment(formEnvironmentType)) {
             rows.push(["Guest OS checks", document.getElementById("env-form-root-checks").checked ? "Enabled" : "Disabled"]);
-            rows = rows.concat(vcf9ConnectionReviewRows(VcfUpgradePrecheckUI.environmentTypes, formEndpointState));
+            rows = rows.concat(vcf9ConnectionReviewRows(VcfUpgradePrecheckUI.environmentTypes, formEndpointState, formEnvironmentType));
         }
         if (formEnvironmentType === "vSphere") {
             var reviewPath = document.getElementById("env-form-migration-path").value;
@@ -1614,8 +1819,8 @@
         if (!typeDefinition || typeDefinition.flatEndpointRole) {
             rows.push(["SDDC Manager", document.getElementById("env-form-fqdn").value.trim() +
                 " (" + document.getElementById("env-form-username").value.trim() + ")"]);
-        } else if (formEnvironmentType !== "VCF9") {
-            VcfUpgradePrecheckUI.environmentRoleFields(VcfUpgradePrecheckUI.environmentTypes, formEnvironmentType).forEach(function (field) {
+        } else if (!isVcfFleetEnvironment(formEnvironmentType)) {
+            environmentFormEndpointFields().forEach(function (field) {
                 var configured = formEndpointState[field.role].filter(function (entry) { return entry.fqdn.trim(); });
                 rows.push([VcfUpgradePrecheckUI.environmentRoleDisplayName(field.role), configured.length
                     ? configured.map(function (entry) {
@@ -1628,19 +1833,20 @@
         }
         if (!environmentSteps().some(function (entry) { return entry.panel === 2; }) && formIntegrations.length) {
             rows.push(["Aria Components", formIntegrations.length + " configured component(s) will not be saved for Import"]);
-        } else if (formEnvironmentType !== "VCF9" || formIntegrations.length) {
+        } else if (!isVcfFleetEnvironment(formEnvironmentType) || formIntegrations.length) {
             rows.push(["Aria Components", formIntegrations.length
                 ? formIntegrations.map(function (integration) { return integration.type; }).join(", ")
                 : "None"]);
         }
-        if (formEnvironmentType === "VCF9") {
+        if (isVcfFleetEnvironment(formEnvironmentType)) {
             var reviewEndpoints = {
                 vcf_ops: (formEndpointState.vcf_ops || [])[0] || {},
-                vcf_automation: (formEndpointState.vcf_automation || [])[0] || {}
+                vcf_automation: (formEndpointState.vcf_automation || [])[0] || {},
+                vcf_ops_for_networks: formEndpointState.vcf_ops_for_networks || []
             };
             vcf9FleetComponentReviewRows(formVcf9Products, reviewEndpoints).forEach(function (row) { rows.push(row); });
         }
-        if (formEnvironmentType !== "VCF9") {
+        if (!isVcfFleetEnvironment(formEnvironmentType)) {
             rows.push(["Guest OS checks", document.getElementById("env-form-root-checks").checked ? "Enabled" : "Disabled"]);
         }
         var sharedVCenter = resolvedAriaSharedVCenter();
@@ -1659,7 +1865,7 @@
         var list = VcfUpgradePrecheckUI.el("dl", "env-review");
         container.appendChild(list);
         environmentReviewRows().forEach(function (row) {
-            if (formEnvironmentType === "VCF9" && typeof row[1] !== "string") {
+            if (isVcfFleetEnvironment(formEnvironmentType) && typeof row[1] !== "string") {
                 var section = VcfUpgradePrecheckUI.el("section", "env-review-section");
                 section.appendChild(VcfUpgradePrecheckUI.el("h4", null, row[0]));
                 if (row[1].description) section.appendChild(VcfUpgradePrecheckUI.el("p", "env-review-description", row[1].description));
@@ -1678,7 +1884,22 @@
         });
     }
 
-    function showEnvironmentStep(index) {
+    function focusEnvironmentStep(step) {
+        var panel = document.getElementById("env-step-" + step.panel);
+        panel.setAttribute("aria-label", step.label);
+        panel.focus();
+    }
+
+    VcfUpgradePrecheckUI.environmentSetupTarget = function () {
+        if (document.getElementById("environments-card").classList.contains("collapsed")) {
+            document.getElementById("environments-card-toggle").click();
+        }
+        return document.getElementById("environment-form-wrap").classList.contains("hidden")
+            ? document.getElementById("add-environment-button")
+            : document.getElementById("env-step-" + environmentSteps()[formStep].panel);
+    };
+
+    function showEnvironmentStep(index, moveFocus) {
         var steps = environmentSteps();
         formStep = index;
         for (var i = 0; i < 4; i++) {
@@ -1696,6 +1917,7 @@
         }
         setEnvironmentFormError(null);
         renderEnvironmentStepper();
+        if (moveFocus !== false) focusEnvironmentStep(steps[index]);
     }
 
     function environmentStepFqdnError(stepInfo) {
@@ -1729,14 +1951,14 @@
         if (stepInfo.panel === 1) {
             var fqdnFormatError = environmentStepFqdnError(stepInfo);
             if (fqdnFormatError) return fqdnFormatError;
-            if (formEnvironmentType === "VCF9" && vcf9Discovery.running) {
+            if (isVcfFleetEnvironment(formEnvironmentType) && vcf9Discovery.running) {
                 return "Wait for discovery to finish or cancel it before continuing.";
             }
-            if (formEnvironmentType === "VCF9" && stepInfo.role === "vcf_ops" && !vcf9Discovery.operations) {
+            if (isVcfFleetEnvironment(formEnvironmentType) && stepInfo.role === "vcf_ops" && !vcf9Discovery.operations) {
                 return "Authenticate to VCF Operations and discover its endpoints before continuing.";
             }
-            if (formEnvironmentType === "VCF9" && stepInfo.role === "fleet_management" && !vcf9Discovery.fleet) {
-                return "Authenticate to Fleet Manager and discover its products before continuing.";
+            if (isVcfFleetEnvironment(formEnvironmentType) && stepInfo.role === "fleet_management" && !vcf9Discovery.fleet) {
+                return "Authenticate to " + environmentRoleDisplayName("fleet_management", formEnvironmentType) + " and discover its products before continuing.";
             }
             var typeDefinition = selectedEnvironmentTypeDefinition();
             if (!typeDefinition || typeDefinition.flatEndpointRole) {
@@ -1748,10 +1970,15 @@
             roleTypes[formEnvironmentType] = {
                 endpoints: {}
             };
-            roleTypes[formEnvironmentType].endpoints[stepInfo.role] = typeDefinition.endpoints[stepInfo.role];
-            if (formEnvironmentType === "VCF9" && stepInfo.role === "fleet_management") {
+            roleTypes[formEnvironmentType].endpoints[stepInfo.role] = stepInfo.role === "import_destination"
+                ? IMPORT_DESTINATION_FIELD : typeDefinition.endpoints[stepInfo.role];
+            if (isVcfFleetEnvironment(formEnvironmentType) && stepInfo.role === "fleet_management") {
                 roleState.vcf_automation = formEndpointState.vcf_automation;
-                roleTypes.VCF9.endpoints.vcf_automation = typeDefinition.endpoints.vcf_automation;
+                roleTypes[formEnvironmentType].endpoints.vcf_automation = typeDefinition.endpoints.vcf_automation;
+                if (typeDefinition.endpoints.vcf_ops_for_networks) {
+                    roleState.vcf_ops_for_networks = formEndpointState.vcf_ops_for_networks;
+                    roleTypes[formEnvironmentType].endpoints.vcf_ops_for_networks = typeDefinition.endpoints.vcf_ops_for_networks;
+                }
             }
             var error = VcfUpgradePrecheckUI.endpointFormError(roleTypes, formEnvironmentType, roleState);
             return error;
@@ -1761,6 +1988,7 @@
             var sharedVCenter = resolvedAriaSharedVCenter();
             return ariaEndpointFieldsError(formIntegrations) ||
                 ariaGuestOsVCenterError(guestOsEnabled, formAriaVCenterShared, sharedVCenter.fqdn, sharedVCenter.username, formIntegrations) ||
+                (ariaProxyVCenterErrorField() || {}).validationMessage ||
                 ariaGuestOsVmNamesError(guestOsEnabled, formIntegrations) ||
                 ariaCertificateFqdnsError(formIntegrations);
         }
@@ -1768,10 +1996,14 @@
     }
 
     function endpointErrorField(stepInfo) {
-        if (formEnvironmentType === "VCF9" && stepInfo.role === "fleet_management") {
+        if (isVcfFleetEnvironment(formEnvironmentType) && stepInfo.role === "fleet_management") {
             var automation = (formEndpointState.vcf_automation || [])[0];
             if (automation && automation.fqdn && !/^.+@system$/i.test(automation.username.trim())) {
                 return document.querySelector('.env-endpoint-role[data-role="vcf_automation"] input');
+            }
+            var index = (formEndpointState.vcf_ops_for_networks || []).findIndex(function (entry) { return entry.fqdn && !entry.username.trim(); });
+            if (index !== -1) {
+                return document.querySelectorAll('.env-endpoint-role[data-role="vcf_ops_for_networks"] input')[index];
             }
         }
         var group = document.querySelector('#env-form-endpoints .env-endpoint-role[data-role="' + stepInfo.role + '"]');
@@ -1782,7 +2014,7 @@
             var entry = entries[i];
             if (isBlankEndpointEntry(entry)) continue;
             var inputs = rows[i].querySelectorAll("input");
-            var isDiscoveredSddc = formEnvironmentType === "VCF9" && stepInfo.role === "sddc_manager";
+            var isDiscoveredSddc = isVcfFleetEnvironment(formEnvironmentType) && stepInfo.role === "sddc_manager";
             if (!entry.fqdn.trim()) return inputs[0];
             if (stepInfo.role !== "vcf_automation" && !entry.username.trim()) return inputs[isDiscoveredSddc ? 0 : 1];
             if (stepInfo.role === "vcenter" && !parseDomainList(entry.ssoDomainsText).length) return inputs[2];
@@ -1855,9 +2087,29 @@
             for (var j = 0; j < endpoints.length; j++) {
                 var rules = VM_NAME_COUNT_RULES[formIntegrations[i].type] || [];
                 for (var k = 0; k < rules.length; k++) {
-                    if (vmNameFieldError(rules[k], endpoints[j][rules[k].key])) {
+                    if (vmNameFieldError(rules[k], vmNamesForTier(endpoints[j], rules[k]))) {
                         return rows[j].querySelector('[data-vm-tier="' + rules[k].key + '"]');
                     }
+                }
+            }
+        }
+        return null;
+    }
+
+    function ariaProxyVCenterErrorField() {
+        var rows = document.querySelectorAll("#env-form-integrations-list .integration-endpoint-row");
+        var shared = resolvedAriaSharedVCenter();
+        var rowIndex = 0;
+        for (var integration of formIntegrations) {
+            for (var endpoint of integration.endpoints || []) {
+                var inputs = rows[rowIndex++].querySelectorAll("[data-proxy-vcenter]");
+                var groups = endpoint.proxyVCenterGroups || [];
+                for (var index = 0; index < groups.length; index++) {
+                    var fqdn = proxyVCenterKey(groups[index].vCenterFqdn);
+                    var error = proxyVCenterError(groups[index], groups, formAriaVCenterShared ? shared.fqdn : endpoint.vCenterFqdn) ||
+                        VcfUpgradePrecheckUI.fqdnListError([fqdn]);
+                    inputs[index].setCustomValidity(error);
+                    if (error) return inputs[index];
                 }
             }
         }
@@ -1878,7 +2130,7 @@
         if (ariaGuestOsVCenterError(guestOsEnabled, formAriaVCenterShared, sharedVCenter.fqdn, sharedVCenter.username, formIntegrations)) {
             return ariaVCenterErrorField();
         }
-        return vmNamesErrorField() || certificateFqdnsErrorField();
+        return ariaProxyVCenterErrorField() || vmNamesErrorField() || certificateFqdnsErrorField();
     }
 
     function advanceEnvironmentStep() {
@@ -1889,7 +2141,7 @@
             setEnvironmentFormError(fqdnError, environmentErrorFieldForStep(stepInfo));
             return;
         }
-        if (formEnvironmentType === "VCF9" && stepInfo.panel === 1) {
+        if (isVcfFleetEnvironment(formEnvironmentType) && stepInfo.panel === 1) {
             var stage = stepInfo.role === "vcf_ops" ? "operations" : stepInfo.role === "fleet_management" ? "fleet" : null;
             if (stage && !vcf9Discovery[stage]) {
                 discoverVcf9Stage(stage, document.getElementById("env-discovery-" + stage));
@@ -1915,12 +2167,19 @@
         return preferred && preferred.supported ? DEFAULT_NEW_ENVIRONMENT_TYPE : "VCF5";
     }
 
-    function openEnvironmentForm(environment) {
+    function openEnvironmentForm(environment, opener) {
+        var form = document.getElementById("environment-form-wrap");
+        if (!form.classList.contains("hidden")) {
+            if (opener) focusEnvironmentStep(environmentSteps()[formStep]);
+            return;
+        }
+        environmentFormOpener = opener || null;
         integrationValidationAttempted = false;
         integrationFieldVisits = new WeakMap();
         sharedAriaFieldOwner = {};
         cancelVcf9Discovery();
         VcfUpgradePrecheckUI.editingEnvironmentId = environment ? environment.id : null;
+        formExpectedUpdatedAt = environment ? environment.updatedAt ?? null : null;
         document.getElementById("environment-form-title").textContent = environment ? "Edit Environment" : "Add Environment";
         document.getElementById("env-form-id").value = environment ? environment.id : "";
         document.getElementById("env-form-name").value = environment ? environment.name : "";
@@ -1928,8 +2187,8 @@
         document.getElementById("env-form-username").value = environment ? environment.sddcManagerUser || "" : "";
         populateEnvironmentTypeSelect();
         formEnvironmentType = environment ? environment.environmentType || "VCF5" : defaultNewEnvironmentType();
-        vcf9Discovery = { operations: !!environment && formEnvironmentType === "VCF9",
-            fleet: !!environment && formEnvironmentType === "VCF9", fleetRefreshPending: false,
+        vcf9Discovery = { operations: !!environment && isVcfFleetEnvironment(formEnvironmentType),
+            fleet: !!environment && isVcfFleetEnvironment(formEnvironmentType), fleetRefreshPending: false,
             running: null, passwords: {}, messages: {}, errors: {} };
         var typeSelect = document.getElementById("env-form-type");
         typeSelect.value = formEnvironmentType;
@@ -1939,12 +2198,15 @@
         document.getElementById("env-form-migration-path").value = environment && environment.migrationPath || "";
         formEndpointState = VcfUpgradePrecheckUI.endpointFormStateFromEnvironment(
             VcfUpgradePrecheckUI.environmentTypes, formEnvironmentType, environment ? environment.endpoints : null);
+        if (environment && environment.importDestination) {
+            formEndpointState.import_destination = [Object.assign(blankEndpointEntry(), environment.importDestination)];
+        }
         formVcf9Products = environment && environment.discoveredProducts ? JSON.parse(JSON.stringify(environment.discoveredProducts)) : [];
-        if (environment && formEnvironmentType === "VCF9") {
+        if (environment && isVcfFleetEnvironment(formEnvironmentType)) {
             var managers = (formEndpointState.sddc_manager || []).filter(function (item) { return item.fqdn.trim(); });
             vcf9Discovery.messages.operations = "VCF Operations: " + (formEndpointState.vcf_ops[0] || {}).fqdn + " · " +
-                managers.length + " SDDC Manager" + (managers.length === 1 ? "" : "s") + " · Fleet Manager: " +
-                (formEndpointState.fleet_management[0] || {}).fqdn;
+                managers.length + " SDDC Manager" + (managers.length === 1 ? "" : "s") + " · " +
+                environmentRoleDisplayName("fleet_management", formEnvironmentType) + ": " + (formEndpointState.fleet_management[0] || {}).fqdn;
             vcf9Discovery.messages.fleet = vcf9FleetComponentSummary(formVcf9Products, "Saved");
         }
         renderEnvironmentEndpoints();
@@ -1983,11 +2245,15 @@
         setEnvironmentFormError(null);
         Array.from(document.querySelectorAll(".env-edit-btn")).forEach(function (btn) {
             btn.disabled = true;
-            btn.style.opacity = "0.5";
-            btn.style.cursor = "not-allowed";
         });
-        showEnvironmentStep(0);
-        document.getElementById("environment-form-wrap").classList.remove("hidden");
+        form.classList.remove("hidden");
+        if (VcfUpgradePrecheckUI.environments.length) {
+            VcfUpgradePrecheckUI.setPrerequisiteNotice("environment-draft-prerequisite", "Environment draft open",
+                "Save or cancel the open draft to edit an environment.", "Go to open draft", function () {
+                    return document.getElementById("env-step-" + environmentSteps()[formStep].panel);
+                });
+        }
+        showEnvironmentStep(0, !!opener);
     }
 
     function closeEnvironmentForm() {
@@ -1997,10 +2263,14 @@
         formIntegrations = [];
         Array.from(document.querySelectorAll(".env-edit-btn")).forEach(function (btn) {
             btn.disabled = false;
-            btn.style.opacity = "1";
-            btn.style.cursor = "pointer";
         });
         document.getElementById("environment-form-wrap").classList.add("hidden");
+        VcfUpgradePrecheckUI.setPrerequisiteNotice("environment-draft-prerequisite");
+        if (environmentFormOpener) {
+            var target = document.getElementById(environmentFormOpener.id) || document.getElementById("add-environment-button");
+            environmentFormOpener = null;
+            target.focus();
+        }
     }
 
     function setEnvironmentFormSaving(saving) {
@@ -2011,7 +2281,7 @@
         });
     }
 
-    document.getElementById("add-environment-button").addEventListener("click", function () { openEnvironmentForm(null); });
+    document.getElementById("add-environment-button").addEventListener("click", function () { openEnvironmentForm(null, this); });
     document.getElementById("env-form-cancel-button").addEventListener("click", closeEnvironmentForm);
 
     document.getElementById("env-form-save-button").addEventListener("click", function () {
@@ -2041,6 +2311,12 @@
             integration.ariaVCenterSharedAcrossEndpoints = formAriaVCenterShared;
             integration.ariaVCenterFqdn = sharedVCenter.fqdn;
             integration.ariaVCenterUsername = sharedVCenter.username;
+            (integration.endpoints || []).forEach(function (endpoint) {
+                (endpoint.proxyVCenterGroups || []).forEach(function (group) {
+                    group.vCenterFqdn = proxyVCenterKey(group.vCenterFqdn);
+                    group.vCenterUsername = group.vCenterUsername.trim();
+                });
+            });
         });
 
         var body = {
@@ -2052,6 +2328,12 @@
         if (formEnvironmentType === "vSphere") {
             body.migrationPath = document.getElementById("env-form-migration-path").value;
         }
+        if (isVsphereImport()) {
+            var destination = formEndpointState.import_destination[0];
+            body.importDestination = isBlankEndpointEntry(destination) ? null : {
+                fqdn: destination.fqdn.trim(), username: destination.username.trim()
+            };
+        }
         var typeDefinition = selectedEnvironmentTypeDefinition();
         if (!typeDefinition || typeDefinition.flatEndpointRole) {
             body.sddcManagerFqdn = document.getElementById("env-form-fqdn").value.trim();
@@ -2059,7 +2341,8 @@
         } else {
             body.endpoints = VcfUpgradePrecheckUI.endpointsFromFormState(VcfUpgradePrecheckUI.environmentTypes, formEnvironmentType, formEndpointState);
         }
-        if (formEnvironmentType === "VCF9") body.discoveredProducts = formVcf9Products;
+        if (isVcfFleetEnvironment(formEnvironmentType)) body.discoveredProducts = formVcf9Products;
+        if (VcfUpgradePrecheckUI.editingEnvironmentId) body.expectedUpdatedAt = formExpectedUpdatedAt;
 
         var request = VcfUpgradePrecheckUI.editingEnvironmentId
             ? VcfUpgradePrecheckUI.postJson("/api/environments/" + VcfUpgradePrecheckUI.editingEnvironmentId, body, "PUT")
@@ -2079,6 +2362,7 @@
             } else {
                 setEnvironmentFormError(err.message);
             }
+            if (err.status === 409) return VcfUpgradePrecheckUI.loadEnvironments().catch(function () {});
         }).then(function () {
             setEnvironmentFormSaving(false);
         });
@@ -2087,6 +2371,7 @@
     function deleteEnvironment(environment) {
         if (!window.confirm("Delete environment \"" + environment.name + "\"? This removes its saved configuration only. Reports, logs, lookup files, downloads, and backups are retained.")) return;
         VcfUpgradePrecheckUI.deleteJson("/api/environments/" + environment.id).then(function () {
+            if (VcfUpgradePrecheckUI.editingEnvironmentId === environment.id) closeEnvironmentForm();
             VcfUpgradePrecheckUI.loadEnvironments();
         }).catch(function (err) {
             window.alert("Could not delete environment: " + err.message);

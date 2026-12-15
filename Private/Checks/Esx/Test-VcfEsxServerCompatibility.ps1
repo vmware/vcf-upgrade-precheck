@@ -113,11 +113,19 @@ function Get-VcfUpgradePrecheckEsxServerCompatibilityHostDetail {
             $biosRemediation = 'Plan the move to UEFI with the server vendor before upgrading ESX.'
         }
         if ($biosStatus -eq 'NotListed') { $hostStatus = 'Warning' }
+        if ($biosStatus -eq 'Unknown' -and ($server.Vendor -in @('Dell', 'Hewlett Packard Enterprise') -or
+                [String]::IsNullOrWhiteSpace($biosVersion))) {
+            $hostStatus = 'Warning'
+            $biosRemediation = "Verify the installed BIOS version and confirm support for this server model on ESX $EsxDestinationVersion in the [Broadcom Compatibility Guide](https://compatibilityguide.broadcom.com/search?program=server&persona=live)."
+        }
     }
 
+    $identity = Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $VMHost
     return [PSCustomObject]@{
         HostName            = $VMHost.Name
+        HostId              = $identity.HostId
         ClusterName         = Get-VcfUpgradePrecheckVMHostClusterName -VMHost $VMHost
+        ClusterId           = $identity.ClusterId
         Status              = $hostStatus
         Vendor              = $hardware.Vendor
         Model               = $hardware.Model
@@ -241,10 +249,11 @@ function Resolve-VcfUpgradePrecheckEsxServerCompatibilityOutcome {
     if ($SnapshotStale) {
         $HostDetail = @($HostDetail | ForEach-Object { if ($_.Status -eq 'Fail') { $row = $_.PSObject.Copy(); $row.Status = 'Warning'; $row } else { $_ } })
     }
-    $sorted = @($HostDetail | Sort-Object -Property @{ Expression = { $sortRank[$_.ServerCompatibility] } }, @{ Expression = { if ($_.BiosCompatibility -eq 'NotListed') { 0 } else { 1 } } }, HostName)
+    $sorted = @($HostDetail | Sort-Object -Property @{ Expression = { $sortRank[$_.ServerCompatibility] } }, @{ Expression = { if ($_.BiosCompatibility -eq 'NotListed' -or $_.Status -eq 'Warning') { 0 } else { 1 } } }, HostName)
     $notCertified = @($sorted | Where-Object { $_.ServerCompatibility -eq 'NotCertified' })
     $notListed = @($sorted | Where-Object { $_.ServerCompatibility -in @('NotListed', 'Unknown') })
     $biosNotListed = @($sorted | Where-Object { $_.BiosCompatibility -eq 'NotListed' })
+    $biosUnverified = @($sorted | Where-Object { $_.BiosCompatibility -eq 'Unknown' -and $_.Status -eq 'Warning' })
     $skipped = @($sorted | Where-Object { $_.Status -eq 'Skipped' })
     $evaluatedCount = $sorted.Count - $skipped.Count
 
@@ -273,8 +282,15 @@ function Resolve-VcfUpgradePrecheckEsxServerCompatibilityOutcome {
         foreach ($action in $biosActions) { $remediation.Add($action) }
         $remediation.Add("Use a BIOS version certified for the server model and ESX $EsxDestinationVersion in the [Broadcom Compatibility Guide](https://compatibilityguide.broadcom.com/search?program=server&persona=live).")
     }
+    if ($biosUnverified.Count -gt 0) {
+        if ($status -eq 'Pass') { $status = 'Warning' }
+        $detail += " BIOS compatibility is unverified for $($biosUnverified.Count) host(s)."
+        foreach ($action in @($biosUnverified.BiosRemediation | Where-Object { $_ } | Select-Object -Unique)) {
+            $remediation.Add($action)
+        }
+    }
     $detail = "$($detail.Trim()) $summary".Trim()
-    if ($notCertified.Count -gt 0 -or $notListed.Count -gt 0 -or $biosNotListed.Count -gt 0) { $detail += ' Expand a host to see the affected fields and certified versions.' }
+    if ($status -in @('Warning', 'Fail')) { $detail += ' Expand a host to see the affected fields and certified versions.' }
 
     return [PSCustomObject]@{ Status = $status; Detail = $detail; HostDetails = $sorted; Remediation = $remediation -join ' ' }
 }
@@ -336,13 +352,17 @@ function Test-VcfEsxServerCompatibility {
     }
 
     $target = Resolve-VcfUpgradePrecheckEsxBootStorageTarget -Context $Context -Destination $VcfDestinationRelease -EsxVersion $EsxDestinationVersion
+    if ([String]::IsNullOrWhiteSpace($target)) {
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Warning -DisplayName $displayName `
+            -Detail "Could not resolve the ESX release for VCF $VcfDestinationRelease. Hardware compatibility is unverified." `
+            -StartedAt $startedAt -CompletedAt (Get-Date)
+    }
     if (-not [String]::IsNullOrWhiteSpace($target)) {
         $targetFamily = ConvertTo-VcfUpgradePrecheckVsanHclReleaseKey -EsxVersion $target
         $EsxDestinationVersion = $target
         if ($targetFamily -match '^\d+\.\d+$') { $EsxDestinationVersion = $targetFamily }
     }
 
-    $skipBiosDestination = [String]::IsNullOrWhiteSpace($target) -and -not [String]::IsNullOrWhiteSpace($VcfDestinationRelease)
     $snapshotAvailable = @(Get-VcfUpgradePrecheckEsxServerCompatibilityData).Count -gt 0
     $snapshotStale = Test-VcfUpgradePrecheckEsxHardwareSnapshotStale -FileName 'EsxServerCompatibility.json'
     $outcomes = foreach ($vcenterFqdn in $vcenterFqdns) {
@@ -359,7 +379,7 @@ function Test-VcfEsxServerCompatibility {
                     Initialize-VcfUpgradePrecheckHostHardwareCache -Context $Context -VCenterFqdn $vcenterFqdn -VMHost $hosts -Section Platform
                     $hostIndex = 0
                     $hostDetails = @($hosts | ForEach-Object {
-                        Get-VcfUpgradePrecheckEsxServerCompatibilityHostDetail -VMHost $_ -EsxDestinationVersion $EsxDestinationVersion -Context $Context -SkipBiosDestination:$skipBiosDestination
+                        Get-VcfUpgradePrecheckEsxServerCompatibilityHostDetail -VMHost $_ -EsxDestinationVersion $EsxDestinationVersion -Context $Context
                         $hostIndex++
                         Write-VcfUpgradePrecheckSubProgress -Context $Context -Current $hostIndex -Total $hosts.Count -Label $_.Name
                     })

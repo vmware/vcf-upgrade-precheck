@@ -45,6 +45,7 @@ import threading
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from itertools import count
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -64,7 +65,12 @@ _UPDATED_TIME_PATTERN = re.compile(rb'"jsonUpdatedTime"\s*:\s*"([^"]+)"')
 _TOTAL_COUNT_PATTERN = re.compile(rb'"totalCount"\s*:\s*(\d+)')
 
 _state_lock = threading.Lock()
+_publication_lock = threading.Lock()
+_feed_requests = count()
+_published_remote_request = -1
+_published_local_request = -1
 _update_state = {
+    "stateRevision": 0,
     "status": "notChecked",
     "remoteUpdatedTime": None,
     "localUpdatedTime": None,
@@ -103,8 +109,7 @@ def _read_local_feed_updated_time(path: Path):
 
 def _parse_feed_updated_time(value):
     """Best-effort parse of the feed's human-formatted jsonUpdatedTime (for example
-    "September 29, 2026, 9:08 AM UTC"). Used only to choose between two local copies, never to
-    decide whether to download; returns None when the value does not match."""
+    "September 29, 2026, 9:08 AM UTC"). Returns None when the value does not match."""
     if not value:
         return None
     try:
@@ -190,6 +195,7 @@ def _read_remote_feed_prefix(url: str):
 def _set_update_state(**fields):
     with _state_lock:
         _update_state.update(fields)
+        _update_state["stateRevision"] += 1
         return dict(_update_state)
 
 
@@ -283,60 +289,84 @@ def _describe_feed_failure(exc: Exception):
 
 
 def _check_vsan_hcl_feed_for_update(base_directory: Path, module_directory: Path, url: str = VSAN_HCL_FEED_URL):
-    """Probe the feed and record whether it is newer than the local copy.
-
-    Status is one of unreachable, unknown, upToDate or updateAvailable. A feed prefix with no
-    jsonUpdatedTime is "unknown", never "upToDate". A local copy with no recorded time counts as
-    different from any remote time and reports updateAvailable."""
-    local_path, local_source = _select_local_feed(base_directory, module_directory)
-    local_updated_time = _read_local_feed_updated_time(local_path)
-    checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    common = {"localUpdatedTime": local_updated_time, "localSource": local_source, "checkedAt": checked_at}
+    """Compare a completed probe with the feed installed when its status is published."""
+    global _published_remote_request
+    request = next(_feed_requests)
     host = urlparse(url).hostname
-
+    remote = None
+    status = "unknown"
     if not _feed_host_reachable(url):
         logger.info("vSAN HCL update check skipped: %s is not reachable.", host)
-        return _set_update_state(
-            status="unreachable", remoteUpdatedTime=None,
-            detail=f"Could not reach the vSAN HCL update source ({host}).", **common,
-        )
+        status, detail = "unreachable", f"Could not reach the vSAN HCL update source ({host})."
+    else:
+        try:
+            remote, _ = _parse_feed_prefix(_read_remote_feed_prefix(url))
+            detail = None if remote else "The feed did not report an update time."
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            logger.warning("vSAN HCL update check failed: %s", exc)
+            status = "unreachable"
+            detail = f"Could not check the vSAN HCL update source ({host}). {_describe_feed_failure(exc)}"
 
-    try:
-        remote_updated_time, _ = _parse_feed_prefix(_read_remote_feed_prefix(url))
-    except (OSError, ValueError, http.client.HTTPException) as exc:
-        logger.warning("vSAN HCL update check failed: %s", exc)
-        return _set_update_state(
-            status="unreachable", remoteUpdatedTime=None,
-            detail=f"Could not check the vSAN HCL update source ({host}). {_describe_feed_failure(exc)}", **common,
-        )
-
-    if remote_updated_time is None:
-        logger.warning("vSAN HCL update check: no jsonUpdatedTime in the first %d bytes of the feed.", VSAN_HCL_PROBE_BYTES)
-        return _set_update_state(
-            status="unknown", remoteUpdatedTime=None,
-            detail="The feed did not report an update time.", **common,
-        )
-
-    if remote_updated_time == local_updated_time:
-        logger.info("vSAN HCL feed is up to date (%s).", remote_updated_time)
-        return _set_update_state(status="upToDate", remoteUpdatedTime=remote_updated_time, detail=None, **common)
-
-    logger.info("vSAN HCL update available: feed %s, local %s (%s).", remote_updated_time, local_updated_time, local_source)
-    return _set_update_state(status="updateAvailable", remoteUpdatedTime=remote_updated_time, detail=None, **common)
+    with _publication_lock:
+        if request < _published_remote_request:
+            return _get_update_state(base_directory, module_directory)
+        path, source = _select_local_feed(base_directory, module_directory)
+        local = _read_local_feed_updated_time(path)
+        if remote:
+            status = _compare_feed_dates(local, remote)
+            if status == "updateAvailable":
+                logger.info("vSAN HCL update available: feed %s, local %s (%s).", remote, local, source)
+        _published_remote_request = request
+        return _set_update_state(status=status, remoteUpdatedTime=remote, localUpdatedTime=local,
+                                 localSource=source, detail=detail,
+                                 checkedAt=datetime.now(timezone.utc).isoformat(timespec="seconds"))
 
 
-def _download_vsan_hcl_feed(base_directory: Path, module_directory: Path, url: str = VSAN_HCL_FEED_URL):
-    """Download the feed, validate it, and replace the downloaded copy. Returns (ok, message).
+def _compare_feed_dates(local, remote):
+    local_date, remote_date = _parse_feed_updated_time(local), _parse_feed_updated_time(remote)
+    if local == remote or (local_date is not None and remote_date is not None and local_date >= remote_date):
+        return "upToDate"
+    return "updateAvailable"
+
+
+def _feed_is_older(candidate_time: str | None, installed_time: str | None) -> bool:
+    candidate = _parse_feed_updated_time(candidate_time)
+    installed = _parse_feed_updated_time(installed_time)
+    return candidate is not None and installed is not None and candidate < installed
+
+
+def _newest_local_feed_date(base_directory: Path, module_directory: Path) -> tuple[str | None, str]:
+    shipped_time = _read_local_feed_updated_time(_vsan_hcl_shipped_feed_path(module_directory))
+    downloaded_time = _read_local_feed_updated_time(_vsan_hcl_user_feed_path(base_directory))
+    if _parse_feed_updated_time(downloaded_time) is None or _feed_is_older(downloaded_time, shipped_time):
+        return shipped_time, "shipped"
+    return downloaded_time, "downloaded"
+
+
+def _feed_publication_was_overtaken(request: int, candidate_time: str | None, local_time: str | None) -> bool:
+    if request >= _published_local_request:
+        return False
+    candidate = _parse_feed_updated_time(candidate_time)
+    local = _parse_feed_updated_time(local_time)
+    return candidate is None or local is None or candidate <= local
+
+
+def _download_vsan_hcl_feed(
+    base_directory: Path, module_directory: Path, url: str = VSAN_HCL_FEED_URL
+) -> tuple[bool | None, str]:
+    """Return (updated, message), with None for a valid download superseded by a newer feed.
 
     A file that fails validation never replaces the existing copy."""
+    global _published_remote_request, _published_local_request
+    request = next(_feed_requests)
     destination = _vsan_hcl_user_feed_path(base_directory)
     destination.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary_name = tempfile.mkstemp(suffix=".json", prefix="VsanHclFeed-", dir=destination.parent)
     temporary_path = Path(temporary_name)
     try:
         with os.fdopen(handle, "wb") as output:
-            request = urllib.request.Request(url, headers=VSAN_HCL_REQUEST_HEADERS)
-            with urllib.request.urlopen(request, timeout=VSAN_HCL_DOWNLOAD_TIMEOUT_SECONDS) as response:
+            download_request = urllib.request.Request(url, headers=VSAN_HCL_REQUEST_HEADERS)
+            with urllib.request.urlopen(download_request, timeout=VSAN_HCL_DOWNLOAD_TIMEOUT_SECONDS) as response:
                 downloaded_bytes = 0
                 while True:
                     chunk = response.read(1024 * 1024)
@@ -350,19 +380,32 @@ def _download_vsan_hcl_feed(base_directory: Path, module_directory: Path, url: s
         if problem is not None:
             logger.warning("Downloaded vSAN HCL feed rejected: %s", problem)
             return False, f"The downloaded feed failed validation ({problem}); the existing data was not changed."
-        os.replace(temporary_path, destination)
+        updated_time = _read_local_feed_updated_time(temporary_path)
+        with _publication_lock:
+            local_time, _ = _newest_local_feed_date(base_directory, module_directory)
+            if _feed_is_older(updated_time, local_time):
+                return None, f"Skipped the older vSAN HCL download because a feed dated {local_time} is already available locally."
+            if _feed_publication_was_overtaken(request, updated_time, local_time):
+                return None, "Kept the vSAN HCL feed installed while this download was in progress."
+            os.replace(temporary_path, destination)
+            _published_local_request = max(_published_local_request, request)
+            if request > _published_remote_request:
+                _published_remote_request = request
+                _set_update_state(status="upToDate", remoteUpdatedTime=updated_time, localUpdatedTime=updated_time,
+                                  localSource="downloaded", detail=None)
+            else:
+                remote = _get_update_state()["remoteUpdatedTime"]
+                fields = {"localUpdatedTime": updated_time, "localSource": "downloaded"}
+                if remote:
+                    fields["status"] = _compare_feed_dates(updated_time, remote)
+                _set_update_state(**fields)
     except (OSError, http.client.HTTPException) as exc:
         logger.warning("vSAN HCL feed download failed: %s", exc)
         return False, f"The vSAN HCL feed could not be downloaded. {_describe_feed_failure(exc)} The existing data was not changed."
     finally:
         temporary_path.unlink(missing_ok=True)
 
-    updated_time = _read_local_feed_updated_time(destination)
     logger.info("vSAN HCL feed updated to %s (%s).", updated_time, destination)
-    _set_update_state(
-        status="upToDate", remoteUpdatedTime=updated_time, localUpdatedTime=updated_time,
-        localSource="downloaded", detail=None,
-    )
     return True, f"vSAN HCL data updated to the feed dated {updated_time}."
 
 
@@ -370,8 +413,10 @@ def _store_side_loaded_vsan_hcl_feed(base_directory: Path, module_directory: Pat
     """Copy content_length bytes from the file-like source into a temporary file, validate it and
     replace the downloaded copy. Returns (ok, message).
 
-    A file that fails validation, or whose jsonUpdatedTime is verifiably older than the shipped
-    snapshot (which the loader would prefer anyway), never replaces the existing copy."""
+    A file that fails validation or is verifiably older than the installed feed
+    never replaces the existing copy."""
+    global _published_local_request
+    request = next(_feed_requests)
     if content_length > VSAN_HCL_SIDE_LOAD_MAX_BYTES:
         return False, "The file exceeds the 64 MB limit; the existing data was not changed."
     destination = _vsan_hcl_user_feed_path(base_directory)
@@ -394,16 +439,24 @@ def _store_side_loaded_vsan_hcl_feed(base_directory: Path, module_directory: Pat
             logger.warning("Side-loaded vSAN HCL feed rejected: %s", problem)
             return False, f"The file failed validation ({problem}); the existing data was not changed."
         updated_time = _read_local_feed_updated_time(temporary_path)
-        uploaded = _parse_feed_updated_time(updated_time)
-        shipped_time = _read_local_feed_updated_time(_vsan_hcl_shipped_feed_path(module_directory))
-        shipped = _parse_feed_updated_time(shipped_time)
-        if uploaded is not None and shipped is not None and uploaded < shipped:
-            logger.warning("Side-loaded vSAN HCL feed (%s) is older than the shipped data (%s); ignored.", updated_time, shipped_time)
-            return False, (
-                f"The file is dated {updated_time}, older than the data shipped with this install "
-                f"({shipped_time}); the newer shipped data was kept."
-            )
-        os.replace(temporary_path, destination)
+        with _publication_lock:
+            local_time, local_source = _newest_local_feed_date(base_directory, module_directory)
+            if _feed_is_older(updated_time, local_time):
+                if local_source == "shipped":
+                    return False, (
+                        f"The file is dated {updated_time}, older than the data shipped with this install "
+                        f"({local_time}); the newer shipped data was kept."
+                    )
+                return False, f"The file is dated {updated_time}, older than the installed feed ({local_time})."
+            if _feed_publication_was_overtaken(request, updated_time, local_time):
+                return False, "Kept the vSAN HCL feed installed while this upload was in progress."
+            os.replace(temporary_path, destination)
+            _published_local_request = max(_published_local_request, request)
+            fields = {"localUpdatedTime": updated_time, "localSource": "downloaded"}
+            remote = _get_update_state()["remoteUpdatedTime"]
+            if remote:
+                fields["status"] = _compare_feed_dates(updated_time, remote)
+            _set_update_state(**fields)
     except OSError as exc:
         logger.warning("vSAN HCL side-load failed: %s", exc)
         return False, "The file could not be saved; the existing data was not changed."
@@ -411,10 +464,6 @@ def _store_side_loaded_vsan_hcl_feed(base_directory: Path, module_directory: Pat
         temporary_path.unlink(missing_ok=True)
 
     logger.info("vSAN HCL feed side-loaded: %s (%s).", updated_time, destination)
-    fields = {"localUpdatedTime": updated_time, "localSource": "downloaded"}
-    if _get_update_state()["remoteUpdatedTime"] == updated_time:
-        fields["status"] = "upToDate"
-    _set_update_state(**fields)
     return True, f"vSAN HCL data loaded from the file dated {updated_time}."
 
 

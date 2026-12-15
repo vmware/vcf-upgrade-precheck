@@ -65,6 +65,10 @@ function Test-VcfOpsAdapterCollection {
     }
     try {
         $response = Get-VcfUpgradePrecheckOperationsAdapterInstance -Connection $Connection
+        if ($response.AdapterInstancesInfoDto -isnot [Collections.IList]) {
+            throw [IO.InvalidDataException]::new('Adapter inventory is missing or malformed.')
+        }
+        $incomplete = $null -in $response.AdapterInstancesInfoDto
         $adapters = @($response.AdapterInstancesInfoDto | Where-Object { $null -ne $_ })
         if ($adapters.Count -eq 0) {
             throw [System.InvalidOperationException]::new('No configured adapter inventory was reported.')
@@ -76,14 +80,16 @@ function Test-VcfOpsAdapterCollection {
     $rows = @(Get-VcfUpgradePrecheckOperationsAdapterRowSet -Adapter $adapters -Mode Operations -Connection $Connection -AllowInsecureTls:$AllowInsecureTls -MaxConcurrentAdapters $MaxConcurrentAdapters)
     $states = @($rows | ForEach-Object { $_.Status })
     $activeRows = @($rows | Where-Object { $_.Status -ne 'Skipped' })
-    $status = if ('Fail' -in $states) { 'Fail' } elseif ($activeRows.Count -eq 0) { 'Skipped' } else { 'Pass' }
+    $status = if ($incomplete -or 'Fail' -in $states) { 'Fail' } elseif ($activeRows.Count -eq 0) { 'Skipped' } else { 'Pass' }
     if ($status -eq 'Pass') {
         $detail = "All $($activeRows.Count) configured adapters with monitored resources have at least one resource receiving data."
     } elseif ($status -eq 'Skipped') {
         $detail = 'No configured adapters have associated monitored resources.'
     } else {
         $names = @($rows | Where-Object { $_.Status -eq 'Fail' } | ForEach-Object { $_.Name })
-        $detail = "Adapter collection requires review: $($names -join ', ')."
+        $detail = 'Adapter collection requires review.'
+        if ($names.Count -gt 0) { $detail = "Adapter collection requires review: $($names -join ', ')." }
+        if ($incomplete) { $detail += ' VCF Operations returned incomplete adapter inventory.' }
     }
     return New-VcfUpgradePrecheckResult @resultArgs -Status $status -Rows @($rows | Sort-Object Name) `
         -Detail $detail -CompletedAt (Get-Date)

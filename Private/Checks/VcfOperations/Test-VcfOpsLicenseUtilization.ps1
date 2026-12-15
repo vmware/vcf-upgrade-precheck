@@ -85,8 +85,8 @@ function Get-VcfOpsCurrentLicenseAllocation {
         }
         foreach ($item in $items) {
             $info = $item.entitlementInfo
-            $id = [String]$info.id
-            if ([String]::IsNullOrWhiteSpace($id) -or -not $seen.Add($id)) {
+            $id = $info.id
+            if ($id -isnot [String] -or [String]::IsNullOrWhiteSpace($id) -or -not $seen.Add($id)) {
                 throw [System.IO.InvalidDataException]::new('Operations returned a missing or repeated allocation identity.')
             }
             $allocations.Add([PSCustomObject]@{
@@ -135,21 +135,39 @@ function Get-VcfOpsLicenseUtilizationData {
     $headers['X-Ops-API-use-unsupported'] = 'true'
     $request = @{ Headers = $headers; Method = 'Get'; SkipCertificateCheck = $AllowInsecureTls.IsPresent; ErrorAction = 'Stop' }
     $usages = [System.Collections.Generic.List[Object]]::new()
+    $seen = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+    $expectedTotal = $null
+    $pageSize = 1000
     for ($page = 0; $page -lt 1000; $page++) {
-        $request.Uri = "$baseUri/vcenter-usages?page=$page&pageSize=1000"
+        $request.Uri = "$baseUri/vcenter-usages?page=$page&pageSize=$pageSize"
         $response = Invoke-RestMethod @request
-        if ($null -eq $response -or $null -eq $response.content) {
+        $totalCount = 0
+        if ($response.content -isnot [Collections.IList] -or $response.content.Count -gt $pageSize -or
+            -not [Int]::TryParse([String]$response.pageInfo.totalCount, [Ref]$totalCount) -or $totalCount -lt 0) {
             throw [System.InvalidOperationException]::new('VCF Operations returned an invalid vCenter licensing response.')
         }
-        $items = @($response.content | Where-Object { $null -ne $_ })
-        foreach ($item in $items) { $usages.Add($item) }
-        $totalCount = [Int]$response.pageInfo.totalCount
-        if ($totalCount -le $usages.Count) { break }
-        if ($items.Count -eq 0) {
+        if ($null -ne $expectedTotal -and $totalCount -ne $expectedTotal) {
+            throw [System.InvalidOperationException]::new('VCF Operations licensing inventory changed during pagination.')
+        }
+        $expectedTotal = $totalCount
+        foreach ($item in $response.content) {
+            $vCenterId = $item.vcId
+            if ($null -eq $vCenterId -or ($vCenterId -is [String] -and [String]::IsNullOrWhiteSpace($vCenterId))) { $vCenterId = $item.vcHost }
+            $identity = "$vCenterId|$($item.productFamily)|$($item.productFamilyVersion)|$($item.componentProductFamily)|$($item.componentProductFamilyVersion)"
+            if ($vCenterId -isnot [String] -or [String]::IsNullOrWhiteSpace($vCenterId) -or -not $seen.Add($identity)) {
+                throw [System.InvalidOperationException]::new('VCF Operations returned a missing or repeated vCenter licensing record identity.')
+            }
+            $usages.Add($item)
+        }
+        if ($usages.Count -gt $totalCount) {
+            throw [System.InvalidOperationException]::new('VCF Operations returned more vCenter licensing records than declared.')
+        }
+        if ($usages.Count -eq $totalCount) { break }
+        if ($response.content.Count -eq 0) {
             throw [System.InvalidOperationException]::new('VCF Operations licensing pagination stopped before all records were returned.')
         }
     }
-    if ($totalCount -gt $usages.Count) {
+    if ($expectedTotal -gt $usages.Count) {
         throw [System.InvalidOperationException]::new('VCF Operations licensing response exceeded the pagination limit.')
     }
     $allocations = @(Get-VcfOpsCurrentLicenseAllocation -Connection $Connection -AllowInsecureTls:$AllowInsecureTls.IsPresent)

@@ -150,7 +150,8 @@ function Get-VcfUpgradePrecheckDomainComponentClockRow {
         Collects manager-to-vCenter, host, and NSX clock comparisons for one domain.
         .DESCRIPTION
         Uses a shared stopwatch per vCenter and refreshes the manager reference during long scans.
-        Missing clocks or host inventory remain explicit Error rows. Other readings are retained, including NSX nodes.
+        Checks each ESX host's vCenter connection state before reading its clock. Unavailable hosts are skipped.
+        Collection failures remain explicit, and other readings are retained, including NSX nodes.
         .PARAMETER Context
         Current manager and selected domains.
         .PARAMETER Credential
@@ -196,13 +197,24 @@ function Get-VcfUpgradePrecheckDomainComponentClockRow {
             $rows.Add((New-VcfUpgradePrecheckComponentClockComparisonRow -Manager $manager -NowMs $watch.Elapsed.TotalMilliseconds -Reference $reference -Sample $inventoryFailure -Target $Server -TargetType 'ESX inventory' -EqualityFails))
         }
         $hostNames = @{}
-        foreach ($vmHost in $hosts) {
+        Get-VcfUpgradePrecheckVsphereHostClockView -Context $Context -Server $Server -VMHost $hosts | ForEach-Object {
+            $vmHost = $_.VMHost
             $target = [String]$vmHost.Name
             $sample = $null
             try {
                 if ([String]::IsNullOrWhiteSpace($target) -or $hostNames.ContainsKey($target)) { throw [System.InvalidOperationException]::new('Host identity is missing or duplicated.') }
                 $hostNames[$target] = $true
-                $sample = Get-VcfUpgradePrecheckVsphereComponentClockSample -Server $Server -VMHost $vmHost -Stopwatch $watch
+                if (-not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -VMHost $vmHost)) {
+                    $rows.Add([PSCustomObject]@{
+                        Manager = $manager; Component = $target; Type = 'ESX'; Cluster = [String]$vmHost.Parent.Name
+                        Status = 'Skipped'; SignedOffsetSeconds = $null
+                        Detail = Get-VcfUpgradePrecheckHostNotAssessedDetail -Context $Context -VMHost $vmHost
+                    })
+                    return
+                }
+                $clockParameters = @{}
+                if ($vmHost.Id) { $clockParameters.HostClockView = $_.View }
+                $sample = Get-VcfUpgradePrecheckVsphereComponentClockSample -Server $Server -VMHost $vmHost -Stopwatch $watch @clockParameters
             } catch { $sample = New-VcfUpgradePrecheckComponentClockCollectionFailure -ErrorRecord $_ }
             if ([String]::IsNullOrWhiteSpace($target)) { $target = 'Unknown host' }
             $reference = Get-VcfUpgradePrecheckCurrentManagerClockSample -ClockState $clockState -NowMs $watch.Elapsed.TotalMilliseconds
@@ -258,11 +270,15 @@ function Test-VcfCrossComponentTimeSkew {
             Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $server
             $rows = @(Get-VcfUpgradePrecheckDomainComponentClockRow -Context $Context -Credential $credential -ManagementServer $managementServer -Server $server)
             $states = @($rows | ForEach-Object Status)
-            if ($rows.Count -gt 0 -and 'Error' -notin $states) { $status = 'Pass' }
+            if ('Pass' -in $states -and 'Error' -notin $states) { $status = 'Pass' }
             if ('Fail' -in $states) { $status = 'Fail' }
             $vcenterLimit = 'at most 45 seconds'
             if ($Context.Mode -eq 'VCF9') { $vcenterLimit = 'less than 45 seconds' }
             $detail = "Compared domain clocks with SDDC Manager. vCenter must differ by $vcenterLimit and ESX by less than 45 seconds. The NSX scan allows up to 45 seconds. Inconclusive or unavailable readings leave readiness unverified."
+            if ('Skipped' -in $states) {
+                $skippedCount = @($states -eq 'Skipped').Count
+                $detail += " ESX hosts not assessed due to connection state: $skippedCount. See ESX Host Connectivity."
+            }
         } catch { $detail = 'Clock evidence could not be evaluated for this domain; verify vCenter access, host connectivity, and manager guest operations.' }
         [PSCustomObject]@{
             VCenterFqdn = $server; Status = $status; HostDetails = @(ConvertTo-VcfUpgradePrecheckComponentClockHostDetail -Row $rows); HostDetailsLabel = 'Hosts'; Detail = $detail

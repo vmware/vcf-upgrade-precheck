@@ -16,24 +16,35 @@
         button.title = revealing ? "Hide password" : "Show password";
     }
 
+    function resetPasswordEyePosition(wrap) {
+        wrap.style.removeProperty("--pw-eye-shift");
+        wrap.style.removeProperty("--pw-overlay-clearance");
+    }
+
     function updatePasswordEyePosition() {
         var input = document.activeElement;
         if (!input || !input.matches(".pw-wrap > input")) return;
         var wrap = input.parentElement;
         var inlineButton = document.querySelector("body > com-1password-button");
         if (!inlineButton) {
-            wrap.style.removeProperty("--pw-eye-shift");
+            resetPasswordEyePosition(wrap);
             return;
         }
         if (wrap.style.getPropertyValue("--pw-eye-shift")) return;
         var bounds = wrap.querySelector(".pw-eye").getBoundingClientRect();
+        var field = input.getBoundingClientRect();
+        var style = getComputedStyle(input);
+        var controlGap = parseFloat(style.getPropertyValue("--pw-eye-control-gap"));
+        var controlsLeft = Math.max(field.left, field.right - 2 * bounds.width);
         var y = bounds.top + bounds.height / 2;
         var x = bounds.right - 0.5;
-        while (x >= bounds.left && !document.elementsFromPoint(x, y).includes(inlineButton)) x--;
-        if (x < bounds.left) return;
-        var fieldLeft = input.getBoundingClientRect().left;
-        while (x > fieldLeft && document.elementsFromPoint(x, y).includes(inlineButton)) x--;
-        wrap.style.setProperty("--pw-eye-shift", (bounds.right - x + 4) + "px");
+        while (x >= controlsLeft && !document.elementsFromPoint(x, y).includes(inlineButton)) x--;
+        if (x < controlsLeft) return;
+        var eyeAfterOverlay = x + 1 + controlGap + bounds.width;
+        while (x > field.left && document.elementsFromPoint(x, y).includes(inlineButton)) x--;
+        var eyeRight = eyeAfterOverlay <= field.right - controlGap / 2 ? eyeAfterOverlay : x - controlGap;
+        wrap.style.setProperty("--pw-eye-shift", (bounds.right - eyeRight) + "px");
+        wrap.style.setProperty("--pw-overlay-clearance", (field.right - x) + "px");
     }
 
     new MutationObserver(updatePasswordEyePosition).observe(document.body, { childList: true });
@@ -58,7 +69,7 @@
         });
         input.addEventListener("focus", updatePasswordEyePosition);
         wrap.addEventListener("focusout", function (event) {
-            if (!wrap.contains(event.relatedTarget)) wrap.style.removeProperty("--pw-eye-shift");
+            if (!wrap.contains(event.relatedTarget)) resetPasswordEyePosition(wrap);
         });
         wrap.appendChild(input);
         wrap.appendChild(eyeButton);

@@ -112,7 +112,10 @@ function Get-VcfUpgradePrecheckAriaPlacementInventory {
     try {
         Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $Server -ErrorAction Stop
         $vms = [Collections.Generic.List[Object]]::new()
-        Get-VcfUpgradePrecheckSnapshotVmInventory -Server $Server -IncludeRuntimeHost | ForEach-Object {
+        $coverage = @{ Name = $false; ManagementGuestName = $false }
+        Get-VcfUpgradePrecheckSnapshotVmInventory -Server $Server -IncludeRuntimeHost -Coverage $coverage | ForEach-Object {
+            if ('name' -in $_.MissingPaths) { $coverage.Name = $true }
+            if ('guest.hostName' -in $_.MissingPaths) { $coverage.ManagementGuestName = $true }
             if ($names.Contains($_.Name) -or ($ManagementVmName -and $_.Guest.HostName -ieq $ManagementVmName)) {
                 $candidate = $_
                 $vms.Add($candidate)
@@ -126,7 +129,8 @@ function Get-VcfUpgradePrecheckAriaPlacementInventory {
         foreach ($cluster in @(Get-View -Server $Server -ViewType ClusterComputeResource -Property Name -ErrorAction Stop)) {
             $clusters[$cluster.MoRef.Value] = $cluster.Name
         }
-        return [PSCustomObject]@{ VMs = $vms.ToArray(); Hosts = $hosts; Clusters = $clusters; Error = '' }
+        $inventoryError = if ($coverage.PageError) { "VM inventory in $Server was incomplete after a page request failed. $($coverage.PageError)" } else { '' }
+        return [PSCustomObject]@{ VMs = $vms.ToArray(); Hosts = $hosts; Clusters = $clusters; Coverage = $coverage; Error = $inventoryError }
     } catch {
         Write-LogMessage -Type WARNING -Message "Could not read Aria VM placement inventory from $($Server): $($_.Exception.Message)"
         return [PSCustomObject]@{ VMs = @(); Error = "Could not read inventory from $Server. Verify the connection and inventory permissions." }
@@ -165,6 +169,12 @@ function Get-VcfUpgradePrecheckAriaVmPlacementEvidence {
 
     $evidence = [PSCustomObject]@{ VCenter = 'Unknown'; Cluster = 'Unknown'; ClusterId = ''; Error = '' }
     $inventoryErrors = @($Server | ForEach-Object { $Inventory[$_].Error } | Where-Object { $_ })
+    foreach ($fqdn in $Server) {
+        $coverage = $Inventory[$fqdn].Coverage
+        if ($coverage.Name -or ($ManagementVCenter -and $coverage.ManagementGuestName)) {
+            $inventoryErrors += "Could not verify a unique match for '$VmName' because VM identity properties were unreadable in $fqdn."
+        }
+    }
     $shortName = ($VmName -split '\.')[0]
     $matchingVMs = @(foreach ($fqdn in $Server) {
         foreach ($vm in $Inventory[$fqdn].VMs) {

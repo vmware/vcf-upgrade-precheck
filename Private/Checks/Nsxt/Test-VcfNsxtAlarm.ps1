@@ -90,7 +90,7 @@ function Test-VcfNsxtAlarm {
         .DESCRIPTION
         Retrieves paginated OPEN and ACKNOWLEDGED alarms. Native upgrade event rules use
         exact feature/event IDs without an age limit. Other OPEN alarms use severity and
-        the configured lookback. Invalid evidence reports Fail; collection must be complete.
+        the configured lookback. The report keeps verified alarms when a later query fails.
         .PARAMETER AlertLookbackDays
         General OPEN alarm lookback in days; native upgrade events are never age-filtered.
         .PARAMETER Context
@@ -132,13 +132,14 @@ function Test-VcfNsxtAlarm {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Error -TargetComponent $nsxFqdn -Exception $_.Exception.Message `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName
     }
+    $coverage = @{ Complete = $false }
     try {
-        $alarms = @(Get-VcfUpgradePrecheckNsxAlarm -Context $Context -Server $nsxFqdn -IncludeAcknowledged)
+        $alarms = @(Get-VcfUpgradePrecheckNsxAlarm -Context $Context -Server $nsxFqdn -IncludeAcknowledged -Coverage $coverage)
         $assessments = @(foreach ($alarm in $alarms) {
             Get-VcfUpgradePrecheckNsxAlarmAssessment -Alarm $alarm -CutoffMilliseconds $cutoff -UpgradeRules $rules
         })
     } catch {
-        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail -TargetComponent $nsxFqdn -Exception $_.Exception.Message `
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Error -TargetComponent $nsxFqdn -Exception $_.Exception.Message `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName
     }
     $rows = @($assessments | Group-Object EventId, AlarmState, Summary, Severity, Status, Finding | ForEach-Object {
@@ -150,11 +151,15 @@ function Test-VcfNsxtAlarm {
             Status = $first.Status; Finding = $first.Finding
         }
     })
-    $status = 'Pass'
-    if ('Warning' -in $rows.Status) { $status = 'Warning' }
-    if ('Fail' -in $rows.Status) { $status = 'Fail' }
-    $detail = 'No applicable NSX Manager alarms were found.'
-    if ($rows.Count -gt 0) { $detail = ($rows | ForEach-Object { "$($_.Summary) (x$($_.Count)): $($_.Status)" }) -join '; ' }
+    $states = @($rows | ForEach-Object Status)
+    if (-not $coverage.Complete) { $states += 'Error' }
+    elseif ($states.Count -eq 0) { $states += 'Pass' }
+    $status = Resolve-VcfUpgradePrecheckEvidenceStatus -Status $states
+    $detail = if ($coverage.Complete) { 'No applicable NSX Manager alarms were found.' } else { 'NSX Manager alarm coverage is incomplete. Restore inventory access and rerun the check.' }
+    if ($rows.Count -gt 0) {
+        $findings = ($rows | ForEach-Object { "$($_.Summary) (x$($_.Count)): $($_.Status)" }) -join '; '
+        $detail = if ($coverage.Complete) { $findings } else { "$detail $findings" }
+    }
     $detail = "$detail Upgrade event rules have no age limit; general OPEN alarms are last reported within the last $AlertLookbackDays day(s)."
     return New-VcfUpgradePrecheckResult -CheckId $checkId -Status $status -TargetComponent $nsxFqdn -Detail $detail `
         -Rows $rows -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName

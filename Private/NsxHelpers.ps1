@@ -105,6 +105,7 @@ function Invoke-VcfUpgradePrecheckNsxtCheck {
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $CheckId -Status Error `
             -TargetComponent $nsxFqdn -Exception $_.Exception.Message `
+            -Remediation 'Review the target discovery error and verify that the scan can resolve the management NSX Manager. Rerun the check.' `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resolvedDisplayName
     }
 
@@ -113,6 +114,7 @@ function Invoke-VcfUpgradePrecheckNsxtCheck {
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $CheckId -Status Fail `
             -TargetComponent $nsxFqdn -Exception $_.Exception.Message `
+            -Remediation "Verify network access and authentication for NSX Manager $nsxFqdn from the scan runner, then rerun the check." `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resolvedDisplayName
     }
 
@@ -121,6 +123,7 @@ function Invoke-VcfUpgradePrecheckNsxtCheck {
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $CheckId -Status Error `
             -TargetComponent $nsxFqdn -Exception $_.Exception.Message `
+            -Remediation "Review the collection error for $resolvedDisplayName on NSX Manager $nsxFqdn. Verify that the scan account can read the required data, then rerun the check." `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resolvedDisplayName
     }
 
@@ -229,6 +232,64 @@ function Get-VcfUpgradePrecheckNsxNappRegistration {
     }
     return $records
 }
+function Get-VcfUpgradePrecheckNsxPolicyList {
+    <#
+        .SYNOPSIS
+        Reads all pages of an NSX Policy SDK inventory list.
+        .DESCRIPTION
+        Requires an explicit results collection and validates any declared total before returning evidence.
+        .PARAMETER Command
+        Policy SDK list command.
+        .PARAMETER Parameters
+        Owning NSX connection and endpoint parameters.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckNsxPolicyList -Command Invoke-ListSites -Parameters @{ Server = 'nsx.example.com' }
+        .NOTES
+        The SDK's default page size is preserved and pagination stays on the same connection.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Object[]])]
+    Param (
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Command,
+        [Parameter(Mandatory = $true)] [Hashtable]$Parameters
+    )
+
+    $request = $Parameters.Clone()
+    $request.ErrorAction = 'Stop'
+    $records = [Collections.Generic.List[Object]]::new()
+    $cursors = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+    $maximumPages = 1000
+    $expectedTotal = $null
+    for ($page = 1; $page -le $maximumPages; $page++) {
+        $response = & $Command @request
+        $items = $response.Results
+        if ($response -is [Array] -or $items -isnot [Collections.IList] -or $items -contains $null) {
+            throw [IO.InvalidDataException]::new('NSX policy inventory results are missing or malformed.')
+        }
+        if ($page -eq 1 -and $null -ne $response.ResultCount) {
+            $expectedTotal = $response.ResultCount
+            if (($expectedTotal -isnot [Int] -and $expectedTotal -isnot [Int64]) -or $expectedTotal -lt 0) {
+                throw [IO.InvalidDataException]::new('NSX policy inventory returned an invalid result count.')
+            }
+        }
+        $cursor = $response.Cursor
+        if ($null -ne $cursor -and $cursor -isnot [String]) {
+            throw [IO.InvalidDataException]::new('NSX policy inventory returned an invalid continuation cursor.')
+        }
+        $records.AddRange([Object[]]$items)
+        if ($null -ne $expectedTotal -and ($records.Count -gt $expectedTotal -or
+            ([String]::IsNullOrEmpty($cursor) -ne ($records.Count -eq $expectedTotal)))) {
+            throw [IO.InvalidDataException]::new('NSX policy inventory did not match its declared result count.')
+        }
+        if ([String]::IsNullOrEmpty($cursor)) { return $records.ToArray() }
+        if (-not $cursors.Add($cursor)) {
+            throw [IO.InvalidDataException]::new('NSX policy inventory repeated a continuation cursor.')
+        }
+        $request.Cursor = $cursor
+    }
+    throw [IO.InvalidDataException]::new('NSX policy inventory exceeded its page limit.')
+}
 function Get-VcfUpgradePrecheckNsxLatencyProfile {
     <#
         .SYNOPSIS
@@ -239,10 +300,12 @@ function Get-VcfUpgradePrecheckNsxLatencyProfile {
     #>
 
     [CmdletBinding()]
+    [OutputType([Object[]])]
     Param (
         [Parameter(Mandatory = $true)] [String]$Server
     )
-    return (Invoke-ListPolicyLatencyProfiles -Server $Server -ErrorAction Stop).Results
+
+    return Get-VcfUpgradePrecheckNsxPolicyList -Command 'Invoke-ListPolicyLatencyProfiles' -Parameters @{ Server = $Server }
 }
 function Get-VcfUpgradePrecheckNsxEdgeCluster {
     <#
@@ -260,12 +323,14 @@ function Get-VcfUpgradePrecheckNsxEdgeCluster {
     #>
 
     [CmdletBinding()]
+    [OutputType([Object[]])]
     Param (
+        [Parameter(Mandatory = $false)] [String]$EnforcementPointId = 'default',
         [Parameter(Mandatory = $true)] [String]$Server,
-        [Parameter(Mandatory = $false)] [String]$SiteId = 'default',
-        [Parameter(Mandatory = $false)] [String]$EnforcementPointId = 'default'
+        [Parameter(Mandatory = $false)] [String]$SiteId = 'default'
     )
-    return (Invoke-ListEdgeClustersForEnforcementPoint -Server $Server -SiteId $SiteId -EnforcementpointId $EnforcementPointId -ErrorAction Stop).Results
+
+    return Get-VcfUpgradePrecheckNsxPolicyList -Command 'Invoke-ListEdgeClustersForEnforcementPoint' -Parameters @{ Server = $Server; SiteId = $SiteId; EnforcementpointId = $EnforcementPointId }
 }
 function Get-VcfUpgradePrecheckNsxFederationConfig {
     <#
@@ -309,10 +374,12 @@ function Get-VcfUpgradePrecheckNsxSite {
     #>
 
     [CmdletBinding()]
+    [OutputType([Object[]])]
     Param (
         [Parameter(Mandatory = $true)] [String]$Server
     )
-    return (Invoke-ListSites -Server $Server -ErrorAction Stop).Results
+
+    return Get-VcfUpgradePrecheckNsxPolicyList -Command 'Invoke-ListSites' -Parameters @{ Server = $Server }
 }
 function Get-VcfUpgradePrecheckNsxEnforcementPoint {
     <#
@@ -327,11 +394,13 @@ function Get-VcfUpgradePrecheckNsxEnforcementPoint {
     #>
 
     [CmdletBinding()]
+    [OutputType([Object[]])]
     Param (
         [Parameter(Mandatory = $true)] [String]$Server,
         [Parameter(Mandatory = $true)] [String]$SiteId
     )
-    return (Invoke-ListEnforcementPointForSite -Server $Server -SiteId $SiteId -ErrorAction Stop).Results
+
+    return Get-VcfUpgradePrecheckNsxPolicyList -Command 'Invoke-ListEnforcementPointForSite' -Parameters @{ Server = $Server; SiteId = $SiteId }
 }
 function Get-VcfUpgradePrecheckNsxTransportZone {
     <#
@@ -349,12 +418,14 @@ function Get-VcfUpgradePrecheckNsxTransportZone {
     #>
 
     [CmdletBinding()]
+    [OutputType([Object[]])]
     Param (
+        [Parameter(Mandatory = $true)] [String]$EnforcementPointId,
         [Parameter(Mandatory = $true)] [String]$Server,
-        [Parameter(Mandatory = $true)] [String]$SiteId,
-        [Parameter(Mandatory = $true)] [String]$EnforcementPointId
+        [Parameter(Mandatory = $true)] [String]$SiteId
     )
-    return (Invoke-ListTransportZonesForEnforcementPoint -Server $Server -SiteId $SiteId -EnforcementpointId $EnforcementPointId -ErrorAction Stop).Results
+
+    return Get-VcfUpgradePrecheckNsxPolicyList -Command 'Invoke-ListTransportZonesForEnforcementPoint' -Parameters @{ Server = $Server; SiteId = $SiteId; EnforcementpointId = $EnforcementPointId }
 }
 function Get-VcfUpgradePrecheckNsxApiServiceConfig {
     <#

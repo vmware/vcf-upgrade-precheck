@@ -65,6 +65,195 @@ function Get-VcfUpgradePrecheckRecoveryReport {
     }
     return $report
 }
+function Test-VcfUpgradePrecheckReportBlockingFlag {
+
+    <#
+        .SYNOPSIS
+        Interprets Boolean blocking flags and their legacy string equivalents.
+        .PARAMETER Value
+        The blocking flag from a check result.
+        .OUTPUTS
+        [Bool] Whether the result is marked blocking.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Bool])]
+    Param (
+        [Parameter(Mandatory = $true)] [AllowNull()] [AllowEmptyString()] [AllowEmptyCollection()] [Object]$Value
+    )
+
+    return ($Value -is [Bool] -and $Value) -or ($Value -is [String] -and $Value -ieq 'true')
+}
+function ConvertTo-VcfUpgradePrecheckHtmlEvidenceList {
+
+    <#
+        .SYNOPSIS
+        Retains the displayable entries in a finding evidence list.
+        .DESCRIPTION
+        Validates the list shape and preserves the order of usable entries.
+        .PARAMETER Issues
+        Receives the field label if some evidence is malformed.
+        .PARAMETER Kind
+        The supported shape of each entry.
+        .PARAMETER Label
+        The field label used in the warning.
+        .PARAMETER Value
+        The evidence list from the finding.
+        .OUTPUTS
+        [Object[]] The displayable entries.
+        .EXAMPLE
+        ConvertTo-VcfUpgradePrecheckHtmlEvidenceList -Issues ([Collections.Generic.List[String]]::new()) -Kind Text -Label 'skipped clusters' -Value @('cluster-01')
+        .NOTES
+        An absent field is allowed and an empty list remains a list.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Object[]])]
+    Param (
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Collections.Generic.List[String]]$Issues,
+        [Parameter()] [ValidateSet('Record', 'Text', 'Column')] [String]$Kind = 'Record',
+        [Parameter(Mandatory = $true)] [String]$Label,
+        [Parameter()] [AllowNull()] [Object]$Value
+    )
+
+    if ($null -eq $Value) { return ,@() }
+    if ($Value -isnot [Collections.IList]) {
+        $Issues.Add($Label)
+        return ,@()
+    }
+    $entries = [Collections.Generic.List[Object]]::new()
+    foreach ($entry in $Value) {
+        $valid = $entry -is [PSCustomObject] -or $entry -is [Collections.IDictionary]
+        if ($Kind -eq 'Text') {
+            $valid = $entry -is [String] -and -not [String]::IsNullOrWhiteSpace($entry)
+        } elseif ($Kind -eq 'Column' -and $valid) {
+            $valid = $entry.key -is [String] -and -not [String]::IsNullOrWhiteSpace($entry.key) -and $entry.label -is [String]
+        }
+        if ($valid) { $entries.Add($entry) }
+    }
+    if ($entries.Count -ne $Value.Count) { $Issues.Add($Label) }
+    return ,$entries.ToArray()
+}
+function ConvertTo-VcfUpgradePrecheckHtmlFindingEvidence {
+
+    <#
+        .SYNOPSIS
+        Prepares a finding for saved HTML and identifies details that cannot be displayed.
+        .DESCRIPTION
+        Retains the verified parts of a finding and adds a warning for malformed detail fields.
+        .PARAMETER Issues
+        Receives the labels of malformed evidence fields.
+        .PARAMETER Result
+        A finding with a supported verdict and check ID.
+        .OUTPUTS
+        [PSObject] The displayable finding.
+        .EXAMPLE
+        ConvertTo-VcfUpgradePrecheckHtmlFindingEvidence -Issues ([Collections.Generic.List[String]]::new()) -Result ([PSCustomObject]@{ CheckId = 'fixture'; Status = 'Pass' })
+        .NOTES
+        Changes to the display copy do not modify the recorded finding.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Collections.Generic.List[String]]$Issues,
+        [Parameter(Mandatory = $true)] [PSObject]$Result
+    )
+
+    $rows = ConvertTo-VcfUpgradePrecheckHtmlEvidenceList -Issues $Issues -Label 'result rows' -Value $Result.Rows
+    $hostEntries = ConvertTo-VcfUpgradePrecheckHtmlEvidenceList -Issues $Issues -Label 'host details' -Value $Result.HostDetails
+    for ($hostIndex = 0; $hostIndex -lt $hostEntries.Count; $hostIndex++) {
+        $hostEntry = $hostEntries[$hostIndex]
+        if ($null -eq $hostEntry.Components) { continue }
+        $before = $Issues.Count
+        $components = ConvertTo-VcfUpgradePrecheckHtmlEvidenceList -Issues $Issues -Label 'host components' -Value $hostEntry.Components
+        if ($Issues.Count -ne $before) {
+            if ($hostEntry -is [Collections.IDictionary]) { $hostEntry = [PSCustomObject]$hostEntry } else { $hostEntry = $hostEntry.PSObject.Copy() }
+            $hostEntry.Components = $components
+            $hostEntries[$hostIndex] = $hostEntry
+        }
+    }
+    $skippedClusters = ConvertTo-VcfUpgradePrecheckHtmlEvidenceList -Issues $Issues -Kind Text -Label 'skipped clusters' -Value $Result.SkippedClusters
+    $table = $Result.Table
+    if ($null -ne $table) {
+        if ($table.columns -is [Collections.IList] -and $table.rows -is [Collections.IList]) {
+            $table = [PSCustomObject]@{
+                columns = ConvertTo-VcfUpgradePrecheckHtmlEvidenceList -Issues $Issues -Kind Column -Label 'table columns' -Value $table.columns
+                rows    = ConvertTo-VcfUpgradePrecheckHtmlEvidenceList -Issues $Issues -Label 'table rows' -Value $table.rows
+            }
+        } else {
+            $Issues.Add('table')
+            $table = $null
+        }
+    }
+    if ($Issues.Count -eq 0) { return $Result }
+    if ($Result -is [Collections.IDictionary]) { $Result = [PSCustomObject]$Result } else { $Result = $Result.PSObject.Copy() }
+    Add-Member -InputObject $Result -NotePropertyMembers @{
+        Rows            = $rows
+        HostDetails     = $hostEntries
+        SkippedClusters = $skippedClusters
+        Table           = $table
+        EvidenceWarning = 'Some report evidence could not be displayed because it was malformed (' + (($Issues | Select-Object -Unique) -join ', ') + ').'
+    } -Force
+    return $Result
+}
+function Get-VcfUpgradePrecheckReportEvidence {
+
+    <#
+        .SYNOPSIS
+        Counts findings with recognized check verdicts.
+        .PARAMETER Results
+        The check results to assess.
+        .PARAMETER IncludeResults
+        Includes valid findings for display.
+        .PARAMETER ForHtml
+        Requires check IDs and validates nested findings for the saved HTML report.
+        .OUTPUTS
+        [PSCustomObject] Summary counts and optional valid findings.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter()] [Switch]$ForHtml,
+        [Parameter()] [Switch]$IncludeResults,
+        [Parameter(Mandatory = $true)] [AllowNull()] [AllowEmptyCollection()] [Object[]]$Results
+    )
+
+    $summary = [Ordered]@{
+        total            = 0
+        pass             = 0
+        warning          = 0
+        fail             = 0
+        error            = 0
+        skipped          = 0
+        blockingFailures = 0
+    }
+    $findings = [System.Collections.Generic.List[Object]]::new()
+    $incompleteDetails = $false
+    $verdicts = @('Pass', 'Warning', 'Fail', 'Error', 'Skipped')
+    foreach ($result in $Results) {
+        if ($result.Status -isnot [String] -or $result.Status -notin $verdicts) { continue }
+        if ($ForHtml -and ($result.CheckId -isnot [String] -or [String]::IsNullOrWhiteSpace($result.CheckId))) { continue }
+        $summary[$result.Status.ToLowerInvariant()]++
+        $summary.total++
+        if ($result.Status -ieq 'Fail' -and (Test-VcfUpgradePrecheckReportBlockingFlag -Value $result.Blocking)) {
+            $summary.blockingFailures++
+        }
+        if ($ForHtml) {
+            $issues = [Collections.Generic.List[String]]::new()
+            $result = ConvertTo-VcfUpgradePrecheckHtmlFindingEvidence -Issues $issues -Result $result
+            $incompleteDetails = $incompleteDetails -or $issues.Count -gt 0
+        }
+        if ($IncludeResults) { $findings.Add($result) }
+    }
+    return [PSCustomObject]@{
+        Summary           = $summary
+        Results           = $findings.ToArray()
+        InvalidCount      = $Results.Count - $summary.total
+        IncompleteDetails = $incompleteDetails
+    }
+}
 function ConvertTo-VcfUpgradePrecheckReportJson {
 
     <#
@@ -77,6 +266,9 @@ function ConvertTo-VcfUpgradePrecheckReportJson {
 
         .PARAMETER RunId
         Unique identifier for this run (e.g. a timestamp string).
+
+        .PARAMETER EnvironmentName
+        Display name of the environment at scan time, omitted when blank.
 
         .PARAMETER SddcManagerFqdn
         The SDDC Manager this run was executed against.
@@ -142,7 +334,7 @@ function ConvertTo-VcfUpgradePrecheckReportJson {
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$RunId,
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$SddcManagerFqdn = '',
         [Parameter(Mandatory = $false)] [String[]]$CheckId = @(),
-        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$Results,
+        [Parameter(Mandatory = $true)] [AllowNull()] [AllowEmptyCollection()] [Object[]]$Results,
         [Parameter(Mandatory = $true)] [DateTime]$StartedAt,
         [Parameter(Mandatory = $true)] [DateTime]$CompletedAt,
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$VcfVersion = '',
@@ -155,7 +347,8 @@ function ConvertTo-VcfUpgradePrecheckReportJson {
         [Parameter(Mandatory = $false)] [AllowEmptyCollection()] [Object[]]$ScopeExclusion = @(),
         [Parameter(Mandatory = $false)] [AllowEmptyCollection()] [Object[]]$ScopeObservation = @(),
         [Parameter(Mandatory = $false)] [AllowNull()] [PSObject]$ScanInventory = $null,
-        [Parameter(Mandatory = $false)] [AllowEmptyCollection()] [Object[]]$ExtensionDiagnostics = @()
+        [Parameter(Mandatory = $false)] [AllowEmptyCollection()] [Object[]]$ExtensionDiagnostics = @(),
+        [Parameter()] [AllowEmptyString()] [String]$EnvironmentName = ''
     )
 
     $scope = [Ordered]@{
@@ -166,24 +359,8 @@ function ConvertTo-VcfUpgradePrecheckReportJson {
     }
     if ($null -ne $ScanInventory) { $scope['inventory'] = $ScanInventory }
 
-    $summary = [Ordered]@{
-        total            = $Results.Count
-        pass             = 0
-        warning          = 0
-        fail             = 0
-        error            = 0
-        skipped          = 0
-        blockingFailures = 0
-    }
-    foreach ($result in $Results) {
-        switch ($result.Status) {
-            Pass { $summary.pass++ }
-            Warning { $summary.warning++ }
-            Fail { $summary.fail++; if ($result.Blocking) { $summary.blockingFailures++ } }
-            Error { $summary.error++ }
-            Skipped { $summary.skipped++ }
-        }
-    }
+    if ($null -eq $Results) { $Results = @() }
+    $evidence = Get-VcfUpgradePrecheckReportEvidence -Results $Results
 
     $report = [Ordered]@{
         runId           = $RunId
@@ -193,12 +370,13 @@ function ConvertTo-VcfUpgradePrecheckReportJson {
         completedAt      = $CompletedAt.ToUniversalTime().ToString('o')
         sddcManagerFqdn  = $SddcManagerFqdn
     }
+    if (-not [String]::IsNullOrWhiteSpace($EnvironmentName)) { $report['environmentName'] = $EnvironmentName }
     if ($OperationsFqdn) { $report['operationsFqdn'] = $OperationsFqdn }
     if ($OperationsVersion) { $report['operationsVersion'] = $OperationsVersion }
     if ($VCenterFqdn) { $report['vcenterFqdn'] = $VCenterFqdn }
     if ($VCenterVersion) { $report['vcenterVersion'] = $VCenterVersion }
     $report['checkIds'] = $CheckId
-    $report['summary'] = $summary
+    $report['summary'] = $evidence.Summary
     $report['scope'] = [PSCustomObject]$scope
     $report['extensionDiagnostics'] = @($ExtensionDiagnostics)
     $report['results'] = $Results
@@ -410,6 +588,9 @@ function Get-VcfUpgradePrecheckPublishedReport {
     $hasJournal = Test-Path -LiteralPath $journalPath -PathType Leaf
     $checkpoint = $null
     $results = [System.Collections.Generic.List[Object]]::new()
+    $validVerdictCounts = [System.Collections.Generic.List[Int]]::new()
+    $validVerdictCounts.Add(0)
+    $verdicts = @('Pass', 'Warning', 'Fail', 'Error', 'Skipped')
     $runId = $null
     $report = $null
     $sequence = 0
@@ -426,10 +607,22 @@ function Get-VcfUpgradePrecheckPublishedReport {
                 throw [IO.InvalidDataException]::new('Invalid committed report journal update.')
             }
             $runId = $record.report.runId
-            $results.RemoveRange($record.replaceFrom, $results.Count - $record.replaceFrom)
+            $replacementOffset = [Int]$record.replaceFrom
+            $removed = $results.Count - $replacementOffset
+            $results.RemoveRange($replacementOffset, $removed)
             $results.AddRange([Object[]]$record.results)
-            $integerTotal = $record.report.summary.total -is [Int64] -or $record.report.summary.total -is [Int]
-            if (-not $integerTotal -or $record.report.summary.total -ne $results.Count) {
+            $validVerdictCounts.RemoveRange($replacementOffset + 1, $removed)
+            $validCount = $validVerdictCounts[$replacementOffset]
+            foreach ($result in $record.results) {
+                if ($result.Status -is [String] -and $result.Status -in $verdicts) { $validCount++ }
+                $validVerdictCounts.Add($validCount)
+            }
+            $total = $record.report.summary.total
+            $integerTotal = $total -is [Int64] -or $total -is [Int]
+            if (-not $integerTotal -or $total -lt 0 -or $total -gt $results.Count) {
+                throw [IO.InvalidDataException]::new('The report journal result count does not match its summary.')
+            }
+            if ($total -ne $results.Count -and $total -ne $validCount) {
                 throw [IO.InvalidDataException]::new('The report journal result count does not match its summary.')
             }
             $report = $record.report
@@ -1091,11 +1284,35 @@ function Write-VcfUpgradePrecheckCheckProgress {
     Write-LogMessage -Type INFO -FileOnly -Message "[$Index/$Total] Running $label..."
     Write-VcfUpgradePrecheckResourceSnapshot -Stage check-start -CheckId $CheckId
 }
+function Write-VcfUpgradePrecheckCheckCompletion {
+
+    <#
+        .SYNOPSIS
+        Signals that a supervised check finished publishing its findings.
+        .DESCRIPTION
+        Call after saving the check's findings and scope observations.
+        .PARAMETER CheckId
+        The check ID used in the corresponding start marker.
+        .EXAMPLE
+        Write-VcfUpgradePrecheckCheckCompletion -CheckId 'esx_hardware_detail'
+        .NOTES
+        Write-Host is the primary output mechanism in this function because the launcher reads the completion marker from the console stream.
+    #>
+
+    [CmdletBinding()]
+    Param (
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$CheckId
+    )
+
+    if ($env:VCF_UPGRADE_PRECHECK_SUPERVISED_RUN) {
+        Write-Host "VCF_UPGRADE_PRECHECK_CHECK_END: $CheckId"
+    }
+}
 function Write-VcfUpgradePrecheckCheckOutcome {
 
     <#
         .SYNOPSIS
-        Prints the one-line, color-coded outcome of a single check immediately after it runs.
+        Prints the one-line, color-coded outcome of a finding.
 
         .DESCRIPTION
         Paired with Write-VcfUpgradePrecheckCheckProgress - together they give real-time, per-check
@@ -1104,7 +1321,7 @@ function Write-VcfUpgradePrecheckCheckOutcome {
         (Red = blocking fail, Yellow = fail/warning, DarkYellow = error, Green = pass).
 
         .PARAMETER Result
-        The VcfUpgradePrecheck.Result object just produced for this check.
+        The result just produced for this check, including a missing result.
 
         .OUTPUTS
         None. Writes directly to the console.
@@ -1115,28 +1332,30 @@ function Write-VcfUpgradePrecheckCheckOutcome {
 
     [CmdletBinding()]
     Param (
-        [Parameter(Mandatory = $true)] [PSObject]$Result
+        [Parameter(Mandatory = $true)] [AllowNull()] [PSObject]$Result
     )
 
-    $color = switch ($Result.Status) {
+    $status = $Result.Status
+    if ($status -isnot [String] -or [String]::IsNullOrWhiteSpace($status)) { $status = 'Missing or invalid verdict' }
+    $checkId = [String]$Result.CheckId
+    $blocking = Test-VcfUpgradePrecheckReportBlockingFlag -Value $Result.Blocking
+    $color = switch ($status) {
         'Pass' { 'Green' }
         'Skipped' { 'DarkGray' }
         'Warning' { 'Yellow' }
-        'Fail' { if ($Result.Blocking) { 'Red' } else { 'Yellow' } }
+        'Fail' { if ($blocking) { 'Red' } else { 'Yellow' } }
         'Error' { 'DarkYellow' }
+        'Missing or invalid verdict' { 'DarkYellow' }
         default { 'White' }
     }
-    if ($env:VCF_UPGRADE_PRECHECK_SUPERVISED_RUN) {
-        Write-Host "VCF_UPGRADE_PRECHECK_CHECK_END: $($Result.CheckId)"
-    }
-    $suffix = if ($Result.Status -eq 'Fail' -and $Result.Blocking) { 'BLOCKING FAIL' } else { $Result.Status.ToUpperInvariant() }
-    $baseLabel = if ($Result.DisplayName) { $Result.DisplayName } else { $Result.CheckId }
+    $suffix = if ($status -eq 'Fail' -and $blocking) { 'BLOCKING FAIL' } else { $status.ToUpperInvariant() }
+    $baseLabel = if ($Result.DisplayName) { $Result.DisplayName } elseif ($checkId) { $checkId } else { 'Check' }
     $label = if ($Result.Component) { "$baseLabel [$($Result.Component)]" } elseif ($Result.Domain) { "$baseLabel [$($Result.Domain)]" } else { $baseLabel }
     $durationSuffix = if ($null -ne $Result.DurationMs) { " ($(Format-VcfUpgradePrecheckDuration -Milliseconds $Result.DurationMs))" } else { '' }
 
     Write-Host "  -> ${label}: $suffix$durationSuffix" -ForegroundColor $color
     Write-LogMessage -Type INFO -FileOnly -Message "  -> ${label}: $suffix$durationSuffix"
-    Write-VcfUpgradePrecheckResourceSnapshot -Stage check-result -CheckId $Result.CheckId -Scope ([String]$Result.TargetComponent) `
+    Write-VcfUpgradePrecheckResourceSnapshot -Stage check-result -CheckId $checkId -Scope ([String]$Result.TargetComponent) `
         -Counters @{ ElapsedMs = $Result.DurationMs; Rows = [Int]$Result.Rows.Count; HostDetails = [Int]$Result.HostDetails.Count }
 }
 function Get-VcfUpgradePrecheckSubProgressEstimate {
@@ -1381,11 +1600,14 @@ function Write-VcfUpgradePrecheckConsoleSummary {
 
     [CmdletBinding()]
     Param (
-        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$Results
+        [Parameter(Mandatory = $true)] [AllowNull()] [AllowEmptyCollection()] [Object[]]$Results
     )
 
-    $blockingFailures = @($Results | Where-Object { $_.Status -eq 'Fail' -and $_.Blocking })
-    $nonBlockingFailures = @($Results | Where-Object { $_.Status -eq 'Fail' -and -not $_.Blocking })
+    $evidence = Get-VcfUpgradePrecheckReportEvidence -Results $Results -IncludeResults
+    $Results = $evidence.Results
+    $failures = @($Results | Where-Object { $_.Status -eq 'Fail' })
+    $blockingFailures = @($failures | Where-Object { Test-VcfUpgradePrecheckReportBlockingFlag -Value $_.Blocking })
+    $nonBlockingFailures = @($failures | Where-Object { -not (Test-VcfUpgradePrecheckReportBlockingFlag -Value $_.Blocking) })
     $warnings = @($Results | Where-Object { $_.Status -eq 'Warning' })
     $errors = @($Results | Where-Object { $_.Status -eq 'Error' })
     $passed = @($Results | Where-Object { $_.Status -eq 'Pass' })
@@ -1457,7 +1679,11 @@ function Write-VcfUpgradePrecheckConsoleSummary {
     $totalsLine = "Pass: $($passed.Count)  Skipped: $($skipped.Count)  Warning: $($warnings.Count)  Fail: $($nonBlockingFailures.Count)  Blocking Fail: $($blockingFailures.Count)  Error: $($errors.Count)  Total: $($Results.Count)"
     Write-Host $totalsLine -ForegroundColor Cyan
     Write-LogMessage -Type INFO -FileOnly -Message $totalsLine
-    if ($errors.Count -gt 0) {
+    if ($evidence.InvalidCount -gt 0) {
+        $incompleteLine = "RUN STATUS: INCOMPLETE - $($evidence.InvalidCount) result(s) had a missing or unsupported verdict"
+        Write-Host $incompleteLine -ForegroundColor DarkYellow
+        Write-LogMessage -Type INFO -FileOnly -Message $incompleteLine
+    } elseif ($errors.Count -gt 0) {
         Write-Host "RUN STATUS: COMPLETED with $($errors.Count) check error$(if ($errors.Count -ne 1) { 's' }) (see TOOL ERRORS)" -ForegroundColor DarkYellow
     } else {
         Write-Host 'RUN STATUS: SUCCESS - all checks completed' -ForegroundColor Green
@@ -1635,9 +1861,8 @@ function ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded {
         .SYNOPSIS
         HTML-encodes report text and renders Markdown links and plain HTTPS URLs as anchors.
 
-        .DESCRIPTION
-        Encodes the entire field before wrapping matched HTTP or HTTPS links in anchors.
-        Plain URLs must use HTTPS, matching the live report.
+        .PARAMETER BroadcomOnly
+        Links only HTTPS URLs on the Broadcom Knowledge Base host.
 
         .PARAMETER Value
         The report text to encode. Null becomes an empty string.
@@ -1649,17 +1874,38 @@ function ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded {
     [CmdletBinding()]
     [OutputType([String])]
     Param (
+        [Parameter(Mandatory = $false)] [Switch]$BroadcomOnly,
         [Parameter(Mandatory = $false)] [AllowNull()] [Object]$Value = $null
     )
 
-    $encoded = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Value
-    return [Regex]::Replace($encoded, '\[(?<Label>[^\]]+)\]\((?<Url>https?://[^\s)]+)\)|(?<Url>https://[^\s]+)', {
-        Param($link)
-        $url = $link.Groups['Url'].Value
-        $label = $url
-        if ($link.Groups['Label'].Success) { $label = $link.Groups['Label'].Value }
-        '<a href="' + $url + '" target="_blank" rel="noopener noreferrer">' + $label + '</a>'
-    })
+    $text = [String]$Value
+    if ($BroadcomOnly -and $text.IndexOf('https://knowledge.broadcom.com', [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+        return ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $text
+    }
+    $pattern = '\[(?<Label>[^\[\]\r\n]+)\]\((?<MarkdownUrl>https?://[^\s<>"''()]+)\)|(?<PlainUrl>https://[^\s<>"''()\[\]]+)'
+    $builder = [System.Text.StringBuilder]::new()
+    $offset = 0
+    foreach ($link in [Regex]::Matches($text, $pattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
+        $url = $link.Groups['MarkdownUrl'].Value
+        $label = $link.Groups['Label'].Value
+        $length = $link.Length
+        if (-not $link.Groups['MarkdownUrl'].Success) {
+            $url = $link.Groups['PlainUrl'].Value.TrimEnd([Char[]]'.,;:!?')
+            $label = $url
+            $length = $url.Length
+        }
+        if ($BroadcomOnly -and $url -notmatch '^https://knowledge\.broadcom\.com(?:[/?#]|$)') { continue }
+
+        $leadingText = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $text.Substring($offset, $link.Index - $offset)
+        $encodedUrl = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $url
+        $encodedLabel = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $label
+        $null = $builder.Append($leadingText).Append('<a href="').Append($encodedUrl).Append('" target="_blank" rel="noopener noreferrer">').Append($encodedLabel).Append('</a>')
+        $offset = $link.Index + $length
+    }
+    if ($offset -lt $text.Length) {
+        $null = $builder.Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $text.Substring($offset)))
+    }
+    return $builder.ToString()
 }
 function Get-VcfUpgradePrecheckReportStylesheet {
 
@@ -2161,7 +2407,7 @@ function Format-VcfUpgradePrecheckHtmlSummaryTile {
 
         .PARAMETER ScopeExclusion
         The report's scope.excludedAreas entries (area/reason/hint). Each excluded area with no
-        results is rendered as a muted N/A tile. Components render in the downloaded report's
+        results is rendered as a Not in scope tile. Components render in the downloaded report's
         fixed order (Get-VcfUpgradePrecheckHtmlAreaOrder), including zero-count standard areas.
         Custom appears only when it has results. An area outside that list gets a trailing tile
         only when it has results. Scope exclusions apply to the fixed list.
@@ -2190,15 +2436,13 @@ function Format-VcfUpgradePrecheckHtmlSummaryTile {
     $exclusions = @($ScopeExclusion | Where-Object { $_ })
     $totalResults = [Int]$Summary.pass + [Int]$Summary.warning + [Int]$Summary.fail + [Int]$Summary.error + [Int]$Summary.skipped
     $resultNoun = if ($totalResults -eq 1) { 'result' } else { 'results' }
-    $null = $sb.Append('<p class="tiles-intro">Select tiles to filter the results below.</p>')
-    $null = $sb.Append("<div class=`"tiles-section`"><div class=`"tiles-section-heading`"><p class=`"tiles-section-label`">By status <span class=`"tiles-total-count`">($totalResults $resultNoun)</span></p>")
+    $null = $sb.Append("<div class=`"tiles-section`"><div class=`"tiles-section-heading`"><p class=`"tiles-section-label`">Filter by status <span class=`"tiles-total-count`">($totalResults $resultNoun)</span></p>")
     $null = $sb.Append('<button type="button" class="result-sort-option" id="show-all-statuses">Show all</button></div><div class="tiles" id="tiles">')
     $null = $sb.Append('<input type="checkbox" class="export-filter-input" id="export-filter-blockingFailures"><label class="tile tile-blockingFailures filter-tile blocking" for="export-filter-blockingFailures" title="Show only blocking failures (subset of Fail)"><span class="filter-check"></span><span class="count">').Append([Int]$Summary.blockingFailures).Append('</span><span class="label">Blocking only</span></label>')
     foreach ($key in $statusTiles.Keys) {
         $null = $sb.Append((Format-VcfUpgradePrecheckHtmlFilterTile -Id "export-filter-$key" -Count ([Int]$Summary.$key) -Label $statusTiles[$key] -TileClass "tile-$key"))
     }
     $null = $sb.Append('</div></div>')
-    $null = $sb.Append('<p id="status-filter-summary" class="status-filter-summary" role="status"></p>')
 
     $areaCounts = @{}
     foreach ($result in $Results) {
@@ -2214,9 +2458,10 @@ function Format-VcfUpgradePrecheckHtmlSummaryTile {
     }
     $extraAreas = @(@($areaCounts.Keys) | Where-Object { $knownAreas -notcontains $_ } | Sort-Object -Unique)
 
-    $notInScopeCount = @($knownAreas + $extraAreas | Where-Object { -not $areaCounts.ContainsKey($_) -and $exclusionByArea.ContainsKey($_) }).Count
-    $areaCountHtml = if ($notInScopeCount -gt 0) { " <span class=`"tiles-total-count`">($notInScopeCount not in scope)</span>" } else { '' }
-    $null = $sb.Append('<div class="tiles-section"><p class="tiles-section-label">By component').Append($areaCountHtml).Append('</p><div class="tiles area-tiles" id="area-tiles">')
+    $domainTiles = @(Get-VcfUpgradePrecheckHtmlDomainTile -Results $Results)
+    $scopeLabel = if ($domainTiles.Count -gt 0) { 'Filter by component or domain' } else { 'Filter by component' }
+    $null = $sb.Append('<details class="report-scope-filters" id="report-scope-filters" open><summary class="result-sort-option">').Append($scopeLabel).Append('<span class="report-scope-filter-state">Active</span></summary>')
+    $null = $sb.Append('<div class="tiles-section"><p class="tiles-section-label">By component</p><div class="tiles area-tiles" id="area-tiles">')
     foreach ($area in @($knownAreas + $extraAreas)) {
         $count = if ($areaCounts.ContainsKey($area)) { $areaCounts[$area] } else { 0 }
         $encodedArea = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $area
@@ -2238,7 +2483,6 @@ function Format-VcfUpgradePrecheckHtmlSummaryTile {
     }
     $null = $sb.Append('</div></div>')
 
-    $domainTiles = @(Get-VcfUpgradePrecheckHtmlDomainTile -Results $Results)
     if ($domainTiles.Count -gt 0) {
         $domainCounts = @{}
         foreach ($result in $Results) {
@@ -2252,6 +2496,8 @@ function Format-VcfUpgradePrecheckHtmlSummaryTile {
         }
         $null = $sb.Append('</div></div>')
     }
+    $null = $sb.Append('</details>')
+    $null = $sb.Append('<p id="status-filter-summary" class="status-filter-summary" role="status"></p>')
 
     return $sb.ToString()
 }
@@ -2446,7 +2692,29 @@ function Get-VcfUpgradePrecheckUpgradeReviewAction {
     )
 
     $checkId = $Result.CheckId
-    if ($checkId -cin @('vcf_management_https_certificate', 'vcf_automation_certificate_expiration', 'ops_certificate_expiration', 'nsxt_certificate_expiration', 'sddc_root_password_expiration', 'vcenter_password_policy_expiry')) {
+    if ($checkId -ceq 'vcf_management_https_certificate') {
+        return 'Review each affected endpoint. Check expiry against the upgrade and rollback window, verify hostname coverage, or inspect the failed renewal task as indicated.'
+    }
+    if ($checkId -ceq 'vcf_automation_certificate_expiration') {
+        $warnings = @($Result.Rows | Where-Object Status -CEQ 'Warning')
+        $unknownUsage = $warnings.Count -eq 0 -or ($warnings | Where-Object { -not $_.Usage } | Select-Object -First 1)
+        $actions = @(
+            if ($unknownUsage -or ($warnings | Where-Object Usage -CEQ '0 consumer(s)' | Select-Object -First 1)) {
+                'Verify usage for library certificates that show zero consumers before deciding whether to renew or remove them.'
+            }
+            if ($unknownUsage -or ($warnings | Where-Object Usage -CNE '0 consumer(s)' | Select-Object -First 1)) {
+                'For certificates in use, check expiry against the upgrade and rollback dates and renew if needed.'
+            }
+        )
+        return $actions -join ' '
+    }
+    if ($checkId -ceq 'nsxt_certificate_expiration') {
+        return 'Verify hostname coverage for an identity warning. For near expiry, compare certificate validity with the upgrade and rollback dates.'
+    }
+    if ($checkId -ceq 'sddc_root_password_expiration') {
+        return 'Configure a finite lifetime for accounts that never expire. For near expiry, check the upgrade and rollback dates and rotate if needed.'
+    }
+    if ($checkId -cin @('ops_certificate_expiration', 'vcenter_password_policy_expiry')) {
         return 'Check the required certificate or account against the upgrade and rollback dates. Renew or rotate it if needed.'
     }
     if ($checkId -cnotin @('vsan_resync_headroom', 'nsxt_edge_cluster_readiness', 'nsxt_distributed_load_balancer_compatibility')) { return '' }
@@ -2540,6 +2808,21 @@ function Get-VcfUpgradePrecheckBackupRestoreEntry {
             }
             return
         }
+        'fleet91_runtime_backup' {
+            $name = 'VCF Services Runtime'
+            if (-not $rows) { return [PSCustomObject]@{ Name = $name; State = 'Verify' } }
+            foreach ($row in $rows) {
+                if (-not $row.Target) { continue }
+                $state = 'Verify'
+                if ($row.ScheduleEnabled -is [Bool] -and -not $row.ScheduleEnabled) {
+                    $state = 'Not configured'
+                } elseif ($row.Status -ceq 'Pass' -and $row.LatestRestorePoint) {
+                    $state = 'Passing'
+                }
+                [PSCustomObject]@{ Name = $name; State = $state; Target = [String]$row.Target }
+            }
+            return
+        }
         { $_ -cin @('sddc_manager_backup', 'nsxt_backup_history') } {
             $name = 'NSX Manager'
             $disabledDetail = 'Automated backups are disabled.'
@@ -2569,6 +2852,16 @@ function Get-VcfUpgradePrecheckBackupRestoreEntry {
                 [PSCustomObject]@{ Name = 'vCenter'; State = $state }
             }
             return
+        }
+        'vcf_networks_recent_backup' {
+            if ($rows | Where-Object { $_.'Backup Schedule' -cin @('Disabled', 'Not configured') } | Select-Object -First 1) {
+                $state = 'Not configured'
+            } elseif ($hasPassed -and ($rows | Where-Object {
+                $_.'Backup Schedule' -ceq 'Enabled' -and $_.'Last Backup Status' -cin @('SUCCESS', 'COMPLETED')
+            } | Select-Object -First 1)) {
+                $state = 'Passing'
+            }
+            return [PSCustomObject]@{ Name = 'VCF Operations for Networks'; State = $state }
         }
         'aria_ops_for_networks_recent_backup' {
             if ($rows | Where-Object { $_.Setting -ceq 'File Server Type' -and $_.Value -ceq 'Not configured' } | Select-Object -First 1) {
@@ -2610,9 +2903,9 @@ function Format-VcfUpgradePrecheckHtmlBackupRestore {
 
     $items = [System.Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
     $groups = [ordered]@{
-        'Passing' = '<strong>Test restores for backups that passed PreCheck.</strong> Confirm you can retrieve the backup and any required passphrase while the source system is offline. Test the restore in an isolated environment. Verify that the restored service or configuration works.'
-        'Not configured' = "<strong>Application-level backups are not configured.</strong> PreCheck can’t tell whether you’re taking image-based backups."
-        'Verify' = "<strong>Confirm a current backup.</strong> PreCheck couldn’t confirm a passing backup. Find a current backup in your backup system and test a restore."
+        'Passing' = '<strong>Test restores for backups that passed VCF Upgrade PreCheck.</strong> Confirm you can retrieve the backup and any required passphrase while the source system is offline. Test the restore in an isolated environment. Verify that the restored service or configuration works.'
+        'Not configured' = '<strong>Application-level backups are not configured.</strong> Confirm the backup method is supported for each component and planned upgrade. Verify you can retrieve a current backup while the source is offline and test an isolated restore.'
+        'Verify' = "<strong>Confirm a current backup.</strong> VCF Upgrade PreCheck couldn’t confirm a passing backup. Find a current backup in your backup system and test a restore."
     }
     $sources = @{
         'VCF Automation' = @('https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/fleet-management/backup-and-restore-of-cloud-foundation/restore-vcf-automation.html', 'Restore VCF Automation (VCF 9.0)')
@@ -2624,6 +2917,7 @@ function Format-VcfUpgradePrecheckHtmlBackupRestore {
         'Aria Automation' = @('https://knowledge.broadcom.com/external/article/404870', 'Aria Automation recovery planning (8.x)')
         'Aria Operations' = @('https://knowledge.broadcom.com/external/article/441149/backups-on-vcf-operationsaria-operations.html', 'Aria Operations backup options (8.x)')
         'Aria Operations for Logs' = @('https://knowledge.broadcom.com/external/article/451583/restore-aria-operations-for-logs-from-ba.html', 'Restore Aria Operations for Logs (8.18.x)')
+        'VCF Services Runtime' = @('https://knowledge.broadcom.com/external/article/457119', 'VCF Management Services component restore (VCF 9.1)')
         'VCF Operations cluster' = @('https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/fleet-management/backup-and-restore-of-cloud-foundation/configure-vmware-cloud-foundation-operations-vm-level-backup.html', 'VCF Operations image-based backup (VCF 9.0)')
     }
     $sortedResults = $null
@@ -2631,7 +2925,9 @@ function Format-VcfUpgradePrecheckHtmlBackupRestore {
         $target = @($result.Domain, $result.TargetComponent).Where({ $_ }) -join ' / '
         foreach ($entry in (Get-VcfUpgradePrecheckBackupRestoreEntry -Result $result)) {
             $label = $entry.Name
-            if ($target -and -not $entry.ProductOnly) { $label += " ($target)" }
+            $entryTarget = $target
+            if ($entry.Target) { $entryTarget = $entry.Target }
+            if ($entryTarget -and -not $entry.ProductOnly) { $label += " ($entryTarget)" }
             $state = $entry.State
             if (-not $items.Contains($label)) { $items[$label] = @{} }
             $actions = $items[$label]
@@ -2661,7 +2957,7 @@ function Format-VcfUpgradePrecheckHtmlBackupRestore {
         }
     }
     $backupNote = 'Use a backup method your component supports for the installed release. For snapshot-based VM backups, check whether it supports recovery from a crash-consistent backup.'
-    return "<details class=`"readiness-attention`" open><summary>Backup and restore readiness ($($items.Count))</summary>$($sections -join '')<p>$backupNote</p></details>"
+    return "<details class=`"readiness-attention readiness-backup`"><summary>Backup and restore readiness ($($items.Count))</summary>$($sections -join '')<p>$backupNote</p></details>"
 }
 function Format-VcfUpgradePrecheckHtmlUpgradeReview {
 
@@ -2672,6 +2968,8 @@ function Format-VcfUpgradePrecheckHtmlUpgradeReview {
         Mirrors buildUpgradeReviewHtml in Tools/ui/report-render.js.
         .PARAMETER Execution
         Optional execution status and IDs of unassessed checks.
+        .PARAMETER FleetHealth
+        Uses fleet health coverage and VCF 9.1 patch readiness wording.
         .PARAMETER Results
         The report's serialized check results.
         .OUTPUTS
@@ -2686,15 +2984,22 @@ function Format-VcfUpgradePrecheckHtmlUpgradeReview {
     [OutputType([String])]
     Param (
         [Parameter(Mandatory = $false)] [AllowNull()] [PSObject]$Execution,
+        [Parameter()] [Switch]$FleetHealth,
         [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$Results
     )
 
     $items = [System.Collections.Generic.List[String]]::new()
     $unverified = 0
     foreach ($result in $Results) {
-        if ($result.Blocking -and $result.Status -ceq 'Error') { $unverified++ }
-        if ($result.Status -cne 'Warning') { continue }
-        $action = Get-VcfUpgradePrecheckUpgradeReviewAction -Result $result
+        if ($result.Status -ieq 'Error' -and (Test-VcfUpgradePrecheckReportBlockingFlag -Value $result.Blocking)) { $unverified++ }
+        $action = ''
+        if ($FleetHealth) {
+            if ($result.CheckId -eq 'fleet91_patch_readiness' -and $result.Status -in @('Warning', 'Fail', 'Error')) {
+                $action = 'Review the Fleet Lifecycle patch readiness findings.'
+            }
+        } elseif ($result.Status -ieq 'Warning') {
+            $action = Get-VcfUpgradePrecheckUpgradeReviewAction -Result $result
+        }
         if (-not $action) { continue }
         $label = if ($result.DisplayName) { $result.DisplayName } else { $result.CheckId }
         $target = @($result.Domain, $result.TargetComponent).Where({ $_ }) -join ' / '
@@ -2713,12 +3018,14 @@ function Format-VcfUpgradePrecheckHtmlUpgradeReview {
         }
     }
     if ($unverified -gt 0) {
-        $noun = if ($unverified -eq 1) { 'prerequisite' } else { 'prerequisites' }
-        $html += "<p class=`"readiness-attention`">Could not verify $unverified upgrade $noun. Review the check errors.</p>"
+        $suffix = if ($unverified -eq 1) { '' } else { 's' }
+        $coverage = if ($FleetHealth) { "$unverified blocking check$suffix could not be evaluated." } else { "Could not verify $unverified upgrade prerequisite$suffix." }
+        $html += "<p class=`"readiness-attention`">$coverage Review the check errors.</p>"
     }
     if ($items.Count -gt 0) {
         $open = if ($items.Count -le 5) { ' open' } else { '' }
-        $html += '<details class="readiness-attention"' + $open + "><summary>Review before upgrade ($($items.Count))</summary><ul>" +
+        $heading = if ($FleetHealth) { 'Review patch readiness' } else { 'Review before upgrade' }
+        $html += '<details class="readiness-attention"' + $open + "><summary>$heading ($($items.Count))</summary><ul>" +
             ($items -join '') + '</ul></details>'
     }
     return $html + (Format-VcfUpgradePrecheckHtmlBackupRestore -Results $Results)
@@ -2732,11 +3039,17 @@ function Format-VcfUpgradePrecheckHtmlReadinessSummary {
         .DESCRIPTION
         Mirrors VcfUpgradePrecheckUI.readinessVerdict and buildExportReadinessHtml() in Tools/ui/export.js.
 
+        .PARAMETER IncompleteEvidence
+        The report includes invalid findings or malformed finding details.
+
         .PARAMETER Summary
         The report's summary object.
 
         .PARAMETER Execution
         Optional execution state identifying cancelled or incomplete assessment coverage.
+
+        .PARAMETER FleetHealth
+        Uses fleet health coverage and VCF 9.1 patch readiness wording.
 
         .PARAMETER Results
         The report's serialized check results.
@@ -2749,6 +3062,8 @@ function Format-VcfUpgradePrecheckHtmlReadinessSummary {
     [OutputType([String])]
     Param (
         [Parameter(Mandatory = $false)] [AllowNull()] [PSObject]$Execution,
+        [Parameter()] [Switch]$FleetHealth,
+        [Parameter()] [Switch]$IncompleteEvidence,
         [Parameter()] [AllowEmptyCollection()] [Object[]]$Results = @(),
         [Parameter(Mandatory = $true)] [PSObject]$Summary
     )
@@ -2760,17 +3075,19 @@ function Format-VcfUpgradePrecheckHtmlReadinessSummary {
     $level = 'ready'
     $skipped = [Int]$Summary.skipped
     $assessed = [Int]$Summary.pass + [Int]$Summary.fail + $errors + $warnings
-    $text = 'No blocking issues found in assessed checks.'
+    $text = if ($FleetHealth) { 'All assessed fleet checks passed.' } else { 'No blocking issues found in assessed checks.' }
     if ($assessed -eq 0 -and $blocking -eq 0) {
         $level = 'review'
-        $text = 'No checks assessed. Readiness has not been established.'
+        $text = if ($FleetHealth) { 'No fleet checks assessed.' } else { 'No checks assessed. Readiness has not been established.' }
     } elseif ($blocking -gt 0) {
         $level = 'blocked'
-        $text = "$blocking blocking issue$(if ($blocking -ne 1) { 's' }) must be resolved before upgrading."
-    } elseif ($Execution -and ($Execution.status -in @('cancelled', 'failed', 'running') -or (Get-VcfUpgradePrecheckHtmlUnassessedCheckCount -Execution $Execution) -gt 0)) {
+        $issueCount = "$blocking blocking issue$(if ($blocking -ne 1) { 's' })"
+        $text = if ($FleetHealth) { "$issueCount found. Review the failed checks." } else { "$issueCount must be resolved before upgrading." }
+    } elseif ($IncompleteEvidence -or ($Execution -and ($Execution.status -in @('cancelled', 'failed', 'running') -or (Get-VcfUpgradePrecheckHtmlUnassessedCheckCount -Execution $Execution) -gt 0))) {
         $level = 'review'
-        $text = 'Scan incomplete. Readiness has not been established.'
-        if ($Execution.status -eq 'cancelled') { $text = 'Scan cancelled. Readiness has not been established.' }
+        $state = if ($Execution.status -eq 'cancelled') { 'Scan cancelled.' } else { 'Scan incomplete.' }
+        $coverage = if ($FleetHealth) { 'Fleet health coverage is incomplete.' } else { 'Readiness has not been established.' }
+        $text = "$state $coverage"
     } elseif ($failures -gt 0 -or $errors -gt 0) {
         $open = [System.Collections.Generic.List[String]]::new()
         if ($failures -gt 0) { $open.Add("$failures failure$(if ($failures -ne 1) { 's' })") }
@@ -2787,18 +3104,21 @@ function Format-VcfUpgradePrecheckHtmlReadinessSummary {
     $counts = @("$blocking blocking", "$warnings warning$(if ($warnings -ne 1) { 's' })", "$errors error$(if ($errors -ne 1) { 's' })", "$([Int]$Summary.pass) passed", "$skipped skipped") -join ' · '
     return '<div class="readiness-summary readiness-' + $level + '" role="status"><p class="readiness-verdict">' + (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $text) +
         '</p><p class="readiness-counts">' + (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $counts) + '</p>' +
-        (Format-VcfUpgradePrecheckHtmlUpgradeReview -Execution $Execution -Results $Results) + '</div>'
+        (Format-VcfUpgradePrecheckHtmlUpgradeReview -Execution $Execution -FleetHealth:$FleetHealth.IsPresent -Results $Results) + '</div>'
 }
 function Format-VcfUpgradePrecheckHtmlRunSummary {
 
     <#
         .SYNOPSIS
-        Builds the run-level summary block (run id, SDDC Manager, versions, timestamps, counts).
+        Builds the run-level summary block with the environment name, metadata, and counts.
 
         .DESCRIPTION
         The counts portion is Format-VcfUpgradePrecheckHtmlSummaryTile's tile markup. The run-metadata table
-        above it (run id, SDDC Manager, versions, timestamps, status) mirrors
-        buildExportRunSummaryHtml() in Tools/ui/export.js and is styled by the shared stylesheet.
+        and report labels above it mirror buildExportRunSummaryHtml() in Tools/ui/export.js
+        and use the shared stylesheet.
+
+        .PARAMETER Evidence
+        Optional verified results and verdict counts used by the saved report.
 
         .PARAMETER Report
         The report object from ConvertTo-VcfUpgradePrecheckReportJson.
@@ -2810,6 +3130,7 @@ function Format-VcfUpgradePrecheckHtmlRunSummary {
     [CmdletBinding()]
     [OutputType([String])]
     Param (
+        [Parameter()] [PSObject]$Evidence,
         [Parameter(Mandatory = $true)] [PSObject]$Report
     )
 
@@ -2826,26 +3147,36 @@ function Format-VcfUpgradePrecheckHtmlRunSummary {
     } elseif ($Report.PSObject.Properties['execution']) {
         $execution = $Report.execution
     }
+    if ($null -eq $Evidence) {
+        $Evidence = Get-VcfUpgradePrecheckReportEvidence -ForHtml -IncludeResults -Results @($Report.results)
+    }
+    $summary = $Evidence.Summary
+    $incompleteEvidence = $Evidence.InvalidCount -gt 0 -or $Evidence.IncompleteDetails
     $scopeExclusion = if ($Report.PSObject.Properties['scope'] -and $Report.scope) { @($Report.scope.excludedAreas) } else { @() }
-    $preTilesHtml = (Format-VcfUpgradePrecheckHtmlTimingBreakdown -Results @($Report.results)) +
-        (Format-VcfUpgradePrecheckHtmlDomainScopeSummary -Results @($Report.results)) +
-        (Format-VcfUpgradePrecheckHtmlReadinessSummary -Execution $execution -Results @($Report.results) -Summary $Report.summary)
-    $tilesHtml = Format-VcfUpgradePrecheckHtmlSummaryTile -Summary $Report.summary -Results @($Report.results) -ScopeExclusion $scopeExclusion
+    $preTilesHtml = (Format-VcfUpgradePrecheckHtmlTimingBreakdown -Results $Evidence.Results) +
+        (Format-VcfUpgradePrecheckHtmlDomainScopeSummary -Results $Evidence.Results) +
+        (Format-VcfUpgradePrecheckHtmlReadinessSummary -Execution $execution -FleetHealth:($Report.scope.environmentType -eq 'VCF9.1') -IncompleteEvidence:$incompleteEvidence -Results $Evidence.Results -Summary $summary)
+    $tilesHtml = Format-VcfUpgradePrecheckHtmlSummaryTile -Summary $summary -Results $Evidence.Results -ScopeExclusion $scopeExclusion
 
-    $toolErrorCount = [Int]$Report.summary.error
+    $toolErrorCount = [Int]$summary.error
     $runStatusText = if ($toolErrorCount -gt 0) {
         "&#9888; Completed with $toolErrorCount check error$(if ($toolErrorCount -ne 1) { 's' })"
     } else {
         'Success - all checks completed'
     }
     $incompleteExecution = $execution -and ($execution.status -in @('cancelled', 'failed', 'running') -or (Get-VcfUpgradePrecheckHtmlUnassessedCheckCount -Execution $execution) -gt 0)
-    if ($incompleteExecution) {
+    if ($execution.status -eq 'cancelled') {
+        $runStatusText = 'Cancelled - selected checks may remain unassessed'
+    } elseif ($Evidence.InvalidCount -gt 0) {
+        $runStatusText = 'Incomplete - findings have missing or invalid check IDs or verdicts'
+    } elseif ($Evidence.IncompleteDetails) {
+        $runStatusText = 'Incomplete - some finding details could not be displayed'
+    } elseif ($incompleteExecution) {
         $runStatusText = 'Incomplete - selected checks remain unassessed'
-        if ($execution.status -eq 'cancelled') { $runStatusText = 'Cancelled - selected checks may remain unassessed' }
-    } elseif ($execution.status -eq 'completed_with_errors' -and @($Report.results).Where({ $_.ProcessFailure -eq $true }, 'First').Count -gt 0) {
+    } elseif ($execution.status -eq 'completed_with_errors' -and $Evidence.Results.Where({ $_.ProcessFailure -eq $true }, 'First').Count -gt 0) {
         $runStatusText = 'Completed after a process failure'
     }
-    $runStatusColor = if ($toolErrorCount -gt 0 -or $incompleteExecution) { 'var(--warning-text)' } else { 'var(--pass-text)' }
+    $runStatusColor = if ($toolErrorCount -gt 0 -or $incompleteExecution -or $incompleteEvidence) { 'var(--warning-text)' } else { 'var(--pass-text)' }
     $operationsRowHtml = ''
     if ($Report.PSObject.Properties['operationsFqdn'] -and $Report.operationsFqdn) {
         $operationsText = [String]$Report.operationsFqdn
@@ -2868,10 +3199,15 @@ function Format-VcfUpgradePrecheckHtmlRunSummary {
         $inventoryRowHtml = "<tr><th>Scanned</th><td>$(ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $inventoryText)</td></tr>"
     }
 
+    $environmentHtml = ''
+    if ($Report.environmentName -is [String] -and -not [String]::IsNullOrWhiteSpace($Report.environmentName)) {
+        $environmentHtml = '<p class="report-environment">Environment: ' + (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Report.environmentName) + '</p>'
+    }
+
     return @"
 <h1>VCF Upgrade PreCheck Report</h1>
+$environmentHtml
 <table class="run-meta">
-<tr><th>Run ID</th><td>$(ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Report.runId)</td></tr>
 $operationsRowHtml
 <tr><th>$managerLabel</th><td>$(ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $managerText)</td></tr>
 <tr><th>VCF Upgrade PreCheck Version</th><td>$(ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Report.toolVersion)</td></tr>
@@ -2881,6 +3217,7 @@ $operationsRowHtml
 $inventoryRowHtml
 <tr><th>Run Status</th><td style="color: $runStatusColor; font-weight: bold;">$runStatusText</td></tr>
 </table>
+<p class="report-run-id">Run ID: $(ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Report.runId)</p>
 $preTilesHtml
 $tilesHtml
 "@
@@ -3269,7 +3606,6 @@ function ConvertTo-VcfUpgradePrecheckHtmlNetworksCertificateRow {
                 if ($row.NameDetail) { $row.NameDetail }
             }
         })
-        if ($node.Role -eq 'PROXY_VM') { $findings += 'The expiry check covers platform certificates.' }
         $evidence = @(foreach ($row in $entries) {
             $issuedTo = if ($row.IssuedTo) { $row.IssuedTo } else { '—' }
             $date = if ($row.ExpiryDate) { ConvertTo-VcfUpgradePrecheckNormalizedExpiryDateText -ColumnName 'Expiry date' -Value ([String]$row.ExpiryDate) } else { '—' }
@@ -3342,7 +3678,8 @@ function ConvertTo-VcfUpgradePrecheckHtmlAlertGroupRow {
         Each unique AlertDefinition becomes one row whose
         summary carries a badge per criticality (CRITICAL/IMMEDIATE) with its alert count. The body
         lists one line per resource and criticality with its hit count and the first and last
-        StartTime. Definitions, resources and criticalities sort ordinally on their lowercase text.
+        valid StartTime. Alerts that need verification retain their ID and action in a separate table.
+        Definitions, resources and criticalities sort ordinally on their lowercase text.
         A blank definition, resource or start time shows as "N/A" and a blank criticality as
         "UNKNOWN". An empty list is returned unchanged.
 
@@ -3374,6 +3711,7 @@ function ConvertTo-VcfUpgradePrecheckHtmlAlertGroupRow {
     $startKey = if ($opsRows) { 'Started (UTC)' } else { 'StartTime' }
     $badgeTones = @{ 'CRITICAL' = 'fail'; 'IMMEDIATE' = 'warning' }
     $alertColumns = @('Resource', 'Criticality', 'Hits', 'First seen', 'Last seen')
+    $dateFormats = [String[]]@('yyyy-MM-dd', "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'")
     $textOf = { param ($Value, $Fallback) $trimmed = ([String]$Value).Trim(); if ($trimmed -eq '') { $Fallback } else { $trimmed } }
     $definitions = [System.Collections.Generic.Dictionary[String, Object]]::new([System.StringComparer]::Ordinal)
     foreach ($row in $Rows) {
@@ -3385,19 +3723,28 @@ function ConvertTo-VcfUpgradePrecheckHtmlAlertGroupRow {
             $definitions[$name] = [PSCustomObject]@{
                 Levels  = [System.Collections.Generic.Dictionary[String, Int32]]::new([System.StringComparer]::Ordinal)
                 Entries = [System.Collections.Generic.Dictionary[String, Object]]::new([System.StringComparer]::Ordinal)
+                Verification = [System.Collections.Generic.List[Object]]::new()
             }
         }
         $definition = $definitions[$name]
+        if ($row.Action) { $definition.Verification.Add(@($resource, $level, $start, [String]$row.'Alert ID', [String]$row.Action)) }
         $definition.Levels[$level] = $(if ($definition.Levels.ContainsKey($level)) { $definition.Levels[$level] } else { 0 }) + 1
         $key = "$resource`0$level"
         if (-not $definition.Entries.ContainsKey($key)) {
-            $definition.Entries[$key] = [PSCustomObject]@{ Resource = $resource; Level = $level; Hits = 0; First = $null; Last = $null }
+            $definition.Entries[$key] = [PSCustomObject]@{ Resource = $resource; Level = $level; Hits = 0; First = $null; Last = $null; FirstTime = [DateTime]::MaxValue; LastTime = [DateTime]::MinValue }
         }
         $entry = $definition.Entries[$key]
         $entry.Hits++
-        if ($start -eq '') { continue }
-        if ($null -eq $entry.First -or [String]::CompareOrdinal($start, $entry.First) -lt 0) { $entry.First = $start }
-        if ($null -eq $entry.Last -or [String]::CompareOrdinal($start, $entry.Last) -gt 0) { $entry.Last = $start }
+        $instant = [DateTime]::MinValue
+        if (-not [DateTime]::TryParseExact($start.Replace(' ', 'T'), $dateFormats, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [Ref]$instant)) { continue }
+        if ($null -eq $entry.First -or $instant -lt $entry.FirstTime -or
+                ($instant -eq $entry.FirstTime -and [String]::CompareOrdinal($start, $entry.First) -lt 0)) {
+            $entry.First = $start; $entry.FirstTime = $instant
+        }
+        if ($null -eq $entry.Last -or $instant -gt $entry.LastTime -or
+                ($instant -eq $entry.LastTime -and [String]::CompareOrdinal($start, $entry.Last) -gt 0)) {
+            $entry.Last = $start; $entry.LastTime = $instant
+        }
     }
 
     foreach ($name in (Get-VcfUpgradePrecheckOrdinalSortedText -Text @($definitions.Keys))) {
@@ -3412,8 +3759,14 @@ function ConvertTo-VcfUpgradePrecheckHtmlAlertGroupRow {
             $last = if ($entry.Last) { $entry.Last } else { 'N/A' }
             , @($entry.Resource, $entry.Level, [String]$entry.Hits, $first, $last)
         })
-        $group = [PSCustomObject]@{ label = 'Affected resources'; columns = $alertColumns; rows = $tableRows }
-        $cell = [PSCustomObject]@{ kind = 'details'; open = $false; summary = $name; badges = $badges; groups = @($group) }
+        $groups = @([PSCustomObject]@{ label = 'Affected resources'; columns = $alertColumns; rows = $tableRows })
+        if ($definition.Verification.Count -gt 0) {
+            $groups += [PSCustomObject]@{
+                label = 'Alerts to verify'; columns = @('Resource', 'Criticality', 'Started (UTC)', 'Alert ID', 'Action')
+                rows = $definition.Verification.ToArray()
+            }
+        }
+        $cell = [PSCustomObject]@{ kind = 'details'; open = $false; summary = $name; badges = $badges; groups = $groups }
         [PSCustomObject]@{ $nameKey = $cell }
     }
 }
@@ -3528,7 +3881,7 @@ function Get-VcfUpgradePrecheckHtmlColumnLabel {
         UnhealthyServices = 'Unhealthy services'
         ServiceEvidenceComplete = 'Service evidence complete'
         ContainsSANStatus = 'Name / SAN status'
-        MinimumDirectUpgradeVersion = 'Min. direct upgrade'
+        MinimumDirectUpgradeVersion = 'Minimum source version'
         ReadyforUpgrade = 'Upgrade ready'
         InstalledVersion = 'Installed version'
         DestinationVersion = 'Target version'
@@ -3610,7 +3963,7 @@ function Add-VcfUpgradePrecheckHtmlRowsTableCell {
         $cellItems = @(if ($isMultiValueCell) { $cellValue })
         if ($cellItems.Count -gt 1) {
             $listItems = foreach ($item in $cellItems) {
-                '<li>' + (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value (ConvertTo-VcfUpgradePrecheckNormalizedExpiryDateText -ColumnName $column -Value ([String]$item))) + '</li>'
+                '<li>' + (ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded -BroadcomOnly -Value (ConvertTo-VcfUpgradePrecheckNormalizedExpiryDateText -ColumnName $column -Value ([String]$item))) + '</li>'
             }
             $listClassNames = @(Get-VcfUpgradePrecheckHtmlRowCellClass -Column $column -Value '')
             $listClassAttribute = if ($listClassNames.Count -gt 0) { " class=`"$($listClassNames -join ' ')`"" } else { '' }
@@ -3624,8 +3977,8 @@ function Add-VcfUpgradePrecheckHtmlRowsTableCell {
         $classAttribute = if ($classNames.Count -gt 0) { " class=`"$($classNames -join ' ')`"" } else { '' }
         if ($hcl -and $column -eq 'Status') { $cellText = ($cellText -creplace '([a-z])([A-Z])', '$1 $2').ToLowerInvariant(); $cellText = $cellText.Substring(0, 1).ToUpperInvariant() + $cellText.Substring(1); $cellText = $cellText -creplace '^Vsan ', 'vSAN ' }
         $errorList = if ($column -eq 'Error') { Format-VcfUpgradePrecheckHtmlErrorCell -Value $cellText } else { '' }
-        $cellHtml = if ($errorList) { $errorList } else { ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $cellText }
-        if ($column -in 'Detail', 'Action') {
+        $cellHtml = if ($errorList) { $errorList } else { ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded -BroadcomOnly -Value $cellText }
+        if ($column -in 'Detail', 'Action' -and $cellText -notmatch 'https://knowledge\.broadcom\.com') {
             $cellHtml = $cellHtml -creplace '(?<!\[)\bKB (454682|327195)\b', '<a href="https://knowledge.broadcom.com/external/article/$1" target="_blank" rel="noopener noreferrer">KB $1</a>'
         }
         $null = $Table.Append('<td').Append($dataLabel).Append($classAttribute).Append('>').Append($cellHtml).Append('</td>')
@@ -3903,7 +4256,7 @@ function Format-VcfUpgradePrecheckHtmlErrorCell {
         [Parameter(Mandatory = $true)] [AllowEmptyString()] [String]$Value
     )
 
-    if ($Value.IndexOf(';') -eq -1) { return '' }
+    if ($Value.IndexOf(';') -eq -1 -or $Value -match 'https://knowledge\.broadcom\.com') { return '' }
     $items = @($Value -split ';\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     if ($items.Count -le 1) { return '' }
     $hostPattern = '\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){2,}\b'
@@ -4121,6 +4474,7 @@ function Format-VcfUpgradePrecheckHtmlHostDetailFieldValue {
 
         .DESCRIPTION
         CPU and server/BIOS certification enums use readable labels. Missing matched CPU series render as N/A.
+        Aria Operations appliance storage values include GiB and the exact byte count.
 
         .PARAMETER FieldName
         The PSCustomObject property name (e.g. 'CpuCompatibility').
@@ -4162,6 +4516,14 @@ function Format-VcfUpgradePrecheckHtmlHostDetailFieldValue {
 
     if ($FieldName -eq 'CpuDeprecationStatus' -and $Value -eq 'None') {
         return 'Not Deprecated'
+    }
+
+    if ($FieldName -in @('DB free bytes', 'Package requirement bytes')) {
+        $bytes = 0L
+        if ([Int64]::TryParse([String]$Value, [Globalization.NumberStyles]::None, [Globalization.CultureInfo]::InvariantCulture, [Ref]$bytes)) {
+            $gibibytes = [Math]::Round(([Decimal]$bytes / 1GB), 2, [MidpointRounding]::AwayFromZero)
+            return [String]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:F2} GiB ({1:N0} bytes)', $gibibytes, $bytes)
+        }
     }
 
     return $Value
@@ -4294,17 +4656,18 @@ function Format-VcfUpgradePrecheckHtmlHostSummaryBar {
     $counts = Get-VcfUpgradePrecheckHtmlHostCompatibilityCount -HostDetails $HostDetails
 
     $totalLabel = "$($HostDetails.Count) $(Get-VcfUpgradePrecheckCountNoun -Count $HostDetails.Count -PluralNoun $CountNoun) Total"
-    $needsAttention = @($HostDetails | Where-Object { $_.Status -and $_.Status -ne 'Pass' }).Count + $counts['Deprecated'] + $counts['Unsupported']
+    $needsAttention = @($HostDetails | Where-Object { $_.Status -and $_.Status -notin 'Pass', 'Informational' }).Count + $counts['Deprecated'] + $counts['Unsupported']
     $chips = [System.Text.StringBuilder]::new()
     $chipSpecs = [System.Collections.Generic.List[Object]]::new()
     foreach ($status in @('Compatible', 'Deprecated', 'Unsupported')) {
         $statusLabel = if ($status -eq 'Unsupported') { 'Incompatible' } else { $status }
         $chipSpecs.Add(@{ Key = $status.ToLowerInvariant(); Count = $counts[$status]; Suffix = $statusLabel })
     }
-    $statusKey = [Ordered]@{ Pass = 'compatible'; Warning = 'deprecated'; Fail = 'unsupported'; Error = 'error'; Skipped = 'neutral' }
+    $statusKey = [Ordered]@{ Pass = 'compatible'; Warning = 'deprecated'; Fail = 'unsupported'; Error = 'error'; Skipped = 'neutral'; Informational = 'informational' }
     $statusHosts = @($HostDetails | Where-Object { $_.Status -and -not (Get-VcfUpgradePrecheckHtmlHostBootStorageStatus -HostDetail $_) })
     foreach ($status in $statusKey.Keys) {
-        $chipSpecs.Add(@{ Key = $statusKey[$status]; Count = @($statusHosts | Where-Object { $_.Status -eq $status }).Count; Suffix = $status })
+        $label = if ($CountNoun -eq 'VMs' -and $status -eq 'Fail') { 'Critical' } else { $status }
+        $chipSpecs.Add(@{ Key = $statusKey[$status]; Count = @($statusHosts | Where-Object { $_.Status -eq $status }).Count; Suffix = $label })
     }
     $hclHostCount = @{}
     foreach ($hostDetail in $HostDetails) {
@@ -4532,7 +4895,7 @@ function Format-VcfUpgradePrecheckHtmlDetailsCell {
     $previewProperty = $Cell.PSObject.Properties['Preview']
     if ($previewProperty) {
         foreach ($line in $previewProperty.Value) {
-            $null = $sb.Append('<span class="cell-details-preview"><strong>').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $line.Label)).Append('</strong><span>').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $line.Text)).Append('</span></span>')
+            $null = $sb.Append('<span class="cell-details-preview"><strong>').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $line.Label)).Append('</strong><span>').Append((ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded -BroadcomOnly -Value $line.Text)).Append('</span></span>')
         }
     }
     $null = $sb.Append($(if ($inline) { '</div>' } else { '</summary>' }))
@@ -4550,7 +4913,7 @@ function Format-VcfUpgradePrecheckHtmlDetailsCell {
             foreach ($tableRow in $group.Rows) {
                 $null = $sb.Append('<tr>')
                 foreach ($tableCell in $tableRow) {
-                    $null = $sb.Append('<td>').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $tableCell)).Append('</td>')
+                    $null = $sb.Append('<td>').Append((ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded -BroadcomOnly -Value $tableCell)).Append('</td>')
                 }
                 $null = $sb.Append('</tr>')
             }
@@ -4564,9 +4927,11 @@ function Format-VcfUpgradePrecheckHtmlDetailsCell {
             $null = $sb.Append('<div class="cell-details-label">').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $group.Label)).Append('</div><ul class="cell-details-list">')
         }
         foreach ($item in $group.Items) {
-            $encodedItem = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $item
-            if ($item -cmatch '^https://[^\s]+$') {
-                $encodedItem = "<a href=`"$encodedItem`" target=`"_blank`" rel=`"noopener noreferrer`">$encodedItem</a>"
+            if ($item -cmatch '^https://[^\s]+$' -and $item -notmatch '^https://knowledge\.broadcom\.com') {
+                $encodedItem = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $item
+                $encodedItem = '<a href="' + $encodedItem + '" target="_blank" rel="noopener noreferrer">' + $encodedItem + '</a>'
+            } else {
+                $encodedItem = ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded -BroadcomOnly -Value $item
             }
             $null = $sb.Append('<li>').Append($encodedItem).Append('</li>')
         }
@@ -4910,8 +5275,7 @@ function Format-VcfUpgradePrecheckHtmlHostDetailCard {
         emitted at all). Must include a HostName property, used as the <summary> label.
 
         .PARAMETER HostDetailsLabel
-        The result's HostDetailsLabel. Uses disk or node counts for 'Disks' or labels
-        ending in 'Nodes'; other labels use host counts.
+        The result's HostDetailsLabel. Accepts 'Disks', 'VMs', and labels ending in 'Nodes' as count nouns.
 
         .OUTPUTS
         [String] the concatenated <details>...</details> markup, or an empty string when
@@ -4929,7 +5293,7 @@ function Format-VcfUpgradePrecheckHtmlHostDetailCard {
         return ''
     }
 
-    $countNoun = if ($HostDetailsLabel -eq 'Disks') { 'Disks' } else { 'Hosts' }
+    $countNoun = if ($HostDetailsLabel -in @('Disks', 'VMs')) { $HostDetailsLabel } else { 'Hosts' }
     if ($HostDetailsLabel -match 'Nodes$') { $countNoun = 'Nodes' }
     $sb = [System.Text.StringBuilder]::new()
     $null = $sb.Append((Format-VcfUpgradePrecheckHtmlHostSummaryBar -HostDetails $HostDetails -CountNoun $countNoun))
@@ -5000,10 +5364,13 @@ function Format-VcfUpgradePrecheckHtmlHostClusterGroup {
     )
 
     $sb = [System.Text.StringBuilder]::new()
-    $clusterOf = { if ([String]::IsNullOrWhiteSpace($_.ClusterName)) { 'Summary' } else { [String]$_.ClusterName } }
-    foreach ($group in @($HostDetails | Group-Object -Property $clusterOf | Sort-Object -Property Name)) {
+    $clusterLabel = { param($HostDetail) if ([String]::IsNullOrWhiteSpace($HostDetail.ClusterName)) { 'Summary' } else { [String]$HostDetail.ClusterName } }
+    $clusterOf = { if ($_.ClusterId) { "id:$($_.ClusterId)" } else { "name:$(& $clusterLabel -HostDetail $_)" } }
+    $groups = $HostDetails | Group-Object -Property $clusterOf | Sort-Object -Property @{ Expression = { & $clusterLabel -HostDetail $_.Group[0] } }, Name
+    foreach ($group in $groups) {
         $groupHosts = @($group.Group | Sort-Object -Property HostName)
-        $null = $sb.Append('<details class="host-cluster-group"><summary>').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $group.Name))
+        $label = & $clusterLabel -HostDetail $group.Group[0]
+        $null = $sb.Append('<details class="host-cluster-group"><summary>').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $label))
         $null = $sb.Append(' ').Append((Format-VcfUpgradePrecheckHtmlGroupVersionBadge -HostDetails $groupHosts)).Append((Format-VcfUpgradePrecheckHtmlClusterBadge -HostDetails $groupHosts -CountNoun $CountNoun)).Append('</summary><div class="host-cluster-body">')
         foreach ($hostDetail in $groupHosts) {
             $null = $sb.Append((Format-VcfUpgradePrecheckHtmlHostDetailItem -HostDetail $hostDetail))
@@ -5114,6 +5481,11 @@ function Format-VcfUpgradePrecheckHtmlHostDetailItem {
     $sb = [System.Text.StringBuilder]::new()
     $summaryFields = [Ordered]@{}
     $arrayFields = [Ordered]@{}
+    $isVm = $null -ne $HostDetail.PSObject.Properties['VM ID']
+    $hardwareLabels = $null
+    if ($HostDetail.PSObject.Properties['Virtual Hardware'] -and $HostDetail.PSObject.Properties['Effective Minimum']) {
+        $hardwareLabels = @{ 'Virtual Hardware' = 'Hardware version'; 'Effective Minimum' = 'Minimum used'; Detail = 'Finding' }
+    }
     $biosComparison = $HostDetail.BiosCertificationComparison
     $biosRecommendation = $biosComparison.Recommendation
     if (-not $biosRecommendation -and $biosComparison.Message -clike 'For UEFI hosts,*') {
@@ -5124,9 +5496,10 @@ function Format-VcfUpgradePrecheckHtmlHostDetailItem {
         $propName = $property.Name
         $propValue = $property.Value
 
-        if ($propName -in 'HostName', 'ClusterName', 'GroupName', 'BiosCertificationComparison') {
+        if ($propName -in 'HostName', 'ClusterName', 'ClusterId', 'GroupName', 'BiosCertificationComparison' -or ($isVm -and $propName -eq 'Status')) {
             continue
         }
+        if ($hardwareLabels -and -not $hardwareLabels.ContainsKey($propName)) { continue }
         if ($biosComparison.RecommendedRevision -and $propName -in 'Note', 'BiosRemediation') { continue }
 
         if ($propValue -is [Array]) {
@@ -5156,10 +5529,11 @@ function Format-VcfUpgradePrecheckHtmlHostDetailItem {
 
     $summaryLabel = (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $HostDetail.HostName)
 
-    $hostStatusBadgeClass = @{ Pass = 'compatible'; Warning = 'deprecated'; Fail = 'unsupported'; Error = 'error'; Skipped = 'neutral' }
+    $hostStatusBadgeClass = @{ Pass = 'compatible'; Warning = 'deprecated'; Fail = 'unsupported'; Error = 'error'; Skipped = 'neutral'; Informational = 'informational' }
     if ($HostDetail.PSObject.Properties['Status'] -and $HostDetail.Status) {
         $badgeClass = if ($hostStatusBadgeClass.ContainsKey([String]$HostDetail.Status)) { $hostStatusBadgeClass[[String]$HostDetail.Status] } else { 'error' }
-        $summaryLabel += '<span class="cluster-badge ' + $badgeClass + '">' + (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $HostDetail.Status) + '</span>'
+        $statusLabel = if ($isVm -and $HostDetail.Status -eq 'Fail') { 'Critical' } else { $HostDetail.Status }
+        $summaryLabel += '<span class="cluster-badge ' + $badgeClass + '">' + (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $statusLabel) + '</span>'
     }
 
     $cpuStatus = Get-VcfUpgradePrecheckHtmlHostCpuStatus -HostDetail $HostDetail
@@ -5170,12 +5544,26 @@ function Format-VcfUpgradePrecheckHtmlHostDetailItem {
 
     $summaryLabel += Format-VcfUpgradePrecheckHtmlHclBadge -Counts (Get-VcfUpgradePrecheckHtmlHclStatusCount -HostDetails @($HostDetail))
 
-    $attentionAttr = if ($HostDetail.PSObject.Properties['Status'] -and $HostDetail.Status -and $HostDetail.Status -ne 'Pass') { ' data-attention="true"' } else { '' }
+    $attentionAttr = if ($HostDetail.PSObject.Properties['Status'] -and $HostDetail.Status -and $HostDetail.Status -notin 'Pass', 'Informational') { ' data-attention="true"' } else { '' }
     $null = $sb.Append('<details class="host-details"').Append($attentionAttr).Append('><summary>').Append($summaryLabel).Append('</summary><div class="host-details-body">')
 
     $null = $sb.Append('<table class="host-detail-summary">')
+    $storageLabels = $null
+    if ($summaryFields.Contains('DB free bytes')) {
+        $storageLabels = @{
+            'DB free bytes' = 'Free space on /storage/db'
+            'Package requirement bytes' = 'Upgrade package space requirement'
+            'PostgreSQL data' = 'PostgreSQL data'
+            'PostgreSQL replication' = 'PostgreSQL replication'
+            FailureReasons = 'Findings'
+        }
+    }
     foreach ($fieldName in $summaryFields.Keys) {
-        $label = if ($fieldName -eq 'CpuCompatibility') {
+        $label = if ($hardwareLabels) {
+            $hardwareLabels[$fieldName]
+        } elseif ($storageLabels -and $storageLabels.ContainsKey($fieldName)) {
+            $storageLabels[$fieldName]
+        } elseif ($fieldName -eq 'CpuCompatibility') {
             'VCF 9.1 CPU Compatibility'
         } elseif ($fieldName -eq 'BiosCompatibility') {
             if ($biosComparison.Destination) { "BIOS Certification (target ESX $($biosComparison.Destination))" }
@@ -5194,11 +5582,11 @@ function Format-VcfUpgradePrecheckHtmlHostDetailItem {
         if ($fieldName -eq 'BiosRecommendation' -and $biosComparison.RecommendedRevision) {
             $sentenceEnd = $value.IndexOf('. ', [StringComparison]::Ordinal)
             $leadLength = if ($sentenceEnd -ge 0) { $sentenceEnd + 1 } else { $value.Length }
-            $null = $sb.Append('<strong>').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $value.Substring(0, $leadLength))).Append('</strong>')
+            $null = $sb.Append('<strong>').Append((ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded -BroadcomOnly -Value $value.Substring(0, $leadLength))).Append('</strong>')
             $value = $value.Substring($leadLength)
         }
-        $cellHtml = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $value
-        if ($fieldName -eq 'BiosRecommendation') {
+        $cellHtml = ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded -BroadcomOnly -Value $value
+        if ($fieldName -eq 'BiosRecommendation' -and $value -notmatch 'https://knowledge\.broadcom\.com') {
             $cellHtml = $cellHtml -creplace '(?<!\[)\bKB 313152\b', '<a href="https://knowledge.broadcom.com/external/article/313152" target="_blank" rel="noopener noreferrer">KB 313152</a>'
         }
         $null = $sb.Append($cellHtml).Append('</td></tr>')
@@ -5412,11 +5800,12 @@ function Format-VcfUpgradePrecheckHtmlClusterBadge {
         $null = $sb.Append($counts[$status]).Append(' ').Append((Get-VcfUpgradePrecheckCountNoun -Count $counts[$status] -PluralNoun 'Hosts')).Append(' ').Append($statusLabel).Append('</span>')
     }
     $statusHosts = @($HostDetails | Where-Object { $_.Status -and -not (Get-VcfUpgradePrecheckHtmlHostBootStorageStatus -HostDetail $_) })
-    $statusBadgeClass = @{ Pass = 'compatible'; Warning = 'deprecated'; Fail = 'unsupported'; Error = 'error'; Skipped = 'neutral' }
-    foreach ($status in @('Pass', 'Warning', 'Fail', 'Error', 'Skipped')) {
+    $statusBadgeClass = @{ Pass = 'compatible'; Warning = 'deprecated'; Fail = 'unsupported'; Error = 'error'; Skipped = 'neutral'; Informational = 'informational' }
+    foreach ($status in @('Pass', 'Warning', 'Fail', 'Error', 'Skipped', 'Informational')) {
         $count = @($statusHosts | Where-Object { $_.Status -eq $status }).Count
         if ($count -eq 0) { continue }
-        $null = $sb.Append(' <span class="cluster-badge ').Append($statusBadgeClass[$status]).Append('">').Append($count).Append(' ').Append($status).Append('</span>')
+        $statusLabel = if ($CountNoun -eq 'VMs' -and $status -eq 'Fail') { 'Critical' } else { $status }
+        $null = $sb.Append(' <span class="cluster-badge ').Append($statusBadgeClass[$status]).Append('">').Append($count).Append(' ').Append($statusLabel).Append('</span>')
     }
     $null = $sb.Append((Format-VcfUpgradePrecheckHtmlHclBadge -Counts (Get-VcfUpgradePrecheckHtmlHclStatusCount -HostDetails $HostDetails -Unique)))
     return $sb.ToString()
@@ -5473,7 +5862,7 @@ function Format-VcfUpgradePrecheckHtmlPartnerTable {
         $null = $sb.Append('<tr>')
         foreach ($column in $columns) {
             $value = $row.($column.key)
-            $null = $sb.Append('<td data-label="').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $column.label)).Append('">').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $value)).Append('</td>')
+            $null = $sb.Append('<td data-label="').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $column.label)).Append('">').Append((ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded -BroadcomOnly -Value $value)).Append('</td>')
         }
         $null = $sb.Append('</tr>')
     }
@@ -5647,6 +6036,7 @@ function Format-VcfUpgradePrecheckHtmlResultRow {
         'sddc_version_alias_check' { return Format-VcfUpgradePrecheckHtmlComponentFinding -Rows $Rows -Kind 'Version' }
         'nsxt_alarm' { return Format-VcfUpgradePrecheckHtmlSeverityFilteredRow -Rows $Rows }
         'password_complexity' { return Format-VcfUpgradePrecheckHtmlComponentFinding -Rows (Get-VcfUpgradePrecheckHtmlPasswordRow -Rows $Rows) -Kind 'Password' }
+        'esx_manager_dns_readiness' { $Rows = @($Rows | Sort-Object -Property Object -Stable) }
         'ops_certificate_expiration' { $Rows = @($Rows | Sort-Object -Property Component, Endpoint -Stable) }
         'ops_health' { $Rows = @($Rows | Sort-Object -Property Node, Service -Stable) }
         'fleet_manager_status' { $Rows = @($Rows | Sort-Object -Property Service -Stable) }
@@ -5685,6 +6075,33 @@ function Format-VcfUpgradePrecheckHtmlResultRow {
     }
     return $rowsBar + (Format-VcfUpgradePrecheckHtmlRowsTable -Rows $Rows -ChipColumn $chipColumn -LicenseUtilization:$licenseUtilization)
 }
+function Get-VcfUpgradePrecheckFleetBackupRecoveryAction {
+
+    <#
+        .SYNOPSIS
+        Provides recovery guidance for Fleet components with unconfigured backups.
+        .PARAMETER Component
+        Component names from unconfigured Fleet Manager backup rows.
+        .OUTPUTS
+        [String] One instruction per applicable backup method.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckFleetBackupRecoveryAction -Component 'Fleet Manager (Management Node)'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory = $true)] [String[]]$Component
+    )
+
+    if ($Component -ccontains 'Fleet Manager (Management Node)') {
+        'For the Management Node on VCF Operations 9.0.0.0 or 9.0.1.0, use an image-based backup stored outside the appliance. For other builds, open a Broadcom Support case with the installed build and recovery scenario. Confirm the supported backup and restore procedure before relying on the backup. [Management Node backup guidance (KB 420088)](https://knowledge.broadcom.com/external/article/420088)'
+    }
+    $sftpComponents = @($Component | Where-Object { $_ -cin @('VCF Automation', 'VCF Identity Broker') } | Select-Object -Unique)
+    if ($sftpComponents.Count -gt 0) {
+        "Configure native SFTP backups for $($sftpComponents -join ' and '). Verify a fresh backup in the repository and use the documented component restore procedure. [Configure SFTP backups (KB 455965)](https://knowledge.broadcom.com/external/article/455965)"
+    }
+}
 function Format-VcfUpgradePrecheckHtmlResultCardDetail {
 
     <#
@@ -5720,12 +6137,16 @@ function Format-VcfUpgradePrecheckHtmlResultCardDetail {
     $showRemediation = $Result.Status -in @('Fail', 'Warning', 'Error')
     $isMaintenance = Test-VcfUpgradePrecheckHtmlMaintenanceGroup -Result $Result
     $resultRows = $Result.Rows
-    $fleetNote = ''
+    $fleetNotes = @()
     if ($Result.CheckId -ceq 'fleet_backup' -and $resultRows) {
         $fleetEntries = @(Get-VcfUpgradePrecheckBackupRestoreEntry -Result $Result)
         if ($fleetEntries.State -ccontains 'Not configured') {
-            $fleetNote = 'Application-level backups are not configured for these components. This may be expected if you use image-based backups, which PreCheck cannot verify.'
             $notConfiguredComponents = @($fleetEntries | Where-Object State -CEQ 'Not configured' | ForEach-Object { $_.Name })
+            $fleetNotes = @(
+                'Application-level backups are not configured for these components. Confirm the backup method is supported for each component and planned upgrade.'
+                Get-VcfUpgradePrecheckFleetBackupRecoveryAction -Component $notConfiguredComponents
+                'Verify you can retrieve a current backup while the source is offline and test an isolated restore.'
+            )
             $resultRows = @(foreach ($row in $resultRows) {
                 if ($row.Component -cin $notConfiguredComponents) {
                     $row = $row.PSObject.Copy()
@@ -5744,6 +6165,7 @@ function Format-VcfUpgradePrecheckHtmlResultCardDetail {
     if (-not $isSkipped -and -not $isMaintenance -and $Result.CheckId -ne 'sddc_bundle_repository_access') { $fields['Information'] = $Result.Information }
     $fields['Summary'] = $Result.Summary
     if (-not $isMaintenance -and $Result.Status -ne 'Pass') { $fields['Detail'] = $Detail }
+    $fields['Evidence'] = $Result.EvidenceWarning
     if (-not $isSkipped -and -not $isMaintenance) { $fields['Validation Criteria'] = $Result.ValidationCriteria }
     if ($showRemediation) { $fields['Remediation'] = $Result.Remediation }
     if ($Result.CheckId -eq 'vsan_hcl_compliance') { $fields['Status Reference'] = Format-VcfUpgradePrecheckHtmlRowsTable -Rows (Get-VcfUpgradePrecheckVsanHclStatusLegend) -PreserveColumnOrder }
@@ -5753,19 +6175,21 @@ function Format-VcfUpgradePrecheckHtmlResultCardDetail {
     foreach ($fieldName in $fields.Keys) {
         $fieldValue = $fields[$fieldName]
         if ([String]::IsNullOrWhiteSpace([String]$fieldValue)) { continue }
+        $literal = $fieldName -eq 'Remediation' -and $Result.RemediationIsPlainText -eq $true
         $linkify = $fieldName -in @('Information', 'Detail', 'Validation Criteria', 'Remediation') -and
             -not ($fieldName -eq 'Detail' -and $Result.Area -eq 'Custom')
         $encodedFieldValue = if ($fieldName -eq 'Status Reference') {
             $fieldValue
-        } elseif ($linkify) {
-            ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded -Value $fieldValue
-        } else {
+        } elseif ($literal) {
             ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $fieldValue
+        } else {
+            ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded -Value $fieldValue -BroadcomOnly:(-not $linkify)
         }
-        $ddClass = ''
-        if ($isMaintenance -and $fieldName -eq 'Remediation') { $ddClass = ' class="result-remediation"' }
-        if ($fieldName -eq 'Status Reference') { $ddClass = ' class="hcl-status-reference"' }
-        $null = $sb.Append('<dt>').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $fieldName)).Append("</dt><dd$ddClass>").Append($encodedFieldValue).Append('</dd>')
+        $ddAttributes = ''
+        if ($literal) { $ddAttributes = ' style="white-space:pre-wrap"' }
+        if ($isMaintenance -and $fieldName -eq 'Remediation') { $ddAttributes = ' class="result-remediation"' }
+        if ($fieldName -eq 'Status Reference') { $ddAttributes = ' class="hcl-status-reference"' }
+        $null = $sb.Append('<dt>').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $fieldName)).Append("</dt><dd$ddAttributes>").Append($encodedFieldValue).Append('</dd>')
     }
 
     if ($showRemediation) {
@@ -5781,13 +6205,15 @@ function Format-VcfUpgradePrecheckHtmlResultCardDetail {
     if ($rowsTable) {
         $null = $sb.Append('<dt>Results</dt><dd>')
         if ($isMaintenance -and $Detail) {
-            $null = $sb.Append('<div class="rows-caption">').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Detail)).Append('</div>')
+            $null = $sb.Append('<div class="rows-caption">').Append((ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded -BroadcomOnly -Value $Detail)).Append('</div>')
         }
         if ($Result.RowsCaption) {
-            $null = $sb.Append('<div class="rows-caption">').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Result.RowsCaption)).Append('</div>')
+            $null = $sb.Append('<div class="rows-caption">').Append((ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded -BroadcomOnly -Value $Result.RowsCaption)).Append('</div>')
         }
         $null = $sb.Append($rowsTable)
-        if ($fleetNote) { $null = $sb.Append('<p>').Append($fleetNote).Append('</p>') }
+        foreach ($fleetNote in $fleetNotes) {
+            $null = $sb.Append('<p>').Append((ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded -BroadcomOnly -Value $fleetNote)).Append('</p>')
+        }
         $null = $sb.Append('</dd>')
     }
     if ($isMaintenance) { $null = $sb.Append('<dd>').Append((Format-VcfUpgradePrecheckHtmlMaintenanceMethodology -Result $Result)).Append('</dd>') }
@@ -6045,6 +6471,9 @@ function Format-VcfUpgradePrecheckHtmlResultCard {
         Maps each By domain tile key to its tile index. The row's data-domain attribute holds the
         index so the generated per-domain CSS rules can hide it.
 
+        .PARAMETER FleetHealth
+        Uses fleet health wording for blocking findings.
+
         .OUTPUTS
         [String] the <details>...</details> markup for this one result.
     #>
@@ -6055,7 +6484,8 @@ function Format-VcfUpgradePrecheckHtmlResultCard {
         [Parameter(Mandatory = $true)] [PSObject]$Result,
         [Parameter(Mandatory = $true)] [Int]$Index,
         [Parameter(Mandatory = $false)] [Int]$AlphabeticalRank = $Index,
-        [Parameter(Mandatory = $false)] [Hashtable]$DomainIndexByKey = @{}
+        [Parameter(Mandatory = $false)] [Hashtable]$DomainIndexByKey = @{},
+        [Parameter()] [Switch]$FleetHealth
     )
 
     $baseLabel = if ($Result.DisplayName) { $Result.DisplayName } else { $Result.CheckId }
@@ -6082,9 +6512,13 @@ function Format-VcfUpgradePrecheckHtmlResultCard {
         $skipReasonHtml = " <span class=`"result-skip-reason`" title=`"$(ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $skipReasonTitle)`">$(ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Result.SkipReasonTag)</span>"
     }
 
+    $blocking = Test-VcfUpgradePrecheckReportBlockingFlag -Value $Result.Blocking
     $blockingTagHtml = ''
-    if ($Result.Blocking -and $Result.Status -eq 'Fail') { $blockingTagHtml = '<span class="blocking-tag" title="Must resolve before VCF upgrade">Blocking</span>' }
-    $blockingAttr = if ($Result.Blocking) { 'true' } else { 'false' }
+    if ($blocking -and $Result.Status -eq 'Fail') {
+        $blockingTitle = if ($FleetHealth) { 'Blocking fleet health finding' } else { 'Must resolve before VCF upgrade' }
+        $blockingTagHtml = "<span class=`"blocking-tag`" title=`"$blockingTitle`">Blocking</span>"
+    }
+    $blockingAttr = if ($blocking) { 'true' } else { 'false' }
     $encodedLabel = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $baseLabel
     $description = Get-VcfUpgradePrecheckHtmlCheckDescription -Area $Result.Area -DisplayName $baseLabel
     $descriptionClass = ''
@@ -6116,13 +6550,14 @@ function Format-VcfUpgradePrecheckHtmlResultCard {
 
     $sb = [System.Text.StringBuilder]::new()
     $maintenanceClass = if ($Result.CheckId -eq 'esx_maintenance_readiness') { ' maintenance-result' } else { '' }
-    $null = $sb.Append('<details class="result-row').Append($maintenanceClass).Append($descriptionClass).Append('" id="check-').Append($Index).Append('" data-status="').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Result.Status))
+    $statusText = [Globalization.CultureInfo]::InvariantCulture.TextInfo.ToTitleCase(([String]$Result.Status).ToLowerInvariant())
+    $encodedStatus = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $statusText
+    $null = $sb.Append('<details class="result-row').Append($maintenanceClass).Append($descriptionClass).Append('" id="check-').Append($Index).Append('" data-status="').Append($encodedStatus)
     $null = $sb.Append('" data-blocking="').Append($blockingAttr).Append('" data-area="').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Result.Area))
     $domainKey = Get-VcfUpgradePrecheckHtmlDomainKey -Result $Result
     $domainAttr = if ($DomainIndexByKey.ContainsKey($domainKey)) { '" data-domain="' + $DomainIndexByKey[$domainKey] } else { '' }
     $null = $sb.Append('" data-name="').Append($encodedLabel).Append($domainAttr).Append('" style="--sort-severity:').Append($Index).Append(';--sort-alpha:').Append($AlphabeticalRank).Append('"><summary class="result-summary">').Append($infoIconHtml)
-    $statusText = if ($Result.Status -eq 'Skipped') { 'Skipped' } else { $Result.Status }
-    $null = $sb.Append('<span class="badge ').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Result.Status)).Append('">').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $statusText)).Append('</span>').Append($blockingTagHtml)
+    $null = $sb.Append('<span class="badge ').Append($encodedStatus).Append('">').Append($encodedStatus).Append('</span>').Append($blockingTagHtml)
     $null = $sb.Append('<span class="result-name"><span class="result-name-text" title="').Append($encodedLabel).Append('">').Append($encodedLabel).Append('</span>')
     $null = $sb.Append($scopeHtml).Append($optionalDiagnosticHtml).Append($skipReasonHtml).Append('</span>')
     $null = $sb.Append('<span class="result-chevron">&#9660;</span></summary><template class="result-detail-template"><dl class="result-detail open">').Append($detailsHtml)
@@ -6193,7 +6628,7 @@ function Get-VcfUpgradePrecheckHtmlSortedResult {
 
     $sortKeys = @(
         @{ Expression = { if ($statusOrder.ContainsKey([String]$_.Status)) { $statusOrder[[String]$_.Status] } else { 99 } } }
-        @{ Expression = { if ($_.Blocking) { 0 } else { 1 } } }
+        @{ Expression = { if (Test-VcfUpgradePrecheckReportBlockingFlag -Value $_.Blocking) { 0 } else { 1 } } }
         @{ Expression = { if ($areaOrder.ContainsKey([String]$_.Area)) { $areaOrder[[String]$_.Area] } else { 99 } } }
     )
     return @($Results | Sort-Object -Stable -Property $sortKeys)
@@ -6312,12 +6747,14 @@ function Format-VcfUpgradePrecheckHtmlDocument {
         [Parameter()] [IO.TextWriter]$Writer
     )
 
-    $results = @(Get-VcfUpgradePrecheckHtmlSortedResult -Results @($Report.results))
+    $evidence = Get-VcfUpgradePrecheckReportEvidence -ForHtml -IncludeResults -Results @($Report.results)
+    $results = @(Get-VcfUpgradePrecheckHtmlSortedResult -Results $evidence.Results)
     $alphabeticalRanks = Get-VcfUpgradePrecheckHtmlAlphabeticalRank -Results $results
     $encodedTitle = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Title
     $bodyClass = if ($Theme -eq 'dark') { '' } else { ' class="light"' }
     $nonce = New-VcfUpgradePrecheckReportNonce
     $domainTiles = @(Get-VcfUpgradePrecheckHtmlDomainTile -Results $results)
+    $fleetHealth = $Report.scope.environmentType -eq 'VCF9.1'
     $domainIndexByKey = @{}
     for ($index = 0; $index -lt $domainTiles.Count; $index++) { $domainIndexByKey[$domainTiles[$index].Key] = $index }
 
@@ -6327,13 +6764,13 @@ function Format-VcfUpgradePrecheckHtmlDocument {
     $toolVersionHtml = if ($Report.toolVersion) { '<span class="version-badge">' + (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Report.toolVersion) + '</span>' } else { '' }
     $null = $sb.Append('<body').Append($bodyClass).Append('><header><div class="header-title"><h1>VCF Upgrade PreCheck</h1>').Append($toolVersionHtml).Append('</div></header>')
     $null = $sb.Append('<div id="top" class="export-layout"><main>')
-    $null = $sb.Append((Format-VcfUpgradePrecheckHtmlRunSummary -Report $Report))
+    $null = $sb.Append((Format-VcfUpgradePrecheckHtmlRunSummary -Report $Report -Evidence $evidence))
     $null = $sb.Append((Format-VcfUpgradePrecheckHtmlSortControl))
     $null = $sb.Append((Format-VcfUpgradePrecheckHtmlSearch))
     $null = $sb.Append('<div id="results">')
     if ($null -ne $Writer) { $Writer.Write($sb.ToString()); $null = $sb.Clear() }
     for ($index = 0; $index -lt $results.Count; $index++) {
-        $card = Format-VcfUpgradePrecheckHtmlResultCard -Result $results[$index] -Index $index -AlphabeticalRank $alphabeticalRanks[$index] -DomainIndexByKey $domainIndexByKey
+        $card = Format-VcfUpgradePrecheckHtmlResultCard -Result $results[$index] -Index $index -AlphabeticalRank $alphabeticalRanks[$index] -DomainIndexByKey $domainIndexByKey -FleetHealth:$fleetHealth
         if ($null -ne $Writer) { $Writer.Write($card) } else { $null = $sb.Append($card) }
     }
     $null = $sb.Append('<div class="results-showing" data-total="').Append($results.Count).Append('"></div>')

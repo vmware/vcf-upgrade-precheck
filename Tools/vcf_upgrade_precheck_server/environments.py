@@ -34,19 +34,23 @@ import re
 import sys
 import uuid
 import threading
-from collections import OrderedDict
+from collections import Counter, OrderedDict, defaultdict
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from itertools import chain
+from itertools import chain, count
 from pathlib import Path
 
 from vcf_upgrade_precheck_server.check_catalog import _current_check_ids
 from vcf_upgrade_precheck_server.json_utils import _domain_report_snapshot, _load_json_file, _load_latest_findings_json
 from vcf_upgrade_precheck_server.paths import _config_dir, _data_dir, _findings_dir
+from vcf_upgrade_precheck_server.workspace_lock import exclusive_file_lock
 from vcf_upgrade_precheck_server.permissions import protect_paths
+from vcf_upgrade_precheck_server.report_evidence import is_blocking_failure, result_check_id, result_verdict
 
 logger = logging.getLogger("VcfUpgradePrecheck-Server")
 
-ENVIRONMENTS_LOCK = threading.RLock()
+_ENVIRONMENTS_LOCK = threading.RLock()
+_ENVIRONMENTS_TRANSACTION = threading.local()
 
 _LAST_SCAN_SUMMARY_LIMIT = 128
 _LAST_SCAN_SUMMARIES = OrderedDict()
@@ -54,6 +58,12 @@ _LAST_SCAN_SUMMARY_LOCK = threading.Lock()
 
 ENVIRONMENT_TYPES_SCHEMA_VERSION = 1
 _FLAT_ENDPOINT_FIELDS = ("sddcManagerFqdn", "sddcManagerUser")
+_ENVIRONMENT_FIELDS = (
+    "id", "name", "environmentType", *_FLAT_ENDPOINT_FIELDS, "enableRootCredentialChecks",
+    "endpoints", "integrations", "createdAt", "updatedAt", "migrationPath", "importDestination",
+    "discoveredProducts", "managementResourcesForVcf9Upgrade",
+)
+_ENVIRONMENT_FIELD_NAMES = {name.casefold(): name for name in _ENVIRONMENT_FIELDS}
 
 _SLUG_INVALID_CHARS = re.compile(r"[^A-Za-z0-9]+")
 
@@ -82,8 +92,27 @@ def _environments_path(base_directory: Path) -> Path:
     return _config_dir(base_directory) / "environments.json"
 
 
+@contextmanager
+def environments_transaction(base_directory: Path):
+    path = _environments_path(base_directory).resolve().with_suffix(".json.lock")
+    with _ENVIRONMENTS_LOCK:
+        held = getattr(_ENVIRONMENTS_TRANSACTION, "paths", set())
+        if path in held:
+            yield
+            return
+        if sys.platform == "win32" and not path.parent.is_dir():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            protect_paths([base_directory, path.parent])
+        with exclusive_file_lock(path, timeout=15):
+            _ENVIRONMENTS_TRANSACTION.paths = held | {path}
+            try:
+                yield
+            finally:
+                _ENVIRONMENTS_TRANSACTION.paths = held
+
+
 def _load_environments(base_directory: Path) -> list:
-    with ENVIRONMENTS_LOCK:
+    with environments_transaction(base_directory):
         return _load_environments_locked(base_directory)
 
 
@@ -97,6 +126,14 @@ def _load_environments_locked(base_directory: Path) -> list:
     environments_path = _environments_path(base_directory)
     environments = _load_json_file(environments_path)
     if environments is not None:
+        if isinstance(environments, dict):
+            environments = [environments]
+        environments = [
+            {_ENVIRONMENT_FIELD_NAMES.get(key.casefold(), key): value for key, value in environment.items()}
+            for environment in environments
+        ]
+        for environment in environments:
+            _restore_discovered_networks_endpoints(environment)
         return environments
 
     settings = _load_json_file(_config_dir(base_directory) / "settings.json") or {}
@@ -125,7 +162,7 @@ def _load_environments_locked(base_directory: Path) -> list:
 def _save_environments(base_directory: Path, environments: list) -> None:
     """Writes environments.json atomically - same durability goal as
     Private/Environments.ps1's Save-VcfUpgradePrecheckEnvironment."""
-    with ENVIRONMENTS_LOCK:
+    with environments_transaction(base_directory):
         _write_config_json_atomically(base_directory, _environments_path(base_directory), environments)
 
 
@@ -165,7 +202,7 @@ def _vcf9_manager_names(environment: dict) -> dict:
 
 def _sddc_manager_fqdn_of(environment: dict) -> str:
     """Identity of the SDDC Manager(s) a discovery belongs to; changes when they are re-targeted."""
-    if environment.get("environmentType") == "VCF9":
+    if environment.get("environmentType") in {"VCF9", "VCF9.1"}:
         return ",".join(sorted(_vcf9_manager_names(environment)))
     return str(environment.get("sddcManagerFqdn") or "").strip().lower()
 
@@ -173,7 +210,7 @@ def _sddc_manager_fqdn_of(environment: dict) -> str:
 def _enrich_discovered_domains(environment: dict, domains: list) -> list:
     """Stamp each discovered domain with the owning environment and SDDC Manager so same-named
     domains from different environments (or VCF 9 managers) stay distinguishable."""
-    is_vcf9 = environment.get("environmentType") == "VCF9"
+    is_vcf9 = environment.get("environmentType") in {"VCF9", "VCF9.1"}
     manager_names = _vcf9_manager_names(environment) if is_vcf9 else {}
     enriched = []
     for domain in domains:
@@ -183,22 +220,53 @@ def _enrich_discovered_domains(environment: dict, domains: list) -> list:
         stamped = {**domain, "environmentId": environment["id"], "environmentName": environment.get("name", ""),
                    "sddcManagerFqdn": manager_fqdn}
         if is_vcf9:
-            stamped["environmentType"] = "VCF9"
+            stamped["environmentType"] = environment["environmentType"]
             stamped["sddcManagerName"] = manager_names.get(manager_fqdn.strip().rstrip(".").lower(), manager_fqdn)
         enriched.append(stamped)
     return enriched
 
 
-def _store_discovered_domains(base_directory: Path, environment: dict, domains: list) -> None:
-    """Persist one environment's latest successful discovery (names, types and FQDNs only - no secrets)."""
-    cache = _load_json_file(_discovered_domains_path(base_directory))
-    cache = cache if isinstance(cache, dict) else {}
-    cache[environment["id"]] = {
-        "sddcManagerFqdn": _sddc_manager_fqdn_of(environment),
-        "discoveredAt": datetime.now(timezone.utc).isoformat(),
-        "domains": domains,
-    }
-    _write_config_json_atomically(base_directory, _discovered_domains_path(base_directory), cache)
+_discovery_epoch = uuid.uuid4().hex
+_discovery_sequence = count()
+
+
+def _next_discovery_sequence() -> int:
+    return next(_discovery_sequence)
+
+
+def _store_discovered_domains(
+    base_directory: Path, environment: dict, domains: list, discovery_sequence: int | None = None
+) -> bool:
+    """Publish discovery for the current environment unless a newer request already published."""
+    if discovery_sequence is None:
+        discovery_sequence = _next_discovery_sequence()
+    path = _discovered_domains_path(base_directory)
+    target = _sddc_manager_fqdn_of(environment)
+    with environments_transaction(base_directory):
+        current = next((entry for entry in _load_environments_locked(base_directory)
+                        if entry.get("id") == environment["id"]), None)
+        if (current is None or current.get("updatedAt") != environment.get("updatedAt")
+                or _sddc_manager_fqdn_of(current) != target):
+            return False
+        cache = _load_json_file(path)
+        cache = cache if isinstance(cache, dict) else {}
+        previous = cache.get(environment["id"])
+        if (
+            isinstance(previous, dict)
+            and previous.get("discoveryEpoch") == _discovery_epoch
+            and isinstance(previous.get("discoverySequence"), int)
+            and previous["discoverySequence"] > discovery_sequence
+        ):
+            return False
+        cache[environment["id"]] = {
+            "sddcManagerFqdn": target,
+            "discoveredAt": datetime.now(timezone.utc).isoformat(),
+            "discoveryEpoch": _discovery_epoch,
+            "discoverySequence": discovery_sequence,
+            "domains": domains,
+        }
+        _write_config_json_atomically(base_directory, path, cache)
+        return True
 
 
 def _load_discovered_domains(base_directory: Path, environments: list) -> dict:
@@ -284,21 +352,38 @@ def _last_scan_report_version(path: Path):
     return tuple(versions)
 
 
-def _completed_report_summary(latest):
+def _scan_execution_incomplete(report):
+    execution = report.get("execution") or {}
+    return (not isinstance(execution, dict)
+            or execution.get("status") in ("cancelled", "running", "failed")
+            or bool(execution.get("unassessedCheckIds")))
+
+
+def _completed_report_summary(latest, *, include_empty=False):
     """Project completed report counts without retaining its evidence graph."""
     summary = latest.get("summary") if isinstance(latest, dict) else None
     if not isinstance(summary, dict) or not latest.get("completedAt"):
         return None
-    execution = latest.get("execution") or {}
-    if execution.get("status") in {"cancelled", "running", "failed"} or execution.get("unassessedCheckIds"):
+    if _scan_execution_incomplete(latest):
         return None
+    results = latest.get("results", [])
+    if not isinstance(results, list):
+        return None
+    if results:
+        counts = {"pass": 0, "warning": 0, "error": 0, "fail": 0, "skipped": 0}
+        for row in results:
+            status = result_verdict(row)
+            if status is None or result_check_id(row) is None:
+                return None
+            counts[status] += 1
+        summary = {**counts, "total": len(results)}
     passed = summary.get("pass") or 0
     warning = summary.get("warning") or 0
     error = summary.get("error") or 0
     failed = summary.get("fail") or 0
     skipped = summary.get("skipped") or 0
     evaluated = (summary.get("total") or 0) - skipped
-    if evaluated <= 0:
+    if evaluated < 0 or (evaluated == 0 and not include_empty):
         return None
     return {
         "completedAt": latest["completedAt"],
@@ -308,12 +393,44 @@ def _completed_report_summary(latest):
         "fail": failed,
         "total": evaluated,
         "skipped": skipped,
-        "passPercent": int(passed * 100 / evaluated),
+        "passPercent": int(passed * 100 / evaluated) if evaluated else 0,
     }
 
 
-def _last_scan_summary(base_directory: Path, environment: dict, directory_lookup=None):
-    """Return a completed summary, reusing only an unchanged checkpoint/journal version."""
+def _archived_scan_summary(directory, interrupted_run_id):
+    """Look for the newest completed scan in the environment's saved reports."""
+    candidates = []
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if entry.name.startswith(".") or not (
+                    entry.name.endswith("-findings.json")
+                    or (entry.name.startswith("run-") and entry.name.endswith(".json"))
+                ):
+                    continue
+                try:
+                    if entry.is_file(follow_symlinks=False):
+                        candidates.append((entry.stat(follow_symlinks=False).st_mtime_ns, entry.name))
+                except OSError:
+                    continue
+    except OSError:
+        return None
+
+    for _, name in sorted(candidates, reverse=True):
+        try:
+            report = _load_latest_findings_json(directory / name)
+        except ValueError:
+            continue
+        if not isinstance(report, dict) or (interrupted_run_id is not None and report.get("runId") == interrupted_run_id):
+            continue
+        summary = _completed_report_summary(report, include_empty=True)
+        if summary is not None:
+            return summary if summary["total"] else None
+    return None
+
+
+def _last_scan_summary(base_directory: Path, environment: dict, directory_lookup=None, *, active_run_id=None):
+    """Keep the last completed scan visible while another scan is in progress or interrupted."""
     path = _findings_dir(base_directory) / _findings_slug_for_name(base_directory, environment.get("name", ""), directory_lookup) / "latest.json"
     key = os.fspath(path.absolute())
     for _ in range(2):
@@ -321,7 +438,9 @@ def _last_scan_summary(base_directory: Path, environment: dict, directory_lookup
         cached = None
         with _LAST_SCAN_SUMMARY_LOCK:
             entry = _LAST_SCAN_SUMMARIES.get(key)
-            if version is not None and entry is not None and entry[0] == version:
+            if version is not None and entry is not None and entry[0] == version and (
+                active_run_id is None or entry[2] != active_run_id
+            ):
                 _LAST_SCAN_SUMMARIES.move_to_end(key)
                 cached = dict(entry[1])
             else:
@@ -330,13 +449,19 @@ def _last_scan_summary(base_directory: Path, environment: dict, directory_lookup
             if _last_scan_report_version(path) == version:
                 return cached
             continue
-        result = _completed_report_summary(_load_latest_findings_json(path))
+        report = _load_latest_findings_json(path)
+        run_id = report.get("runId") if isinstance(report, dict) else None
+        interrupted = isinstance(report, dict) and (
+            _scan_execution_incomplete(report)
+            or (run_id is not None and (run_id == active_run_id or not report.get("completedAt")))
+        )
+        result = _archived_scan_summary(path.parent, run_id) if interrupted else _completed_report_summary(report)
         after = _last_scan_report_version(path)
         if version is not None and after is not None and version != after:
             continue
-        if result is not None and version is not None and after == version:
+        if result is not None and not interrupted and version is not None and after == version:
             with _LAST_SCAN_SUMMARY_LOCK:
-                _LAST_SCAN_SUMMARIES[key] = (version, dict(result))
+                _LAST_SCAN_SUMMARIES[key] = (version, dict(result), run_id)
                 _LAST_SCAN_SUMMARIES.move_to_end(key)
                 while len(_LAST_SCAN_SUMMARIES) > _LAST_SCAN_SUMMARY_LIMIT:
                     _LAST_SCAN_SUMMARIES.popitem(last=False)
@@ -376,14 +501,13 @@ def _issue_check_ids(report: dict, candidate_ids: list[str], include_skipped_hos
     if not isinstance(report, dict) or not isinstance(report.get("results"), list):
         raise ValueError("No usable previous findings report. Run a normal scan first.")
     retry_ids = set()
-    statuses = {"pass", "warning", "fail", "error", "skipped"}
     retry_statuses = {"warning", "fail", "error"}
     for result in report["results"]:
         if not isinstance(result, dict):
             raise ValueError("The previous findings report contains an invalid result.")
-        status = str(result.get("Status", "")).lower()
-        check_id = result.get("CheckId")
-        if status not in statuses or not isinstance(check_id, str) or not check_id:
+        status = result_verdict(result)
+        check_id = result_check_id(result)
+        if status is None or check_id is None:
             raise ValueError("The previous findings report contains an invalid check ID or status.")
         if status in retry_statuses or (include_skipped_hosts and _has_skipped_host_evidence(result)):
             retry_ids.add(check_id)
@@ -398,16 +522,24 @@ def _delta_result_key(result: dict) -> tuple:
     return tuple(str(result.get(field) or "") for field in ("CheckId", "Domain", "TargetComponent", "InstanceName", "Component"))
 
 
-def _delta_results_by_key(report: dict, check_ids: set) -> dict:
+def _delta_counts_by_scope(report: dict) -> dict:
     results = report.get("results") if isinstance(report, dict) else None
-    if not isinstance(results, list):
-        return {}
-    return {_delta_result_key(result): result for result in results
-            if isinstance(result, dict) and result.get("CheckId") in check_ids}
-
-
-def _delta_is_blocking_failure(result: dict) -> bool:
-    return str(result.get("Status", "")).lower() == "fail" and str(result.get("Blocking", "")).lower() == "true"
+    counts_by_scope = defaultdict(Counter)
+    for result in results if isinstance(results, list) else ():
+        if result_check_id(result) is None:
+            continue
+        counts = counts_by_scope[_delta_result_key(result)]
+        verdict = result_verdict(result)
+        if verdict is None:
+            counts["invalid"] += 1
+            continue
+        counts["valid"] += 1
+        if verdict in _DELTA_ISSUE_STATUSES:
+            counts["issues"] += 1
+            counts["blocking"] += int(is_blocking_failure(result))
+        elif verdict == "pass":
+            counts["passes"] += 1
+    return counts_by_scope
 
 
 def _previous_report_path(environment_findings_dir: Path, current_run_id: str, current_completed_at=None, *, before=None):
@@ -452,25 +584,34 @@ def _previous_report_path(environment_findings_dir: Path, current_run_id: str, c
 
 
 def _compute_run_delta(current: dict, previous: dict) -> dict:
-    """Compare two reports on the checks both ran, so a rerun of a subset only reports on that subset."""
-    current_ids = {r.get("CheckId") for r in current.get("results", []) if isinstance(r, dict)}
-    previous_ids = {r.get("CheckId") for r in previous.get("results", []) if isinstance(r, dict)}
-    shared_ids = (current_ids & previous_ids) - {None}
-    current_results = _delta_results_by_key(current, shared_ids)
-    previous_results = _delta_results_by_key(previous, shared_ids)
+    """Compare verdict counts per scope for checks both runs assessed.
+
+    A scope with only invalid baseline verdicts cannot establish a new issue.
+    A decrease in issues requires additional passing evidence to count as a resolution.
+    When the available passes could resolve nonblocking issues, credit those first.
+    """
+    current_results = _delta_counts_by_scope(current)
+    previous_results = _delta_counts_by_scope(previous)
+    shared_ids = ({key[0] for key, counts in current_results.items() if counts["valid"]}
+                  & {key[0] for key, counts in previous_results.items() if counts["valid"]})
     delta = {"previousRunId": previous.get("runId"), "previousCompletedAt": previous.get("completedAt"),
              "comparedChecks": len(shared_ids), "resolved": 0, "new": 0, "blockingResolved": 0, "blockingNew": 0}
+    empty = Counter()
     for key in chain(current_results, (key for key in previous_results if key not in current_results)):
-        now = current_results.get(key)
-        before = previous_results.get(key)
-        now_status = str(now.get("Status", "")).lower() if now else ""
-        before_status = str(before.get("Status", "")).lower() if before else ""
-        if before_status in _DELTA_ISSUE_STATUSES and now_status == "pass":
-            delta["resolved"] += 1
-            delta["blockingResolved"] += 1 if _delta_is_blocking_failure(before) else 0
-        elif now_status in _DELTA_ISSUE_STATUSES and before_status not in _DELTA_ISSUE_STATUSES:
-            delta["new"] += 1
-            delta["blockingNew"] += 1 if _delta_is_blocking_failure(now) else 0
+        if key[0] not in shared_ids:
+            continue
+        now = current_results.get(key, empty)
+        before = previous_results.get(key, empty)
+        if before["invalid"] and not before["valid"]:
+            continue
+        issue_change = now["issues"] - before["issues"]
+        blocking_change = now["blocking"] - before["blocking"]
+        resolved = min(max(0, -issue_change), max(0, now["passes"] - before["passes"]))
+        other_issue_decrease = max(0, blocking_change - issue_change)
+        delta["resolved"] += resolved
+        delta["blockingResolved"] += max(0, resolved - other_issue_decrease)
+        delta["new"] += max(0, issue_change, blocking_change)
+        delta["blockingNew"] += max(0, blocking_change)
     return delta
 
 
@@ -569,6 +710,7 @@ _ARIA_VM_TIERS = {
     "Vidm": (("vmNamesApplianceNodes", (1, 3)),),
 }
 _OPTIONAL_ARIA_VM_TIERS = {"vmNamesCloudProxies", "vmNamesLogForwarders"}
+_ARIA_PROXY_TIERS = {"AriaOperations": "vmNamesCloudProxies", "AriaOpsForNetworks": "vmNamesCollectorAppliances"}
 
 
 def _validate_aria_vm_tiers(integration_type: str, endpoint: dict) -> str:
@@ -581,7 +723,9 @@ def _validate_aria_vm_tiers(integration_type: str, endpoint: dict) -> str:
             continue
         if not isinstance(names, list) or any(not isinstance(name, str) or not name.strip() for name in names):
             return f"{field} must be a list of non-empty VM names."
-        if not names and field not in _OPTIONAL_ARIA_VM_TIERS:
+        if not names and field not in _OPTIONAL_ARIA_VM_TIERS and not (
+            field == _ARIA_PROXY_TIERS.get(integration_type) and endpoint.get("proxyVCenterGroups")
+        ):
             return f"{field} requires at least one VM name."
         if isinstance(limit, tuple) and len(names) not in limit:
             return f"{field} requires {limit[0]} or {limit[1]} VM names."
@@ -615,6 +759,25 @@ def _is_valid_host_or_ip(value: str) -> bool:
     return all(_HOST_LABEL_PATTERN.match(label) for label in labels)
 
 
+def _restore_discovered_networks_endpoints(environment: dict) -> None:
+    """Recover Networks sign-in identities from inventory saved before Networks sign-in was available."""
+    endpoints = environment.get("endpoints")
+    if (environment.get("environmentType") not in ("VCF9", "VCF9.1") or not isinstance(endpoints, dict)
+            or "vcf_ops_for_networks" in endpoints):
+        return
+    networks = {}
+    for product in environment.get("discoveredProducts") or []:
+        if not isinstance(product, dict) or str(product.get("id", "")).casefold() != "vrni":
+            continue
+        if str(product.get("environmentStatus") or "").upper() not in ("", "COMPLETED"):
+            continue
+        address = str(product.get("fqdn") or product.get("address") or "").strip().rstrip(".")
+        if address and _is_valid_host_or_ip(address):
+            networks.setdefault(address.casefold(), {"fqdn": address, "username": "admin@local"})
+    if networks:
+        endpoints["vcf_ops_for_networks"] = list(networks.values())
+
+
 def _validate_certificate_fqdns(endpoint: dict) -> str:
     names = endpoint.get("certificateFqdns")
     if names is None:
@@ -633,11 +796,21 @@ def _validate_certificate_fqdns(endpoint: dict) -> str:
 
 
 def _normalize_aria_vm_tiers(integrations: list) -> list:
+    split_inventory = any(endpoint.get("proxyVCenterGroups") for integration in integrations
+                          for endpoint in integration.get("endpoints", []))
     for integration in integrations:
+        if split_inventory and isinstance(integration.get("ariaVCenterFqdn"), str):
+            integration["ariaVCenterFqdn"] = integration["ariaVCenterFqdn"].strip().rstrip(".").lower()
         tiers = _ARIA_VM_TIERS.get(integration.get("type"), ())
         for endpoint in integration.get("endpoints", []):
+            if split_inventory and isinstance(endpoint.get("vCenterFqdn"), str):
+                endpoint["vCenterFqdn"] = endpoint["vCenterFqdn"].strip().rstrip(".").lower()
             if any(field in endpoint for field, _ in tiers):
                 endpoint["vmNames"] = _aria_vm_names_for_endpoint(integration.get("type"), endpoint)
+            for group in endpoint.get("proxyVCenterGroups") or []:
+                group["vCenterFqdn"] = group["vCenterFqdn"].strip().rstrip(".").lower()
+                group["vCenterUsername"] = group["vCenterUsername"].strip()
+                group["vmNames"] = [name.strip() for name in group["vmNames"]]
     return integrations
 
 
@@ -657,6 +830,52 @@ def _aria_vm_names_for_endpoint(integration_type: str, endpoint: dict) -> list:
             if name and name not in names:
                 names.append(name)
     return names
+
+
+def _aria_guest_vm_groups(integration: dict, endpoint: dict) -> list:
+    """Resolve the default inventory and any explicitly assigned proxy inventories."""
+    source = integration.get("ariaVCenterSharedAcrossEndpoints", True)
+    return [{
+        "vCenterFqdn": integration.get("ariaVCenterFqdn") if source else endpoint.get("vCenterFqdn"),
+        "vCenterUsername": integration.get("ariaVCenterUsername") if source else endpoint.get("vCenterUsername"),
+        "vmNames": _aria_vm_names_for_endpoint(integration.get("type"), endpoint),
+    }, *(endpoint.get("proxyVCenterGroups") or [])]
+
+
+def _validate_aria_proxy_groups(integration: dict, endpoint: dict) -> str:
+    groups = endpoint.get("proxyVCenterGroups", [])
+    if not isinstance(groups, list):
+        return "proxyVCenterGroups must be a list."
+    if not groups:
+        return ""
+    proxy_tier = _ARIA_PROXY_TIERS.get(integration.get("type"))
+    if not proxy_tier or proxy_tier not in endpoint:
+        return "Additional vCenters require configured Aria Operations cloud proxy or Networks collector VM tiers."
+    default, *_ = _aria_guest_vm_groups(integration, endpoint)
+    servers = {str(default["vCenterFqdn"] or "").strip().rstrip(".").casefold()}
+    count = len(endpoint.get(proxy_tier) or [])
+    for group in groups:
+        if not isinstance(group, dict):
+            return "Each proxy vCenter must be an object."
+        fqdn, username, names = (group.get(key) for key in ("vCenterFqdn", "vCenterUsername", "vmNames"))
+        if not isinstance(fqdn, str) or not _is_valid_host_or_ip(fqdn.strip().rstrip(".")):
+            return "Enter a valid FQDN or IP for each proxy or collector vCenter."
+        if not isinstance(username, str) or not username.strip() or reject_unsafe_cli_value(username.strip(), "vCenter username"):
+            return "Enter a valid username for each proxy or collector vCenter."
+        server = fqdn.strip().rstrip(".").casefold()
+        if server in servers:
+            return f"List the proxy or collector VMs hosted by {fqdn} together under that vCenter."
+        servers.add(server)
+        if not isinstance(names, list) or not names or any(
+            not isinstance(name, str) or not name.strip() or "\x00" in name or "," in name for name in names
+        ):
+            return f"Enter at least one valid VM name for {fqdn}."
+        if len({name.strip().casefold() for name in names}) != len(names):
+            return f"Each VM name must be unique on {fqdn}."
+        count += len(names)
+    if proxy_tier == "vmNamesCloudProxies" and count > 200:
+        return "Enter at most 200 cloud proxy VM names across all vCenters."
+    return ""
 
 
 def _validate_integrations(integrations) -> str:
@@ -696,7 +915,8 @@ def _validate_integrations(integrations) -> str:
                 return f'integration "{integration_type}" endpoint "{endpoint_name}" has no fqdn.'
             if not shared and not str(endpoint.get("username", "")).strip():
                 return f'integration "{integration_type}" endpoint "{endpoint_name}" has no username (sharedCredentials is disabled, so each endpoint needs its own).'
-            vm_error = _validate_aria_vm_tiers(integration_type, endpoint) or _validate_certificate_fqdns(endpoint)
+            vm_error = (_validate_aria_vm_tiers(integration_type, endpoint)
+                        or _validate_aria_proxy_groups(integration, endpoint) or _validate_certificate_fqdns(endpoint))
             if vm_error:
                 return f'integration "{integration_type}" endpoint "{endpoint_name}": {vm_error}'
     return ""
@@ -735,8 +955,9 @@ def _validate_endpoint_entry(entry, role: str, role_definition: dict) -> str:
         username = str(entry["username"]).strip()
         if not username.lower().endswith("@system") or len(username) <= len("@system"):
             return "endpoints.vcf_automation username must end in @system, such as admin@system or user@domain@system."
-    if role == "fleet_management" and entry["username"].strip() != "admin@local":
-        return "endpoints.fleet_management username must be admin@local."
+    if role == "vcf_ops_for_networks" and (not isinstance(entry["fqdn"], str)
+            or not _is_valid_host_or_ip(entry["fqdn"].strip().rstrip(".")) or not isinstance(entry["username"], str)):
+        return "Enter a valid VCF Operations for Networks FQDN or IP address and username."
     if role_definition.get("ssoDomains"):
         return _validate_sso_domains(entry.get("ssoDomains"), role)
     if "ssoDomains" in entry:
@@ -756,7 +977,7 @@ def _validate_endpoint_role(endpoints: dict, role: str, role_definition: dict) -
         if error:
             return error
     if is_list:
-        names = [str(item["fqdn"]).strip().lower() for item in entry]
+        names = [str(item["fqdn"]).strip().rstrip(".").lower() for item in entry]
         if len(names) != len(set(names)):
             return f"endpoints.{role} contains duplicate FQDNs."
     return ""
@@ -794,7 +1015,26 @@ def _validate_environment_endpoints(body: dict, environment_type: str, type_defi
         error = _validate_endpoint_role(endpoints, role, role_definition)
         if error:
             return error
+    fleet = endpoints.get("fleet_management")
+    if environment_type == "VCF9" and fleet and str(fleet["username"]).strip() != "admin@local":
+        return "endpoints.fleet_management username must be admin@local."
     return ""
+
+
+def _validate_import_destination(destination, environment_type: str, migration_path: str) -> str:
+    if destination is None:
+        return ""
+    if (environment_type, migration_path) != ("vSphere", "Import"):
+        return "A destination SDDC Manager can only be saved for a vSphere Import environment."
+    if not isinstance(destination, dict):
+        return "importDestination must be an object with an FQDN and username."
+    fqdn = destination.get("fqdn")
+    if not isinstance(fqdn, str) or "\x00" in fqdn or not _is_valid_host_or_ip(fqdn.strip()):
+        return "Enter a valid destination SDDC Manager FQDN or IP address."
+    username = destination.get("username")
+    if not isinstance(username, str) or "\x00" in username or not username.strip():
+        return "Enter the destination SDDC Manager username."
+    return reject_unsafe_cli_value(username.strip(), "Destination SDDC Manager username")
 
 
 def _validate_environment_body(body: dict, environments: list, environment_types: dict, exclude_id: str = None) -> str:
@@ -808,6 +1048,8 @@ def _validate_environment_body(body: dict, environments: list, environment_types
     password_key = _find_password_like_key(body)
     if password_key:
         return f"environments may never carry a password field (found {password_key!r})."
+    if "vmwareToolsMinimumVersions" in body:
+        return "Set VMware Tools minimum versions in Advanced Settings."
     environment_type = str(body.get("environmentType", "VCF5")).strip() or "VCF5"
     type_definition = environment_types.get(environment_type)
     if type_definition is None:
@@ -819,8 +1061,8 @@ def _validate_environment_body(body: dict, environments: list, environment_types
     if endpoints_error:
         return endpoints_error
     products = body.get("discoveredProducts", [])
-    if products and environment_type != "VCF9":
-        return "discoveredProducts is only accepted for a VCF 9.0 environment."
+    if products and environment_type not in ("VCF9", "VCF9.1"):
+        return "discoveredProducts is only accepted for VCF 9 environments."
     if not isinstance(products, list) or any(not isinstance(product, dict) or
                                              not isinstance(product.get("id"), str) or
                                              not isinstance(product.get("fqdn"), str) or
@@ -831,6 +1073,9 @@ def _validate_environment_body(body: dict, environments: list, environment_types
         return "migrationPath must be Converge or Import for a vSphere environment."
     if environment_type != "vSphere" and migration_path is not None:
         return "migrationPath is only accepted for a vSphere environment."
+    destination_error = _validate_import_destination(body.get("importDestination"), environment_type, migration_path)
+    if destination_error:
+        return destination_error
     if migration_path == "Import" and body.get("integrations"):
         return "integrations are not accepted for an Import upgrade path; Aria components require Converge."
     integrations_error = _validate_integrations(body.get("integrations"))
@@ -856,14 +1101,20 @@ def _environment_fields_from_body(body: dict, environment_types: dict) -> dict:
     }
     if environment_type == "vSphere":
         fields["migrationPath"] = body["migrationPath"]
+        destination = body.get("importDestination")
+        if destination:
+            fields["importDestination"] = {key: destination[key].strip() for key in ("fqdn", "username")}
     if environment_types[environment_type].get("flatEndpointRole"):
         for field in _FLAT_ENDPOINT_FIELDS:
             fields[field] = str(body[field]).strip()
     else:
         fields["endpoints"] = body.get("endpoints") or {}
-    if environment_type == "VCF9":
+    if environment_type in ("VCF9", "VCF9.1"):
+        product_fields = ("id", "name", "fqdn", "version", "address", "environmentId", "environmentStatus")
+        if environment_type == "VCF9.1":
+            product_fields += ("componentId", "componentType")
         fields["discoveredProducts"] = [
-            {key: str(product.get(key) or "").strip() for key in ("id", "name", "fqdn", "version", "address", "environmentId", "environmentStatus")}
+            {key: str(product.get(key) or "").strip() for key in product_fields}
             for product in body.get("discoveredProducts") or []
         ]
     return fields

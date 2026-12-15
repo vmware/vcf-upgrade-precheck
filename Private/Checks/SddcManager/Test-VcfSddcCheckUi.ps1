@@ -135,7 +135,9 @@ function Get-VcfSddcCheckUiScope {
     $checkId = 'sddc_pre_check_ui'
     $scopeResult = $null
     try {
-        $domains = @((Invoke-VcfGetDomains -ErrorAction Stop).Elements | Where-Object { $_ })
+        $domainPage = Invoke-VcfGetDomains -ErrorAction Stop
+        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $domainPage -AllowEmpty
+        $domains = @($domainPage.Elements)
         if ($DomainId) {
             $domains = @($domains | Where-Object { $_.Id -eq $DomainId })
         } elseif (@($Context.SelectedDomains).Count -gt 0) {
@@ -483,6 +485,8 @@ function Invoke-VcfSddcDomainCheckUi {
         triggers a check run against returned resources via Invoke-VcfTriggerCheckRun, and
         polls the run to completion via Invoke-VcfGetResult.
 
+        For an assessment submitted earlier, the reported duration measures result collection.
+
         The check run produces an AssessmentOutput object whose detail is structured as a recursive
         EntityRest tree under PhysicalPresentedData. The tree is flattened by Get-VcfUpgradePrecheckUiCheckRunRowSet
         into structured result rows representing resource classifications and error details.
@@ -548,7 +552,7 @@ function Invoke-VcfSddcDomainCheckUi {
         if (-not $Context.PSObject.Properties['DeferredCheckUi']) { $state.Deadline = [DateTime]::MaxValue }
     }
     if ($state.Result) { return $state.Result.PSObject.Copy() }
-    $startedAt = ([DateTime]$state.StartedAt).ToLocalTime()
+    $assessmentStartedAt = ([DateTime]$state.StartedAt).ToLocalTime()
     $deadline = ([DateTime]$state.Deadline).ToLocalTime()
     $runId = $state.RunId
     $MaxPollAttempts = [Math]::Min($MaxPollAttempts, $state.MaxPollAttempts)
@@ -558,7 +562,7 @@ function Invoke-VcfSddcDomainCheckUi {
     Write-VcfUpgradePrecheckSubProgress -Context $Context -Current 0 -Total $MaxPollAttempts -Unit 'poll attempts' `
         -Label 'SDDC Manager check-set run status: starting'
 
-    $initialWait = [Math]::Max(0.0, ($startedAt.AddSeconds($InitialDelaySeconds) - (Get-Date)).TotalSeconds)
+    $initialWait = [Math]::Max(0.0, ($assessmentStartedAt.AddSeconds($InitialDelaySeconds) - (Get-Date)).TotalSeconds)
     if ($initialWait -gt 0) {
         $remainingSeconds = [Math]::Max(0.0, ($deadline - (Get-Date)).TotalSeconds)
         if ($remainingSeconds -gt 0) { Start-Sleep -Seconds ([Math]::Min($initialWait, $remainingSeconds)) }
@@ -611,7 +615,7 @@ function Invoke-VcfSddcDomainCheckUi {
     }
 
     if ([String]::IsNullOrWhiteSpace($status) -or $status -match 'IN[\s_]?PROGRESS|PENDING') {
-        $elapsedSeconds = [Int][Math]::Round(((Get-Date) - $startedAt).TotalSeconds)
+        $elapsedSeconds = [Int][Math]::Round(((Get-Date) - $assessmentStartedAt).TotalSeconds)
         Write-LogMessage -Type WARNING -Message "SDDC Manager check-set run `"$runId`" reached its wait or poll budget ($attempt of $MaxPollAttempts attempt(s), $elapsedSeconds second(s) elapsed) while still reporting `"$status`"."
         $remediation = 'Check the SDDC Manager Tasks tab for the run''s live status. If the run is still ' +
         'progressing normally, consider increasing the Pre-Upgrade Check-Set poll budget in Settings and re-running the check.'
@@ -708,7 +712,7 @@ function New-VcfSddcCheckUiResult {
         The check-set run ID.
 
         .PARAMETER StartedAt
-        When this domain's assessment started.
+        When VCF Upgrade PreCheck began processing this domain's assessment or collecting a deferred result.
 
         .PARAMETER Status
         The assessment's final run status.
@@ -737,9 +741,9 @@ function New-VcfSddcCheckUiResult {
     )
 
     $checkId = 'sddc_pre_check_ui'
-    $rows = @(Get-VcfUpgradePrecheckUiCheckRunRowSet -Entity $Result.PhysicalPresentedData)
+    $classificationRows = @(Get-VcfUpgradePrecheckUiCheckRunRowSet -Entity $Result.PhysicalPresentedData)
     $findingRows = @(Get-VcfUpgradePrecheckUiValidationFindingRowSet -Node $Result.ValidationResult)
-    if ($rows.Count -eq 0) { $rows = $findingRows }
+    $rows = @($classificationRows + $findingRows | Select-Object -Property Resource, Check, Status, Error, Action -Unique)
     $summary = $null
     $summaryError = $false
     try {
@@ -759,14 +763,13 @@ function New-VcfSddcCheckUiResult {
         if ($rows.Count -eq 0) { $rows = @($summary.Rows) }
     }
 
-    $hasError = @($rows | Where-Object { $_.Status -match 'ERROR|FAIL' }).Count -gt 0
-    $hasWarning = @($rows | Where-Object { $_.Status -match 'WARN' }).Count -gt 0
+    $failureCount = [Math]::Max($summaryFailures, @($rows | Where-Object { $_.Status -match 'ERROR|FAIL|^CRITICAL$' }).Count)
+    $warningCount = [Math]::Max($summaryWarnings, @($rows | Where-Object { $_.Status -match 'WARN' }).Count)
 
-    if ($status -match 'FAILURE|ERROR' -or $hasError -or $summaryFailures -gt 0) {
+    if ($status -match 'FAILURE|ERROR' -or $failureCount -gt 0) {
         $resultStatus = 'Fail'
-        $failureCount = [Math]::Max($summaryFailures, @($rows | Where-Object { $_.Status -match 'ERROR|FAIL' }).Count)
         if ($failureCount -gt 0) {
-            $detail = "SDDC Manager's own pre-upgrade check-set assessment found $failureCount failing check(s)."
+            $detail = "SDDC Manager pre-upgrade check-set run `"$RunId`" found $failureCount failing check(s)."
         } else {
             $inputErrors = @(Get-VcfUpgradePrecheckInputErrorText -InputError @($Result.InputValidationErrors))
             if ($inputErrors.Count -gt 0) {
@@ -794,14 +797,13 @@ function New-VcfSddcCheckUiResult {
         $detail = "SDDC Manager check-set run `"$runId`" was cancelled."
     } elseif ($summaryError -or $summaryInternalErrors -gt 0 -or $status -notmatch '^COMPLETED_?WITH_?SUCCESS$') {
         $resultStatus = 'Fail'
-        $detail = 'SDDC Manager did not provide a complete, interpretable assessment result. Review its assessment details.'
-    } elseif ($hasWarning -or $summaryWarnings -gt 0) {
+        $detail = "SDDC Manager check-set run `"$RunId`" did not return a complete, interpretable assessment result."
+    } elseif ($warningCount -gt 0) {
         $resultStatus = 'Warning'
-        $warningCount = [Math]::Max($summaryWarnings, @($rows | Where-Object { $_.Status -match 'WARN' }).Count)
-        $detail = "SDDC Manager's own pre-upgrade check-set assessment found $warningCount check(s) with warnings."
+        $detail = "SDDC Manager pre-upgrade check-set run `"$RunId`" found $warningCount check(s) with warnings."
     } elseif (($null -ne $summary -and $summary.Counts.validationsRunCount -eq 0) -or ($null -eq $summary -and $null -eq $Result.PhysicalPresentedData)) {
         $resultStatus = 'Fail'
-        $detail = 'SDDC Manager returned no validation evidence for this assessment.'
+        $detail = "SDDC Manager check-set run `"$RunId`" returned no validation evidence."
     } elseif ($rows.Count -eq 0) {
         $resultStatus = 'Pass'
         $detail = "SDDC Manager's own pre-upgrade check-set assessment completed with status `"$status`" and returned no per-check results, which SDDC Manager reports when there is nothing to flag."
@@ -948,10 +950,8 @@ function Get-VcfUpgradePrecheckUiCheckRunRowSet {
         individual classification rows.
 
         .DESCRIPTION
-        Recursively processes nodes within PhysicalPresentedData (EntityRest model). Grouping nodes
-        with child entities set the Resource context for descendants, while leaf entities generate
-        individual row objects containing Resource, Check, Status, and Error fields for each
-        classification entry.
+        Emits classifications from each node in PhysicalPresentedData (EntityRest model).
+        A node's name sets the Resource context for its descendants.
 
         .PARAMETER Entity
         An EntityRest node representing a level in the PhysicalPresentedData hierarchy.
@@ -982,7 +982,6 @@ function Get-VcfUpgradePrecheckUiCheckRunRowSet {
                 $rows.Add($childRow)
             }
         }
-        return $rows.ToArray()
     }
 
     foreach ($classification in @($Entity.Classifications | Where-Object { $_ })) {
@@ -1003,9 +1002,8 @@ function Get-VcfUpgradePrecheckUiValidationFindingRowSet {
         Flattens a check-set run's ValidationResult tree into one row per failing or warning validation.
 
         .DESCRIPTION
-        Walks the nested validation results and emits a row for each deepest node whose severity is
-        ERROR, CRITICAL, or WARNING. Passing (INFO) nodes and container nodes whose failure is already
-        explained by a descendant are skipped. The Resource is the nearest ancestor entity name.
+        Emits the deepest actionable findings. Keeps a parent if it has higher severity than its
+        descendants or supplies a remedy they do not repeat. Resource is the nearest entity name.
 
         .PARAMETER Node
         A validation result node with Context, Message, RemediationMessage, Cause, and NestedErrors.
@@ -1014,7 +1012,7 @@ function Get-VcfUpgradePrecheckUiValidationFindingRowSet {
         Internal - nearest ancestor entity name passed during recursion.
 
         .OUTPUTS
-        [PSObject[]] array of structured rows: Resource, Check, Status, Error.
+        [PSObject[]] array of structured rows: Resource, Check, Status, Error, Action.
     #>
 
     [CmdletBinding()]
@@ -1039,13 +1037,17 @@ function Get-VcfUpgradePrecheckUiValidationFindingRowSet {
     }
 
     $severity = ([String]$Node.Context.severity).ToUpperInvariant()
-    if ($rows.Count -eq 0 -and $severity -match '^(ERROR|CRITICAL|WARNING)$') {
-        $detail = @($Node.RemediationMessage, $Node.Cause | Where-Object { -not [String]::IsNullOrWhiteSpace([String]$_) })
+    $severityRank = @{ WARNING = 1; ERROR = 2; CRITICAL = 3 }
+    $action = [String]$Node.RemediationMessage
+    if ($severityRank.ContainsKey($severity) -and ($rows.Count -eq 0 -or
+            -not ($rows | Where-Object { $severityRank[$_.Status] -ge $severityRank[$severity] } | Select-Object -First 1) -or
+            ($action -and $action -notin $rows.Action))) {
         $rows.Add([PSCustomObject]@{
                 Resource = $Resource
                 Check    = [String]$Node.Message
                 Status   = $severity
-                Error    = [String]($detail | Select-Object -First 1)
+                Error    = [String]$Node.Cause
+                Action   = $action
             })
     }
 

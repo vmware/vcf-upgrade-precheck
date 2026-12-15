@@ -135,13 +135,15 @@ function Test-VcfAriaOpsForLogsLogForwarderStatus {
         if ($targets.Count -gt 1) { $resultDisplayName = "$DisplayName ($($target.Name))" }
         if ($target.ConnectError) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail -Component $component -DisplayName $resultDisplayName `
-                -TargetComponent $target.Fqdn -Exception $target.ConnectError -StartedAt $startedAt -CompletedAt (Get-Date)
+                -TargetComponent $target.Fqdn -Remediation "Verify network access and the configured Logs credentials for $($target.Fqdn), then rerun the check." `
+                -Exception $target.ConnectError -StartedAt $startedAt -CompletedAt (Get-Date)
             continue
         }
         try { $forwarders = @(Get-VcfUpgradePrecheckAriaOpsForLogsLogForwarder -Session $target.Session) }
         catch {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail -Component $component -DisplayName $resultDisplayName `
-                -TargetComponent $target.Fqdn -Exception "Failed to query $component for log forwarder status: $($_.Exception.Message)" -StartedAt $startedAt -CompletedAt (Get-Date)
+                -TargetComponent $target.Fqdn -Remediation "Verify that the scan account can read the log forwarder configuration on $($target.Fqdn), then rerun the check." `
+                -Exception "Failed to query $component for log forwarder status: $($_.Exception.Message)" -StartedAt $startedAt -CompletedAt (Get-Date)
             continue
         }
         if ($forwarders.Count -eq 0) {

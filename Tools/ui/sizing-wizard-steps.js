@@ -40,21 +40,12 @@
         VcfUpgradePrecheckUI._sizing.getSizingVCenterEntries().forEach(function (entry) {
             var snapshot = entry.snapshot;
             var group = VcfUpgradePrecheckUI.el("div", "chk-area-group sizing-vcenter-block");
-            if (VcfUpgradePrecheckUI._sizing.collapsedSizingDomains[entry.componentKey] !== false) {
-                group.classList.add("collapsed");
-            }
-
-            var header = VcfUpgradePrecheckUI.el("div", "chk-area-header");
-            header.appendChild(VcfUpgradePrecheckUI.el("span", "chk-area-toggle", "▼"));
-            header.appendChild(VcfUpgradePrecheckUI.el("span", null, entry.displayName));
-            header.addEventListener("click", function () {
-                var collapsed = group.classList.toggle("collapsed");
-                VcfUpgradePrecheckUI._sizing.collapsedSizingDomains[entry.componentKey] = !collapsed;
-            });
-            group.appendChild(header);
-
             var block = VcfUpgradePrecheckUI.el("div", "chk-area-items");
-            group.appendChild(block);
+            block.id = "sizing-vcenter-" + entry.componentKey;
+            VcfUpgradePrecheckUI._sizing.buildSizingDisclosure(group, block, entry.displayName,
+                VcfUpgradePrecheckUI._sizing.collapsedSizingDomains[entry.componentKey] !== false, function (collapsed) {
+                    VcfUpgradePrecheckUI._sizing.collapsedSizingDomains[entry.componentKey] = collapsed;
+                });
 
             var summaryBox = document.createElement("div");
             summaryBox.style.marginBottom = "10px";
@@ -129,11 +120,9 @@
             }
             block.appendChild(summaryBox);
 
-            var field = document.createElement("div");
-            field.className = "field";
-            var label = document.createElement("label");
-            label.textContent = "Target vCenter size";
+            var previousTarget = VcfUpgradePrecheckUI._sizing.sizingVCenterTargets.get(entry.componentKey);
             var select = document.createElement("select");
+            select.id = block.id + "-size";
             var floorTier = snapshot ? (snapshot.recommendedSizeTier || snapshot.currentSizeTier || "").toLowerCase() : "";
             sizeKeys.forEach(function (sizeKey) {
                 var option = document.createElement("option");
@@ -141,57 +130,37 @@
                 option.textContent = VcfUpgradePrecheckUI._sizing.humanizeSizingSizeKey(sizeKey) + (sizeKey === floorTier ? " (current size)" : "");
                 select.appendChild(option);
             });
-            if (floorTier) {
-                select.value = floorTier;
-            }
-            field.appendChild(label);
-            field.appendChild(select);
+            var preferredSize = previousTarget ? previousTarget.sizeKey : floorTier;
+            if (sizeKeys.includes(preferredSize)) select.value = preferredSize;
 
-            var storageField = document.createElement("div");
-            storageField.className = "field";
-            var storageLabel = document.createElement("label");
-            storageLabel.textContent = "Target storage size";
             var storageSelect = document.createElement("select");
-            storageField.appendChild(storageLabel);
-            storageField.appendChild(storageSelect);
-
-            // If the detected appliance already lines up with a known t-shirt size and a known
-            // storage preset, the target pickers would just re-select the same "(current size)"
-            // option - so keep them tucked behind an "Advanced options" toggle instead of showing
-            // two dropdowns with nothing useful to change. When the appliance is non-standard
-            // sized or has a disjoint disk, the picker is the only way to specify a target, so
-            // show it directly.
+            storageSelect.id = block.id + "-storage";
+            var field = VcfUpgradePrecheckUI._sizing.buildSizingField("Target vCenter size", select);
+            var storageField = VcfUpgradePrecheckUI._sizing.buildSizingField("Target storage size", storageSelect);
             var isAligned = !!(snapshot && snapshot.actualSizeTier && snapshot.actualStorageSizeKey);
+            var optionsPanel = block;
             if (isAligned) {
-                var advancedToggle = document.createElement("a");
-                advancedToggle.href = "#";
-                advancedToggle.className = "sizing-advanced-toggle";
-                advancedToggle.textContent = "Advanced options";
-                advancedToggle.style.display = "inline-block";
-                advancedToggle.style.marginBottom = "10px";
-                field.style.display = "none";
-                storageField.style.display = "none";
-                advancedToggle.addEventListener("click", function (event) {
-                    event.preventDefault();
-                    var showing = field.style.display === "none";
-                    field.style.display = showing ? "" : "none";
-                    storageField.style.display = showing ? "" : "none";
-                    advancedToggle.style.display = showing ? "none" : "inline-block";
+                optionsPanel = VcfUpgradePrecheckUI.el("details", "sizing-advanced-options");
+                optionsPanel.appendChild(VcfUpgradePrecheckUI.el("summary", null, "Advanced options"));
+                optionsPanel.open = Boolean(previousTarget && previousTarget.optionsOpen);
+                block.appendChild(optionsPanel);
+                optionsPanel.addEventListener("toggle", function () {
+                    var target = VcfUpgradePrecheckUI._sizing.sizingVCenterTargets.get(entry.componentKey);
+                    if (target && listBox.contains(optionsPanel)) target.optionsOpen = optionsPanel.open;
                 });
-                block.appendChild(advancedToggle);
             }
-            block.appendChild(field);
-            block.appendChild(storageField);
+            optionsPanel.append(field, storageField);
 
             var impactBox = document.createElement("div");
             impactBox.className = "chk-count";
-            impactBox.style.marginTop = "8px";
+            impactBox.id = block.id + "-impact";
+            storageSelect.setAttribute("aria-describedby", impactBox.id);
             block.appendChild(impactBox);
 
             listBox.appendChild(group);
 
             var hasCurrentSpecs = !!(snapshot && snapshot.actualCpuCores);
-            var actualStorageGb = hasCurrentSpecs ? snapshot.actualStorageGb : null;
+            var actualStorageGb = snapshot && snapshot.actualStorageGb;
 
             // The VCSA deployment wizard only offers a fixed disk per t-shirt size
             // (Default/Large Storage/Extra Large Storage) - it cannot shrink below the appliance's
@@ -200,35 +169,46 @@
             function refreshStorageSelect() {
                 var sizeKey = select.value;
                 var storageDict = vcenterRef.storageGb || {};
-                var preserveValue = storageSelect.value;
+                var target = VcfUpgradePrecheckUI._sizing.sizingVCenterTargets.get(entry.componentKey);
+                var preferredPreset = storageSelect.value || (target && target.storagePreset) || (snapshot && snapshot.actualStorageSizeKey);
                 storageSelect.innerHTML = "";
-                var firstEnabledValue = null;
+                var enabledPresets = [];
                 VcfUpgradePrecheckUI._sizing.SIZING_VCENTER_STORAGE_PRESETS.forEach(function (presetSuffix) {
                     var presetGb = storageDict[sizeKey + presetSuffix] || 0;
                     var option = document.createElement("option");
                     option.value = presetSuffix;
                     option.textContent = VcfUpgradePrecheckUI._sizing.humanizeSizingStoragePreset(presetSuffix) + " (" + presetGb + " GB)" +
                         (snapshot && presetSuffix === snapshot.actualStorageSizeKey ? " (current size)" : "");
-                    if (actualStorageGb && presetGb < actualStorageGb) {
+                    if (!presetGb || presetGb < actualStorageGb) {
                         option.disabled = true;
-                    } else if (firstEnabledValue === null) {
-                        firstEnabledValue = presetSuffix;
+                    } else {
+                        enabledPresets.push(presetSuffix);
                     }
                     storageSelect.appendChild(option);
                 });
-                if (preserveValue && !storageSelect.querySelector("option[value=\"" + preserveValue + "\"]").disabled) {
-                    storageSelect.value = preserveValue;
-                } else if (snapshot && snapshot.actualStorageSizeKey && !storageSelect.querySelector("option[value=\"" + snapshot.actualStorageSizeKey + "\"]").disabled) {
-                    storageSelect.value = snapshot.actualStorageSizeKey;
-                } else if (firstEnabledValue) {
-                    storageSelect.value = firstEnabledValue;
-                }
+                storageSelect.value = enabledPresets.includes(preferredPreset) ? preferredPreset : (enabledPresets[0] || "");
+                storageSelect.disabled = !storageSelect.value;
             }
 
             function applyVCenterSelection() {
                 refreshStorageSelect();
                 var sizeKey = select.value;
                 var storagePreset = storageSelect.value;
+                var wasInvalid = VcfUpgradePrecheckUI._sizing.sizingHasInvalidVCenterTarget();
+                VcfUpgradePrecheckUI._sizing.sizingVCenterTargets.set(entry.componentKey, {
+                    sizeKey: sizeKey, storagePreset: storagePreset, optionsOpen: optionsPanel.open
+                });
+                var isInvalid = VcfUpgradePrecheckUI._sizing.sizingHasInvalidVCenterTarget();
+                select.setAttribute("aria-invalid", String(!storagePreset));
+                VcfUpgradePrecheckUI._sizing.updateSizingNextButton();
+                if (wasInvalid !== isInvalid) VcfUpgradePrecheckUI._sizing.renderSizingStepper();
+                impactBox.classList.toggle("text-fail", !storagePreset);
+                if (!storagePreset) {
+                    if (isAligned) optionsPanel.open = true;
+                    impactBox.textContent = "No storage preset for this vCenter size can accommodate the current disk (" + actualStorageGb + " GB). Choose a different vCenter size.";
+                    VcfUpgradePrecheckUI._sizing.clearSizingSelection(entry.componentKey);
+                    return;
+                }
                 var vCpu = vcenterRef.cpuCores[sizeKey] || 0;
                 var memoryGb = vcenterRef.memoryGb[sizeKey] || 0;
                 var storageGb = (vcenterRef.storageGb || {})[sizeKey + storagePreset] || 0;

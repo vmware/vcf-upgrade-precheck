@@ -361,7 +361,9 @@ function Get-VcfUpgradePrecheckHostsGroupedByCluster {
     $clusterIdMap = @{}
     $hostClusterMap = @{}
     try {
-        foreach ($cluster in @((Invoke-VcfGetClusters -DomainId $DomainId -ErrorAction Stop).Elements)) {
+        $clusterPage = Invoke-VcfGetClusters -DomainId $DomainId -ErrorAction Stop
+        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $clusterPage -AllowEmpty
+        foreach ($cluster in $clusterPage.Elements) {
             if ($cluster.Id -and $cluster.Name) {
                 $clusterIdMap[$cluster.Id] = $cluster.Name
             }
@@ -380,7 +382,9 @@ function Get-VcfUpgradePrecheckHostsGroupedByCluster {
         $hostInventory = @(Get-VcfUpgradePrecheckSddcHostInventory -DomainId $DomainId)
         if ($hostInventory.Count -eq 0) { throw [IO.InvalidDataException]::new('The owning domain has no verifiable host inventory.') }
     } else {
-        $hostInventory = @((Invoke-VcfGetHosts -DomainId $DomainId -ErrorAction Stop).Elements)
+        $hostPage = Invoke-VcfGetHosts -DomainId $DomainId -ErrorAction Stop
+        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $hostPage -AllowEmpty
+        $hostInventory = @($hostPage.Elements)
     }
     $hostsByCluster = [Ordered]@{}
     foreach ($hostObj in $hostInventory) {

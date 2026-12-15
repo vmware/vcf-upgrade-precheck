@@ -58,7 +58,6 @@ function Test-VcfOpsCollectorHealth {
         Component = 'VCF Operations'; EnvironmentType = 'VCF9'; StartedAt = (Get-Date)
     }
     $rows = [System.Collections.Generic.List[Object]]::new()
-    $incomplete = $false
     $seen = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
     $typeLabels = @{
         INTERNAL = 'Internal'; REMOTE = 'Remote'; CLOUDPROXY = 'Cloud proxy'
@@ -66,6 +65,10 @@ function Test-VcfOpsCollectorHealth {
     }
     try {
         $response = Get-VcfUpgradePrecheckOperationsCollector -Connection $Connection
+        if ($response.Collector -isnot [Collections.IList]) {
+            throw [IO.InvalidDataException]::new('Collector inventory is missing or malformed.')
+        }
+        $incomplete = $null -in $response.Collector
         $collectors = @($response.Collector | Where-Object { $null -ne $_ })
         if ($collectors.Count -eq 0) {
             throw [System.InvalidOperationException]::new('No collector inventory was reported.')
@@ -99,11 +102,11 @@ function Test-VcfOpsCollectorHealth {
             -Exception 'Could not read VCF Operations collector inventory. Check its connection and credentials.'
     }
     $statuses = @($rows | ForEach-Object { $_.Status })
-    $status = if ('Fail' -in $statuses) { 'Fail' } else { 'Pass' }
+    $status = if ($incomplete -or 'Fail' -in $statuses) { 'Fail' } else { 'Pass' }
     $detail = "Checked $($rows.Count) registered VCF Operations collector(s)."
     if ($status -eq 'Pass') { $detail += ' All report UP.' }
     if (@($rows | Where-Object { $_.State -eq 'DOWN' }).Count -gt 0) { $detail += ' One or more collectors report DOWN.' }
-    if ($incomplete) { $detail += ' Collector identity, state, or heartbeat data is incomplete or invalid.' }
+    if ($incomplete) { $detail += ' Collector inventory, state, or heartbeat data is incomplete or invalid.' }
     return New-VcfUpgradePrecheckResult @resultArgs -Status $status -Rows @($rows.ToArray() | Sort-Object Collector) `
         -Detail $detail -CompletedAt (Get-Date)
 }

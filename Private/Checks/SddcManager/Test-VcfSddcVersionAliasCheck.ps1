@@ -109,7 +109,9 @@ function Test-VcfSddcVersionAliasCheck {
     $domainsMissingBom = [System.Collections.Generic.List[String]]::new()
 
     try {
-        $domains = @((Invoke-VcfGetDomains -ErrorAction Stop).Elements)
+        $domainPage = Invoke-VcfGetDomains -ErrorAction Stop
+        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $domainPage -AllowEmpty
+        $domains = @($domainPage.Elements)
         if ($domains.Count -eq 0) {
             throw [System.InvalidOperationException]::new('SDDC Manager returned no domains for version-alias validation.')
         }
@@ -195,7 +197,9 @@ function Get-VcfUpgradePrecheckLegacyVersionAliasDomainData {
     $bomComponentNames = @($currentBom.Keys)
 
     $bomVersion = Find-VcfUpgradePrecheckBomVersionForComponent -Bom $currentBom -ComponentType 'VCENTER'
-    foreach ($vc in @((Invoke-VcfGetVcenters -DomainId $domainId -ErrorAction Stop).Elements)) {
+    $vcenterPage = Invoke-VcfGetVcenters -DomainId $domainId -ErrorAction Stop
+    Assert-VcfUpgradePrecheckSddcInventoryPage -Page $vcenterPage
+    foreach ($vc in $vcenterPage.Elements) {
         $row = New-VcfUpgradePrecheckVersionAliasRow -Domain $domainName -Cluster 'N/A' -Component 'vCenter' -ComponentType 'VCENTER' `
             -Target $vc.Fqdn -InstalledVersion $vc.Version -BomVersion $bomVersion -BomComponentNames $bomComponentNames -AliasMap $aliasMap
         $rows.Add($row)
@@ -204,6 +208,7 @@ function Get-VcfUpgradePrecheckLegacyVersionAliasDomainData {
 
     $bomVersion = Find-VcfUpgradePrecheckBomVersionForComponent -Bom $currentBom -ComponentType 'ESX_HOST'
     $hostsByCluster = Get-VcfUpgradePrecheckHostsGroupedByCluster -DomainId $domainId
+    if ($hostsByCluster.Count -eq 0) { throw [IO.InvalidDataException]::new('The owning domain has no verifiable host inventory.') }
     foreach ($clusterName in ($hostsByCluster.Keys | Sort-Object)) {
         $clusterRows = @(New-VcfUpgradePrecheckVersionAliasClusterRowSet -Domain $domainName -Cluster $clusterName `
                 -ClusterHosts $hostsByCluster[$clusterName] -BomVersion $bomVersion -BomComponentNames $bomComponentNames -AliasMap $aliasMap)

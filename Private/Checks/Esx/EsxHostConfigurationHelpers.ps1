@@ -267,11 +267,13 @@ function Get-VcfUpgradePrecheckEsxPasswordAgingFinding {
     $days = 0L
     if ($matching.Count -eq 1 -and $matching[0].Value -isnot [Bool] -and
         [Long]::TryParse([String]$matching[0].Value, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [Ref]$days)) {
-        if ($days -gt 0 -and $days -ne 99999) {
+        if ($days -eq 99999) {
+            $detail = 'Security.PasswordMaxDays is 99999 (no expiration). This can cause password validation to fail during ESX host upgrades in VCF Operations. Set a finite maximum age under Advanced System Settings on the host. KB 454682 uses 9999 days as an example.'
+        } elseif ($days -gt 0) {
             $status = 'Pass'
             $detail = "Configured Security.PasswordMaxDays=$days days sets a finite lifetime."
         } else {
-            $detail = "Set Security.PasswordMaxDays to a supported finite value before upgrading to VCF 9.1. Current value is $days. See KB 454682."
+            $detail = "Security.PasswordMaxDays is $days. Set a positive, finite maximum age under Advanced System Settings on the host."
         }
     }
     $detail += ' This policy value does not establish the root account password expiration date or remaining lifetime.'

@@ -55,6 +55,7 @@ function Get-VcfUpgradePrecheckEsxIoCompatibilityIndex {
             if (-not $index.ContainsKey($key)) { $index[$key] = [System.Collections.Generic.List[PSObject]]::new() }
             $index[$key].Add($entry)
         }
+        $index | Add-Member -NotePropertyName CoveredEsxFamilies -NotePropertyValue @(Get-VcfUpgradePrecheckEsxSnapshotFamily -Entry $entries)
         $Script:VcfUpgradePrecheckEsxIoCompatibilityIndexCache = $index
     }
     return $Script:VcfUpgradePrecheckEsxIoCompatibilityIndexCache
@@ -291,7 +292,10 @@ function Resolve-VcfUpgradePrecheckEsxIoEntryVerdict {
 
     $restricted = [String]$Entry.Restricted
     $releaseRows = @($Entry.Releases.$EsxFamily | Where-Object { $_ })
-    if ($releaseRows.Count -eq 0) { return New-VcfUpgradePrecheckEsxIoVerdict -Status 'NotCertifiedForRelease' -Restricted $restricted }
+    if ($releaseRows.Count -eq 0) {
+        $status = if ($EsxFamily -in $Entry.SupportedEsx) { 'Unknown' } else { 'NotCertifiedForRelease' }
+        return New-VcfUpgradePrecheckEsxIoVerdict -Status $status -Restricted $restricted
+    }
 
     $driverRows = @($releaseRows | Where-Object { -not [String]::IsNullOrWhiteSpace($_.Driver) -and -not [String]::IsNullOrWhiteSpace($_.Version) })
     $supportedDriver = @($driverRows | ForEach-Object { "$($_.Driver) $($_.Version)" } | Select-Object -Unique)
@@ -476,17 +480,29 @@ function Resolve-VcfUpgradePrecheckEsxIoDeviceCompatibility {
     if ($esxFamily -eq '') { return $unknown }
 
     $index = Get-VcfUpgradePrecheckEsxIoCompatibilityIndex
-    if ($index.Count -eq 0) { return $unknown }
-    $candidates = $index["$VendorId|$DeviceId|$SubVendorId|$SubDeviceId"]
-    if ($null -eq $candidates) { $candidates = $index["$VendorId|$DeviceId|0000|0000"] }
-    if ($null -eq $candidates -and $DeviceKind -eq 'Network') { $candidates = @(Get-VcfUpgradePrecheckEsxIoVsanNicCandidate -PciKey "$VendorId|$DeviceId|$SubVendorId|$SubDeviceId") }
-    if (@($candidates | Where-Object { $_ }).Count -eq 0) { return New-VcfUpgradePrecheckEsxIoVerdict -Status 'NotListed' }
+    $covered = $esxFamily -in $index.CoveredEsxFamilies
+    $targetRelease = $esxFamily
+    $pciKey = "$VendorId|$DeviceId|$SubVendorId|$SubDeviceId"
+    $candidates = $null
+    if ($covered) {
+        $candidates = $index[$pciKey]
+        if ($null -eq $candidates) { $candidates = $index["$VendorId|$DeviceId|0000|0000"] }
+    }
+    if ($null -eq $candidates -and $DeviceKind -eq 'Network' -and ($covered -or $esxFamily -like '8.*')) {
+        $targetRelease = ConvertTo-VcfUpgradePrecheckVsanHclReleaseKey -EsxVersion $EsxVersion
+        $candidates = @(Get-VcfUpgradePrecheckEsxIoVsanNicCandidate -PciKey $pciKey |
+            Where-Object { $_.Releases.$targetRelease })
+    }
+    if (@($candidates | Where-Object { $_ }).Count -eq 0) {
+        if (-not $covered) { return $unknown }
+        return New-VcfUpgradePrecheckEsxIoVerdict -Status 'NotListed'
+    }
 
     $rank = @{ Certified = 0; FirmwareNotCertified = 1; NotCertifiedForRelease = 3; Unknown = 4 }
     $verdicts = @($candidates | ForEach-Object {
-        $verdict = Resolve-VcfUpgradePrecheckEsxIoEntryVerdict -Entry $_ -EsxFamily $esxFamily -DriverName $DriverName -DriverVersion $DriverVersion -FirmwareVersion $FirmwareVersion -DeviceKind $DeviceKind
+        $verdict = Resolve-VcfUpgradePrecheckEsxIoEntryVerdict -Entry $_ -EsxFamily $targetRelease -DriverName $DriverName -DriverVersion $DriverVersion -FirmwareVersion $FirmwareVersion -DeviceKind $DeviceKind
         if ($DeviceKind -eq 'Network') {
-            $plan = Get-VcfUpgradePrecheckEsxIoUpgradePlan -Entry $_ -EsxFamily $esxFamily -CurrentEsxVersion $CurrentEsxVersion -DriverName $DriverName -DriverVersion $DriverVersion -FirmwareVersion $FirmwareVersion
+            $plan = Get-VcfUpgradePrecheckEsxIoUpgradePlan -Entry $_ -EsxFamily $targetRelease -CurrentEsxVersion $CurrentEsxVersion -DriverName $DriverName -DriverVersion $DriverVersion -FirmwareVersion $FirmwareVersion
             $verdict | Add-Member -NotePropertyName UpgradePlan -NotePropertyValue $plan
             if ($_.Source) {
                 $verdict | Add-Member -NotePropertyMembers @{ Source = $_.Source; SourceSnapshot = $_.SourceSnapshot; SourceLink = $_.SourceLink }

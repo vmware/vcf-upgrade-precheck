@@ -725,7 +725,8 @@ function Format-VcfUpgradePrecheckHtmlStoredCredentialValidity {
 
     $targets = [Ordered]@{}
     foreach ($row in $rowList) {
-        $key = "$($row.Cluster)`0$($row.Host)"
+        $identity = if ($row.HostId) { "id:$($row.HostId)" } else { "name:$($row.Host)" }
+        $key = "$($row.Cluster)`0$identity"
         if (-not $targets.Contains($key)) {
             $hostName = if ($row.Host) { [String]$row.Host } else { 'Unknown host' }
             $targets[$key] = [PSCustomObject]@{ HostName = $hostName; ClusterName = $row.Cluster; Rows = [System.Collections.Generic.List[Object]]::new() }
@@ -756,7 +757,9 @@ function Format-VcfUpgradePrecheckHtmlStoredCredentialValidity {
             $sessionStatus = if ($closed) { 'Pass' } elseif ($unclosed) { 'Error' } else { 'Skipped' }
             $tableRows = @($hostRows | ForEach-Object {
                 $sessionText = if ($_.SessionClosed -eq $true) { 'Yes' } elseif ($_.SessionClosed -eq $false) { 'No' } else { 'Unverified' }
-                [PSCustomObject][Ordered]@{ Account = $_.Account; 'Session Closed' = $sessionText; Detail = $_.Detail; Status = $_.Status }
+                $fields = [Ordered]@{ Account = $_.Account; 'Session Closed' = $sessionText; Detail = $_.Detail; Status = $_.Status }
+                if ($_.HostId) { $fields['Host ID'] = $_.HostId }
+                [PSCustomObject]$fields
             })
             $null = $sb.Append('<details class="host-details"><summary>').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $target.HostName))
             $null = $sb.Append((Format-VcfUpgradePrecheckHtmlFindingBadge -Label $statusLabel -Status $credentialStatus))
@@ -906,7 +909,7 @@ function Format-VcfUpgradePrecheckHtmlVsanHealthCluster {
     $null = $sb.Append('</summary><div class="host-cluster-body">')
 
     $subTaskText = if ($overall) { (@($overall.SubTasks) | Where-Object { $_ }) -join '; ' } else { '' }
-    if ($overall -and $overall.Status -ne 'Pass' -and $overall.Detail) {
+    if ($overall -and $overall.Detail -and ($overall.Status -ne 'Pass' -or $tests.Count -eq 0)) {
         $null = $sb.Append('<div class="rows-caption">').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $overall.Detail)).Append('</div>')
     }
     if ($subTaskText -and $subTaskText -ne 'N/A') {
@@ -957,7 +960,15 @@ function Format-VcfUpgradePrecheckHtmlVsanHealth {
     $collectionRows = @($rowList | Where-Object { $_.Assessment -eq 'Overall/category collection' })
     $coverageRows = @($rowList | Where-Object { $_.Assessment -eq 'Supplemental coverage' })
     $clusters = [Ordered]@{}
-    foreach ($row in @($rowList | Where-Object { $_.Assessment -notin @('Supplemental coverage', 'Overall/category collection') })) {
+    foreach ($resultRow in @($rowList | Where-Object { $_.Assessment -notin @('Supplemental coverage', 'Overall/category collection') })) {
+        $row = $resultRow
+        if (-not $row.Assessment -and $row.PSObject.Properties['OverallHealthStatus']) {
+            $row = [PSCustomObject]@{
+                ClusterName = $resultRow.ClusterName; Assessment = 'Overall/category health'
+                Status = ConvertTo-VcfUpgradePrecheckVsanOverallStatusLabel -Status $resultRow.OverallHealthStatus
+                Detail = $resultRow.OverallHealthDescription; SubTasks = $resultRow.SubTasks
+            }
+        }
         $name = if ($row.ClusterName) { [String]$row.ClusterName } else { 'Not tied to a cluster' }
         if (-not $clusters.Contains($name)) {
             $clusters[$name] = [PSCustomObject]@{ HostName = $name; Rows = [System.Collections.Generic.List[Object]]::new(); Overall = $null; Tests = [System.Collections.Generic.List[Object]]::new(); Status = '' }

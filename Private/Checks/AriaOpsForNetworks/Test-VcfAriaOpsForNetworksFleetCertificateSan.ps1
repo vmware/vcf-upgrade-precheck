@@ -174,7 +174,7 @@ function Get-VcfUpgradePrecheckNetworksCollectorGuestCertificate {
         .PARAMETER Address
         The collector address reported by inventory.
         .PARAMETER Context
-        Current PreCheck context.
+        Current VCF Upgrade PreCheck context.
         .PARAMETER Endpoint
         Networks endpoint with guest operations configured.
         .PARAMETER Fqdn
@@ -198,20 +198,42 @@ function Get-VcfUpgradePrecheckNetworksCollectorGuestCertificate {
 
     $shortName = ($Fqdn -split '\.', 2)[0]
     $matchingNames = @($Fqdn, $shortName)
-    $vmNames = @($Endpoint.VmNamesCollectorAppliances | Where-Object { $_ -in $matchingNames } | Select-Object -Unique)
-    if ($vmNames.Count -ne 1) {
-        throw [System.InvalidOperationException]::new("Configure one collector VM name matching '$Fqdn' or '$shortName' for guest certificate verification.")
+    $defaultGroup = [PSCustomObject]@{ VCenterFqdn = $Endpoint.VCenterFqdn; VmNames = $Endpoint.VmNamesCollectorAppliances }
+    $collectorTargets = @(foreach ($group in @($defaultGroup) + @($Endpoint.ProxyVCenterGroups)) {
+        foreach ($name in @($group.VmNames | Where-Object { $_ -in $matchingNames } | Select-Object -Unique)) {
+            [PSCustomObject]@{ VmName = $name; Group = $group }
+        }
+    })
+    if ($collectorTargets.Count -eq 0 -or ($collectorTargets | Group-Object { $_.Group.VCenterFqdn } | Where-Object Count -gt 1)) {
+        throw [System.InvalidOperationException]::new("Configure one collector VM name matching '$Fqdn' or '$shortName' per vCenter for guest certificate verification.")
     }
-    $vmName = $vmNames[0]
-    $vCenterKey = $Endpoint.VCenterFqdn.ToLowerInvariant()
+    if ($collectorTargets.Count -gt 1) {
+        $collectorTargets = @(foreach ($match in $collectorTargets) {
+            $group = $match.Group
+            try {
+                Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $group.VCenterFqdn -AriaVCenterUsername $group.VCenterUsername
+                $vms = @(Get-VcfUpgradePrecheckVM -Server $group.VCenterFqdn -VmName $match.VmName)
+                if ($vms.Count -eq 1 -and $Address.ToString() -in $vms[0].Guest.IPAddress) { $match }
+            } catch {
+                Write-LogMessage -Type DEBUG -Message "Cannot verify collector VM `"$($match.VmName)`" on vCenter `"$($group.VCenterFqdn)`": $($_.Exception.Message)"
+            }
+        })
+        if ($collectorTargets.Count -ne 1) {
+            throw [System.InvalidOperationException]::new("Cannot verify which vCenter hosts collector '$Fqdn' at $Address. Check the VM assignments and VMware Tools addresses.")
+        }
+    }
+    $vmName = $collectorTargets[0].VmName
+    $hostingGroup = $collectorTargets[0].Group
+    $server = $hostingGroup.VCenterFqdn
+    $vCenterKey = $server.ToLowerInvariant()
     $vmKey = "$vCenterKey|$($vmName.ToLowerInvariant())"
     $sharedCredential = $Context.AriaVCenterRootCredentials[$vCenterKey]
     if (-not $Context.AriaVmRootCredentials.ContainsKey($vmKey) -and (-not $sharedCredential -or $sharedCredential.UserName -ne 'support')) {
         throw [System.InvalidOperationException]::new("Supply the shell credential for collector VM '$vmName' to verify its installed certificate.")
     }
-    $credential = Get-VcfUpgradePrecheckAriaVCenterRootCredential -Context $Context -Fqdn $Endpoint.VCenterFqdn -VmName $vmName -Username support
-    Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $Endpoint.VCenterFqdn
-    $result = Invoke-VcfApplianceCommand -Credential $credential -Server $Endpoint.VCenterFqdn -VmName $vmName `
+    $credential = Get-VcfUpgradePrecheckAriaVCenterRootCredential -Context $Context -Fqdn $server -VmName $vmName -Username support
+    Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $server -AriaVCenterUsername $hostingGroup.VCenterUsername
+    $result = Invoke-VcfApplianceCommand -Credential $credential -Server $server -VmName $vmName `
         -ScriptText 'hostname -I && sudo openssl x509 -in /etc/nginx/ssl/vnera.com.crt -outform PEM'
     if (-not $result.Success) {
         throw [System.InvalidOperationException]::new("Could not read the installed nginx certificate on collector VM `"$vmName`": $($result.ErrorMessage)")
@@ -235,7 +257,7 @@ function Get-VcfUpgradePrecheckNetworksNodeSanResult {
         .DESCRIPTION
         Checks for literal DNS and IP SAN entries on the individual node certificate.
         .PARAMETER Context
-        Current PreCheck context.
+        Current VCF Upgrade PreCheck context.
         .PARAMETER Endpoint
         Networks endpoint, when configured for guest certificate collection.
         .PARAMETER Node
@@ -283,26 +305,26 @@ function Get-VcfUpgradePrecheckNetworksNodeSanResult {
             $leaf = Get-VcfUpgradePrecheckPresentedHttpsCertificate -HostName $addresses[0].ToString()
         } catch {
             if ($row.Role -ne 'PROXY_VM') { throw }
-            $httpsError = $_.Exception.Message
+            $row.HttpsDetail = $_.Exception.Message
             $transportError = $_.Exception.GetBaseException()
-            if ($transportError -is [Net.Sockets.SocketException] -and $transportError.SocketErrorCode -eq [Net.Sockets.SocketError]::ConnectionRefused) {
-                $httpsError = 'HTTPS connection refused on TCP 443. No listener was reachable.'
+            if ($transportError -is [TimeoutException] -or
+                ($transportError -is [Net.Sockets.SocketException] -and $transportError.SocketErrorCode -eq [Net.Sockets.SocketError]::ConnectionRefused)) {
+                $row.HttpsDetail = 'Collector HTTPS is unavailable. TCP 443 is disabled by default. [Broadcom KB 459579](https://knowledge.broadcom.com/external/article/459579).'
             }
             if (-not $Endpoint.VCenterFqdn) {
-                $row.Detail = "Could not verify certificate SANs: $httpsError Collector HTTPS on TCP 443 depends on its webhook configuration. Configure collector GuestOS access to verify the installed certificate."
+                $row.Detail = 'Configure collector guest access to verify the installed certificate.'
                 return $row
             }
             try {
                 $leaf = Get-VcfUpgradePrecheckNetworksCollectorGuestCertificate -Address $addresses[0] -Context $Context -Endpoint $Endpoint -Fqdn $row.Fqdn
-                $row.HttpsDetail = "$httpsError The SAN check used the installed certificate."
             } catch {
-                $row.Detail = "Could not verify certificate SANs: $httpsError Guest certificate read: $($_.Exception.Message)"
+                $row.Detail = "Could not verify the installed certificate. $($_.Exception.Message)"
                 return $row
             }
         }
         $extension = $leaf.Extensions['2.5.29.17']
         if (-not $extension) {
-            $row.Detail = 'The certificate has no Subject Alternative Name extension.'
+            $row.Detail = 'The certificate has no SANs.'
             return $row
         }
         $san = [System.Security.Cryptography.X509Certificates.X509SubjectAlternativeNameExtension]::new($extension.RawData, $extension.Critical)

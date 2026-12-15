@@ -42,7 +42,7 @@ function Test-VcfAriaOpsCollectorStatus {
         - Pass: Returns 'Pass' for a target if every collector reports State 'UP'.
         - Fail: Returns 'Fail' for a target if one or more collectors report State 'DOWN'.
         - Fail: Returns 'Fail' for a target if connecting or querying it fails, or the API
-          returns no collector data.
+          returns missing or incomplete collector inventory.
 
         Builds a detailed breakdown table ('Rows') of every collector's Name, HostName, State,
         and LastHeartbeat. HostName is resolved via Resolve-VcfUpgradePrecheckAriaOpsCollectorFqdn, which
@@ -86,7 +86,8 @@ function Test-VcfAriaOpsCollectorStatus {
 
         if ($target.ConnectError) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
-                -TargetComponent $target.Fqdn -Exception $target.ConnectError `
+                -TargetComponent $target.Fqdn -Remediation "Verify network access and the configured Operations credentials for $($target.Fqdn), then rerun the check." `
+                -Exception $target.ConnectError `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
@@ -96,15 +97,17 @@ function Test-VcfAriaOpsCollectorStatus {
         } catch {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
+                -Remediation "Verify that the scan account can read the collector inventory on $($target.Fqdn), then rerun the check." `
                 -Exception "Failed to query $component for collector status: $($_.Exception.Message)" `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
 
-        $collectors = @($response.Collector)
-        if ($collectors.Count -eq 0) {
+        $collectors = @($response.Collector | Where-Object { $null -ne $_ })
+        if ($response.Collector -isnot [Collections.IList] -or $collectors.Count -eq 0) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
+                -Remediation "Verify that the scan account can read the collector inventory on $($target.Fqdn), then rerun the check." `
                 -Exception "No collector data returned from the $component API." `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
@@ -133,6 +136,10 @@ function Test-VcfAriaOpsCollectorStatus {
             }
         })
 
+        if ($null -in $response.Collector) {
+            $status = 'Fail'
+            $detail = "Aria Operations returned incomplete collector inventory. $detail"
+        }
         New-VcfUpgradePrecheckResult -CheckId $checkId -Status $status `
             -TargetComponent $target.Fqdn -Detail $detail -Rows $rows `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component

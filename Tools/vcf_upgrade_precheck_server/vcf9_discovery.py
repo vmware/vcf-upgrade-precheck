@@ -33,6 +33,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 from vcf_upgrade_precheck_server.json_utils import _extract_json_object
@@ -52,6 +53,7 @@ CONNECTION_ERROR_TERMS = (
 )
 REQUEST_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 DISCOVERY_TIMEOUT_SECONDS = 120
+MAX_EARLY_CANCELLATIONS = 2048
 CHILD_ENV_NAMES = ("PATH", "PATHEXT", "PSModulePath", "HOME", "USERPROFILE", "USERNAME", "USERDOMAIN",
                    "APPDATA", "LOCALAPPDATA", "ProgramData", "TEMP", "TMP", "TMPDIR", "SystemRoot",
                    "windir", "ComSpec", "LANG", "LC_ALL")
@@ -62,12 +64,18 @@ def validate_discovery_request(stage: str, body: dict) -> str:
         return "Discovery request must be a JSON object."
     fqdn = body.get("fqdn")
     username = body.get("username")
+    environment_type = body.get("environmentType", "VCF9")
+    if environment_type not in ("VCF9", "VCF9.1"):
+        return "Select VCF 9.0 or VCF 9.1 discovery."
     if not isinstance(fqdn, str) or not FQDN_PATTERN.fullmatch(fqdn) or ".." in fqdn:
         return "Enter a valid appliance FQDN."
     if stage == "Operations" and (not isinstance(username, str) or not username.strip()
                                   or username.startswith(("-", "/"))):
         return "Enter a valid VCF Operations username."
-    if stage == "Fleet" and username not in (None, "", "admin@local"):
+    if stage == "Fleet" and environment_type == "VCF9.1" and (
+            not isinstance(username, str) or not username.strip() or username.strip().startswith(("-", "/"))):
+        return "Enter a valid management VSP username."
+    if stage == "Fleet" and environment_type == "VCF9" and username not in (None, "", "admin@local"):
         return "Fleet Manager username is fixed at admin@local."
     if not isinstance(body.get("password"), str) or not body["password"]:
         return "Enter the appliance password."
@@ -76,15 +84,18 @@ def validate_discovery_request(stage: str, body: dict) -> str:
     return ""
 
 
-def _public_discovery_error(stage: str, fqdn: str, detail: str, password: str = "") -> str:
+def _public_discovery_error(stage: str, fqdn: str, detail: str, password: str = "",
+                            environment_type: str = "VCF9") -> str:
     normalized = detail.casefold()
     product = "VCF Operations" if stage == "Operations" else "VCF Fleet Manager"
+    if stage == "Fleet" and environment_type == "VCF9.1":
+        product = "VCF Fleet Lifecycle"
     logged_detail = detail.replace(password, "<redacted>") if password else detail
     logger.error("%s discovery failed for %s: %s", product, fqdn, logged_detail)
     if "required powercli command 'connect-vcfopsserver' is unavailable" in normalized:
         return ("Required PowerCLI command 'Connect-VcfOpsServer' is unavailable. "
                 "Repair the VMware.Sdk.Vcf.Ops module in the VCF.PowerCLI installation, "
-                "then restart PreCheck. See the server log for import and repair steps.")
+                "then restart VCF Upgrade PreCheck. See the server log for import and repair steps.")
     if TLS_ERROR_PATTERN.search(normalized):
         return f"Could not verify the certificate for {product} at {fqdn}. Check the trusted CA or lab TLS setting."
     if AUTH_ERROR_PATTERN.search(normalized):
@@ -92,9 +103,11 @@ def _public_discovery_error(stage: str, fqdn: str, detail: str, password: str = 
     if stage == "Operations" and "no registered sddc manager endpoints" in normalized:
         return "No SDDC Managers are registered with this VCF Operations instance."
     if stage == "Operations" and "9.1.x is not supported" in normalized:
-        return "VCF Operations 9.1.x is not supported. This discovery flow supports VCF Operations 9.0.x only."
+        return "Select the VCF 9.1 environment type for this VCF Operations instance."
     if stage == "Operations" and "this discovery stage supports 9.0" in normalized:
         return "This discovery flow supports VCF Operations 9.0 only."
+    if stage == "Operations" and "this discovery stage supports 9.1" in normalized:
+        return "Select a VCF Operations 9.1.x instance for post-upgrade health checks."
     if any(term in normalized for term in CONNECTION_ERROR_TERMS):
         return f"Could not connect to {product} at {fqdn}. Check the FQDN and network connection, then try again."
     return f"{product} at {fqdn} returned an unexpected error. See the server log for details."
@@ -104,15 +117,22 @@ class Vcf9DiscoveryProcesses:
     def __init__(self):
         self._lock = threading.Lock()
         self._processes = {}
+        self._early_cancellations = {}
 
     def cancel(self, request_id: str) -> bool:
         with self._lock:
+            if request_id not in self._early_cancellations and len(self._early_cancellations) >= MAX_EARLY_CANCELLATIONS:
+                self._early_cancellations.pop(next(iter(self._early_cancellations)))
+            self._early_cancellations[request_id] = time.monotonic() + DISCOVERY_TIMEOUT_SECONDS
             if request_id not in self._processes:
-                return False
+                return True
             process = self._processes[request_id]
             self._processes[request_id] = False
         if process:
-            process.terminate()
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
         return True
 
     def discover(self, stage: str, body: dict, module_path: Path, allow_insecure_tls: bool,
@@ -127,12 +147,19 @@ class Vcf9DiscoveryProcesses:
         if base_directory is not None:
             child_env["VcfUpgradePrecheckBaseDirectory"] = str(base_directory)
         parameters = {"Stage": stage, "Fqdn": body["fqdn"]}
-        if stage == "Operations":
-            parameters["Username"] = body["username"]
+        environment_type = body.get("environmentType", "VCF9")
+        if environment_type == "VCF9.1":
+            parameters["EnvironmentType"] = environment_type
+        if stage == "Operations" or environment_type == "VCF9.1":
+            parameters["Username"] = body["username"].strip()
         child_env = powershell_script_env(child_env, DISCOVERY_SCRIPT, parameters)
         with self._lock:
             if body["requestId"] in self._processes:
                 raise ValueError("Discovery request ID is already active.")
+            cancelled_until = self._early_cancellations.get(body["requestId"], 0)
+            if cancelled_until > time.monotonic():
+                return {"success": False, "error": "Discovery cancelled."}
+            self._early_cancellations.pop(body["requestId"], None)
             self._processes[body["requestId"]] = None
         try:
             process = subprocess.Popen(POWERSHELL_SCRIPT_COMMAND, env=child_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -169,7 +196,7 @@ class Vcf9DiscoveryProcesses:
             return {"success": False, "error": "Discovery did not return a usable result."}
         if not result.get("success"):
             return {"success": False, "error": _public_discovery_error(
-                stage, body["fqdn"], str(result.get("error") or ""), password)}
+                stage, body["fqdn"], str(result.get("error") or ""), password, environment_type)}
         if process.returncode != 0:
             logger.error("%s discovery process exited with code %s.", stage, process.returncode)
             return {"success": False, "error": "Discovery did not complete successfully."}

@@ -33,25 +33,28 @@
     Accepts execution parameters via command-line arguments and reads SDDC Manager
     credential secrets from stdin for server launches or from the direct-launch environment (`VCF_UPGRADE_PRECHECK_SDDC_PASSWORD`
     and `VCF_UPGRADE_PRECHECK_ROOT_PASSWORD`). For `-EnvironmentType vSphere` it reads
-    `VCF_UPGRADE_PRECHECK_VCENTER_PASSWORD` (SSO), `VCF_UPGRADE_PRECHECK_ROOT_PASSWORD` (vCenter root) and, when an NSX
-    Manager is supplied, `VCF_UPGRADE_PRECHECK_NSX_PASSWORD` instead of `VCF_UPGRADE_PRECHECK_SDDC_PASSWORD`.
+    `VCF_UPGRADE_PRECHECK_VCENTER_PASSWORD` (SSO) and `VCF_UPGRADE_PRECHECK_ROOT_PASSWORD` (vCenter root).
+    Optional NSX Manager and Import destination passwords use `VCF_UPGRADE_PRECHECK_NSX_PASSWORD` and
+    `VCF_UPGRADE_PRECHECK_SDDC_PASSWORD`, respectively.
 
     Converts plaintext credentials to SecureString objects, executes prechecks via `Invoke-VcfUpgradePrecheck`,
     and releases credential references upon completion.
 
     Exit codes:
-    - 0: Precheck completed with no blocking failures.
-    - 1: Precheck completed with one or more blocking failures.
-    - 2: Precheck execution terminated unexpectedly due to an unhandled exception.
+    - 0: The scan completed with no blocking failures.
+    - 1: The scan completed with one or more blocking failures.
+    - 2: The scan ended early due to an unhandled exception.
 
     .PARAMETER EnvironmentType
     'VCF5' (default) or 'vSphere'. Forwarded to `Invoke-VcfUpgradePrecheck`.
 
     .PARAMETER SddcManagerFqdn
-    Fully qualified domain name of the SDDC Manager appliance. Required for VCF5. Forwarded to `Invoke-VcfUpgradePrecheck`.
+    Fully qualified domain name of the SDDC Manager appliance. Required for VCF5. For a saved vSphere
+    Import environment, optionally identifies the destination for the placement check.
 
     .PARAMETER SddcManagerUser
-    Username for SDDC Manager authentication. Required for VCF5. Forwarded to `Invoke-VcfUpgradePrecheck`.
+    Username for SDDC Manager authentication. Required for VCF5. For a vSphere Import destination,
+    supply the username and the SDDC Manager password together.
 
     .PARAMETER VCenterFqdn
     vSphere only. FQDN of the vCenter to check. Forwarded to `Invoke-VcfUpgradePrecheck`.
@@ -152,6 +155,14 @@
     .PARAMETER SnapshotAgeCriticalHours
     Oldest snapshot age critical limit in hours (default 168).
 
+    .PARAMETER VmwareToolsMinimumVersionsJson
+    Shared VMware Tools minimum versions as a JSON object keyed by major release family.
+
+    .PARAMETER VmHardwareMinimumVersion
+    Minimum virtual hardware version. Zero uses the bundled ESX 9.1 baseline.
+    .PARAMETER WarnOnE1000Adapters
+    Include E1000 and E1000e adapters in the VM network adapter performance review.
+
     .PARAMETER AriaOpsAlertLookbackDays
     Forwarded to Invoke-VcfUpgradePrecheck's own -AriaOpsAlertLookbackDays. 0 (default) leaves the
     'Aria Operations Open Alerts' and 'NSX Manager Open Alarms' checks on their built-in 30-day window.
@@ -197,7 +208,10 @@ Param (
     [Parameter(Mandatory = $false)] [ValidateRange(1, 32)] [Int]$SnapshotCountCritical = 10,
     [Parameter(Mandatory = $false)] [ValidateRange(1, 999)] [Int]$SnapshotAgeWarningHours = 72,
     [Parameter(Mandatory = $false)] [ValidateRange(1, 999)] [Int]$SnapshotAgeCriticalHours = 168,
-    [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [Int]$AriaOpsAlertLookbackDays = 0
+    [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [Int]$AriaOpsAlertLookbackDays = 0,
+    [Parameter()] [ValidateRange(0, [Int]::MaxValue)] [Int]$VmHardwareMinimumVersion = 0,
+    [Parameter()] [ValidateNotNullOrEmpty()] [String]$VmwareToolsMinimumVersionsJson = '{}',
+    [Parameter()] [Switch]$WarnOnE1000Adapters
 )
 
 if ($env:VCF_UPGRADE_PRECHECK_MEMORY_JOB_GATE) {
@@ -209,6 +223,7 @@ if ($env:VCF_UPGRADE_PRECHECK_MEMORY_JOB_GATE) {
 }
 
 . (Join-Path -Path $PSScriptRoot -ChildPath 'Read-VcfUpgradePrecheckLauncherCredentialInput.ps1')
+$browserLaunch = $env:VCF_UPGRADE_PRECHECK_CREDENTIAL_STDIN -ceq '1'
 $launcherSecrets = Read-VcfUpgradePrecheckLauncherCredentialInput -Name @(
     'VCF_UPGRADE_PRECHECK_ARIAAUTOMATION_CREDENTIALS_JSON',
     'VCF_UPGRADE_PRECHECK_ARIAOPSFORLOGS_CREDENTIALS_JSON',
@@ -260,8 +275,9 @@ if (-not [String]::IsNullOrWhiteSpace($envModulePsd1) -and (Test-Path -LiteralPa
 }
 try {
     Import-Module -Name $modulePath -Force -ErrorAction Stop
+    Initialize-VcfUpgradePrecheckLauncherCertificatePolicy -BrowserLaunch:$browserLaunch
 } catch {
-    Write-Host "ERROR: Could not load the VcfUpgradePrecheck module from `"$modulePath`": $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "ERROR: Could not initialize VcfUpgradePrecheck from `"$modulePath`": $($_.Exception.Message)" -ForegroundColor Red
     exit 1
 }
 
@@ -398,6 +414,13 @@ try {
         $invokeParams['VCenterFqdn'] = $VCenterFqdn
         $invokeParams['VCenterUser'] = $VCenterUser
         $invokeParams['VCenterPassword'] = $sddcPassword
+        $importPassword = $launcherSecrets['VCF_UPGRADE_PRECHECK_SDDC_PASSWORD']
+        if ($SddcManagerFqdn -and $SddcManagerUser -and $importPassword) {
+            $invokeParams['SddcManagerFqdn'] = $SddcManagerFqdn
+            $invokeParams['SddcManagerUser'] = $SddcManagerUser
+            $invokeParams['SddcManagerPassword'] = ConvertTo-SecureString -String $importPassword -AsPlainText -Force
+            $importPassword = $null
+        }
         if ($rootPassword) {
             $invokeParams['VCenterRootPassword'] = $rootPassword
         }
@@ -471,6 +494,9 @@ try {
     $invokeParams['SnapshotCountCritical'] = $SnapshotCountCritical
     $invokeParams['SnapshotAgeWarningHours'] = $SnapshotAgeWarningHours
     $invokeParams['SnapshotAgeCriticalHours'] = $SnapshotAgeCriticalHours
+    $invokeParams['VmHardwareMinimumVersion'] = $VmHardwareMinimumVersion
+    $invokeParams['VmwareToolsMinimumVersions'] = ConvertFrom-Json -InputObject $VmwareToolsMinimumVersionsJson -ErrorAction Stop
+    $invokeParams['WarnOnE1000Adapters'] = $WarnOnE1000Adapters.IsPresent
     if ($AriaOpsAlertLookbackDays -gt 0) {
         $invokeParams['AriaOpsAlertLookbackDays'] = $AriaOpsAlertLookbackDays
     }

@@ -411,8 +411,55 @@ def _esx_io_lifecycle_problems(data, rule):
     return problems
 
 
+def _vmware_tools_matrix_problems(data, rule):
+    if (
+        not isinstance(data, dict)
+        or not _is_integer(data.get("toolsProductId"))
+        or data["toolsProductId"] != 139
+        or not isinstance(data.get("targets"), dict)
+    ):
+        return ["Expected a VMware Tools matrix with toolsProductId 139 and a targets object."]
+    for target, minimum in rule["minTargetReleases"].items():
+        releases = data["targets"].get(target)
+        if not isinstance(releases, list) or len(releases) < minimum:
+            return [f"{target} must contain at least {minimum} target releases."]
+        target_ids = set()
+        for release in releases:
+            if (
+                not isinstance(release, dict)
+                or not _is_integer(release.get("id"))
+                or release["id"] <= 0
+                or release["id"] in target_ids
+                or not _is_text(release.get("version"))
+            ):
+                return [f"{target} contains an invalid or duplicate target release."]
+            release_id = release["id"]
+            target_ids.add(release_id)
+            tools = release.get("tools")
+            minimum_tools = rule["minToolsReleases"]
+            if not isinstance(tools, list) or len(tools) < minimum_tools:
+                return [f"{target} release {release_id} must contain at least {minimum_tools} Tools releases."]
+            tools_ids = set()
+            for cell in tools:
+                if (
+                    not isinstance(cell, dict)
+                    or not _is_integer(cell.get("id"))
+                    or cell["id"] <= 0
+                    or cell["id"] in tools_ids
+                    or not _is_text(cell.get("version"))
+                    or not _is_integer(cell.get("status"))
+                    or cell["status"] not in (1, 2, 3, 4)
+                    or "footnotes" not in cell
+                    or (cell["footnotes"] is not None and not isinstance(cell["footnotes"], str))
+                ):
+                    return [f"{target} release {release_id} contains an invalid or duplicate Tools release."]
+                tools_ids.add(cell["id"])
+    return []
+
+
 _KIND_CHECKS = {
     "productMatrix": _product_matrix_problems,
+    "vmwareToolsMatrix": _vmware_tools_matrix_problems,
     "aliasMap": _alias_map_problems,
     "cpuSeriesList": _cpu_series_problems,
     "cpuDeprecationList": _cpu_deprecation_problems,
@@ -445,20 +492,21 @@ def dataset_problems(dataset, file_name, content, contract):
     return [f"{dataset}/{file_name}: {problem}" for problem in found]
 
 
-def bundle_content_problems(files, contract):
+def bundle_content_problems(files, contract, *, allow_unknown_files=False):
     """Return the problems found in a whole bundle: files maps 'datasets/<Dataset>/<File>' to content.
 
-    Every file the contract lists must be present and valid and no other file may be present, so a bundle
-    is either entirely usable or not used at all."""
+    Required files must be present and known files must be valid. Publishers also reject unknown files."""
     problems = []
     expected = set()
     for dataset, rules in contract["datasets"].items():
-        for file_name in rules:
+        for file_name, rule in rules.items():
             path = f"datasets/{dataset}/{file_name}"
             expected.add(path)
             if path not in files:
-                problems.append(f"{path} is required by the contract but is not in the bundle.")
+                if rule.get("optional") is not True:
+                    problems.append(f"{path} is required by the contract but is not in the bundle.")
             else:
                 problems.extend(dataset_problems(dataset, file_name, files[path], contract))
-    problems.extend(f"{path} is not described by the interop data contract." for path in sorted(set(files) - expected))
+    if not allow_unknown_files:
+        problems.extend(f"{path} is not described by the interop data contract." for path in sorted(set(files) - expected))
     return problems

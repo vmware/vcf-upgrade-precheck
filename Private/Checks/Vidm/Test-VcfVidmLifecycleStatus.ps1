@@ -92,7 +92,8 @@ function Test-VcfVidmLifecycleStatus {
         if ($targets.Count -gt 1) { $resultDisplayName = "$DisplayName ($($target.Name))" }
         $targetArgs = @{ TargetComponent = $target.Fqdn; DisplayName = $resultDisplayName }
         if ($target.ConnectError) {
-            New-VcfUpgradePrecheckResult @resultArgs @targetArgs -Status Error -Detail $detail -Exception $target.ConnectError -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @resultArgs @targetArgs -Status Error -Detail $detail -Remediation "Verify network access and the configured VMware Identity Manager credentials for $($target.Fqdn), then rerun the check." `
+                -Exception $target.ConnectError -CompletedAt (Get-Date)
             continue
         }
         try {
@@ -102,6 +103,7 @@ function Test-VcfVidmLifecycleStatus {
             }
         } catch {
             New-VcfUpgradePrecheckResult @resultArgs @targetArgs -Status Error -Detail $detail `
+                -Remediation "Verify that the scan account can read the installed VMware Identity Manager version on $($target.Fqdn), then rerun the check." `
                 -Exception "Failed to query $component for its version: $($_.Exception.Message)" -CompletedAt (Get-Date)
             continue
         }

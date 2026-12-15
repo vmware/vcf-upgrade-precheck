@@ -62,7 +62,8 @@ function Get-VcfUpgradePrecheckVidmShellPasswordEvaluation {
         [Parameter(Mandatory = $false)] [ValidateRange(1, 365)] [Int]$WarningThresholdDays = 30
     )
 
-    $remediation = 'Change the shell account password on each appliance node, or run `sudo chage -M 99999 <user>` to stop it from expiring.'
+    $verifyExpiry = 'Verify password expiry for the reported shell account on the affected appliance before changing the password.'
+    $rotatePassword = 'Rotate the reported shell account password on the affected appliance, verify access, and rerun the check.'
     $result = Invoke-VcfUpgradePrecheckVidmDiagnosticApi -Session $Session -Metric 'userpasswordexpirationcheck'
     $rows = [System.Collections.Generic.List[PSCustomObject]]::new()
     $details = [System.Collections.Generic.List[String]]::new()
@@ -74,26 +75,30 @@ function Get-VcfUpgradePrecheckVidmShellPasswordEvaluation {
         $expiryDate = ConvertFrom-VcfUpgradePrecheckVidmDiagnosticDate -Value "$($point.value)"
         $expirationDate = "$($point.value)"
         $daysRemaining = 'N/A'
+        $action = ''
         if ($null -ne $expiryDate) {
             $verdict = Get-VcfUpgradePrecheckVidmExpiryVerdict -ExpiryDate $expiryDate -Kind Password -Subject $subject -WarningThresholdDays $WarningThresholdDays
             $status = $verdict.Status
             $detail = $verdict.Detail
             $daysRemaining = $verdict.DaysRemaining
+            if ($status -in @('Fail', 'Warning')) { $action = $rotatePassword }
         } elseif ("$($point.value)" -eq 'Never') {
             $status = 'Pass'
             $detail = "$subject does not expire."
         } else {
             $status = 'Fail'
             $detail = "$subject has an expiry the appliance could not determine (`"$($point.value)`")."
+            $action = $verifyExpiry
         }
-        $rows.Add([PSCustomObject]@{ Account = $account; ExpirationDate = $expirationDate; DaysRemaining = $daysRemaining; Status = $status })
+        $rows.Add([PSCustomObject]@{ Account = $account; ExpirationDate = $expirationDate; DaysRemaining = $daysRemaining; Status = $status; Action = $action })
         $details.Add($detail)
     }
 
     if ($rows.Count -eq 0) {
-        return [PSCustomObject]@{ Status = 'Fail'; Detail = 'The appliance returned no shell account password expiry data.'; Rows = @(); Remediation = $remediation }
+        return [PSCustomObject]@{ Status = 'Fail'; Detail = 'The appliance returned no shell account password expiry data.'; Rows = @(); Remediation = 'Verify password expiry for root and sshuser on the affected appliance. Restore diagnostic access and rerun the check.' }
     }
     $overall = Get-VcfUpgradePrecheckVidmWorstStatus -Status @($rows | ForEach-Object { $_.Status })
+    $remediation = ($rows.Action | Where-Object { $_ } | Select-Object -Unique) -join ' '
     return [PSCustomObject]@{ Status = $overall; Detail = ($details.ToArray() -join ' '); Rows = $rows.ToArray(); Remediation = $remediation }
 }
 function Test-VcfVidmRootPasswordExpiration {

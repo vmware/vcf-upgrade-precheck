@@ -120,7 +120,7 @@ function Test-VcfVcenterCheckHost {
                 ConnectionState = [String]$_.ConnectionState
                 Status          = $status
             }
-            $unavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -VMHost $_
+            $unavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -Server $VCenterFqdn -VMHost $_
             if ($unavailableReason) {
                 $row.Status = 'Skipped'
                 $row['NextStep'] = $unavailableReason

@@ -450,7 +450,7 @@ function Test-VcfUpgradePrecheckInteropEsxIoList {
             $problems.Add("Entry $index has no Uuid.")
         } elseif ($entry.Model -isnot [String] -or [String]::IsNullOrWhiteSpace($entry.Model)) {
             $problems.Add("'$($entry.Uuid)' has no Model.")
-        } elseif ($entry.SupportedEsx -isnot [Object[]] -or $entry.SupportedEsx.Count -eq 0 -or @($entry.SupportedEsx | Where-Object { $_ -isnot [String] -or $_ -notmatch '^[0-9]+\.[0-9]+\z' }).Count -gt 0) {
+        } elseif ($entry.SupportedEsx -isnot [Object[]] -or $entry.SupportedEsx.Count -eq 0 -or $entry.SupportedEsx.Where({ $_ -isnot [String] -or $_ -notmatch '^[0-9]+\.[0-9]+\z' }, 'First').Count -gt 0) {
             $problems.Add("'$($entry.Uuid)' has SupportedEsx that is not a non-empty list of major.minor versions.")
         } elseif ($entry.Releases -isnot [PSCustomObject]) {
             $problems.Add("'$($entry.Uuid)' has Releases that is not an object.")
@@ -496,11 +496,11 @@ function Test-VcfUpgradePrecheckInteropEsxServerList {
             $problems.Add("'$($entry.Uuid)' has no Vendor.")
         } elseif ($entry.Model -isnot [String] -or [String]::IsNullOrWhiteSpace($entry.Model)) {
             $problems.Add("'$($entry.Uuid)' has no Model.")
-        } elseif ($entry.SupportedEsx -isnot [Object[]] -or $entry.SupportedEsx.Count -eq 0 -or @($entry.SupportedEsx | Where-Object { $_ -isnot [String] -or $_ -notmatch '^[0-9]+\.[0-9]+\z' }).Count -gt 0) {
+        } elseif ($entry.SupportedEsx -isnot [Object[]] -or $entry.SupportedEsx.Count -eq 0 -or $entry.SupportedEsx.Where({ $_ -isnot [String] -or $_ -notmatch '^[0-9]+\.[0-9]+\z' }, 'First').Count -gt 0) {
             $problems.Add("'$($entry.Uuid)' has SupportedEsx that is not a non-empty list of major.minor versions.")
-        } elseif ($entry.CpuSeries -isnot [Object[]] -or @($entry.CpuSeries | Where-Object { $_ -isnot [String] }).Count -gt 0) {
+        } elseif ($entry.CpuSeries -isnot [Object[]] -or $entry.CpuSeries.Where({ $_ -isnot [String] }, 'First').Count -gt 0) {
             $problems.Add("'$($entry.Uuid)' has CpuSeries that is not a list of text.")
-        } elseif ($entry.Bios -isnot [Object[]] -or @($entry.Bios | Where-Object { $_ -isnot [String] }).Count -gt 0) {
+        } elseif ($entry.Bios -isnot [Object[]] -or $entry.Bios.Where({ $_ -isnot [String] }, 'First').Count -gt 0) {
             $problems.Add("'$($entry.Uuid)' has Bios that is not a list of text.")
         }
         $biosByRelease = if ($null -ne $entry) { $entry.PSObject.Properties['BiosByRelease'] }
@@ -510,7 +510,7 @@ function Test-VcfUpgradePrecheckInteropEsxServerList {
             } else {
                 foreach ($listing in $biosByRelease.Value.PSObject.Properties) {
                     if ($listing.Name -notmatch '^[0-9]+\.[0-9]+(?: U[1-9][0-9]*)?\z' -or
-                        $listing.Value -isnot [Object[]] -or @($listing.Value | Where-Object { $_ -isnot [String] -or [String]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
+                        $listing.Value -isnot [Object[]] -or $listing.Value.Where({ $_ -isnot [String] -or [String]::IsNullOrWhiteSpace($_) }, 'First').Count -gt 0) {
                         $problems.Add("'$($entry.Uuid)' has an invalid BiosByRelease listing for '$($listing.Name)'.")
                         break
                     }
@@ -662,15 +662,18 @@ function Test-VcfUpgradePrecheckInteropEsxIoLifecycleList {
     $problems = [System.Collections.Generic.List[String]]::new()
     if ($Data.Count -lt $Rule.minEntries) { $problems.Add("The file has $($Data.Count) entries; at least $($Rule.minEntries) are required.") }
     $counts = @{ Restricted = 0; EndOfLife = 0 }
-    $seen = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+    $seen = [System.Collections.Generic.HashSet[ValueTuple[String, String, Int64, String]]]::new()
     $textFields = @('Driver', 'Scope', 'Status', 'DriverDisposition', 'Vendor', 'Model', 'DeviceType', 'ProductId', 'Vid', 'Did', 'Svid', 'Ssid')
     $dispositions = @('Restricted', 'Removed', 'Disabled', 'DeviceNotClaimed', 'StillClaimsDevice', 'Unspecified')
     $identityFields = @('Vid', 'Did', 'Svid', 'Ssid')
+    $statuses = @('Restricted', 'EndOfLife')
+    $driverDispositions = @('Removed', 'Disabled')
+    $scopes = @('Device', 'Driver')
     foreach ($entry in $Data) {
         if ($entry -isnot [PSCustomObject]) {
             $problems.Add('Lifecycle entry is not an object.')
         } else {
-            if ($entry.Status -isnot [String] -or $entry.Status -cnotin @('Restricted', 'EndOfLife')) { $problems.Add('Lifecycle entry has invalid Status.') } else { $counts[$entry.Status]++ }
+            if ($entry.Status -isnot [String] -or $entry.Status -cnotin $statuses) { $problems.Add('Lifecycle entry has invalid Status.') } else { $counts[$entry.Status]++ }
             foreach ($field in $textFields) {
                 if ($entry.$field -isnot [String]) { $problems.Add("Lifecycle entry has invalid $field.") }
             }
@@ -678,15 +681,20 @@ function Test-VcfUpgradePrecheckInteropEsxIoLifecycleList {
             if ($entry.Driver -isnot [String] -or $entry.Driver -cnotmatch '^[a-z][a-z0-9_]*\z') { $problems.Add('Lifecycle entry has invalid Driver.') }
             $disposition = $entry.DriverDisposition
             if ($disposition -cnotin $dispositions -or (($entry.Status -ceq 'Restricted') -ne ($disposition -ceq 'Restricted'))) { $problems.Add('Lifecycle entry has invalid DriverDisposition.') }
-            $complete = @($identityFields | Where-Object { $entry.$_ -isnot [String] -or $entry.$_ -cnotmatch '^[0-9a-f]{4}\z' }).Count -eq 0
-            $empty = @($identityFields | Where-Object { $entry.$_ -cne '' }).Count -eq 0
-            if (-not $complete -and -not ($empty -and $disposition -cin @('Removed', 'Disabled'))) { $problems.Add('Lifecycle entry has invalid PCI identity.') }
-            if ($entry.Scope -cnotin @('Device', 'Driver') -or ($entry.Scope -ceq 'Driver' -and (-not $empty -or $disposition -cnotin @('Removed', 'Disabled')))) { $problems.Add('Lifecycle entry has invalid Scope.') }
+            $complete = $true
+            $empty = $true
+            foreach ($field in $identityFields) {
+                $value = $entry.$field
+                if ($value -isnot [String] -or $value -cnotmatch '^[0-9a-f]{4}\z') { $complete = $false }
+                if ($value -cne '') { $empty = $false }
+            }
+            if (-not $complete -and -not ($empty -and $disposition -cin $driverDispositions)) { $problems.Add('Lifecycle entry has invalid PCI identity.') }
+            if ($entry.Scope -cnotin $scopes -or ($entry.Scope -ceq 'Driver' -and (-not $empty -or $disposition -cnotin $driverDispositions))) { $problems.Add('Lifecycle entry has invalid Scope.') }
             if ($entry.Scope -ceq 'Device' -and ($entry.Vendor -isnot [String] -or [String]::IsNullOrWhiteSpace($entry.Vendor) -or ([String]::IsNullOrWhiteSpace([String]$entry.Model) -and -not $complete))) { $problems.Add('Lifecycle device has no Vendor or Model.') }
             foreach ($problem in @(Test-VcfUpgradePrecheckInteropLifecycleSource -Source $entry.Source -Status $entry.Status)) { $problems.Add($problem) }
             $source = $entry.Source
             if ($source -is [PSCustomObject] -and $source.Attachment -is [String] -and $source.Sheet -is [String] -and ($source.Row -is [Int] -or $source.Row -is [Int64]) -and $entry.Scope -is [String]) {
-                $key = ConvertTo-Json -InputObject @($source.Attachment, $source.Sheet, $source.Row, $entry.Scope) -Compress
+                $key = [ValueTuple[String, String, Int64, String]]::new($source.Attachment, $source.Sheet, $source.Row, $entry.Scope)
                 if (-not $seen.Add($key)) { $problems.Add('Lifecycle entry has duplicate source location.') }
             }
         }
@@ -696,6 +704,70 @@ function Test-VcfUpgradePrecheckInteropEsxIoLifecycleList {
         if ($counts[$status.Name] -lt $status.Value) { $problems.Add("Lifecycle $($status.Name) has fewer than $($status.Value) entries.") }
     }
     return $problems.ToArray()
+}
+function Test-VcfUpgradePrecheckInteropVmwareToolsMatrix {
+
+    <#
+        .SYNOPSIS
+        Checks VMware Tools compatibility verdicts for each target product and release.
+
+        .DESCRIPTION
+        Requires distinct release IDs, sufficient coverage for both target products, and published matrix status codes.
+
+        .PARAMETER Data
+        Parsed VMware Tools compatibility JSON.
+
+        .PARAMETER Rule
+        Coverage floors from the interop data contract.
+
+        .EXAMPLE
+        Test-VcfUpgradePrecheckInteropVmwareToolsMatrix -Data $data -Rule $rule
+
+        .OUTPUTS
+        [String[]] The first validation problem, if any.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String[]])]
+    Param (
+        [Parameter(Mandatory = $true)] [AllowNull()] $Data,
+        [Parameter(Mandatory = $true)] [PSObject]$Rule
+    )
+
+    if ($Data -isnot [PSCustomObject] -or -not (Test-VcfUpgradePrecheckInteropInteger -Value $Data.toolsProductId) -or
+        $Data.toolsProductId -ne 139 -or $Data.targets -isnot [PSCustomObject]) {
+        return [String[]]@('Expected a VMware Tools matrix with toolsProductId 139 and a targets object.')
+    }
+    foreach ($target in $Rule.minTargetReleases.PSObject.Properties) {
+        $releases = $Data.targets.PSObject.Properties[$target.Name].Value
+        if ($releases -isnot [Array] -or $releases.Count -lt $target.Value) {
+            return [String[]]@("$($target.Name) must contain at least $($target.Value) target releases.")
+        }
+        $targetIds = [System.Collections.Generic.HashSet[Int64]]::new()
+        foreach ($release in $releases) {
+            if ($release -isnot [PSCustomObject] -or -not (Test-VcfUpgradePrecheckInteropInteger -Value $release.id) -or
+                $release.id -le 0 -or -not $targetIds.Add($release.id) -or $release.version -isnot [String] -or
+                [String]::IsNullOrWhiteSpace($release.version)) {
+                return [String[]]@("$($target.Name) contains an invalid or duplicate target release.")
+            }
+            if ($release.tools -isnot [Array] -or $release.tools.Count -lt $Rule.minToolsReleases) {
+                return [String[]]@("$($target.Name) release $($release.id) must contain at least $($Rule.minToolsReleases) Tools releases.")
+            }
+            $toolsIds = [System.Collections.Generic.HashSet[Int64]]::new()
+            foreach ($toolsRelease in $release.tools) {
+                if ($toolsRelease -isnot [PSCustomObject] -or ($toolsRelease.id -isnot [Int32] -and $toolsRelease.id -isnot [Int64]) -or
+                    $toolsRelease.id -le 0 -or -not $toolsIds.Add($toolsRelease.id) -or $toolsRelease.version -isnot [String] -or
+                    [String]::IsNullOrWhiteSpace($toolsRelease.version) -or
+                    ($toolsRelease.status -isnot [Int32] -and $toolsRelease.status -isnot [Int64]) -or
+                    $toolsRelease.status -lt 1 -or $toolsRelease.status -gt 4 -or
+                    -not $toolsRelease.PSObject.Properties['footnotes'] -or
+                    ($null -ne $toolsRelease.footnotes -and $toolsRelease.footnotes -isnot [String])) {
+                    return [String[]]@("$($target.Name) release $($release.id) contains an invalid or duplicate Tools release.")
+                }
+            }
+        }
+    }
+    return [String[]]@()
 }
 function Test-VcfUpgradePrecheckInteropDatasetContent {
 
@@ -726,10 +798,10 @@ function Test-VcfUpgradePrecheckInteropDatasetContent {
     [CmdletBinding()]
     [OutputType([String[]])]
     Param (
-        [Parameter(Mandatory = $true)] [AllowEmptyString()] [String]$Text,
+        [Parameter(Mandatory = $true)] [PSObject]$Contract,
         [Parameter(Mandatory = $true)] [String]$Dataset,
         [Parameter(Mandatory = $true)] [String]$FileName,
-        [Parameter(Mandatory = $true)] [PSObject]$Contract
+        [Parameter(Mandatory = $true)] [AllowEmptyString()] [String]$Text
     )
 
     $datasetRules = $Contract.datasets.$Dataset
@@ -743,6 +815,7 @@ function Test-VcfUpgradePrecheckInteropDatasetContent {
 
     $found = switch ($rule.kind) {
         'productMatrix' { Test-VcfUpgradePrecheckInteropProductMatrix -Data $data -Rule $rule }
+        'vmwareToolsMatrix' { Test-VcfUpgradePrecheckInteropVmwareToolsMatrix -Data $data -Rule $rule }
         'aliasMap' { Test-VcfUpgradePrecheckInteropAliasMap -Data $data -Rule $rule }
         'cpuDeprecationList' { Test-VcfUpgradePrecheckInteropCpuDeprecationList -Data $data -Rule $rule }
         'cpuSeriesList' { Test-VcfUpgradePrecheckInteropCpuSeriesList -Data $data -Rule $rule }
@@ -766,8 +839,8 @@ function Test-VcfUpgradePrecheckInteropBundleContent {
         Checks a whole set of interop dataset files against the interop data contract.
 
         .DESCRIPTION
-        Every file the contract lists must be present and valid, and no file the contract does not list may be
-        present. A bundle is either entirely usable or not used at all, so data from two snapshots is never mixed.
+        Checks that required files are present and that every supplied file is listed in the contract and valid.
+        Optional files allow readers to keep accepting prior bundles.
 
         .PARAMETER FileText
         Hashtable of 'datasets/<Dataset>/<File>' -> raw file content.
@@ -782,8 +855,8 @@ function Test-VcfUpgradePrecheckInteropBundleContent {
     [CmdletBinding()]
     [OutputType([String[]])]
     Param (
-        [Parameter(Mandatory = $true)] [Hashtable]$FileText,
-        [Parameter(Mandatory = $true)] [PSObject]$Contract
+        [Parameter(Mandatory = $true)] [PSObject]$Contract,
+        [Parameter(Mandatory = $true)] [Hashtable]$FileText
     )
 
     $problems = [System.Collections.Generic.List[String]]::new()
@@ -793,7 +866,7 @@ function Test-VcfUpgradePrecheckInteropBundleContent {
             $path = "datasets/$($dataset.Name)/$($file.Name)"
             [Void]$expectedPaths.Add($path)
             if (-not $FileText.ContainsKey($path)) {
-                $problems.Add("$path is required by the contract but is not in the bundle.")
+                if ($file.Value.optional -ne $true) { $problems.Add("$path is required by the contract but is not in the bundle.") }
                 continue
             }
             $problems.AddRange([String[]]@(Test-VcfUpgradePrecheckInteropDatasetContent -Text $FileText[$path] -Dataset $dataset.Name -FileName $file.Name -Contract $Contract))

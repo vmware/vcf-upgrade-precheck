@@ -31,8 +31,11 @@ function Get-VcfUpgradePrecheckVsanAggregateHealthOutcome {
         Retains the existing overall/category health evaluation independently of required tests.
         .DESCRIPTION
         Preserves conservative overall severity and the existing category evidence.
+        Reports live health as not assessed for clusters with unavailable ESX members.
         .PARAMETER Context
         Current progress and connection context.
+        .PARAMETER ExcludedClusterId
+        Cluster managed object IDs confirmed outside vSAN scope by native configuration.
         .PARAMETER Server
         Explicit owning vCenter endpoint.
         .EXAMPLE
@@ -48,18 +51,20 @@ function Get-VcfUpgradePrecheckVsanAggregateHealthOutcome {
     [OutputType([PSCustomObject])]
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter()] [String[]]$ExcludedClusterId = @(),
         [Parameter(Mandatory = $true)] [String]$Server
     )
 
     $collectionError = $null
-    try { $healthResults = @(Get-VcfUpgradePrecheckVsanClusterHealth -Server $Server -Context $Context) }
+    $skippedClusters = [Collections.Generic.List[Object]]::new()
+    try { $healthResults = @(Get-VcfUpgradePrecheckVsanClusterHealth -Server $Server -Context $Context -ExcludedClusterId $ExcludedClusterId -SkippedCluster $skippedClusters) }
     catch {
         if (-not $_.Exception.Data.Contains('VsanClusterName')) { throw }
         $detail = Get-VcfExceptionDetail -ErrorRecord $_
         $clusterName = [String]$_.Exception.Data['VsanClusterName']
         $position = [String]$_.Exception.Data['VsanCollectionPosition']
         $notAttempted = [Int]$_.Exception.Data['VsanNotAttemptedCount']
-        $message = "Assessment incomplete. Overall/category health collection failed for cluster $clusterName on $Server (cluster $position). $notAttempted remaining cluster(s) were not attempted. Test-VsanClusterHealth [$($detail.ExceptionTypes)]: $($detail.FullDetail). Error ID: $($_.FullyQualifiedErrorId). Check vCenter/vSAN Health Service events around $([DateTime]::UtcNow.ToString('o')). Native required-test findings remain independent."
+        $message = "Assessment incomplete. Overall/category health collection failed for cluster $clusterName on $Server (cluster $position). $notAttempted remaining cluster(s) were not attempted. Test-VsanClusterHealth [$($detail.ExceptionTypes)]: $($detail.FullDetail). Error ID: $($_.FullyQualifiedErrorId). Check vCenter/vSAN Health Service events around $([DateTime]::UtcNow.ToString('o')). Restore access to Skyline Health for $clusterName, then rerun the check. Native required-test findings remain independent."
         $collectionError = [PSCustomObject]@{
             ClusterName = $clusterName; ClusterId = [String]$_.Exception.Data['VsanClusterId']
             Assessment = 'Overall/category collection'; Status = 'Error'
@@ -69,8 +74,18 @@ function Get-VcfUpgradePrecheckVsanAggregateHealthOutcome {
         $healthResults = @($_.Exception.Data['VsanCompletedHealth'])
     }
 
+    $skipDetail = ''
+    if ($skippedClusters.Count -gt 0) {
+        $skipDetail = ' ' + ($skippedClusters.OverallHealthDescription -join ' ')
+    }
     if ($healthResults.Count -eq 0 -and -not $collectionError) {
-        return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'No vSAN-enabled cluster found on this vCenter.'; SkipReasonTag = 'no vSAN cluster'; Rows = @() }
+        if ($skippedClusters.Count -gt 0) {
+            return [PSCustomObject]@{
+                Status = 'Skipped'; Detail = $skipDetail.Trim(); SkipReasonTag = 'ESX host unavailable'; Rows = @()
+                HostDetails = $skippedClusters.ToArray(); HostDetailsLabel = 'vSAN Cluster Health Details'
+            }
+        }
+        return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'No clusters in scope for vSAN health were found on this vCenter.'; SkipReasonTag = 'no vSAN cluster'; Rows = @() }
     }
 
     $rows = @($healthResults | ForEach-Object {
@@ -91,8 +106,9 @@ function Get-VcfUpgradePrecheckVsanAggregateHealthOutcome {
         }
     })
 
+    $hostDetails += $skippedClusters.ToArray()
     if ($collectionError) {
-        return [PSCustomObject]@{ Status = 'Error'; Detail = $collectionError.Detail; Rows = $rows; CollectionErrors = @($collectionError); HostDetails = $hostDetails; HostDetailsLabel = 'vSAN Cluster Health Details' }
+        return [PSCustomObject]@{ Status = 'Error'; Detail = $collectionError.Detail + $skipDetail; Rows = $rows; CollectionErrors = @($collectionError); HostDetails = $hostDetails; HostDetailsLabel = 'vSAN Cluster Health Details' }
     }
 
     $troubleshootingReference = Get-VcfUpgradePrecheckVsanTroubleshootingKbText -Number '142884' -Url 'https://knowledge.broadcom.com/external/article/142884' -Prefix 'For unresolved health findings, open a Broadcom Support case using'
@@ -101,15 +117,15 @@ function Get-VcfUpgradePrecheckVsanAggregateHealthOutcome {
 
     if ($failRows.Count -gt 0) {
         $clusterNames = ($failRows.ClusterName) -join '; '
-        return [PSCustomObject]@{ Status = 'Fail'; Detail = "vSAN health is unhealthy on: $clusterNames. $troubleshootingReference"; Rows = $failRows; HostDetails = $hostDetails; HostDetailsLabel = 'vSAN Cluster Health Details' }
+        return [PSCustomObject]@{ Status = 'Fail'; Detail = "vSAN health is unhealthy on $clusterNames. Open Results to review affected clusters and their Skyline Health findings. $troubleshootingReference$skipDetail"; Rows = ($failRows + $warnRows); HostDetails = $hostDetails; HostDetailsLabel = 'vSAN Cluster Health Details' }
     }
 
     if ($warnRows.Count -gt 0) {
         $clusterNames = ($warnRows.ClusterName) -join '; '
-        return [PSCustomObject]@{ Status = 'Warning'; Detail = "vSAN health needs attention on the following cluster(s) with Warning status (clusters reporting Pass are not shown): $clusterNames. $troubleshootingReference"; Rows = $warnRows; HostDetails = $hostDetails; HostDetailsLabel = 'vSAN Cluster Health Details' }
+        return [PSCustomObject]@{ Status = 'Warning'; Detail = "vSAN health needs attention on the following cluster(s) with Warning status (clusters reporting Pass are not shown): $clusterNames. $troubleshootingReference$skipDetail"; Rows = $warnRows; HostDetails = $hostDetails; HostDetailsLabel = 'vSAN Cluster Health Details' }
     }
 
-    return [PSCustomObject]@{ Status = 'Pass'; Detail = "Checked $($healthResults.Count) vSAN cluster(s); all report healthy."; Rows = $rows; HostDetails = $hostDetails; HostDetailsLabel = 'vSAN Cluster Health Details' }
+    return [PSCustomObject]@{ Status = 'Pass'; Detail = "Checked $($healthResults.Count) vSAN cluster(s); all report healthy.$skipDetail"; Rows = $rows; HostDetails = $hostDetails; HostDetailsLabel = 'vSAN Cluster Health Details' }
 }
 function Test-VcfVsanHealthCheck {
     <#
@@ -125,6 +141,8 @@ function Test-VcfVsanHealthCheck {
         Uses owning manager cluster metadata by default; never infers expected topology from witnesses.
         .PARAMETER Context
         Current owning manager and selected-domain context.
+        .PARAMETER CurrentHealthOnly
+        Collects current vSAN health for assessments of an installed fleet.
         .PARAMETER DisplayName
         Optional display name.
         .PARAMETER NativeProfile
@@ -143,6 +161,7 @@ function Test-VcfVsanHealthCheck {
     Param (
         [Parameter()] [Hashtable]$ClusterExpectations = @{},
         [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter()] [Switch]$CurrentHealthOnly,
         [Parameter()] [AllowEmptyString()] [String]$DisplayName = '',
         [Parameter()] [AllowEmptyString()] [ValidateSet('','VCF5.0','VCF5.1','VCF5.2.5','VCF9.0')] [String]$NativeProfile = '',
         [Parameter()] [AllowEmptyString()] [String]$VcfDestinationRelease = ''
@@ -150,22 +169,27 @@ function Test-VcfVsanHealthCheck {
 
     return Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'vsan_health_check' -Area vSAN -DisplayName $DisplayName -Body {
         Param ($Context, $VCenterFqdn)
-        try { $aggregate = Get-VcfUpgradePrecheckVsanAggregateHealthOutcome -Context $Context -Server $VCenterFqdn }
+        $excludedClusterIds = @()
+        if (-not $CurrentHealthOnly) {
+            try { $native = Get-VcfUpgradePrecheckVsanRequiredOutcome -ClusterExpectations $ClusterExpectations -Context $Context -HealthProfile $NativeProfile -Server $VCenterFqdn -VcfDestinationRelease $VcfDestinationRelease }
+            catch {
+                Write-LogMessage -Type WARNING -Message "vSAN native required-test collection failed on $VCenterFqdn [$($_.Exception.GetType().FullName)]: $($_.Exception.Message)"
+                $detail = Get-VcfExceptionDetail -ErrorRecord $_
+                Write-LogMessage -Type DEBUG -Message "vSAN native required-test exception chain on ${VCenterFqdn} [$($detail.ExceptionTypes)]: $($detail.FullDetail)"
+                Write-LogMessage -Type DEBUG -Message "vSAN native required-test stack trace on ${VCenterFqdn}: $($_.ScriptStackTrace)"
+                $native = [PSCustomObject]@{ Status = 'Fail'; Rows = @(); Profile = $NativeProfile }
+            }
+            $excludedClusterIds = @($native.Rows | Where-Object { $_.Assessment -eq 'Cluster scope' -and $_.Status -eq 'Skipped' -and $_.ClusterId } | ForEach-Object -MemberName ClusterId)
+        }
+        try { $aggregate = Get-VcfUpgradePrecheckVsanAggregateHealthOutcome -Context $Context -ExcludedClusterId $excludedClusterIds -Server $VCenterFqdn }
         catch {
             Write-LogMessage -Type WARNING -Message "vSAN overall/category health collection failed on $VCenterFqdn [$($_.Exception.GetType().FullName)]: $($_.Exception.Message)"
             $detail = Get-VcfExceptionDetail -ErrorRecord $_
             Write-LogMessage -Type DEBUG -Message "vSAN overall/category exception chain on ${VCenterFqdn} [$($detail.ExceptionTypes)]: $($detail.FullDetail)"
             Write-LogMessage -Type DEBUG -Message "vSAN overall/category health stack trace on ${VCenterFqdn}: $($_.ScriptStackTrace)"
-            $aggregate = [PSCustomObject]@{ Status = 'Error'; Rows = @(); Detail = (Protect-VcfUpgradePrecheckLogMessage -Message "Assessment incomplete. Overall/category health collection failed on $VCenterFqdn [$($detail.ExceptionTypes)]: $($detail.FullDetail). Error ID: $($_.FullyQualifiedErrorId). Native required-test findings remain independent.") }
+            $aggregate = [PSCustomObject]@{ Status = 'Error'; Rows = @(); Detail = (Protect-VcfUpgradePrecheckLogMessage -Message "Assessment incomplete. Overall/category health collection failed on $VCenterFqdn [$($detail.ExceptionTypes)]: $($detail.FullDetail). Error ID: $($_.FullyQualifiedErrorId). Verify that Skyline Health opens in the vSphere Client and that the scan account can read it, then rerun the check. Native required-test findings remain independent.") }
         }
-        try { $native = Get-VcfUpgradePrecheckVsanRequiredOutcome -ClusterExpectations $ClusterExpectations -Context $Context -HealthProfile $NativeProfile -Server $VCenterFqdn -VcfDestinationRelease $VcfDestinationRelease }
-        catch {
-            Write-LogMessage -Type WARNING -Message "vSAN native required-test collection failed on $VCenterFqdn [$($_.Exception.GetType().FullName)]: $($_.Exception.Message)"
-            $detail = Get-VcfExceptionDetail -ErrorRecord $_
-            Write-LogMessage -Type DEBUG -Message "vSAN native required-test exception chain on ${VCenterFqdn} [$($detail.ExceptionTypes)]: $($detail.FullDetail)"
-            Write-LogMessage -Type DEBUG -Message "vSAN native required-test stack trace on ${VCenterFqdn}: $($_.ScriptStackTrace)"
-            $native = [PSCustomObject]@{ Status = 'Fail'; Rows = @(); Profile = $NativeProfile }
-        }
+        if ($CurrentHealthOnly) { return $aggregate }
         return New-VcfUpgradePrecheckVsanCombinedHealthOutcome -Aggregate $aggregate -Native $native -VcfDestinationRelease $VcfDestinationRelease
     }
 }

@@ -111,12 +111,17 @@ function Test-VcfUpgradePrecheckExtensionPayload {
 
     [CmdletBinding()]
     [OutputType([String])]
-    Param ([AllowNull()] [Object]$Payload)
+    Param (
+        [Int]$ExtensionApiVersion = 1,
+        [AllowNull()] [Object]$Payload
+    )
 
     $map = ConvertTo-VcfUpgradePrecheckExtensionMap -Value $Payload
     if ($null -eq $map) { return 'Partner result must be one object.' }
-    $unknown = @($map.Keys | Where-Object { $_ -cnotin @('status', 'summary', 'detail', 'table') })
-    if ($unknown.Count -gt 0) { return "Unknown result property '$($unknown[0])'. Allowed properties: status, summary, detail, table." }
+    $allowed = @('status', 'summary', 'detail', 'table')
+    if ($ExtensionApiVersion -eq 2) { $allowed += 'nextStep' }
+    $unknown = @($map.Keys | Where-Object { $_ -cnotin $allowed })
+    if ($unknown.Count -gt 0) { return "Unknown result property '$($unknown[0])'. Allowed properties: $($allowed -join ', ')." }
     if ($map.status -isnot [String] -or $map.status -cnotin @('Pass', 'Warning', 'Fail', 'Error', 'Skipped')) {
         return "status must be one of: Pass, Warning, Fail, Error, Skipped."
     }
@@ -134,6 +139,21 @@ function Test-VcfUpgradePrecheckExtensionPayload {
         return 'Partner result could not be serialized as JSON.'
     }
     if ($size -gt 1048576) { return 'Partner result exceeds the 1 MiB endpoint limit.' }
+    return ''
+}
+function Get-VcfUpgradePrecheckExtensionNextStepIssue {
+
+    <# .SYNOPSIS Checks version 2 operator guidance independently of the finding's severity and evidence. #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param ([Parameter(Mandatory = $true)] [System.Collections.IDictionary]$Payload)
+
+    if (-not $Payload.Contains('nextStep')) {
+        if ($Payload.status -cin @('Warning', 'Fail', 'Error')) { return "Extension API 2 requires nextStep for a $($Payload.status) result." }
+    } elseif (-not (Test-VcfUpgradePrecheckExtensionText -Value $Payload.nextStep -MaximumBytes 1024)) {
+        return 'nextStep must be nonblank plain text of at most 1 KiB.'
+    }
     return ''
 }
 function ConvertTo-VcfUpgradePrecheckSafeExtensionTable {
@@ -662,8 +682,8 @@ function Invoke-VcfUpgradePrecheckExtensionRestPagedGet {
         Collects every page of a paged VCF Operations GET collection through the active REST session.
         .DESCRIPTION
         Requests consecutive pages with the page and pageSize query parameters until the collection's
-        pageInfo.totalCount is reached, or until a page shorter than PageSize when no total is reported. Throws instead of returning a partial list when a page fails
-        or the page limit is exhausted.
+        pageInfo.totalCount is reached, or until a page shorter than PageSize when no total is reported.
+        Rejects malformed pages, repeated record IDs, and incomplete collections.
         .PARAMETER EndpointId
         Endpoint ID supplied in the invocation.
         .PARAMETER ItemProperty
@@ -690,24 +710,52 @@ function Invoke-VcfUpgradePrecheckExtensionRestPagedGet {
 
     $separator = '?'
     if ($Path.Contains('?')) { $separator = '&' }
+    $collectionPath = $Path.Split('?')[0]
     $items = [System.Collections.Generic.List[Object]]::new()
-    $total = -1
+    $seenIdentity = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+    $expectedTotal = $null
     for ($page = 0; $page -lt $MaxPages; $page++) {
         $pagePath = "$Path${separator}page=$page&pageSize=$PageSize"
         $response = Invoke-VcfUpgradePrecheckExtensionRestRequest -EndpointId $EndpointId -Method GET -Path $pagePath
         if ($response.statusCode -lt 200 -or $response.statusCode -ge 300 -or $null -eq $response.json) {
-            throw [System.InvalidOperationException]::new("Paged request '$($Path.Split('?')[0])' page $page returned HTTP $($response.statusCode) without a JSON body.")
+            throw [System.InvalidOperationException]::new("Paged request '$collectionPath' page $page returned HTTP $($response.statusCode) without a JSON body.")
         }
-        $pageItems = @($response.json.$ItemProperty | Where-Object { $null -ne $_ })
-        foreach ($item in $pageItems) { $items.Add($item) }
-        if ($null -ne $response.json.pageInfo -and $null -ne $response.json.pageInfo.totalCount) { $total = [Int32]$response.json.pageInfo.totalCount }
-        $lastPage = $pageItems.Count -lt $PageSize
-        if ($total -ge 0) { $lastPage = $items.Count -ge $total }
-        if ($pageItems.Count -eq 0 -or $lastPage) {
+        $records = $response.json.$ItemProperty
+        if ($records -isnot [Collections.IList] -and $records -isnot [PSCustomObject] -and $records -isnot [Collections.IDictionary]) {
+            throw [System.InvalidOperationException]::new("Paged request '$collectionPath' page $page has no valid '$ItemProperty' collection.")
+        }
+        $pageItems = @($records)
+        if ($pageItems.Count -gt $PageSize -or $pageItems -contains $null) {
+            throw [System.InvalidOperationException]::new("Paged request '$collectionPath' page $page returned an oversized collection or null records.")
+        }
+        foreach ($item in $pageItems) {
+            if ($item -isnot [PSCustomObject] -and $item -isnot [Collections.IDictionary]) {
+                throw [System.InvalidOperationException]::new("Paged request '$collectionPath' page $page returned a malformed record.")
+            }
+            $identity = $item.identifier ?? $item.id
+            if (($identity -is [String] -or $identity -is [Int] -or $identity -is [Int64]) -and
+                -not [String]::IsNullOrWhiteSpace($identity) -and -not $seenIdentity.Add([String]$identity)) {
+                throw [System.InvalidOperationException]::new("Paged request '$collectionPath' page $page repeated a record identity.")
+            }
+        }
+        $reportedTotal = $response.json.pageInfo.totalCount
+        if ($null -ne $reportedTotal) {
+            $total = 0
+            if (-not [Int]::TryParse([String]$reportedTotal, [Ref]$total) -or $total -lt 0 -or
+                ($null -ne $expectedTotal -and $total -ne $expectedTotal)) {
+                throw [System.InvalidOperationException]::new("Paged request '$collectionPath' page $page returned an invalid or changed total.")
+            }
+            $expectedTotal = $total
+        }
+        $items.AddRange($pageItems)
+        if ($null -ne $expectedTotal -and ($items.Count -gt $expectedTotal -or ($pageItems.Count -eq 0 -and $items.Count -lt $expectedTotal))) {
+            throw [System.InvalidOperationException]::new("Paged request '$collectionPath' page $page did not match the declared collection total.")
+        }
+        if ($items.Count -eq $expectedTotal -or ($null -eq $expectedTotal -and $pageItems.Count -lt $PageSize)) {
             return [PSCustomObject]@{ items = $items.ToArray(); totalCount = $items.Count }
         }
     }
-    throw [System.InvalidOperationException]::new("Paged request '$($Path.Split('?')[0])' has more than $($MaxPages * $PageSize) items; raise MaxPages or narrow the query.")
+    throw [System.InvalidOperationException]::new("Paged request '$collectionPath' did not complete within $MaxPages pages; raise MaxPages or narrow the query.")
 }
 function Get-VcfUpgradePrecheckExtensionSddcGuestOsTarget {
 
@@ -896,7 +944,7 @@ function ConvertTo-VcfUpgradePrecheckExtensionResult {
         .SYNOPSIS
         Maps a validated partner payload to a report result for one endpoint.
         .DESCRIPTION
-        Copies the declared remediation and redacts table cells before report serialization.
+        Uses per-finding guidance or directs operators to the extension owner. Keeps the declared reference link and redacts text and table cells before report serialization.
         .PARAMETER Address
         Endpoint FQDN used in the report.
         .PARAMETER Descriptor
@@ -922,15 +970,27 @@ function ConvertTo-VcfUpgradePrecheckExtensionResult {
     )
 
     $remediationLink = $null
+    $remediation = ''
     if ($null -ne $Descriptor.remediation) {
         $remediationLink = [PSCustomObject]@{ label = $Descriptor.remediation.label; url = $Descriptor.remediation.url }
     }
+    if ($Payload.status -cin @('Warning', 'Fail', 'Error')) {
+        if ($Descriptor.extensionApiVersion -eq 2 -and (Test-VcfUpgradePrecheckExtensionText -Value $Payload.nextStep -MaximumBytes 1024)) {
+            $remediation = Protect-VcfUpgradePrecheckLogMessage -Message $Payload.nextStep
+        } elseif ($Descriptor.extensionApiVersion -eq 2 -or $null -eq $remediationLink) {
+            $remediation = "Share this finding and the affected endpoint with the owner of extension '$($Descriptor.id)' for next steps."
+        }
+    }
     $safeTable = $null
     if ($null -ne $Payload.table) { $safeTable = ConvertTo-VcfUpgradePrecheckSafeExtensionTable -Table $Payload.table }
-    return New-VcfUpgradePrecheckResult -CheckId $Descriptor.id -Area Custom -DisplayName $Descriptor.displayName -Status $Payload.status `
+    $result = New-VcfUpgradePrecheckResult -CheckId $Descriptor.id -Area Custom -DisplayName $Descriptor.displayName -Status $Payload.status `
         -Blocking:$Descriptor.blocking -TargetComponent $Address -TargetType $TargetName -Summary $Payload.summary `
-        -Detail $Payload.detail -Table $safeTable -RemediationLink $remediationLink -ValidationCriteria $Descriptor.validationCriteria `
+        -Detail $Payload.detail -Table $safeTable -Remediation $remediation -RemediationLink $remediationLink -ValidationCriteria $Descriptor.validationCriteria `
         -StartedAt $StartedAt -CompletedAt (Get-Date)
+    if ($Descriptor.extensionApiVersion -eq 2) {
+        Add-Member -InputObject $result -NotePropertyName RemediationIsPlainText -NotePropertyValue $true
+    }
+    return $result
 }
 function Invoke-VcfUpgradePrecheckExtensionAriaOpsSdkCommand {
 
@@ -1128,6 +1188,7 @@ function Complete-VcfUpgradePrecheckExtensionGuestOsResult {
     while ([Text.Encoding]::UTF8.GetByteCount($detail) -gt 4096) { $detail = $detail.Substring(0, $detail.Length - 1) }
     $Result.Status = 'Error'
     $Result.Detail = $detail
+    $Result.Remediation = (@('Resolve the reported GuestOS preflight errors and rerun the check.', $Result.Remediation) | Where-Object { $_ }) -join "`n"
     return $Result
 }
 function Get-VcfUpgradePrecheckExtensionPackageKind {
@@ -1242,7 +1303,13 @@ function Add-VcfUpgradePrecheckExtensionInternalRouteNotice {
 }
 function Invoke-VcfUpgradePrecheckExtensionPackage {
 
-    <# .SYNOPSIS Invokes one validated partner package for one endpoint. #>
+    <#
+        .SYNOPSIS
+        Invokes one validated partner package for one endpoint.
+        .DESCRIPTION
+        Validates the result contract and reports missing guidance as a contract error in package tests.
+        Live scans preserve valid findings even when their guidance is missing or invalid.
+    #>
 
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
@@ -1298,8 +1365,10 @@ function Invoke-VcfUpgradePrecheckExtensionPackage {
         }
         $parameterValues = [PSCustomObject]@{}
         if ($Descriptor.PSObject.Properties['parameterValues']) { $parameterValues = $Descriptor.parameterValues }
+        $apiVersion = 1
+        if ($Descriptor.extensionApiVersion -eq 2) { $apiVersion = 2 }
         $invocation = [PSCustomObject]@{
-            extensionApiVersion = 1
+            extensionApiVersion = $apiVersion
             environmentType = $Context.Mode
             target = [PSCustomObject]@{ endpointId = $endpointId; targetType = $Descriptor.targetType; displayName = $displayName; address = $address }
             guestOsNodes = $guestOsNodes
@@ -1307,9 +1376,21 @@ function Invoke-VcfUpgradePrecheckExtensionPackage {
         }
         $outputs = @(& { Param ($Path, $Invocation) . $Path; Invoke-PartnerCheck -Invocation $Invocation } $scriptPath $invocation)
         if ($outputs.Count -ne 1) { throw [System.InvalidOperationException]::new('Partner check must return exactly one result object.') }
-        $issue = Test-VcfUpgradePrecheckExtensionPayload -Payload $outputs[0]
+        $issue = Test-VcfUpgradePrecheckExtensionPayload -Payload $outputs[0] -ExtensionApiVersion $apiVersion
         if ($issue) { throw [System.InvalidOperationException]::new($issue) }
         $payload = ConvertTo-VcfUpgradePrecheckExtensionMap -Value $outputs[0]
+        if ($apiVersion -eq 2) {
+            $nextStepIssue = Get-VcfUpgradePrecheckExtensionNextStepIssue -Payload $payload
+            if ($nextStepIssue) {
+                if ($env:VCF_UPGRADE_PRECHECK_EXTENSION_TEST_ENDPOINT_ID) {
+                    return New-VcfUpgradePrecheckResult -CheckId $Descriptor.id -Area Custom -DisplayName $Descriptor.displayName -Status Error `
+                        -Blocking:$Descriptor.blocking -TargetComponent $address -TargetType $targetName -Summary $nextStepIssue `
+                        -Remediation 'Update the partner check result and run the package test again.' -ValidationCriteria $Descriptor.validationCriteria `
+                        -StartedAt $startedAt -CompletedAt (Get-Date)
+                }
+                Write-LogMessage -Type WARNING -Message "Partner check '$($Descriptor.id)' at '$address': $nextStepIssue"
+            }
+        }
         $result = ConvertTo-VcfUpgradePrecheckExtensionResult -Descriptor $Descriptor -Payload $payload -Address $address -TargetName $targetName -StartedAt $startedAt
         $result = Add-VcfUpgradePrecheckExtensionInternalRouteNotice -Result $result -Routes $Script:VcfUpgradePrecheckExtensionInternalRoutes
         return Complete-VcfUpgradePrecheckExtensionGuestOsResult -Result $result -GuestOsTarget $GuestOsTarget
@@ -1619,19 +1700,116 @@ function Invoke-VcfUpgradePrecheckVCenterExtensionTarget {
     }
     return $results.ToArray()
 }
-function Invoke-VcfUpgradePrecheckSelectedExtension {
+function Invoke-VcfUpgradePrecheckExtensionDescriptor {
 
-    <# .SYNOPSIS Revalidates and runs selected partner packages without blocking first-party checks. #>
+    <#
+        .SYNOPSIS
+        Runs one validated partner package in the current scan context.
+        .DESCRIPTION
+        Dispatches the package to the appropriate endpoint or manager handler and returns its findings.
+        .PARAMETER Context
+        The current scan context.
+        .PARAMETER Descriptor
+        The validated partner package.
+        .PARAMETER GuestOsEnabled
+        Allows guest OS checks where the selected environment has enabled them.
+        .PARAMETER Root
+        The trusted extension root used for the selected batch.
+        .PARAMETER SddcManagerAddress
+        The manager or standalone vCenter address for the current scan.
+        .PARAMETER SkipManagement
+        Skips manager checks when the management domain is outside the requested scope.
+        .PARAMETER SkipReason
+        The reason for excluding the management domain.
+        .EXAMPLE
+        Invoke-VcfUpgradePrecheckExtensionDescriptor -Context $context -Descriptor $descriptor -Root $root -SddcManagerAddress 'sddc.example.com'
+    #>
 
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     Param (
-        [Parameter(Mandatory = $true)] [String[]]$SelectedIds,
         [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter(Mandatory = $true)] [PSObject]$Descriptor,
+        [Parameter()] [Switch]$GuestOsEnabled,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Root,
         [Parameter(Mandatory = $true)] [String]$SddcManagerAddress,
-        [Switch]$GuestOsEnabled,
-        [Switch]$SkipManagement,
-        [String]$SkipReason = ''
+        [Parameter()] [Switch]$SkipManagement,
+        [Parameter()] [String]$SkipReason = ''
+    )
+
+    if ($Descriptor.targetType -cin @('vcfOperations', 'fleetManager')) {
+        if ($Context.Mode -cne 'VCF9') { New-VcfUpgradePrecheckExtensionModeSkippedResult -Descriptor $Descriptor -Mode $Context.Mode }
+        return
+    }
+    if ($SkipManagement.IsPresent -and $Descriptor.targetType -eq 'sddcManager') {
+        New-VcfUpgradePrecheckResult -CheckId $Descriptor.id -Area Custom -DisplayName $Descriptor.displayName -Status Skipped `
+            -Blocking:$Descriptor.blocking -Component 'SDDC Manager' -TargetComponent $SddcManagerAddress -TargetType 'SDDC Manager' `
+            -Summary 'Management domain is outside the selected scope.' -SkipReasonTag 'Outside selected scope' `
+            -Detail $SkipReason -ValidationCriteria $Descriptor.validationCriteria -StartedAt (Get-Date) -CompletedAt (Get-Date)
+    } elseif ($Descriptor.targetType -in @('ariaOperationsForNetworks', 'ariaOperationsForLogs', 'ariaAutomation', 'ariaOperations', 'vidm') -and @($Descriptor.engines).Count -eq 1 -and $Descriptor.engines[0] -in @('rest', 'guestOs')) {
+        Invoke-VcfUpgradePrecheckAriaExtensionTarget -Context $Context -Descriptor $Descriptor `
+            -EndpointId $env:VCF_UPGRADE_PRECHECK_EXTENSION_TEST_ENDPOINT_ID -Root $Root -SddcManagerAddress $SddcManagerAddress -GuestOsEnabled:$GuestOsEnabled.IsPresent
+    } elseif ($Descriptor.targetType -eq 'ariaOperations' -and @($Descriptor.engines).Count -eq 1 -and $Descriptor.engines[0] -eq 'ariaOperationsSdk') {
+        if ($Context.Mode -cnotin @($Descriptor.supportedEnvironmentTypes)) {
+            New-VcfUpgradePrecheckExtensionModeSkippedResult -Descriptor $Descriptor -Mode $Context.Mode
+        } else {
+            Invoke-VcfUpgradePrecheckAriaOpsExtensionTarget -Context $Context -Descriptor $Descriptor `
+                -EndpointId $env:VCF_UPGRADE_PRECHECK_EXTENSION_TEST_ENDPOINT_ID -Root $Root -SddcManagerAddress $SddcManagerAddress
+        }
+    } elseif ($Descriptor.targetType -eq 'nsxManager' -and @($Descriptor.engines).Count -eq 1 -and $Descriptor.engines[0] -in @('nsxSdk', 'rest')) {
+        Invoke-VcfUpgradePrecheckNsxExtensionTarget -Context $Context -Descriptor $Descriptor `
+            -EndpointId $env:VCF_UPGRADE_PRECHECK_EXTENSION_TEST_ENDPOINT_ID -Root $Root -SddcManagerAddress $SddcManagerAddress
+    } elseif ($Descriptor.targetType -eq 'vCenter' -and @($Descriptor.engines).Count -eq 1 -and $Descriptor.engines[0] -in @('vCenterSdk', 'rest', 'guestOs')) {
+        Invoke-VcfUpgradePrecheckVCenterExtensionTarget -Context $Context -Descriptor $Descriptor `
+            -Root $Root -SddcManagerAddress $SddcManagerAddress -GuestOsEnabled:$GuestOsEnabled.IsPresent
+    } elseif ($Descriptor.targetType -eq 'sddcManager' -and @($Descriptor.engines).Count -eq 1 -and $Descriptor.engines[0] -eq 'guestOs') {
+        $guestOsTarget = $null
+        if ($Context.Mode -cin @($Descriptor.supportedEnvironmentTypes)) {
+            $guestOsTarget = Get-VcfUpgradePrecheckExtensionSddcGuestOsTarget -Context $Context -SddcManagerAddress $SddcManagerAddress -GuestOsEnabled:$GuestOsEnabled.IsPresent
+        }
+        Invoke-VcfUpgradePrecheckExtensionPackage -Descriptor $Descriptor -Root $Root -Context $Context -SddcManagerAddress $SddcManagerAddress -GuestOsTarget $guestOsTarget
+    } else {
+        Invoke-VcfUpgradePrecheckExtensionPackage -Descriptor $Descriptor -Root $Root -Context $Context -SddcManagerAddress $SddcManagerAddress
+    }
+}
+function Invoke-VcfUpgradePrecheckSelectedExtension {
+
+        <#
+        .SYNOPSIS
+        Revalidates and runs selected partner packages without blocking first-party checks.
+        .DESCRIPTION
+        Validates the selected packages together before dispatching them in order.
+        .PARAMETER Context
+        The current scan context.
+        .PARAMETER GuestOsEnabled
+        Allows guest OS checks where the selected environment has enabled them.
+        .PARAMETER SddcManagerAddress
+        The manager or standalone vCenter address for the current scan.
+        .PARAMETER SelectedIds
+        The partner package IDs selected for this scan.
+        .PARAMETER SkipManagement
+        Skips manager checks when the management domain is outside the requested scope.
+        .PARAMETER SkipReason
+        The reason for excluding the management domain.
+        .PARAMETER StreamManagerResults
+        Emits each VCF 9 manager package's findings before marking that package complete.
+        .PARAMETER StreamPackageUpdates
+        Emits each package's findings and diagnostics for publication by the VCF 5 or vSphere orchestrator.
+        .EXAMPLE
+        Invoke-VcfUpgradePrecheckSelectedExtension -Context $context -SddcManagerAddress 'sddc.example.com' -SelectedIds 'custom.example.nsx'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter()] [Switch]$GuestOsEnabled,
+        [Parameter(Mandatory = $true)] [String]$SddcManagerAddress,
+        [Parameter(Mandatory = $true)] [String[]]$SelectedIds,
+        [Parameter()] [Switch]$SkipManagement,
+        [Parameter()] [String]$SkipReason = '',
+        [Parameter()] [Switch]$StreamManagerResults,
+        [Parameter()] [Switch]$StreamPackageUpdates
     )
 
     $results = [System.Collections.Generic.List[Object]]::new()
@@ -1642,10 +1820,12 @@ function Invoke-VcfUpgradePrecheckSelectedExtension {
             $results.Add((New-VcfUpgradePrecheckResult -CheckId $id -Area Custom -DisplayName $id -Status Error `
                 -Summary 'Partner check could not start.' -Exception 'Partner extension validation service failed.' -StartedAt (Get-Date) -CompletedAt (Get-Date)))
         }
+        if ($StreamManagerResults.IsPresent) { return $results.ToArray() }
         return [PSCustomObject]@{ Results = $results.ToArray(); Diagnostics = @() }
     }
     if ($response.settings.status -ne 'Valid') {
         Write-LogMessage -Type ERROR -Message 'Partner extension settings are invalid; selected partner checks were not loaded.'
+        if ($StreamManagerResults.IsPresent) { return $results.ToArray() }
         return [PSCustomObject]@{ Results = @(); Diagnostics = @($response.diagnostics) }
     }
     try {
@@ -1656,56 +1836,32 @@ function Invoke-VcfUpgradePrecheckSelectedExtension {
             $results.Add((New-VcfUpgradePrecheckResult -CheckId $id -Area Custom -DisplayName $id -Status Error `
                 -Summary 'Partner check could not start.' -Exception 'Extension root could not be resolved.' -StartedAt (Get-Date) -CompletedAt (Get-Date)))
         }
+        if ($StreamManagerResults.IsPresent) { return $results.ToArray() }
         return [PSCustomObject]@{ Results = $results.ToArray(); Diagnostics = @($response.diagnostics) }
     }
     Write-LogMessage -Type INFO -Message "Running $(@($response.validPackages).Count) custom (partner) check(s) from extension root '$root': $(@($response.validPackages).id -join ', ')"
-    foreach ($descriptor in @($response.validPackages)) {
-        if ($descriptor.targetType -cin @('vcfOperations', 'fleetManager')) {
-            if ($Context.Mode -cne 'VCF9') { $results.Add((New-VcfUpgradePrecheckExtensionModeSkippedResult -Descriptor $descriptor -Mode $Context.Mode)) }
-            continue
+    $packages = @($response.validPackages)
+    $diagnostics = @($response.diagnostics)
+    for ($packageIndex = 0; $packageIndex -lt $packages.Count; $packageIndex++) {
+        $descriptor = $packages[$packageIndex]
+        if ($StreamManagerResults.IsPresent) {
+            Write-VcfUpgradePrecheckVcf9CheckProgress -Check ([PSCustomObject]@{ Id = $descriptor.id; DisplayName = $descriptor.displayName })
+        } elseif ($StreamPackageUpdates.IsPresent -and $env:VCF_UPGRADE_PRECHECK_SUPERVISED_RUN) {
+            Write-VcfUpgradePrecheckCheckProgress -Index ($packageIndex + 1) -Total $packages.Count -CheckId $descriptor.id -DisplayName $descriptor.displayName
         }
-        if ($SkipManagement.IsPresent -and $descriptor.targetType -eq 'sddcManager') {
-            $result = New-VcfUpgradePrecheckResult -CheckId $descriptor.id -Area Custom -DisplayName $descriptor.displayName -Status Skipped `
-                -Blocking:$descriptor.blocking -Component 'SDDC Manager' -TargetComponent $SddcManagerAddress -TargetType 'SDDC Manager' `
-                -Summary 'Management domain is outside the selected scope.' -SkipReasonTag 'Outside selected scope' `
-                -Detail $SkipReason -ValidationCriteria $descriptor.validationCriteria -StartedAt (Get-Date) -CompletedAt (Get-Date)
-        } elseif ($descriptor.targetType -in @('ariaOperationsForNetworks', 'ariaOperationsForLogs', 'ariaAutomation', 'ariaOperations', 'vidm') -and @($descriptor.engines).Count -eq 1 -and $descriptor.engines[0] -in @('rest', 'guestOs')) {
-            foreach ($endpointResult in @(Invoke-VcfUpgradePrecheckAriaExtensionTarget -Context $Context -Descriptor $descriptor `
-                -EndpointId $env:VCF_UPGRADE_PRECHECK_EXTENSION_TEST_ENDPOINT_ID -Root $root -SddcManagerAddress $SddcManagerAddress -GuestOsEnabled:$GuestOsEnabled.IsPresent)) {
-                $results.Add($endpointResult)
-            }
-            continue
-        } elseif ($descriptor.targetType -eq 'ariaOperations' -and @($descriptor.engines).Count -eq 1 -and $descriptor.engines[0] -eq 'ariaOperationsSdk') {
-            if ($Context.Mode -cnotin @($descriptor.supportedEnvironmentTypes)) {
-                $results.Add((New-VcfUpgradePrecheckExtensionModeSkippedResult -Descriptor $descriptor -Mode $Context.Mode))
-                continue
-            }
-            foreach ($endpointResult in @(Invoke-VcfUpgradePrecheckAriaOpsExtensionTarget -Context $Context -Descriptor $descriptor `
-                -EndpointId $env:VCF_UPGRADE_PRECHECK_EXTENSION_TEST_ENDPOINT_ID -Root $root -SddcManagerAddress $SddcManagerAddress)) {
-                $results.Add($endpointResult)
-            }
-            continue
-        } elseif ($descriptor.targetType -eq 'nsxManager' -and @($descriptor.engines).Count -eq 1 -and $descriptor.engines[0] -in @('nsxSdk', 'rest')) {
-            $results.Add((Invoke-VcfUpgradePrecheckNsxExtensionTarget -Context $Context -Descriptor $descriptor `
-                -EndpointId $env:VCF_UPGRADE_PRECHECK_EXTENSION_TEST_ENDPOINT_ID -Root $root -SddcManagerAddress $SddcManagerAddress))
-            continue
-        } elseif ($descriptor.targetType -eq 'vCenter' -and @($descriptor.engines).Count -eq 1 -and $descriptor.engines[0] -in @('vCenterSdk', 'rest', 'guestOs')) {
-            foreach ($endpointResult in @(Invoke-VcfUpgradePrecheckVCenterExtensionTarget -Context $Context -Descriptor $descriptor `
-                -Root $root -SddcManagerAddress $SddcManagerAddress -GuestOsEnabled:$GuestOsEnabled.IsPresent)) {
-                $results.Add($endpointResult)
-            }
-            continue
-        } elseif ($descriptor.targetType -eq 'sddcManager' -and @($descriptor.engines).Count -eq 1 -and $descriptor.engines[0] -eq 'guestOs') {
-            $guestOsTarget = $null
-            if ($Context.Mode -cin @($descriptor.supportedEnvironmentTypes)) {
-                $guestOsTarget = Get-VcfUpgradePrecheckExtensionSddcGuestOsTarget -Context $Context -SddcManagerAddress $SddcManagerAddress -GuestOsEnabled:$GuestOsEnabled.IsPresent
-            }
-            $result = Invoke-VcfUpgradePrecheckExtensionPackage -Descriptor $descriptor -Root $root -Context $Context -SddcManagerAddress $SddcManagerAddress -GuestOsTarget $guestOsTarget
+        $findings = @(Invoke-VcfUpgradePrecheckExtensionDescriptor -Context $Context -Descriptor $descriptor -Root $root `
+            -SddcManagerAddress $SddcManagerAddress -GuestOsEnabled:$GuestOsEnabled.IsPresent -SkipManagement:$SkipManagement.IsPresent -SkipReason $SkipReason)
+        if ($StreamManagerResults.IsPresent) {
+            $findings
+            Write-VcfUpgradePrecheckCheckCompletion -CheckId $descriptor.id
+        } elseif ($StreamPackageUpdates.IsPresent) {
+            [PSCustomObject]@{ CheckId = $descriptor.id; Results = $findings; Diagnostics = $diagnostics }
+            Write-VcfUpgradePrecheckCheckCompletion -CheckId $descriptor.id
         } else {
-            $result = Invoke-VcfUpgradePrecheckExtensionPackage -Descriptor $descriptor -Root $root -Context $Context -SddcManagerAddress $SddcManagerAddress
+            $results.AddRange($findings)
         }
-        $results.Add($result)
     }
-    return [PSCustomObject]@{ Results = $results.ToArray(); Diagnostics = @($response.diagnostics) }
+    if ($StreamManagerResults.IsPresent -or ($StreamPackageUpdates.IsPresent -and $packages.Count -gt 0)) { return }
+    return [PSCustomObject]@{ Results = $results.ToArray(); Diagnostics = $diagnostics }
 }
 #endregion Partner extension runtime

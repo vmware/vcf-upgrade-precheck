@@ -41,6 +41,7 @@ function Resolve-VcfUpgradePrecheckManagementCertificateEndpoint {
         .EXAMPLE
         Resolve-VcfUpgradePrecheckManagementCertificateEndpoint -Endpoint $saved -FleetFqdn $connection.Fqdn
     #>
+
     [CmdletBinding()]
     [OutputType([Object[]])]
     Param (
@@ -90,6 +91,7 @@ function Get-VcfUpgradePrecheckManagementCertificateRow {
         .EXAMPLE
         Get-VcfUpgradePrecheckManagementCertificateRow -Endpoint $endpoint -CertificateInventory $inventory -Now ([DateTime]::UtcNow)
     #>
+
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     Param (
@@ -102,6 +104,8 @@ function Get-VcfUpgradePrecheckManagementCertificateRow {
 
     $row = [PSCustomObject]@{ Component = $Endpoint.Type; Endpoint = $Endpoint.Fqdn; ExpiryDate = $null; DaysRemaining = $null; Finding = 'Certificate could not be read'; AutoRenewal = 'Unknown'; RenewalOutcome = 'Not reported'; Status = 'Fail' }
     $leaf = $null
+    $health = $null
+    $verifyEvidence = $false
     try {
         $leaf = Get-VcfUpgradePrecheckPresentedHttpsCertificate -HostName $Endpoint.Fqdn
         $health = Get-VcfUpgradePrecheckX509CertificateHealth -Certificate $leaf -HostName $Endpoint.Fqdn -Now $Now -WarningThresholdDays $WarningThresholdDays
@@ -123,7 +127,27 @@ function Get-VcfUpgradePrecheckManagementCertificateRow {
     } catch {
         if ($row.Status -ne 'Fail') { $row.Status = 'Fail' }
         if ($row.Finding -eq 'Healthy') { $row.Finding = 'Certificate evidence is incomplete' }
+        $verifyEvidence = $true
     } finally { if ($null -ne $leaf) { $leaf.Dispose() } }
+
+    $actions = @(if ($health.Finding -like '*Not yet valid*') {
+            'Verify the endpoint clock and certificate start date. Correct the clock or install a currently valid certificate before upgrading.'
+        }
+        if ($health.Finding -match 'Expired|Critical Expiry|Critical certificate dates') {
+            'Resolve the critical certificate dates before upgrading. Verify that the endpoint serves a valid replacement and rerun.'
+        } elseif ($health.ExpiryStatus -eq 'Warning') {
+            'Compare the expiry date with the upgrade and rollback window. Renew before the upgrade if the certificate will not remain valid through that window.'
+        }
+        if ($health.Finding -like '*Host name mismatch*') {
+            'Verify the intended endpoint hostname and the names on its served certificate. Correct the saved hostname or deploy a certificate that covers it, then rerun.'
+        }
+        if ($row.AutoRenewal -eq 'Enabled' -and $row.RenewalOutcome -eq 'Failed') {
+            'Inspect the failed Fleet Manager renewal task. Correct the failure and verify that the endpoint serves the renewed certificate.'
+        }
+        if ($verifyEvidence -or $row.Finding -like '*incomplete*' -or ($row.Status -eq 'Fail' -and $null -eq $health)) {
+            'Verify HTTPS reachability and inspect the certificate served by this endpoint. Restore readable certificate evidence and rerun before upgrading.'
+        })
+    $row | Add-Member -NotePropertyName 'Next step' -NotePropertyValue ($actions -join ' ')
     return $row
 }
 function Test-VcfManagementHttpsCertificate {
@@ -143,6 +167,7 @@ function Test-VcfManagementHttpsCertificate {
         .EXAMPLE
         Test-VcfManagementHttpsCertificate -Connection $connection -Endpoint $savedEndpoints
     #>
+
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     Param (
@@ -153,7 +178,7 @@ function Test-VcfManagementHttpsCertificate {
 
     $resultArgs = @{ CheckId = 'vcf_management_https_certificate'; Component = 'VCF Management Services'; TargetComponent = [String]$Connection.Fqdn; TargetType = 'VCF Management Services'; EnvironmentType = 'VCF9'; StartedAt = (Get-Date) }
     try { $targets = @(Resolve-VcfUpgradePrecheckManagementCertificateEndpoint -Endpoint $Endpoint -FleetFqdn $Connection.Fqdn) }
-    catch { return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -Detail 'Could not verify saved Operations, Fleet Manager and optional Automation endpoint identities. Review the environment configuration.' -CompletedAt (Get-Date) }
+    catch { return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -Detail 'Could not verify saved Operations, Fleet Manager and optional Automation endpoint identities.' -Remediation 'Correct the saved endpoint identities in the environment configuration and rerun before upgrading.' -CompletedAt (Get-Date) }
     $certificates = @(); $products = @()
     try { $certificates = @(Get-VcfUpgradePrecheckFleetCertificateRenewalInventory -Connection $Connection) }
     catch { Write-LogMessage -Type DEBUG -Message 'Fleet certificate renewal inventory is unavailable.' }

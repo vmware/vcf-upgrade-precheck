@@ -92,6 +92,11 @@ function Test-VcfEsxCpuCompatibility {
     }
 
     $cpuTarget = Resolve-VcfUpgradePrecheckEsxBootStorageTarget -Context $Context -Destination $VcfDestinationRelease -EsxVersion $EsxDestinationVersion
+    if ([String]::IsNullOrWhiteSpace($cpuTarget)) {
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Warning -DisplayName $displayName `
+            -Detail "Could not resolve the ESX release for VCF $VcfDestinationRelease. Hardware compatibility is unverified." `
+            -StartedAt $startedAt -CompletedAt (Get-Date)
+    }
     if (-not [String]::IsNullOrWhiteSpace($cpuTarget)) {
         $cpuFamily = [Regex]::Match($cpuTarget, '^\d+\.\d+').Value
         $EsxDestinationVersion = if ($cpuFamily) { $cpuFamily } else { $cpuTarget }
@@ -148,6 +153,11 @@ function Test-VcfEsxCpuCompatibility {
                 $deprecatedHosts = @($sortedHostDetails | Where-Object { $_.CpuDeprecationStatus -eq 'Deprecated' })
 
                 $status = 'Pass'
+                $unverified = @($sortedHostDetails | Where-Object { $_.CpuCompatibility -eq 'Unknown' -and $_.Status -notin @('Skipped', 'Error') })
+                if ($unverified.Count -gt 0) {
+                    $status = 'Warning'
+                    $detail += " Could not verify CPU compatibility for $($unverified.Count) host(s) against ESX $EsxDestinationVersion."
+                }
                 if ($notListedHosts.Count -gt 0) {
                     $status = 'Fail'
                     $detail += " $($notListedHosts.Count) hosts have CPUs absent from the Compatibility Guide for ESX ${EsxDestinationVersion}: $(($notListedHosts | ForEach-Object { $_.HostName }) -join ', ')."
@@ -158,7 +168,7 @@ function Test-VcfEsxCpuCompatibility {
                 }
                 if ($deprecatedHosts.Count -gt 0) {
                     if ($status -eq 'Pass') { $status = 'Warning' }
-                    $detail += " $($deprecatedHosts.Count) hosts have deprecated CPUs: $(($deprecatedHosts | ForEach-Object { $_.HostName }) -join ', '). Review planned removal using [KB 318697](https://knowledge.broadcom.com/external/article/318697)."
+                    $detail += " Hosts with deprecated CPUs ($($deprecatedHosts.Count)): $(($deprecatedHosts | ForEach-Object { $_.HostName }) -join ', '). These CPU series remain supported on ESX $EsxDestinationVersion when the server model is listed for that release in the Broadcom Compatibility Guide. Support for these series will be discontinued in future versions. See [KB 318697](https://knowledge.broadcom.com/external/article/318697)."
                 }
 
                 if ('Error' -in $hostDetails.Status -and $status -ne 'Fail') { $status = 'Error' }
@@ -231,9 +241,12 @@ function Get-VcfUpgradePrecheckEsxHostCpuCompatibility {
         $cluster = $null
     }
 
+    $identity = Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $VMHost
     $result = [PSCustomObject]@{
         HostName                      = $VMHost.Name
+        HostId                        = $identity.HostId
         ClusterName                   = $cluster
+        ClusterId                     = $identity.ClusterId
         CpuSeries                     = $cpuInfo.CpuSeries
         CpuCores                      = $cpuInfo.TotalCores
         CpuCompatibility              = $cpuCompatibility.Status

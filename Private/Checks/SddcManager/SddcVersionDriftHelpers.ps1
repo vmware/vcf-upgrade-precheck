@@ -159,7 +159,12 @@ function New-VcfUpgradePrecheckInventoryDriftRow {
         ActualVersion = $ActualVersion; Drift = 'Unknown'; Exemption = 'Not needed'; Status = 'Fail'
         Note = 'Actual or manager product identity/version could not be verified; no consistency verdict is inferred.'
     }
-    if (-not $Record.Valid) { $row.Status = 'Error'; $row.Note = 'Manager ownership or resource identity is missing, duplicated or conflicting.'; if ($Record.InvalidReason) { $row.Note = [String]$Record.InvalidReason }; return $row }
+    if (-not $Record.Valid) {
+        if ($Record.Component -ne 'NSX') { $row.Status = 'Error' }
+        $row.Note = 'Manager ownership or resource identity is missing, duplicated or conflicting.'
+        if ($Record.InvalidReason) { $row.Note = [String]$Record.InvalidReason }
+        return $row
+    }
     if ($Record.UnavailableHostDetail) { $row.Status = 'Skipped'; $row.Note = [String]$Record.UnavailableHostDetail; return $row }
     $expected = ConvertTo-VcfUpgradePrecheckInventoryVersionKey -Component $Record.Component -Version ([String]$Record.Version) -LegacyVersionFormat:$LegacyVersionFormat
     $actual = ConvertTo-VcfUpgradePrecheckInventoryVersionKey -Component $Record.Component -Version $ActualVersion -LegacyVersionFormat:$LegacyVersionFormat
@@ -407,7 +412,7 @@ function Get-VcfUpgradePrecheckVersionDriftRecord {
             $reason = ''
             if (-not $valid) {
                 if ($Snapshot.Errors.ContainsKey('Nsx')) { $reason = 'The manager NSX cluster inventory could not be read, so the domain NSX cluster could not be matched.' }
-                elseif (@($Snapshot.Nsx).Count -eq 0) { $reason = 'The manager NSX cluster inventory returned no clusters, so the domain NSX cluster could not be matched. The domain record lists an NSX cluster that SDDC Manager does not list in its NSX inventory; see KB 434886 to correct the SDDC Manager records.' }
+                elseif (@($Snapshot.Nsx).Count -eq 0) { $reason = 'The manager NSX cluster inventory returned no clusters, so the domain NSX cluster could not be matched. Verify the NSX registration and the SDDC Manager integration account.' }
                 elseif ($nsxMatches.Count -ne 1) { $reason = "The domain NSX cluster identifier matched $($nsxMatches.Count) clusters in the manager NSX inventory, not exactly one." }
                 elseif ($nsx.VipFqdn -ine $domain.NsxtCluster.VipFqdn) { $reason = 'The NSX cluster VIP name differs between the domain and the manager NSX inventory.' }
                 elseif (@($nsx.Domains | Where-Object Id -CEQ $domain.Id).Count -ne 1) { $reason = 'The manager NSX inventory does not list this domain exactly once for the NSX cluster.' }
@@ -526,6 +531,48 @@ function Get-VcfUpgradePrecheckLegacyClusterReferenceSnapshot {
     }
     return $result
 }
+function Get-VcfUpgradePrecheckObservedVCenterVersion {
+    <#
+        .SYNOPSIS
+        Reads a connected vCenter's installed version.
+        .DESCRIPTION
+        Uses the appliance's full release and build. For an upgrade-path check, the connected vCenter 8 session's version and build also support a build-based matrix lookup.
+        .PARAMETER AllowBuildBasedRelease
+        Accepts the vCenter 8 session build for a matrix lookup when the appliance version is unavailable.
+        .PARAMETER LegacyVersionFormat
+        Uses the VCF5.2.0–5.2.5 version-build format for the full appliance release.
+        .PARAMETER Server
+        Connected vCenter FQDN.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckObservedVCenterVersion -Server 'vc.example.com'
+        .NOTES
+        Reuses the existing connection without opening another session.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter()] [Switch]$AllowBuildBasedRelease,
+        [Parameter()] [Switch]$LegacyVersionFormat,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Server
+    )
+
+    $version = ''
+    try {
+        $product = Invoke-GetSystemVersion -Server $Server -ErrorAction Stop
+        $version = Get-VcfUpgradePrecheckObservedProductVersion -Component VCENTER -Product $product -LegacyVersionFormat:$LegacyVersionFormat.IsPresent
+        if (-not $version) { Write-LogMessage -Type DEBUG -Message "The appliance version API did not return a complete vCenter release and build for '$Server'." }
+    } catch {
+        Write-LogMessage -Type DEBUG -Message "The appliance version query failed for '$Server' ($($_.Exception.GetType().Name))."
+    }
+    if ($version -or -not $AllowBuildBasedRelease) { return $version }
+
+    $sessionRelease = Get-VcfUpgradePrecheckVCenterRelease -Fqdn $Server
+    if ($sessionRelease -match '\A(8\.[0-9]+\.[0-9]+(?:\.[0-9]+)?) build ([0-9]{4,})\z') {
+        return "$($Matches[1])-$($Matches[2])"
+    }
+    return ''
+}
 function Get-VcfUpgradePrecheckVersionDriftObservation {
     <#
         .SYNOPSIS
@@ -533,6 +580,8 @@ function Get-VcfUpgradePrecheckVersionDriftObservation {
         .DESCRIPTION
         Collection errors leave absent observations, which the evaluator reports as Fail. Identity-verified
         disconnected hosts are marked for skipped dependent checks. Independent endpoints continue without retries.
+        .PARAMETER AllowBuildBasedRelease
+        Enables the vCenter 8 session-build fallback for an upgrade-path lookup.
         .PARAMETER Context
         Owning manager and vCenter/NSX credential context.
         .PARAMETER LegacyVersionFormat
@@ -548,6 +597,7 @@ function Get-VcfUpgradePrecheckVersionDriftObservation {
     [CmdletBinding()]
     [OutputType([Hashtable])]
     Param (
+        [Parameter()] [Switch]$AllowBuildBasedRelease,
         [Parameter(Mandatory = $true)] [PSObject]$Context,
         [Parameter()] [Switch]$LegacyVersionFormat,
         [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$Records
@@ -559,7 +609,8 @@ function Get-VcfUpgradePrecheckVersionDriftObservation {
         $server = $group.Name
         try { Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $server }
         catch { Write-LogMessage -Type DEBUG -Message "Could not connect to owning vCenter '$server' for version observations."; continue }
-        try { $product = Invoke-GetSystemVersion -Server $server -ErrorAction Stop; $actual["VCENTER/$($group.Group[0].Id)"] = Get-VcfUpgradePrecheckObservedProductVersion -Component VCENTER -Product $product -LegacyVersionFormat:$LegacyVersionFormat } catch { Write-LogMessage -Type DEBUG -Message "Actual vCenter version is unavailable for '$server'." }
+        $version = Get-VcfUpgradePrecheckObservedVCenterVersion -Server $server -AllowBuildBasedRelease:$AllowBuildBasedRelease.IsPresent -LegacyVersionFormat:$LegacyVersionFormat.IsPresent
+        if ($version) { $actual["VCENTER/$($group.Group[0].Id)"] = $version }
         $hosts = @($Records | Where-Object { $_.Valid -and $_.Component -eq 'ESX' -and $_.Owner -ieq $server })
         $clusterReferences = @{}
         if (@($hosts | Where-Object ClusterNameIdentity -EQ $true).Count) { $clusterReferences = Get-VcfUpgradePrecheckLegacyClusterReferenceSnapshot -Server $server }
@@ -679,7 +730,8 @@ function Get-VcfUpgradePrecheckVersionAliasSnapshotRow {
             } else {
                 $row.Note = 'BOM reference or complete owned manager version evidence is unavailable; alias coverage cannot be assessed.'
                 if (-not $managerValid -and $managerReason) { $row.Note = "$managerReason Alias coverage cannot be assessed." }
-                $row.Status = 'Error'; $row.Covered = $null
+                if ($managerValid -or $record.Component -ne 'NSX') { $row.Status = 'Error' }
+                $row.Covered = $null
             }
             $row
         }

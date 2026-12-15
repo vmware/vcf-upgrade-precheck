@@ -61,7 +61,7 @@ function Test-VcfAriaOpsSizingOverview {
           resource.
         - Warning: Returns 'Warning' if any self-monitoring resource of a kind that normally
           does publish sizing metrics reported zero of them (a stale or disconnected
-          self-monitoring resource).
+          self-monitoring resource), or the resource inventory is incomplete.
         - Pass: Returns 'Pass' when every self-monitoring resource that can report sizing
           metrics reported at least one.
         - Fail: Returns 'Fail' for a target if connecting or querying it fails, no
@@ -111,7 +111,8 @@ function Test-VcfAriaOpsSizingOverview {
 
         if ($target.ConnectError) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
-                -TargetComponent $target.Fqdn -Exception $target.ConnectError `
+                -TargetComponent $target.Fqdn -Remediation "Verify network access and the configured Operations credentials for $($target.Fqdn), then rerun the check." `
+                -Exception $target.ConnectError `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
@@ -121,6 +122,7 @@ function Test-VcfAriaOpsSizingOverview {
         } catch {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
+                -Remediation "Verify that the scan account can read Operations self-monitoring data on $($target.Fqdn), then rerun the check." `
                 -Exception "Failed to resolve $component' self-monitoring adapter kind: $($_.Exception.Message)" `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
@@ -129,6 +131,7 @@ function Test-VcfAriaOpsSizingOverview {
         if (-not $adapterKindKey) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
+                -Remediation "Verify that the scan account can read Operations self-monitoring data on $($target.Fqdn), then rerun the check." `
                 -Exception "No self-monitoring adapter instance was found on $component." `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
@@ -139,26 +142,40 @@ function Test-VcfAriaOpsSizingOverview {
         } catch {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
+                -Remediation "Verify that the scan account can read Operations self-monitoring data on $($target.Fqdn), then rerun the check." `
                 -Exception "Failed to query $component for self-monitoring resources: $($_.Exception.Message)" `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
 
-        $resources = @($resourceResponse.ResourceList) | Where-Object { $_ -and $_.Identifier }
+        $resources = [Collections.Generic.List[Object]]::new()
+        $resourceIds = [Collections.Generic.HashSet[Guid]]::new()
+        $incomplete = $false
+        if ($resourceResponse.ResourceList -is [Collections.IList]) {
+            foreach ($resource in $resourceResponse.ResourceList) {
+                $id = [Guid]::Empty
+                if (-not [Guid]::TryParse([String]$resource.Identifier, [Ref]$id) -or $id -eq [Guid]::Empty -or -not $resourceIds.Add($id)) {
+                    $incomplete = $true
+                    continue
+                }
+                $resources.Add($resource)
+            }
+        }
         if ($resources.Count -eq 0) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
+                -Remediation "Verify that the scan account can read Operations self-monitoring data on $($target.Fqdn), then rerun the check." `
                 -Exception "No self-monitoring resource data returned from the $component API." `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
 
-        $resourceIds = @($resources | ForEach-Object { [Guid]$_.Identifier })
         try {
-            $statsResponse = Get-VcfUpgradePrecheckAriaOpsResourceStat -Connection $target.Connection -ResourceId $resourceIds
+            $statsResponse = Get-VcfUpgradePrecheckAriaOpsResourceStat -Connection $target.Connection -ResourceId ([Guid[]]@($resourceIds))
         } catch {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
+                -Remediation "Verify that the scan account can read Operations self-monitoring data on $($target.Fqdn), then rerun the check." `
                 -Exception "Failed to query $component for self-monitoring stats: $($_.Exception.Message)" `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
@@ -209,7 +226,11 @@ function Test-VcfAriaOpsSizingOverview {
         } else {
             "$($resources.Count) $component self-monitoring resource(s) found, all reporting sizing-related metrics."
         }
-        $overallStatus = if ($warningCount -gt 0) { 'Warning' } else { 'Pass' }
+        if ($incomplete) {
+            $detail = "$($resources.Count) Aria Operations self-monitoring resource(s) could be assessed. Resource inventory contains missing, invalid, or repeated identifiers."
+            if ($warningCount -gt 0) { $detail += " $warningCount assessed resource(s) reported no sizing-related metrics." }
+        }
+        $overallStatus = if ($incomplete -or $warningCount -gt 0) { 'Warning' } else { 'Pass' }
 
         New-VcfUpgradePrecheckResult -CheckId $checkId -Status $overallStatus `
             -TargetComponent $target.Fqdn -Detail $detail -HostDetails $hostDetails.ToArray() `

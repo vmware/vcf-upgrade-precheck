@@ -87,9 +87,8 @@ function Get-VcfUpgradePrecheckAriaDiskMountThreshold {
         Standard covers /, /storage/db, /storage/core and /storage/log. Operations warns above 80%
         on every reported file system, per Broadcom KB 318408. Logs allows /storage/core up to 97%
         (by design, Broadcom KB 395747) and warns above 90% on every other file system. Vidm warns above 90% on every
-        reported file system and fails at 100%. Networks covers only /
-        because its appliance does not use the /storage layout, and requires 12 GB available on /
-        for upgrade (Broadcom KB 314387).
+        reported file system and fails at 100%. Networks requires 12 GB available on /
+        and flags a separate /boot mount at legacy capacity (Broadcom KBs 409323 and 372215).
         .PARAMETER Profile
         Standard, Operations (any file system at 80%), Logs (/storage/core at 97%, others at 90%), Vidm (any file system at 90%), or Networks.
         .OUTPUTS
@@ -122,6 +121,8 @@ function Get-VcfUpgradePrecheckAriaDiskMountThreshold {
     }
     if ($Profile -eq 'Networks') {
         $thresholds['/'].MinFreeGB = 12
+        $thresholds['/'].Required = $true
+        $thresholds['/boot'] = @{ WarnPercent = 90; FailPercent = 100; LegacyCapacityBytes = 256MB }
     } else {
         $thresholds['/storage/db'] = @{ WarnPercent = 80; FailPercent = 100 }
         $thresholds['/storage/core'] = @{ WarnPercent = 97; FailPercent = 100 }
@@ -361,6 +362,12 @@ function Test-VcfUpgradePrecheckAriaNodeDiskSpace {
 
     $mountDetails = [System.Collections.Generic.List[String]]::new()
     $worstStatus = 'Pass'
+    foreach ($path in $MountThresholds.Keys) {
+        if ($MountThresholds[$path].Required -and $path -notin $monitoredMounts.MountedOn) {
+            $worstStatus = 'Warning'
+            $mountDetails.Add("Could not verify free space on $path because the mount was absent from the disk report.")
+        }
+    }
     $statusRank = @{ Pass = 0; Warning = 1; Full = 2 }
     foreach ($mount in $monitoredMounts) {
         $usedPercent = 0
@@ -392,6 +399,16 @@ function Test-VcfUpgradePrecheckAriaNodeDiskSpace {
             if ($freeGB -lt $thresholds.MinFreeGB) {
                 $mountStatus = 'Full'
                 $mountDetails.Add("$($mount.MountedOn) has only $freeGB GB available. At least $($thresholds.MinFreeGB) GB is required.")
+            }
+        }
+        if ($thresholds.ContainsKey('LegacyCapacityBytes')) {
+            $capacity = ConvertTo-VcfUpgradePrecheckByte -Size ([String]$mount.Size)
+            if ($capacity -eq 0) {
+                if ($mountStatus -eq 'Pass') { $mountStatus = 'Warning' }
+                $mountDetails.Add("Could not verify the capacity of $($mount.MountedOn).")
+            } elseif ($capacity -le $thresholds.LegacyCapacityBytes) {
+                if ($mountStatus -eq 'Pass') { $mountStatus = 'Warning' }
+                $mountDetails.Add("$($mount.MountedOn) has legacy capacity ($($mount.Size)). Contact Broadcom Support for boot partition expansion before upgrading (KB 372215).")
             }
         }
         if ($statusRank[$mountStatus] -gt $statusRank[$worstStatus]) {

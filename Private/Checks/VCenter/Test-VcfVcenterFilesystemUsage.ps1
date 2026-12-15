@@ -44,6 +44,7 @@ function Get-VcfUpgradePrecheckVcenterFilesystemUsageOutcome {
         .EXAMPLE
         Get-VcfUpgradePrecheckVcenterFilesystemUsageOutcome -VM $appliance.VM
     #>
+
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     Param (
@@ -93,6 +94,7 @@ function Test-VcfVcenterFilesystemUsage {
         .EXAMPLE
         Test-VcfVcenterFilesystemUsage -Context $context
     #>
+
     [CmdletBinding()]
     [OutputType([PSObject[]])]
     Param (
@@ -108,6 +110,8 @@ function Test-VcfVcenterFilesystemUsage {
             $appliance = Get-VcfUpgradePrecheckVcenterPlacementAppliance -Context $Context -InventoryCache @{} -Servers @($servers) -VCenterFqdn $VCenterFqdn
             return Get-VcfUpgradePrecheckVcenterFilesystemUsageOutcome -VM $appliance.VM
         } catch {
+            Write-LogMessage -Type DEBUG -FileOnly -Message "vCenter filesystem usage failed for '$VCenterFqdn' ($($_.Exception.GetType().FullName)). $($_.Exception.Message) PowerShell stack: $($_.ScriptStackTrace)"
+
             return [PSCustomObject]@{ Status = 'Fail'; Detail = 'Could not identify one vCenter appliance and read its guest disk inventory. Verify hosting-vCenter access and VMware Tools reporting, then rerun.'; Rows = @() }
         }
     }

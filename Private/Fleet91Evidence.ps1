@@ -33,6 +33,8 @@ function Get-VcfUpgradePrecheckFleet91PlanComponent {
         Reads a complete Fleet Lifecycle component inventory.
         .DESCRIPTION
         Uses the documented component pagination. Stops on incomplete or inconsistent pages.
+        .PARAMETER AllowInsecureTls
+        Allows untrusted appliance certificates when explicitly selected.
         .PARAMETER Origin
         HTTPS Fleet Lifecycle origin.
         .PARAMETER PlanId
@@ -50,6 +52,7 @@ function Get-VcfUpgradePrecheckFleet91PlanComponent {
     [CmdletBinding()]
     [OutputType([PSObject[]])]
     Param (
+        [Parameter()] [Switch]$AllowInsecureTls,
         [Parameter(Mandatory = $true)] [Uri]$Origin,
         [Parameter()] [Guid]$PlanId = [Guid]::Empty,
         [Parameter(Mandatory = $true)] [SecureString]$Token
@@ -65,28 +68,29 @@ function Get-VcfUpgradePrecheckFleet91PlanComponent {
         if ($PlanId -ne [Guid]::Empty) {
             $path = "/fleet-lcm/v1/upgrade-plans/$($PlanId.ToString('D'))?componentsPageNumber=$page&componentsPageSize=$pageSize"
         }
-        $response = Invoke-RestMethod -Uri ([Uri]::new($Origin, $path)) -Method Get -Authentication Bearer -Token $Token -MaximumRedirection 0 -TimeoutSec 30 -ErrorAction Stop
+        $response = Invoke-RestMethod -Uri ([Uri]::new($Origin, $path)) -Method Get -Authentication Bearer -Token $Token -MaximumRedirection 0 -SkipCertificateCheck:$AllowInsecureTls -TimeoutSec 30 -ErrorAction Stop
         $elements = $response.components
         $metadata = $response.pageMetadata
         if ($PlanId -ne [Guid]::Empty) {
-            if ($response.id -ne $PlanId.ToString('D')) {
+            if ($response.id -isnot [String] -or $response.id -ne $PlanId.ToString('D')) {
                 throw [IO.InvalidDataException]::new('Fleet Lifecycle returned a different upgrade plan.')
             }
             $elements = $response.components.elements
             $metadata = $response.components.pageMetadata
         }
         if ($elements -isnot [Collections.IList] -or
+            ($metadata.pageNumber -isnot [Int] -and $metadata.pageNumber -isnot [Long]) -or
             $metadata.pageNumber -ne $page -or ($metadata.totalElements -isnot [Int] -and $metadata.totalElements -isnot [Long]) -or
             $metadata.totalElements -lt 0 -or $metadata.totalElements -gt $pageSize * $maxPages) {
-            throw [IO.InvalidDataException]::new('Fleet Lifecycle returned incomplete upgrade plan data.')
+            throw [IO.InvalidDataException]::new('Fleet Lifecycle returned invalid component pagination.')
         }
         if ($null -eq $total) { $total = $metadata.totalElements }
         if ($metadata.totalElements -ne $total -or $elements.Count -gt $pageSize) {
-            throw [IO.InvalidDataException]::new('The upgrade plan changed during collection.')
+            throw [IO.InvalidDataException]::new('Fleet Lifecycle component pagination changed during collection.')
         }
         foreach ($component in $elements) {
-            if (-not $component.id -or -not $seen.Add([String]$component.id)) {
-                throw [IO.InvalidDataException]::new('The upgrade plan contains missing or repeated component IDs.')
+            if ($component.id -isnot [String] -or [String]::IsNullOrWhiteSpace($component.id) -or -not $seen.Add($component.id)) {
+                throw [IO.InvalidDataException]::new('Fleet Lifecycle returned missing or repeated component IDs.')
             }
             $components.Add($component)
         }
@@ -102,6 +106,8 @@ function Get-VcfUpgradePrecheckFleet91NativeFinding {
         Reads a component precheck referenced by the selected upgrade plan.
         .DESCRIPTION
         Reports native failures and warnings for the selected plan. Missing results stay unverified.
+        .PARAMETER AllowInsecureTls
+        Allows untrusted appliance certificates when explicitly selected.
         .PARAMETER Component
         Component record from the selected plan.
         .PARAMETER Origin
@@ -121,6 +127,7 @@ function Get-VcfUpgradePrecheckFleet91NativeFinding {
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     Param (
+        [Parameter()] [Switch]$AllowInsecureTls,
         [Parameter(Mandatory = $true)] [PSObject]$Component,
         [Parameter(Mandatory = $true)] [Uri]$Origin,
         [Parameter()] [ValidateSet('fleet-lcm', 'sddc-lcm')] [String]$Service = 'fleet-lcm',
@@ -153,7 +160,7 @@ function Get-VcfUpgradePrecheckFleet91NativeFinding {
 
     $row.TaskId = $taskId.ToString('D')
     try {
-        $task = Invoke-RestMethod -Uri ([Uri]::new($Origin, "/$Service/v1/tasks/$($row.TaskId)")) -Method Get -Authentication Bearer -Token $Token -MaximumRedirection 0 -TimeoutSec 30 -ErrorAction Stop
+        $task = Invoke-RestMethod -Uri ([Uri]::new($Origin, "/$Service/v1/tasks/$($row.TaskId)")) -Method Get -Authentication Bearer -Token $Token -MaximumRedirection 0 -SkipCertificateCheck:$AllowInsecureTls -TimeoutSec 30 -ErrorAction Stop
         if ($task.id -ne $row.TaskId -or $task.status -notin @('PENDING', 'SCHEDULED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELED') -or
             ($Component.precheck.status -and $task.status -ne $Component.precheck.status) -or
             ($Service -eq 'sddc-lcm' -and $task.type -ne 'PRECHECK') -or
@@ -193,6 +200,20 @@ function Get-VcfUpgradePrecheckFleet91NativeFinding {
         $row.Finding = 'The saved task contains more results than this check can verify. Open the task for the full report.'
     }
     if ($ids.Count -gt 0) { $row.Finding = $ids -join ', ' }
+    if ($Component.type -eq 'OPS_NETWORKS' -and $row.Status -eq 'Fail') {
+        if ($ids -contains 'JournalNodeSyncCheckTask' -or $ids -contains 'HBaseHdfsHealthCheckTask') {
+            $row.Finding += '. Review HBase, HDFS, and JournalNode health on the affected platform nodes. Verify the cluster is healthy before rerunning the native precheck.'
+        }
+        if ($ids -contains 'BootPartitionSizeCheckTask') {
+            $row.Finding += '. Verify /boot capacity on the affected node and contact Broadcom Support if the legacy boot partition is undersized (KB 372215).'
+        }
+        if ($ids -contains 'DiskCheckTask' -or $ids -contains 'DiskUtilizationCheckTask') {
+            $row.Finding += '. Identify the full or undersized guest filesystem in the saved result. Review appliance storage and verify free space on the affected node (KB 464295).'
+        }
+        if ($ids -contains 'system.health.status.check') {
+            $row.Finding += '. Review Settings > Infrastructure and Support. If a 9.1 XL platform reports insufficient storage, verify its disk capacity (KB 454602).'
+        }
+    }
     return $row
 }
 function Invoke-VcfUpgradePrecheckFleet91Evidence {
@@ -203,8 +224,9 @@ function Invoke-VcfUpgradePrecheckFleet91Evidence {
         .DESCRIPTION
         Compares saved VCF 9.0 import identities with the Fleet inventory and reads results for an exact upgrade plan.
         Reports 9.1.2 patch order when the plan selects a 9.1.2 destination for a 9.1.0.x or 9.1.1.x component.
+        Applies the resolved PowerCLI TLS policy to all evidence requests.
         .PARAMETER ExpectedComponent
-        Rows from the VCF Fleet Manager Import Readiness check in the same fleet.
+        Rows from the VCF Fleet Manager Import Readiness check in the same fleet. New rows include the import endpoint.
         .PARAMETER FleetUri
         HTTPS origin for the VCF 9.1 lifecycle service.
         .PARAMETER ImportTaskId
@@ -238,31 +260,49 @@ function Invoke-VcfUpgradePrecheckFleet91Evidence {
         $FleetUri.AbsolutePath -ne '/' -or $FleetUri.Query -or $FleetUri.Fragment) {
         throw [ArgumentException]::new('Enter the HTTPS Fleet Lifecycle origin without a path, query, or credentials.')
     }
-    if ($SddcTaskId -ne [Guid]::Empty) {
-        if ($PlanId -ne [Guid]::Empty -or $ImportTaskId -ne [Guid]::Empty -or $ExpectedComponent.Count -gt 0) {
-            throw [ArgumentException]::new('Run the SDDC task review separately from Fleet plan and registration reviews.')
-        }
-        $component = [PSCustomObject]@{ type = 'SDDC Lifecycle'; precheck = @{ taskId = $SddcTaskId } }
-        Get-VcfUpgradePrecheckFleet91NativeFinding -Component $component -Origin $FleetUri -Service 'sddc-lcm' -Token $Token
-        return
+    $hasFleetSelection = $ExpectedComponent.Count -gt 0 -or $PlanId -ne [Guid]::Empty -or $ImportTaskId -ne [Guid]::Empty
+    if ($SddcTaskId -ne [Guid]::Empty -and $hasFleetSelection) {
+        throw [ArgumentException]::new('Run the SDDC task review separately from Fleet plan and registration reviews.')
     }
-    if ($ExpectedComponent.Count -eq 0 -and $PlanId -eq [Guid]::Empty -and $ImportTaskId -eq [Guid]::Empty) {
+    if ($SddcTaskId -eq [Guid]::Empty -and -not $hasFleetSelection) {
         throw [ArgumentException]::new('Supply a lifecycle task ID, an upgrade plan ID, or expected Fleet component rows.')
+    }
+
+    $allowInsecureTls = Resolve-VcfUpgradePrecheckAllowInsecureTls
+    if ($SddcTaskId -ne [Guid]::Empty) {
+        $component = [PSCustomObject]@{ type = 'SDDC Lifecycle'; precheck = @{ taskId = $SddcTaskId } }
+        Get-VcfUpgradePrecheckFleet91NativeFinding -Component $component -Origin $FleetUri -Service 'sddc-lcm' -Token $Token -AllowInsecureTls:$allowInsecureTls
+        return
     }
     if ($ImportTaskId -ne [Guid]::Empty) {
         $component = [PSCustomObject]@{ type = 'Fleet import'; precheck = @{ taskId = $ImportTaskId } }
-        Get-VcfUpgradePrecheckFleet91NativeFinding -Component $component -Origin $FleetUri -Token $Token
+        Get-VcfUpgradePrecheckFleet91NativeFinding -Component $component -Origin $FleetUri -Token $Token -AllowInsecureTls:$allowInsecureTls
     }
     if ($ExpectedComponent.Count -gt 0) {
-        $inventory = @(Get-VcfUpgradePrecheckFleet91PlanComponent -Origin $FleetUri -Token $Token)
+        $inventory = @(Get-VcfUpgradePrecheckFleet91PlanComponent -Origin $FleetUri -Token $Token -AllowInsecureTls:$allowInsecureTls)
         $expectedKeys = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($expected in $ExpectedComponent) {
             $fqdn = ([String]$expected.Fqdn).TrimEnd('.')
+            $importEndpoint = ([String]$expected.ImportEndpoint).TrimEnd('.')
+            if (-not $importEndpoint) { $importEndpoint = $fqdn }
             $type = [String]$expected.ComponentType
-            if ($type -notin @('OPS', 'VCFA', 'OPS_NETWORKS', 'OPS_LOGS', 'VIDB') -or [String]::IsNullOrWhiteSpace($fqdn) -or -not $expectedKeys.Add("$type/$fqdn")) {
-                throw [ArgumentException]::new('Each expected component needs a unique Fleet component type and FQDN.')
+            $address = $null
+            if ([Net.IPAddress]::TryParse($importEndpoint, [Ref]$address)) { $importEndpoint = $address.ToString() }
+            if ($type -notin @('OPS', 'VCFA', 'OPS_NETWORKS', 'OPS_LOGS', 'VIDB') -or
+                [Uri]::CheckHostName($importEndpoint) -eq 'Unknown' -or -not $expectedKeys.Add("$type/$importEndpoint")) {
+                throw [ArgumentException]::new('Each expected component needs a unique Fleet component type and import endpoint.')
             }
-            $registered = @($inventory | Where-Object { $_.componentType -eq $type -and ([String]$_.fqdn).TrimEnd('.') -ieq $fqdn })
+            $registered = @($inventory | Where-Object {
+                if ($_.componentType -ne $type) { return $false }
+                if (([String]$_.fqdn).TrimEnd('.') -ieq $importEndpoint) { return $true }
+                if (-not $expected.ImportEndpoint) { return $false }
+                foreach ($node in @($_.nodes)) {
+                    if (([String]$node.fqdn).TrimEnd('.') -ieq $importEndpoint) { return $true }
+                    $nodeAddress = $null
+                    if ($address -and [Net.IPAddress]::TryParse([String]$node.ipAddress, [Ref]$nodeAddress) -and $address.Equals($nodeAddress)) { return $true }
+                }
+                return $false
+            })
             $status = 'Pass'
             $finding = 'Registered in Fleet Lifecycle.'
             if ($registered.Count -ne 1) {
@@ -286,7 +326,8 @@ function Invoke-VcfUpgradePrecheckFleet91Evidence {
                         throw [IO.InvalidDataException]::new('Fleet Lifecycle did not return a Logs component ID.')
                     }
                     $path = "/fleet-lcm/v1/components/$($componentId.ToString('D'))/status"
-                    $health = Invoke-RestMethod -Uri ([Uri]::new($FleetUri, $path)) -Method Get -Authentication Bearer -Token $Token -MaximumRedirection 0 -TimeoutSec 30 -ErrorAction Stop
+                    $health = Invoke-RestMethod -Uri ([Uri]::new($FleetUri, $path)) -Method Get -Authentication Bearer -Token $Token -MaximumRedirection 0 `
+                        -SkipCertificateCheck:$allowInsecureTls -TimeoutSec 30 -ErrorAction Stop
                     if ($health.id -ne $componentId.ToString('D') -or $health.status -notin @('Unknown', 'NotRunning', 'Running')) {
                         throw [IO.InvalidDataException]::new('Fleet Lifecycle did not return the expected Logs status.')
                     }
@@ -299,17 +340,17 @@ function Invoke-VcfUpgradePrecheckFleet91Evidence {
                     $finding = 'Could not verify Logs health from Fleet Lifecycle. See KB 452169.'
                 }
             }
-            [PSCustomObject]@{ Component = $type; Fqdn = $fqdn; Status = $status; Finding = $finding }
+            [PSCustomObject]@{ Component = $type; Fqdn = $fqdn; ImportEndpoint = $importEndpoint; Status = $status; Finding = $finding }
         }
     }
     if ($PlanId -ne [Guid]::Empty) {
-        $components = @(Get-VcfUpgradePrecheckFleet91PlanComponent -Origin $FleetUri -PlanId $PlanId -Token $Token)
+        $components = @(Get-VcfUpgradePrecheckFleet91PlanComponent -Origin $FleetUri -PlanId $PlanId -Token $Token -AllowInsecureTls:$allowInsecureTls)
         $selected = @($components | Where-Object { $_.targetVersion -match '^9\.1(?:\.|$)' })
         if ($selected.Count -eq 0) {
             [PSCustomObject]@{ Component = 'Fleet Lifecycle'; Status = 'Warning'; Finding = 'The selected plan reports no component targets in the 9.1 release family.' }
         }
         foreach ($component in $selected) {
-            Get-VcfUpgradePrecheckFleet91NativeFinding -Component $component -Origin $FleetUri -Token $Token
+            Get-VcfUpgradePrecheckFleet91NativeFinding -Component $component -Origin $FleetUri -Token $Token -AllowInsecureTls:$allowInsecureTls
         }
         $patchSource = $selected | Where-Object {
             $_.targetVersion -match '^9\.1\.2(?:\.\d+)?$' -and $_.version -match '^9\.1\.[01](?:\.\d+)?(?:-\d+)?$'
@@ -361,6 +402,8 @@ function Get-VcfUpgradePrecheckSddcSavedPrecheck {
     } catch {
         return [PSCustomObject]@{ UpgradeId = $UpgradeId; TaskId = $PrecheckId; Status = 'Error'; Finding = 'Could not read the saved precheck from the owning SDDC Manager.' }
     }
+    $manifestEvidence = ''
+    $manifestSignature = 'VCF Release 9\.1\.2\.0\.25936686 not found in LCM Manifest'
     foreach ($item in @($response[0]) + @($response[0].SubTasks | Where-Object { $_ })) {
         $status = switch -Regex ([String]$item.Status) {
             '^(FAILED|TIMED[ _]OUT)$' { 'Fail'; break }
@@ -368,9 +411,19 @@ function Get-VcfUpgradePrecheckSddcSavedPrecheck {
             default { 'Warning' }
         }
         $codes = @($item.Errors.ErrorCode | Where-Object { $_ -match '^[A-Za-z0-9_.-]{1,160}$' } | Select-Object -Unique -First 15)
+        $finding = ''
+        if ($status -eq 'Fail' -and ($item.Errors.Message -cmatch $manifestSignature)) {
+            if (-not $manifestEvidence) { $manifestEvidence = Get-VcfUpgradePrecheckSddc912ManifestEvidence -Connection $Connection }
+            $finding = switch ($manifestEvidence) {
+                'Release key and component build present' { 'The saved precheck looked up the component build as a VCF release key. Confirm the supported upgrade workflow with Broadcom Support.' }
+                'Top-level VCF release missing' { 'Refresh the active manifest and verify that it lists VCF 9.1.2.0 before retrying.' }
+                default { 'Verify the VCF release and SDDC Manager build in the active manifest before retrying.' }
+            }
+            $finding += ' [Troubleshoot the SDDC Manager compatibility precheck (KB 464005)](https://knowledge.broadcom.com/external/article/464005).'
+        }
         [PSCustomObject]@{
             UpgradeId = $UpgradeId; TaskId = $PrecheckId; Check = Protect-VcfUpgradePrecheckLogMessage -Message ([String]$item.Name)
-            NativeState = [String]$item.Status; Status = $status; DiagnosticCode = $codes -join ', '
+            NativeState = [String]$item.Status; Status = $status; DiagnosticCode = $codes -join ', '; Finding = $finding
         }
     }
 }

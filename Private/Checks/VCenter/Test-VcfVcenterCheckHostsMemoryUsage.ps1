@@ -79,15 +79,20 @@ function Test-VcfVcenterCheckHostsMemoryUsage {
         $hosts = @(Get-VcfUpgradePrecheckVMHostInventory -Server $VCenterFqdn)
 
         if ($hosts.Count -eq 0 -or $WarningThresholdPercent -ge $CriticalThresholdPercent) {
-            return [PSCustomObject]@{ Status = 'Fail'; Detail = 'Host inventory is empty or memory thresholds are invalid.'; HostDetails = @() }
+            return [PSCustomObject]@{ Status = 'Fail'; Detail = 'Host inventory is empty or memory thresholds are invalid.'; HostDetails = @(); Remediation = 'Verify that vCenter returns the expected hosts and that the warning threshold is lower than the critical threshold. Rerun before assessing memory readiness.' }
         }
         $unknownHosts = [System.Collections.Generic.List[String]]::new()
         $hostDetails = [System.Collections.Generic.List[PSCustomObject]]::new()
         $flagged = [System.Collections.Generic.List[String]]::new()
+        $warningAction = 'Review memory pressure and confirm that the receiving hosts have enough capacity for the planned evacuation.'
+        $criticalAction = 'Reduce memory pressure or move workloads before placing the affected hosts in maintenance mode. Rerun to verify utilization.'
+        $missingAction = 'Restore memory metrics for the affected hosts in vCenter and rerun before assessing their capacity.'
+        $critical = 0
+        $warned = 0
         foreach ($vmhost in $hosts) {
-            $unavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -VMHost $vmhost
+            $unavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -Server $VCenterFqdn -VMHost $vmhost
             if ($unavailableReason) {
-                $hostDetails.Add([PSCustomObject]@{ ClusterName = $vmhost.Parent.Name; HostName = $vmhost.Name; UsedPercent = $null; FreeMemoryGB = $null; Status = 'Skipped'; Detail = $unavailableReason })
+                $hostDetails.Add([PSCustomObject]@{ ClusterName = $vmhost.Parent.Name; ClusterId = [String]$vmhost.Parent.Id; HostName = $vmhost.Name; HostId = [String]$vmhost.Id; UsedPercent = $null; FreeMemoryGB = $null; Status = 'Skipped'; Detail = $unavailableReason })
                 continue
             }
             $total = 0.0
@@ -97,19 +102,25 @@ function Test-VcfVcenterCheckHostsMemoryUsage {
                 [Double]::IsNaN($total) -or [Double]::IsInfinity($total) -or
                 [Double]::IsNaN($used) -or [Double]::IsInfinity($used) -or $total -le 0 -or $used -lt 0 -or $used -gt $total) {
                 $unknownHosts.Add($vmhost.Name)
-                $hostDetails.Add([PSCustomObject]@{ ClusterName = $vmhost.Parent.Name; HostName = $vmhost.Name; UsedPercent = $null; FreeMemoryGB = $null; Status = 'Fail' })
+                $hostDetails.Add([PSCustomObject]@{ ClusterName = $vmhost.Parent.Name; ClusterId = [String]$vmhost.Parent.Id; HostName = $vmhost.Name; HostId = [String]$vmhost.Id; UsedPercent = $null; FreeMemoryGB = $null; Status = 'Fail'; 'Next step' = $missingAction })
                 continue
             }
             $percentage = [Math]::Round(($used / $total) * 100, 2)
             $freeMemoryGB = [Math]::Round($total - $used, 1)
             $level = if ($percentage -ge $CriticalThresholdPercent) { 'RED' } elseif ($percentage -ge $WarningThresholdPercent) { 'YELLOW' } else { 'GREEN' }
             $status = if ($level -eq 'RED') { 'Fail' } elseif ($level -eq 'YELLOW') { 'Warning' } else { 'Pass' }
+            $nextStep = ''
+            if ($status -eq 'Fail') { $critical++; $nextStep = $criticalAction }
+            elseif ($status -eq 'Warning') { $warned++; $nextStep = $warningAction }
             $hostDetails.Add([PSCustomObject]@{
                     ClusterName  = $vmhost.Parent.Name
+                    ClusterId   = [String]$vmhost.Parent.Id
                     HostName     = $vmhost.Name
+                    HostId       = [String]$vmhost.Id
                     UsedPercent  = $percentage
                     FreeMemoryGB = $freeMemoryGB
                     Status       = $status
+                    'Next step'  = $nextStep
                 })
             if ($level -ne 'GREEN') {
                 $flagged.Add("$($vmhost.Name): $percentage% ($level)")
@@ -117,11 +128,16 @@ function Test-VcfVcenterCheckHostsMemoryUsage {
         }
         $hostDetails = @($hostDetails | Sort-Object -Property ClusterName, HostName)
 
-        if ($unknownHosts.Count -gt 0) {
-            return [PSCustomObject]@{ Status = 'Fail'; Detail = "Memory measurements are unavailable or invalid for: $($unknownHosts -join '; ')."; HostDetails = $hostDetails }
-        }
-        if ($flagged.Count -gt 0) {
-            return [PSCustomObject]@{ Status = 'Warning'; Detail = "Host(s) above the memory utilization threshold: $($flagged -join '; ')"; HostDetails = $hostDetails }
+        if ($flagged.Count -gt 0 -or $unknownHosts.Count -gt 0) {
+            $status = 'Warning'
+            $detail = "Memory thresholds reached on $critical critical and $warned warning-range host(s)."
+            if ($flagged.Count -gt 0) { $detail = "$detail $($flagged -join '; ')." }
+            $actions = @(if ($critical) { $criticalAction }; if ($warned) { $warningAction }; if ($unknownHosts.Count) { $missingAction })
+            if ($unknownHosts.Count -gt 0) {
+                $status = 'Fail'
+                $detail = "$detail Memory measurements are unavailable or invalid for: $($unknownHosts -join '; ')."
+            }
+            return [PSCustomObject]@{ Status = $status; Detail = $detail; HostDetails = $hostDetails; Remediation = $actions -join ' ' }
         }
         $skipped = @($hostDetails | Where-Object Status -EQ 'Skipped')
         if ($skipped.Count -gt 0) {

@@ -191,7 +191,7 @@ function Get-VcfUpgradePrecheckNsxDiskEvidence {
     $uniqueNodes = [System.Collections.Generic.List[Object]]::new()
     $seen = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
     try {
-        $nodes = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $Fqdn -Path $inventoryPath)
+        $nodes = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $Fqdn -Path $inventoryPath -ReuseTopology)
         if ($Role -eq 'Manager' -and $nodes.Count -eq 0) { throw [IO.InvalidDataException]::new('Manager node inventory is empty.') }
         foreach ($node in $nodes) {
             if ($node.id -isnot [String] -or [String]::IsNullOrWhiteSpace($node.id)) { throw [IO.InvalidDataException]::new('Node identity is missing or malformed.') }

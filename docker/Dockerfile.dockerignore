@@ -1,0 +1,15 @@
+**
+!VcfUpgradePrecheck.psd1
+!VcfUpgradePrecheck.psm1
+!Install-VcfUpgradePrecheckModule.ps1
+!Config/settings.example.json
+!Data/**
+!Examples/**
+!Private/**
+!PublicDocs/**
+!Tools/**
+!docker/docker-entrypoint.sh
+**/__pycache__/
+**/*.bak
+**/*.bak2
+**/.DS_Store

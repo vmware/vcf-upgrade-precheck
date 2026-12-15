@@ -31,6 +31,7 @@
     VcfUpgradePrecheckUI.setInlineSvg(document.getElementById("pre-upgrade-poll-info-icon"), VcfUpgradePrecheckUI._INFO_ICON);
     VcfUpgradePrecheckUI.setInlineSvg(document.getElementById("vcf-destination-release-info-icon"), VcfUpgradePrecheckUI._INFO_ICON);
     VcfUpgradePrecheckUI.setInlineSvg(document.getElementById("vsan-hcl-max-concurrent-hosts-info-icon"), VcfUpgradePrecheckUI._INFO_ICON);
+    VcfUpgradePrecheckUI.setInlineSvg(document.getElementById("e1000-adapter-support-info-link"), VcfUpgradePrecheckUI._INFO_ICON);
     VcfUpgradePrecheckUI.setInlineSvg(document.getElementById("vsan-hcl-data-info-icon"), VcfUpgradePrecheckUI._INFO_ICON);
     VcfUpgradePrecheckUI.setInlineSvg(document.getElementById("interop-update-info-icon"), VcfUpgradePrecheckUI._INFO_ICON);
     VcfUpgradePrecheckUI.setInlineSvg(document.getElementById("vsan-hcl-side-load-info-icon"), VcfUpgradePrecheckUI._INFO_ICON);
@@ -62,10 +63,13 @@
     Promise.all([environmentsReady, settingsReady]).then(function () {
         return VcfUpgradePrecheckUI.loadChecks();
     }).then(function () {
-        VcfUpgradePrecheckUI.preselectSoleEnvironment();
         VcfUpgradePrecheckUI.clearReport();
-        VcfUpgradePrecheckUI.fetchJson("/api/run/status").then(function (status) {
-            if (status.running) {
+        return VcfUpgradePrecheckUI.fetchJson("/api/run/status", false, { retryIfBusy: true }).catch(function () {
+            return null;
+        }).then(function (status) {
+            VcfUpgradePrecheckUI.preselectSoleEnvironment();
+            if (status && status.running) {
+                VcfUpgradePrecheckUI.activeScan = { runId: status.runId, batchId: status.batchId };
                 VcfUpgradePrecheckUI.isRunning = true;
                 VcfUpgradePrecheckUI.setRunningState(true);
                 VcfUpgradePrecheckUI.lastQueue = status.queue || [];

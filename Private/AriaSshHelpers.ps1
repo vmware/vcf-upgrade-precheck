@@ -115,7 +115,7 @@ function Test-VcfUpgradePrecheckAriaNodeSshServerStatus {
                 return [PSCustomObject]@{ HostName = $VmName; Status = 'Fail'; Detail = "SSH is $sshState on this source node. Enable SSH, then rerun this check." }
             }
             default {
-                return [PSCustomObject]@{ HostName = $VmName; Status = 'Error'; Detail = 'SSH service state is unknown or transitional. Verify the service state and rerun.' }
+                return [PSCustomObject]@{ HostName = $VmName; Status = 'Warning'; Detail = 'SSH service state is unknown or transitional. Verify the service state and rerun.' }
             }
         }
     }
@@ -202,7 +202,7 @@ function Invoke-VcfUpgradePrecheckAriaSshServerStatus {
         }
         $endpoint = $prepared.Endpoint
         $credential = $prepared.Credential
-        $nodeNames = @($endpoint.VmNames)
+        $nodeNames = @($prepared.NodeNames)
         $hostDetails = @(Invoke-VcfUpgradePrecheckAriaGuestOsNode -Component $Component -Context $Context `
             -Credential $credential -Endpoint $endpoint -NodeCommand 'Test-VcfUpgradePrecheckAriaNodeSshServerStatus' `
             -NodeNames $nodeNames -NodeParameters @{ Profile = $Profile })

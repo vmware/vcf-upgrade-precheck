@@ -26,6 +26,34 @@
 #
 # =============================================================================
 #region Run-scoped hardware inventory
+function Get-VcfUpgradePrecheckHardwareCacheKey {
+    <#
+        .SYNOPSIS
+        Identifies hardware evidence by host inventory identity and collection section.
+        .PARAMETER Section
+        Hardware evidence section.
+        .PARAMETER Server
+        Owning vCenter endpoint when the host UID lacks it.
+        .PARAMETER VMHost
+        Host inventory or worker identity.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckHardwareCacheKey -Section Devices -VMHost $vmHost
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory)] [ValidateSet('Boot','Devices','IoDevices','Platform','VsanUsage')] [String]$Section,
+        [Parameter()] [AllowEmptyString()] [String]$Server,
+        [Parameter(Mandatory)] [PSObject]$VMHost
+    )
+
+    $owner = Get-VcfUpgradePrecheckVMHostVCenterFqdn -VMHost $VMHost
+    if (-not $owner) { $owner = $Server }
+    $identity = Get-VcfUpgradePrecheckHostInventoryKey -Server $owner -VMHost $VMHost
+    if (-not $identity) { return '' }
+    return "$($identity.ToLowerInvariant())|$Section"
+}
 function Get-VcfUpgradePrecheckHardwareInventoryScope {
     <#
         .SYNOPSIS
@@ -239,14 +267,13 @@ function Invoke-VcfUpgradePrecheckHardwareInventorySection {
     $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($identity)))
     $path = Join-Path $scope.Directory "$hash.json"
     $gate = $scope.Gates[[Convert]::ToInt32($hash.Substring(0,2),16) % $scope.Gates.Count]
+    $cacheKey = Get-VcfUpgradePrecheckHardwareCacheKey -Section $Section -VMHost $VMHost
     [Threading.Monitor]::Enter($gate)
     try {
         $evidence = Read-VcfUpgradePrecheckHardwareInventorySection -Path $path -Identity $identity -Section $Section
         if ($null -ne $evidence) { return $evidence }
         if ($ReadOnly) { return $null }
-        $cacheKey = "$(Get-VcfUpgradePrecheckVMHostVCenterFqdn -VMHost $VMHost)|$($VMHost.Name)"
-        if ($Section -ne 'Devices') { $cacheKey = "$cacheKey|$Section" }
-        if ($Context.EsxHostHardwareDetailCache.ContainsKey($cacheKey)) {
+        if ($cacheKey -and $Context.EsxHostHardwareDetailCache.ContainsKey($cacheKey)) {
             $cached = $Context.EsxHostHardwareDetailCache[$cacheKey]
             if ($cached.CollectionError) { throw [IO.InvalidDataException]::new([String]$cached.CollectionError) }
             if ($cached.HardwareInventoryCommitted) { throw [IO.InvalidDataException]::new('Committed hardware inventory is missing its durable record.') }
@@ -261,9 +288,7 @@ function Invoke-VcfUpgradePrecheckHardwareInventorySection {
         $null = Add-VcfUpgradePrecheckReportJournalRecord -LiteralPath $path -Value $json -CommittedLength 0 -Reset
         return $evidence
     } finally {
-        if ($Section -in @('Devices','IoDevices') -and -not $ReadOnly) {
-            $cacheKey = "$(Get-VcfUpgradePrecheckVMHostVCenterFqdn -VMHost $VMHost)|$($VMHost.Name)"
-            if ($Section -eq 'IoDevices') { $cacheKey = "$cacheKey|IoDevices" }
+        if ($cacheKey -and $Section -in @('Devices','IoDevices') -and -not $ReadOnly) {
             $null = $Context.EsxHostHardwareDetailCache.TryRemove($cacheKey, [Ref]$null)
         }
         [Threading.Monitor]::Exit($gate)

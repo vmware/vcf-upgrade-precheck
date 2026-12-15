@@ -151,7 +151,9 @@ function Invoke-VcfUpgradePrecheckFleetManagerApi {
     try {
         $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("$($Connection.Credential.UserName):${plainPassword}"))
         $headers = @{ Authorization = "Basic $encoded"; Accept = 'application/json' }
-        $response = Invoke-RestMethod -Uri "https://$($Connection.Fqdn)$resolvedPath$query" -Method Get -Headers $headers -TimeoutSec $Connection.TimeoutSeconds -SkipCertificateCheck:$Connection.AllowInsecureTls -ErrorAction Stop
+        $response = Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "Fleet Manager read at $($Connection.Fqdn)" -ReadOnly -Request {
+            Invoke-RestMethod -Uri "https://$($Connection.Fqdn)$resolvedPath$query" -Method Get -Headers $headers -TimeoutSec $Connection.TimeoutSeconds -SkipCertificateCheck:$Connection.AllowInsecureTls -ErrorAction Stop
+        }
         if ($PreserveResponse) { Write-Output -InputObject $response -NoEnumerate; return }
         return $response
     } finally {
@@ -280,6 +282,52 @@ function Get-VcfUpgradePrecheckFleetProductAddress {
     }
     return ''
 }
+function Get-VcfUpgradePrecheckFleetImportEndpoint {
+    <#
+        .SYNOPSIS
+        Resolves the legacy address Fleet Lifecycle uses during the 9.1 import.
+        .DESCRIPTION
+        Uses the component-specific address priority documented by the KB 441858 remediation script.
+        .PARAMETER Product
+        A product from the VCF 9.0 Fleet environments response.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckFleetImportEndpoint -Product $product
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Product
+    )
+
+    $candidate = ''
+    switch ($Product.id) {
+        { $_ -in 'vra', 'vidb' } {
+            foreach ($key in 'primaryVip', 'clusterFqdn', 'fqdn', 'productHostName') {
+                $candidate = ([String]$Product.properties.$key).Trim()
+                if ($candidate) { break }
+            }
+        }
+        'vrli' {
+            $candidate = ([String]$Product.properties.clusterFqdn).Trim()
+            if (-not $candidate) {
+                $node = $Product.nodes | Where-Object type -CEQ 'vrli-master' | Select-Object -First 1
+                $candidate = ([String]$node.properties.hostName).Trim()
+            }
+        }
+        'vrni' {
+            $node = $Product.nodes | Where-Object { $_.properties.hostName -ceq 'platform1' } | Select-Object -First 1
+            if (-not $node) { $node = $Product.nodes | Where-Object type -CEQ 'vrni-platform' | Select-Object -First 1 }
+            $address = $null
+            $candidate = ([String]$node.properties.platformIP).Trim()
+            if ([Net.IPAddress]::TryParse($candidate, [Ref]$address)) { return $address.ToString() }
+            return ''
+        }
+    }
+    $candidate = $candidate.TrimEnd('.')
+    if ([Uri]::CheckHostName($candidate) -in 'Dns', 'IPv4', 'IPv6') { return $candidate }
+    return ''
+}
 function Get-VcfUpgradePrecheckFleetManagerInventory {
     <#
         .SYNOPSIS
@@ -336,6 +384,7 @@ function Get-VcfUpgradePrecheckFleetManagerInventory {
                 Fqdn            = $fqdn
                 Address         = $address
                 PrimaryVip      = $primaryVip
+                ImportEndpoint  = Get-VcfUpgradePrecheckFleetImportEndpoint -Product $product
                 Version         = [String]$product.version
                 EnvironmentStatus = [String]$environment.environmentStatus
                 EnvironmentId   = [String]$environment.environmentId

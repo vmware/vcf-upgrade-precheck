@@ -42,10 +42,9 @@ function Test-VcfAriaOpsCollectorType {
 
         Outcome behavior:
         - Skipped: Returns 'Skipped' if no Aria Operations instance is known at all.
-        - Pass: Always returns 'Pass' when collector data is available - there is no failing
-          condition for this check.
+        - Pass: Returns 'Pass' when complete collector inventory is available.
         - Fail: Returns 'Fail' for a target if connecting or querying it fails, or the API
-          returns no collector data.
+          returns missing or incomplete collector inventory.
 
         Builds a detailed breakdown table ('Rows') of every collector's Name, HostName, and Type.
 
@@ -101,8 +100,8 @@ function Test-VcfAriaOpsCollectorType {
             continue
         }
 
-        $collectors = @($response.Collector)
-        if ($collectors.Count -eq 0) {
+        $collectors = @($response.Collector | Where-Object { $null -ne $_ })
+        if ($response.Collector -isnot [Collections.IList] -or $collectors.Count -eq 0) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
                 -Exception "No collector data returned from the $component API." `
@@ -122,7 +121,12 @@ function Test-VcfAriaOpsCollectorType {
             }
         })
 
-        New-VcfUpgradePrecheckResult -CheckId $checkId -Status Pass `
+        $status = 'Pass'
+        if ($null -in $response.Collector) {
+            $status = 'Fail'
+            $detail = "Aria Operations returned incomplete collector inventory. $detail"
+        }
+        New-VcfUpgradePrecheckResult -CheckId $checkId -Status $status `
             -TargetComponent $target.Fqdn -Detail $detail -Rows $rows `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
     }

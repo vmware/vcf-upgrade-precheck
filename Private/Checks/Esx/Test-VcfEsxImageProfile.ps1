@@ -281,14 +281,16 @@ function Get-VcfUpgradePrecheckEsxImageTargetScope {
         [Parameter()] [Switch]$DestinationRequested
     )
 
-    if ($Report.Status -eq 'Not applicable') { return [PSCustomObject]@{ Status = 'Skipped'; Scope = 'Not applicable' } }
+    if ($Report.Status -eq 'Not applicable') {
+        return [PSCustomObject]@{ Status = 'Skipped'; Scope = 'Clusters managed with vSphere Lifecycle Manager baselines are outside the scope of target image assessment.' }
+    }
     if (-not $DestinationRequested) { return [PSCustomObject]@{ Status = 'Informational'; Scope = 'Historical result' } }
     $targetVersion = $null
     if (-not [Version]::TryParse($TargetRelease, [Ref]$targetVersion) -or $targetVersion.Major -lt 8) {
         return [PSCustomObject]@{ Status = 'Error'; Scope = 'Unverified: target ESX release unavailable' }
     }
     if ($targetVersion.Major -ne 9) {
-        return [PSCustomObject]@{ Status = 'Skipped'; Scope = 'Selected-image assessment applies to ESX 9.x' }
+        return [PSCustomObject]@{ Status = 'Skipped'; Scope = "The selected ESX release is $TargetRelease. Target image assessment applies only to ESX 9.x." }
     }
     if ($targetVersion.Revision -lt 0) {
         return [PSCustomObject]@{ Status = 'Error'; Scope = 'Unverified: exact target ESX release unavailable' }
@@ -301,9 +303,9 @@ function Get-VcfUpgradePrecheckEsxImageTargetScope {
         return [PSCustomObject]@{ Status = 'Warning'; Scope = 'Desired base image differs from the target release' }
     }
     if ($Report.Status -eq 'Unavailable') {
-        return [PSCustomObject]@{ Status = 'Error'; Scope = 'Unverified: no completed saved precheck' }
+        return [PSCustomObject]@{ Status = 'Warning'; Scope = 'Unverified: no completed saved precheck' }
     }
-    return [PSCustomObject]@{ Status = 'Error'; Scope = 'Unverified: desired base release matches, but saved image and remediation policy could not be confirmed' }
+    return [PSCustomObject]@{ Status = 'Warning'; Scope = 'Unverified: desired base release matches, but saved image and remediation policy could not be confirmed' }
 }
 function Get-VcfUpgradePrecheckEsxImageLifecycleSummary {
     <#
@@ -588,6 +590,7 @@ function Test-VcfEsxImageProfile {
     } elseif ($destinationRequested) {
         $targetRelease = Resolve-VcfUpgradePrecheckEsxBootStorageTarget -Context $Context -Destination $VcfDestinationRelease -EsxVersion $VcfDestinationRelease
     }
+    $reviewDetail = 'Review the target image and saved precheck scope for each cluster. Open Pre-remediation Check for the exact target image with the intended remediation settings.'
     $outcomes = foreach ($vcenterFqdn in $vcenterFqdns) {
         $iterationStartedAt = Get-Date
         $outcome = try {
@@ -618,10 +621,12 @@ function Test-VcfEsxImageProfile {
                     if ('Error' -in $imageStatuses -or $rows.Count -eq 0) { $status = 'Error' }
                     elseif ('Warning' -in $imageStatuses) { $status = 'Warning' }
                 }
-                [PSCustomObject]@{
-                    VCenterFqdn = $vcenterFqdn; Status = $status; Rows = $rows
-                    Detail = 'Review the target image and saved precheck scope for each cluster. Open Pre-remediation Check for the exact target image with the intended remediation settings.'
+                $detail = $reviewDetail
+                if ($status -eq 'Skipped') {
+                    $skipReasons = $rows.PrecheckScope | Select-Object -Unique
+                    $detail = "Target image assessment was skipped. $($skipReasons -join ' ') Installed image inventory is shown below."
                 }
+                [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $status; Rows = $rows; Detail = $detail }
             }
         } catch {
             [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Error'; Detail = (ConvertTo-VcfUpgradePrecheckFriendlyVCenterError -Server $vcenterFqdn -ErrorMessage $_.Exception.Message); Rows = @() }

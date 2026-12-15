@@ -498,6 +498,7 @@ function Invoke-VcfUpgradePrecheckAriaGuestOsRootPasswordTarget {
     if ($Target.ConnectError) {
         return New-VcfUpgradePrecheckResult -CheckId $CheckId -Status Fail `
             -TargetComponent $Target.Fqdn -Exception $Target.ConnectError `
+            -Remediation "Verify network access and the configured Aria Suite Lifecycle credentials for $($Target.Fqdn), then rerun the check." `
             -StartedAt $StartedAt -CompletedAt (Get-Date) -DisplayName $DisplayName -Component $Component
     }
 
@@ -518,13 +519,16 @@ function Invoke-VcfUpgradePrecheckAriaGuestOsRootPasswordTarget {
             -StartedAt $StartedAt -CompletedAt (Get-Date) -DisplayName $DisplayName -Component $Component
     }
 
-    try {
-        Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $Endpoint.VCenterFqdn
-        $rootCredential = Get-VcfUpgradePrecheckAriaVCenterRootCredential -Context $Context -Fqdn $Endpoint.VCenterFqdn -VmName @($Endpoint.VmNames)
-    } catch {
-        return New-VcfUpgradePrecheckResult -CheckId $CheckId -Status Fail `
-            -TargetComponent $Target.Fqdn -Exception "Failed to prepare guestOS checks against `"$($Endpoint.VCenterFqdn)`": $($_.Exception.Message)" `
-            -StartedAt $StartedAt -CompletedAt (Get-Date) -DisplayName $DisplayName -Component $Component
+    $rootCredential = [PSCredential]::Empty
+    if (-not $Endpoint.ProxyVCenterGroups) {
+        try {
+            Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $Endpoint.VCenterFqdn
+            $rootCredential = Get-VcfUpgradePrecheckAriaVCenterRootCredential -Context $Context -Fqdn $Endpoint.VCenterFqdn -VmName $nodeNames
+        } catch {
+            return New-VcfUpgradePrecheckResult -CheckId $CheckId -Status Fail `
+                -TargetComponent $Target.Fqdn -Exception "Failed to prepare guestOS checks against `"$($Endpoint.VCenterFqdn)`": $($_.Exception.Message)" `
+                -StartedAt $StartedAt -CompletedAt (Get-Date) -DisplayName $DisplayName -Component $Component
+        }
     }
 
     $hostDetails = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -665,6 +669,7 @@ function Test-VcfVrslcmRootPasswordExpiration {
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
             -Exception $_.Exception.Message `
+            -Remediation 'Verify that SDDC Manager can identify the Aria Suite Lifecycle appliance and that the scan account can read its connection details. Rerun the check.' `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName
     }
 
@@ -680,15 +685,18 @@ function Test-VcfVrslcmRootPasswordExpiration {
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
             -TargetComponent $connection.Fqdn -Exception $_.Exception.Message `
+            -Remediation "Verify the management vCenter connection for the Aria Suite Lifecycle appliance $($connection.Fqdn), then rerun the check." `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName
     }
 
     try {
         $response = Invoke-VcfGetCredentials -ResourceType 'VRSLCM' -ErrorAction Stop
+        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $response -AllowEmpty
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
             -TargetComponent $connection.Fqdn `
             -Exception "Could not query Aria Suite Lifecycle SSH credentials in SDDC Manager: $($_.Exception.Message)" `
+            -Remediation "Verify that the scan account can read the SSH credential records for $($connection.Fqdn) in SDDC Manager, then rerun the check." `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName
     }
     $entries = @($response.Elements | Where-Object { $_.CredentialType -eq 'SSH' -and $_.Username -eq 'root' })

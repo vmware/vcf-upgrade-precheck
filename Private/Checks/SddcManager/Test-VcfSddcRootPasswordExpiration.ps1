@@ -195,14 +195,14 @@ printf 'VCF_DATE_END: '; date +%F
         $command = Invoke-VcfApplianceCommand -VmName ($Context.SddcManagerFqdn -split '\.')[0] -Server $server -Credential $credential -ScriptText $scriptText
         if (-not $command.Success) {
             $reason = switch ($command.ErrorCategory) {
-                'VmNotFound' { 'PreCheck could not find a unique VM using the short SDDC Manager hostname. Verify the VM name in the management vCenter.' }
-                'ToolsNotRunning' { 'PreCheck could not reach VMware Tools on the SDDC Manager VM. Confirm VMware Tools is running, then rerun the check.' }
+                'VmNotFound' { 'VCF Upgrade PreCheck could not find a unique VM using the short SDDC Manager hostname. Verify the VM name in the management vCenter.' }
+                'ToolsNotRunning' { 'VCF Upgrade PreCheck could not reach VMware Tools on the SDDC Manager VM. Confirm VMware Tools is running, then rerun the check.' }
                 'GuestAuthenticationFailed' { 'SDDC Manager rejected the root login for the guest operation. Verify the root password for this appliance, then rerun the check.' }
                 'TlsConnectionFailed' { 'The secure connection to the ESX host running SDDC Manager failed. Check the engine log for the host and connection error.' }
                 'NonZeroExitCode' { "The guest command exited with code $($command.ExitCode). Check the engine log for the command output." }
                 default { 'Check the engine log for the guest operation error, then rerun the check.' }
             }
-            $detail = "PreCheck could not read password expiration data for root, vcf, and backup. $reason"
+            $detail = "VCF Upgrade PreCheck could not read password expiration data for root, vcf, and backup. $reason"
             return New-VcfUpgradePrecheckResult @arguments -Status Fail -Detail $detail -CompletedAt (Get-Date)
         }
         $assessment = ConvertTo-VcfUpgradePrecheckSddcRootPasswordAssessment -Fqdn $Context.SddcManagerFqdn -ScriptOutput $command.ScriptOutput `

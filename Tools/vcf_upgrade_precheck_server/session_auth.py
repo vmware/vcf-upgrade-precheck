@@ -49,12 +49,10 @@ CODE_INVALID = "invalid_token"
 _RESTART_COMMAND = "Start-VcfUpgradePrecheckServer -Force"
 _RESTART_HINT = f"Run {_RESTART_COMMAND} to restart and reopen VcfUpgradePrecheck."
 _MESSAGES = {
-    CODE_MISSING: f"This page needs a session token. {_RESTART_HINT}",
-    CODE_INVALID: f"The server rejected the session token. {_RESTART_HINT}",
+    CODE_MISSING: "This page needs a session token.",
+    CODE_INVALID: "The server rejected the session token.",
 }
-_STALE_SESSION_MESSAGE = (
-    f"Your session is no longer valid because the server restarted. {_RESTART_HINT}"
-)
+_STALE_SESSION_MESSAGE = "Your session is no longer valid because the server restarted."
 
 
 def generate_token() -> str:
@@ -111,13 +109,14 @@ def request_credentials(headers, port: int):
     return bearer_token(headers.get("Authorization")), False
 
 
-def rejection(candidate, came_from_cookie: bool):
+def rejection(candidate, came_from_cookie: bool, *, container: bool = False):
     """Return (code, message) describing why a request was not authenticated."""
     if candidate is None:
-        return CODE_MISSING, _MESSAGES[CODE_MISSING]
-    if came_from_cookie:
-        return CODE_INVALID, _STALE_SESSION_MESSAGE
-    return CODE_INVALID, _MESSAGES[CODE_INVALID]
+        code, message = CODE_MISSING, _MESSAGES[CODE_MISSING]
+    else:
+        code = CODE_INVALID
+        message = _STALE_SESSION_MESSAGE if came_from_cookie else _MESSAGES[code]
+    return code, message if container else f"{message} {_RESTART_HINT}"
 
 
 _PAGE_STYLE = (
@@ -140,6 +139,15 @@ _BROWSER_HINT = (
     "To sign in by hand, add /?token=<token> to this page's address, where <token> is the contents of "
     "Run/server.token in your VcfUpgradePrecheck workspace folder (the folder in $env:VcfUpgradePrecheckBaseDirectory)."
 )
+_CONTAINER_HINT = (
+    '<p class="hint">For Docker Compose, run <code>pwsh -NoProfile -File ./docker/open-ui.ps1</code> '
+    'from the project folder on the Docker host to open VCF Upgrade PreCheck in your default browser.</p>'
+    '<p class="hint"><strong>Sign in manually</strong> by running '
+    '<code>docker exec &lt;container&gt; cat /data/Run/server.token</code> on the Docker host. '
+    'Replace <code>&lt;container&gt;</code> with the name or ID shown by <code>docker ps</code>. '
+    'Keep this page’s host and port and replace the rest of the address with <code>/?token=&lt;token&gt;</code>, '
+    'using the token from the command. Keep the sign-in URL private.</p>'
+)
 _CODE_SNIPPETS = (
     _RESTART_COMMAND,
     "Copy-VcfUpgradePrecheckSignInUrl",
@@ -157,14 +165,17 @@ def _markup(text: str) -> str:
     return escaped
 
 
-def rejection_page(message: str) -> bytes:
+def rejection_page(message: str, *, container: bool = False) -> bytes:
+    hint = _CONTAINER_HINT if container else (
+        f'<p class="hint"><strong>{html.escape(_BROWSER_HINT_TITLE)}</strong> {_markup(_BROWSER_HINT)}</p>'
+    )
     return (
         "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
         "<title>VcfUpgradePrecheck: session required</title>"
         f"<style>{_PAGE_STYLE}</style></head><body><main>"
         f"<h1>Session required</h1><p>{_markup(message)}</p>"
-        f"<p class=\"hint\"><strong>{html.escape(_BROWSER_HINT_TITLE)}</strong> {_markup(_BROWSER_HINT)}</p>"
+        f"{hint}"
         '</main><meta name="vcf-session-bootstrap" content="1"><script src="/ui/session-auth.js"></script></body></html>'
     ).encode("utf-8")
 

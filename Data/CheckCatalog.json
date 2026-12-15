@@ -1,6 +1,192 @@
 {
   "schemaVersion": 1,
   "checks": {
+    "vcf_networks_recent_backup": {
+      "function": "Test-VcfNetworksRecentBackup",
+      "area": "VCF Management Services",
+      "displayName": "VCF Operations for Networks Backups",
+      "blocking": false,
+      "supportedEnvironmentTypes": ["VCF9", "VCF9.1"],
+      "requiresConnections": ["VcfOperationsForNetworks"],
+      "validationCriteria": "Scheduled backups are enabled and the latest configuration backup succeeded within 24 hours. A disabled schedule or running job warns. A missing, failed or stale job fails.",
+      "validationCriteriaByEnvironment": {
+        "VCF9.1": "Checks the Networks appliance configuration backup schedule and the latest job. An unconfigured schedule with no job warns. A missing job with a configured schedule, a failed job, or a backup older than 24 hours fails. A disabled schedule or running job warns. Verify image-based VM backups separately."
+      },
+      "remediation": "Verify unknown schedule settings and the latest completed job timestamp. Wait for running jobs and confirm success. Enable missing schedules or resolve failed jobs. [Back up Networks appliance configuration (KB 404282)](https://knowledge.broadcom.com/external/article/404282)",
+      "remediationByEnvironment": {
+        "VCF9.1": "Verify unknown schedule settings and completed job timestamps through the Networks platform API. Wait for running jobs and confirm success. For unconfigured schedules, configure appliance backups or verify a supported, tested backup in your backup product. [Networks backup configuration API](https://developer.broadcom.com/xapis/vcf-operations-for-networks-api/latest/config/)"
+      }
+    },
+    "fleet91_certificate_inventory": {
+      "function": "Test-VcfFleet91CertificateInventory",
+      "area": "VCF Management Services",
+      "displayName": "VCF Fleet Certificates",
+      "blocking": true,
+      "supportedEnvironmentTypes": ["VCF9.1"],
+      "requiresConnections": ["VcfOperations"],
+      "validationCriteria": "Certificates with 30 days or fewer remaining fail. Later expiry warns within the configured window (45 days by default). Fleet-reported renewal failures warn. The served Automation certificate also checks its validity start and hostname.",
+      "remediation": "Follow the next step for the affected Automation VIP. If Fleet reports a failed renewal, inspect its task in VCF Operations Certificate Management. Compare confirmed expiry with the upgrade window and renew as needed. [Troubleshoot missing Fleet certificate data (KB 456557)](https://knowledge.broadcom.com/external/article/456557)"
+    },
+    "vcf_networks_certificate_expiration": {
+      "function": "Test-VcfNetworksCertificateExpiration",
+      "area": "VCF Management Services",
+      "displayName": "VCF Operations for Networks Certificates",
+      "blocking": true,
+      "supportedEnvironmentTypes": ["VCF9", "VCF9.1"],
+      "requiresConnections": ["VcfOperationsForNetworks"],
+      "validationCriteria": "Expired, not-yet-valid or critically expiring HTTPS certificates (30 whole days or fewer remaining) fail. Expiration within the warning window (45 days by default) or a hostname mismatch warns. Collector HTTPS depends on webhook configuration. If the live probe cannot read a collector certificate, the check uses a verified installed certificate when available. A refused connection without installed evidence skips the collector. Other collector transport failures without installed evidence warn.",
+      "remediation": "Renew or replace the affected HTTPS certificate and verify the endpoint identity. Restore inventory access as needed. Check TCP 443 reachability for the platform and for collectors with webhooks enabled. See [Collector HTTPS listener behavior (KB 459579)](https://knowledge.broadcom.com/external/article/459579). For VCF 9.1, see [Rotate platform and collector certificates (KB 464271)](https://knowledge.broadcom.com/external/article/464271).",
+      "remediationByEnvironment": {
+        "VCF9": "Renew or replace the affected HTTPS certificate and verify the endpoint identity. Restore inventory access as needed. Check TCP 443 reachability for the platform and for collectors with webhooks enabled. See [Collector HTTPS listener behavior (KB 459579)](https://knowledge.broadcom.com/external/article/459579) and [Rotate the platform certificate (KB 440459)](https://knowledge.broadcom.com/external/article/440459)."
+      }
+    },
+    "vcf_networks_node_health": {
+      "function": "Test-VcfNetworksNodeHealth",
+      "area": "VCF Management Services",
+      "displayName": "VCF Operations for Networks Node Health",
+      "blocking": false,
+      "supportedEnvironmentTypes": ["VCF9", "VCF9.1"],
+      "requiresConnections": ["VcfOperationsForNetworks"],
+      "validationCriteria": "Platform and collector inventory is complete, each reported node and service is healthy, and full builds match. VCF 9.1 also reports native upgrade activity. Missing evidence warns.",
+      "remediation": "Open Settings > Infrastructure and Support and review each affected node and service. [Resolve a 9.1 build mismatch (KB 453095)](https://knowledge.broadcom.com/external/article/453095/component-precheck-or-upgrade-fails-for.html). If an upgrade is active, wait for completion. For a matching stalled task, [resolve a 409 Conflict (KB 452631)](https://knowledge.broadcom.com/external/article/452631/upgrade-fails-with-409-conflict-another.html).",
+      "remediationByEnvironment": {
+        "VCF9": "Open Settings > Infrastructure and Support and review each affected node and service. For the documented post-reboot failure, [troubleshoot essential service failures (KB 444697)](https://knowledge.broadcom.com/external/article/444697/). If platform peers lost connectivity during upgrade, [check secure tunnel status (KB 395718)](https://knowledge.broadcom.com/external/article/395718/upgrading-the-aria-operations-for-networ.html)."
+      }
+    },
+    "vcf_networks_resource_alert": {
+      "function": "Test-VcfNetworksResourceAlert",
+      "area": "VCF Management Services",
+      "displayName": "VCF Operations for Networks Resource Alerts",
+      "blocking": false,
+      "supportedEnvironmentTypes": ["VCF9", "VCF9.1"],
+      "requiresConnections": ["VcfOperationsForNetworks"],
+      "validationCriteria": "The Networks API returns no open CPU, memory, or disk alerts for its appliances.",
+      "remediation": "Open **Settings > Infrastructure and Support** and follow the action for each reported alert. If the node is missing, use the alert ID to identify it. For high disk utilization, [investigate Networks appliance storage (KB 464295)](https://knowledge.broadcom.com/external/article/464295/)."
+    },
+    "vcf_networks_data_source_health": {
+      "function": "Test-VcfNetworksDataSourceHealth",
+      "area": "VCF Management Services",
+      "displayName": "VCF Operations for Networks Data Source Health",
+      "blocking": false,
+      "supportedEnvironmentTypes": ["VCF9", "VCF9.1"],
+      "requiresConnections": ["VcfOperationsForNetworks"],
+      "validationCriteria": "Every enabled data source reports healthy collection. Disabled data sources are skipped.",
+      "remediation": "Open Settings > Accounts and Data Sources. Verify the affected source’s enabled state. For unhealthy enabled sources, check credentials and collector connectivity, then confirm fresh collection. [troubleshoot collector connectivity (KB 391732)](https://knowledge.broadcom.com/external/article/391732)"
+    },
+    "sddc_manager_update_precheck_path": {
+      "function": "Test-VcfSddcManagerUpdatePrecheckPath",
+      "area": "SDDC Manager",
+      "displayName": "SDDC Manager Update Precheck Path",
+      "blocking": false,
+      "supportedEnvironmentTypes": [
+        "VCF9.1"
+      ],
+      "requiresConnections": [
+        "SddcManager"
+      ],
+      "information": "Warns when the SDDC Manager update shortcut can fail during upgrade prechecks.",
+      "validationCriteria": "Checks the installed build and available updates for known 9.1.1 issues. For the affected 9.1.2 upgrade, checks whether the active manifest contains the VCF release key and SDDC Manager build.",
+      "remediation": "For KB 455225 or 459815, open Build > Lifecycle > VCF Instances in VCF Operations and select your instance and domain. Under Upgrades, choose Plan Component Upgrade and select SDDC Manager. For 9.1.1.0, you can also choose Plan Domain Upgrade. Submit your plan, then select Run Prechecks. For 9.1.2, open Build > Lifecycle > Upgrades > VCF Instances in VCF Operations. Expand your instance, select its management domain, and choose Upgrades > Run Prechecks. Once the prechecks pass, use Plan Domain Upgrade or Plan Component Upgrade on that page. [Troubleshoot the SDDC Manager compatibility precheck (KB 464005)](https://knowledge.broadcom.com/external/article/464005). [Plan the SDDC Manager upgrade to 9.1.1.0 (KB 455225)](https://knowledge.broadcom.com/external/article/455225) · [Plan the SDDC Manager patch to 9.1.1.0200 (KB 459815)](https://knowledge.broadcom.com/external/article/459815)"
+    },
+    "sddc_stale_management_domain_target": {
+      "function": "Test-VcfSddcStaleManagementDomainTarget",
+      "area": "SDDC Manager",
+      "displayName": "Management Domain Stale Upgrade Target",
+      "blocking": true,
+      "supportedEnvironmentTypes": [
+        "VCF9.1"
+      ],
+      "requiresConnections": [
+        "SddcManager"
+      ],
+      "information": "A saved target older than the installed release can disable management domain upgrades.",
+      "validationCriteria": "The management domain has no saved upgrade target, or the target is at least as new as the installed release.",
+      "remediation": "Confirm the domain ID and compare the installed and saved releases. If the target is stale, follow the reset procedure and verify that the upgrade actions are available in SDDC Manager. [Clear a stale management domain target (KB 444168)](https://knowledge.broadcom.com/external/article/444168/management-domain-upgrade-option-for-vc.html)"
+    },
+    "sddc_domain_draft_upgrade_plan": {
+      "function": "Test-VcfSddcDomainDraftUpgradePlan",
+      "area": "SDDC Manager",
+      "displayName": "Domain Draft Upgrade Plan",
+      "blocking": true,
+      "supportedEnvironmentTypes": ["VCF9.1"],
+      "requiresConnections": ["SddcManager"],
+      "information": "Checks whether a draft plan blocks upgrades for a selected domain.",
+      "validationCriteria": "A draft in a selected or shared domain fails the check when it blocks an upgrade. Missing eligibility details trigger a warning.",
+      "remediation": "In SDDC Manager, open Plan Domain Upgrade for the domain that owns the draft. Use the draft domain ID in the report when available. Cancel the plan if it’s abandoned, then rerun VCF Upgrade PreCheck. If cancellation fails, follow the KB with Broadcom Support. [Resolve an incomplete draft upgrade plan (KB 447646)](https://knowledge.broadcom.com/external/article/447646/vcenter-upgrade-option-grayed-out-in-sdd.html)"
+    },
+    "sddc_manager_tools_disk_reporting": {
+      "function": "Test-VcfSddcManagerToolsDiskReporting",
+      "area": "SDDC Manager",
+      "displayName": "SDDC Manager VMware Tools Disk Reporting",
+      "blocking": true,
+      "supportedEnvironmentTypes": ["VCF9.1"],
+      "requiresConnections": ["SddcManager", "VCenter"],
+      "information": "Checks VMware Tools disk reporting before patching SDDC Manager 9.1.1.0 to 9.1.1.0200.",
+      "validationCriteria": "Power on the SDDC Manager VM and start VMware Tools. vCenter must report one valid disk entry for each required path.",
+      "remediation": "Open the SDDC Manager VM in vCenter and check the VMware Tools status. If Tools is running and disk entries are still missing, follow the restore procedure. Rerun VCF Upgrade PreCheck before retrying the patch. [Restore VMware Tools disk reporting (KB 459691)](https://knowledge.broadcom.com/external/article/459691/error-triggering-sddc-manager-upgrade-bu.html)"
+    },
+    "fleet91_runtime_health": {
+      "function": "Test-VcfFleet91RuntimeHealth",
+      "area": "VCF Management Services",
+      "displayName": "VCF Services Runtime Health",
+      "blocking": false,
+      "supportedEnvironmentTypes": [
+        "VCF9.1"
+      ],
+      "requiresConnections": [
+        "FleetLifecycle"
+      ],
+      "information": "Checks Fleet Lifecycle, SDDC Lifecycle, and the health of registered management runtime nodes.",
+      "validationCriteria": "Lifecycle services report healthy. Each management runtime has registered nodes with current health metrics and no active node conditions.",
+      "remediation": "In VCF Operations, open Operate > VCF Health > Component View > VCF Management Services. Check Nodes Health for the affected node. Check Build > Lifecycle > Tasks for active maintenance before troubleshooting a persistent condition. [Troubleshoot runtime node and service health (KB 417255)](https://knowledge.broadcom.com/external/article/417255)"
+    },
+    "fleet91_runtime_backup": {
+      "function": "Test-VcfFleet91RuntimeBackup",
+      "area": "VCF Management Services",
+      "displayName": "VCF Services Runtime Backups",
+      "blocking": false,
+      "supportedEnvironmentTypes": [
+        "VCF9.1"
+      ],
+      "requiresConnections": [
+        "FleetLifecycle"
+      ],
+      "information": "Checks each management runtime for a recent restore point and an enabled backup schedule. Shows the instance schedule, SFTP destination, and components in the backup scope.",
+      "validationCriteria": "Each management runtime has a restore point from the past 48 hours and at least one enabled backup schedule.",
+      "remediation": "If the runtime is missing, verify its Lifecycle registration. In Build > Lifecycle > VCF Management > Backup & Restore, verify the schedule and latest restore point. Confirm destination access and run an on-demand backup if needed. [Verify scheduled backups and restore points (KB 443851)](https://knowledge.broadcom.com/external/article/443851/completed-scheduled-backups-data-does-no.html)"
+    },
+    "fleet91_patch_readiness": {
+      "function": "Test-VcfFleet91PatchReadiness",
+      "area": "VCF Management Services",
+      "displayName": "VCF 9.1 Fleet Patch Readiness",
+      "blocking": false,
+      "supportedEnvironmentTypes": [
+        "VCF9.1"
+      ],
+      "requiresConnections": [
+        "FleetLifecycle"
+      ],
+      "information": "Reviews component eligibility, upgrade order, bundle requirements, and saved prechecks for the selected Fleet Lifecycle patch plan.",
+      "validationCriteria": "Components need passing saved prechecks or must be on the target release. For 9.1.1.0, the plan must sequence VCF Automation before the Migration service engine.",
+      "remediation": "In Build > Lifecycle > VCF Management > Upgrade, verify the plan versions and run missing native prechecks. Verify bundle staging in Software Depot. For the affected 9.1.1 sequence, complete Automation before Migration service. [Upgrade VCF Automation before the Migration service engine (KB 455559)](https://knowledge.broadcom.com/external/article/455559) · [Troubleshoot a stuck Software Depot refresh (KB 452344)](https://knowledge.broadcom.com/external/article/452344/troubleshooting-stuck-software-depot-met.html)"
+    },
+    "fleet91_networks_xl_storage": {
+      "function": "Test-VcfFleet91NetworksXlStorage",
+      "area": "VCF Management Services",
+      "displayName": "VCF Operations for Networks XL Platform Storage",
+      "blocking": true,
+      "supportedEnvironmentTypes": [
+        "VCF9.1"
+      ],
+      "requiresConnections": [
+        "FleetLifecycle",
+        "SddcManager",
+        "VCenter"
+      ],
+      "information": "An undersized VCF Operations for Networks 9.1 XL Platform appliance can fail the upgrade precheck.",
+      "validationCriteria": "Each registered 9.1 XL Platform VM has at least 2048 GiB of provisioned disk capacity. The native upgrade precheck verifies usable storage inside the appliance.",
+      "remediation": "If no Platform node was identified, verify the registered nodes, their roles, installed versions and sizes, and the owning vCenter before applying the storage guidance. If the XL Platform VM is undersized, add a 1 TB disk in vCenter. Wait 10–15 minutes and confirm that the disk warning clears under Settings > Infrastructure and Support in VCF Operations for Networks. Rerun the system.health.status.check upgrade precheck. [Add storage to an XL Platform appliance (KB 454602)](https://knowledge.broadcom.com/external/article/454602/the-vcf-operations-for-networks-upgrade.html)"
+    },
     "fleet_manager_import_readiness": {
       "function": "Test-VcfFleetManagerImportReadiness",
       "area": "VCF Management Services",
@@ -12,9 +198,9 @@
       "requiresConnections": [
         "FleetManager"
       ],
-      "information": "Lists the VCF 9.0 components to verify after Fleet Lifecycle starts. Flags missing and repeated identities and affected Logs builds.",
-      "validationCriteria": "Fleet Manager reports one import identity per component. After deployment, confirm each identity in Fleet Lifecycle.",
-      "remediation": "Correct the component inventory in Fleet Manager. After the upgrade, review missing registrations and the import task. [Resolve Fleet Lifecycle import failures](https://knowledge.broadcom.com/external/article/441858) \u00b7 [Resolve Logs primary node restarts](https://knowledge.broadcom.com/external/article/439198)"
+      "information": "Lists the VCF 9.0 import endpoints to verify after Fleet Lifecycle starts. Flags missing and repeated identities and affected Logs builds.",
+      "validationCriteria": "Fleet Manager reports one import endpoint per component. The check probes TCP 9543 for Logs and TCP 443 for other legacy endpoints from the VCF Upgrade PreCheck runner. The presented Networks certificate must include the platform IP in an IP-address SAN. Verify connectivity from SDDC Manager and the component credentials before import.",
+      "remediation": "If the VCF Upgrade PreCheck runner cannot reach an endpoint, verify the reported TCP port from SDDC Manager before retrying import. Correct missing or repeated endpoints in Fleet Manager. After deployment, review missing registrations and the import task. [Resolve failed imports (KB 441858)](https://knowledge.broadcom.com/external/article/441858) · [Replace the Networks certificate (KB 440459)](https://knowledge.broadcom.com/external/article/440459) · [Reset the import user password (KB 424323)](https://knowledge.broadcom.com/external/article/424323) · [Resolve Logs node restarts (KB 439198)](https://knowledge.broadcom.com/external/article/439198)"
     },
     "sddc_operations_upgrade_sequence": {
       "function": "Test-VcfSddcOperationsUpgradeSequence",
@@ -81,7 +267,7 @@
       ],
       "information": "Applies to Aria Automation 8.x sources preparing for VCF Automation 9.1. Reads the Kubernetes cluster node count and guest MemTotal through one configured node only. Other appliances\u2019 memory is not assessed; allocated VM memory is not a substitute.",
       "validationCriteria": "The source has one or three Kubernetes nodes. A single-node source must not be classified as XL: guest MemTotal must be at or below 94 GiB. Missing or invalid evidence fails verification.",
-      "remediation": "For a single-node XL source, follow [KB 458362](https://knowledge.broadcom.com/external/article/458362/the-aria-automation-single-node-fails-to.html): stop services, power off, set 12 CPUs and 92 GB memory, restart the appliance and services, then rerun this check. Other topology or collection failures require separate investigation."
+      "remediation": "Verify unconfirmed Kubernetes node count or guest memory on the source. For a confirmed unsupported topology, contact Broadcom Support for a supported migration path. For a confirmed single-node XL source, follow [the resize procedure (KB 458362)](https://knowledge.broadcom.com/external/article/458362/the-aria-automation-single-node-fails-to.html)."
     },
     "aria_automation_database_health": {
       "function": "Test-VcfAriaAutomationDatabaseHealth",
@@ -99,7 +285,7 @@
       ],
       "information": "Applies to Aria Automation 8.18.1 or later in the 8.x family preparing for VCF Automation 9.1. Queries PostgreSQL roles and the shared EBS audit log through one configured node only, using guest access.",
       "validationCriteria": "Requires one PostgreSQL primary. Warns when the EBS audit log contains at least 2,000,000 rows. Missing role or audit evidence fails verification. Replication lag and disk latency are not assessed.",
-      "remediation": "Restore one PostgreSQL primary using [KB 317721](https://knowledge.broadcom.com/external/article/317721/network-isolation-causes-splitbrain-scen.html). Follow [KB 450004](https://knowledge.broadcom.com/external/article/450004/audit-log-retention-and-cleanup-procedur.html) for audit-log cleanup. Confirm the reported condition before changing database state; contact Broadcom Support for recovery assistance."
+      "remediation": "If the EBS audit-log count is unavailable, verify database access and measure it again. At the warning threshold, [clean up the audit log](https://knowledge.broadcom.com/external/article/317721/network-isolation-causes-splitbrain-scen.html). Verify primary roles with `repmgr cluster show`. For confirmed primary issues, contact Support and review [split-brain recovery](https://knowledge.broadcom.com/external/article/450004/audit-log-retention-and-cleanup-procedur.html)."
     },
     "aria_automation_export_capacity": {
       "function": "Test-VcfAriaAutomationExportCapacity",
@@ -202,7 +388,7 @@
         "AriaVCenter"
       ],
       "validationCriteria": "Checks filesystem utilization on each configured node. Full filesystems fail; utilization above 80% warns. For a 9.1 upgrade, database-export space is assessed separately by Aria Automation Database Export Capacity.",
-      "remediation": "For 9.1 migration, confirm native database-export and target datastore capacity before proceeding. Diagnose filesystem pressure using [KB 326114](https://knowledge.broadcom.com/external/article?articleNumber=326114). Expand storage following [appliance expansion guidance](https://techdocs.broadcom.com/us/en/vmware-cis/aria/aria-automation/8-18/vmware-aria-automation-on-prem-administering-8-18/maintaining-your-appliance/increase-appliance-disk.html)."
+      "remediation": "If filesystem usage is unavailable, verify current usage on the affected node and restore guest disk collection before changing storage. For 9.1 migration, confirm native database-export and target datastore capacity before proceeding. Diagnose filesystem pressure using [KB 326114](https://knowledge.broadcom.com/external/article?articleNumber=326114). Expand storage following [appliance expansion guidance](https://techdocs.broadcom.com/us/en/vmware-cis/aria/aria-automation/8-18/vmware-aria-automation-on-prem-administering-8-18/maintaining-your-appliance/increase-appliance-disk.html)."
     },
     "aria_automation_dns_configuration": {
       "function": "Test-VcfAriaAutomationDnsConfiguration",
@@ -235,7 +421,7 @@
       "requiresConnections": [
         "AriaVCenter"
       ],
-      "validationCriteria": "`vracli license --detailed` reports an active, valid license. If the license expires, at least the configured warning period remains (default 90 days). An expired license causes the upgrade to fail.",
+      "validationCriteria": "`vracli license --detailed` reports an active, valid license. If the license expires, at least the configured warning period remains (default 90 days). An expired license causes the upgrade to fail. Unavailable allocation inventory or unreadable allocation expiry warns.",
       "remediation": "Apply a valid license through Aria Suite Lifecycle using [product licensing guidance](https://techdocs.broadcom.com/us/en/vmware-cis/aria/aria-suite-lifecycle/8-16/vmware-aria-suite-lifecycle-installation-upgrade-and-management-8-16/managing-environments/managing-vrealize-suite-products-in-a-private-cloud/add-licenses-in-vrealize-suite-products.html)."
     },
     "aria_automation_lifecycle_status": {
@@ -250,8 +436,8 @@
         "vSphere"
       ],
       "requiresConnections": [],
-      "validationCriteria": "To migrate to VCF 9.1, use Aria Automation 8.18.1 or a later 8.x release. Check that the Broadcom Upgrade Path Matrix supports the installed and target releases. For VCF Automation 9.0, use the VCF Management Appliance Upgrade Paths check.",
-      "remediation": "Follow the reported upgrade or migration guidance for the selected target. If you need an intermediate release, see [Upgrade to Aria Automation 8.18.x](https://knowledge.broadcom.com/external/article/405440/upgrading-to-aria-automation-818x.html)."
+      "validationCriteria": "Upgrading to VCF Automation 9.1 requires Aria Automation 8.18.1 or a later 8.x release. The Broadcom Upgrade Path Matrix must support the source and target pair. For VCF Automation 9.0, use the VCF Management Appliance Upgrade Paths check.",
+      "remediation": "Verify each step in the [Broadcom Upgrade Path Matrix](https://interopmatrix.broadcom.com/Upgrade). [Upgrade to Aria Automation 8.18.x](https://knowledge.broadcom.com/external/article/405440/upgrading-to-aria-automation-818x.html)"
     },
     "aria_automation_ntp_status": {
       "function": "Test-VcfAriaAutomationNtpStatus",
@@ -306,7 +492,7 @@
       ],
       "information": "Reports Orchestrator advanced property settings via `vracli vro properties advanced`.",
       "validationCriteria": "Informational: reports each Aria Orchestrator advanced property with its default and current value.",
-      "remediation": ""
+      "remediation": "If the guest command failed, verify VMware Tools and guest access on the affected Automation VM. For invalid output, run `vracli vro properties advanced` on that appliance and verify that it returns valid JSON. Rerun the check."
     },
     "aria_automation_project_zone_configuration": {
       "function": "Test-VcfAriaAutomationProjectZoneConfiguration",
@@ -358,8 +544,8 @@
       "requiresConnections": [
         "AriaVCenter"
       ],
-      "validationCriteria": "SSH must be active on every source node. An unknown state reports Error. After importing Aria Automation, go to Build > Lifecycle > VCF Management in VCF Operations. Run the Automation update precheck to verify SSH connectivity and authentication.",
-      "remediation": "Enable SSH on the affected source nodes, then rerun this check. See [Manage SSH access on the Automation appliance](https://knowledge.broadcom.com/external/article/420484/managing-ssh-access-for-the-automation-a.html)."
+      "validationCriteria": "SSH must be active on every source node. An unknown or transitional state warns. After importing Aria Automation, go to Build > Lifecycle > VCF Management in VCF Operations. Run the Automation update precheck to verify SSH connectivity and authentication.",
+      "remediation": "If the state is unknown or transitional, check the SSH service on the affected node. Enable SSH if the service is inactive or failed, then rerun this check. [Manage SSH access on the Automation appliance](https://knowledge.broadcom.com/external/article/420484/managing-ssh-access-for-the-automation-a.html)."
     },
     "aria_automation_ssh_hardening": {
       "function": "Test-VcfAriaAutomationSshHardening",
@@ -393,7 +579,7 @@
       "optionalDiagnostic": true,
       "requiresConnections": [],
       "validationCriteria": "The check reads the most recent vRealize Orchestrator inventory query result. A successful query still reports Warning because current endpoint connectivity remains unverified.",
-      "remediation": "Review enumeration errors under Infrastructure > Connections > Integrations. Restore connectivity and retry synchronization. Follow [Orchestrator integration guidance](https://techdocs.broadcom.com/us/en/vmware-cis/aria/aria-automation/8-18/vro-using-plug-ins-8-18/configuring-the-vra-plug-in.html)."
+      "remediation": "Open Infrastructure > Connections > Integrations. After a successful enumeration, verify the connection or run a fresh synchronization. If enumeration failed, review the error and restore connectivity before retrying. [Configure the Orchestrator integration](https://techdocs.broadcom.com/us/en/vmware-cis/aria/aria-automation/8-18/vro-using-plug-ins-8-18/configuring-the-vra-plug-in.html)."
     },
     "aria_ops_adapter_collection_status": {
       "function": "Test-VcfAriaOpsAdapterCollectionStatus",
@@ -514,7 +700,7 @@
       ],
       "requiresConnections": [],
       "validationCriteria": "Certificates fail at 30 whole days or fewer remaining. Above that threshold, expiration within the configured warning window (default 45 days) warns.",
-      "remediation": "Replace the appliance certificate in **Configuration > SSL**. Verify the new expiry on each endpoint. See [Install a custom Logs certificate (KB 424443)](https://knowledge.broadcom.com/external/article/424443/vmware-aria-operations-for-logs-818-ssl.html)."
+      "remediation": "If expiry is unknown, verify the installed certificate in **Configuration > SSL** and restore access to the certificate details. For confirmed expiry findings, [replace the Logs certificate (KB 424443)](https://knowledge.broadcom.com/external/article/424443/vmware-aria-operations-for-logs-818-ssl.html) and verify the new expiry."
     },
     "aria_ops_for_logs_license": {
       "function": "Test-VcfAriaOpsForLogsLicensing",
@@ -528,8 +714,8 @@
         "vSphere"
       ],
       "requiresConnections": [],
-      "validationCriteria": "All Aria Operations for Logs licenses are active, error-free, and valid for at least the configured license expiration warning threshold (default 90 days), unless non-expiring. An expired license causes the upgrade to fail.",
-      "remediation": "Check the license status in **Management > License**. Replace any expired license and rerun the check. See [Resolve an expired Logs license (KB 419235)](https://knowledge.broadcom.com/external/article/419235/upgrade-cluster-option-is-greyed-out-in.html)."
+      "validationCriteria": "All Aria Operations for Logs licenses are active, error-free, and valid for at least the configured license expiration warning threshold (default 90 days), unless non-expiring. An expired license causes the upgrade to fail. Unavailable allocation inventory or unreadable allocation expiry warns.",
+      "remediation": "In Management > License, verify entitlement and the reported error. Replace keys that are expired or will expire during the upgrade window, confirm activation, and rerun. [Resolve an expired Logs license (KB 419235)](https://knowledge.broadcom.com/external/article/419235/upgrade-cluster-option-is-greyed-out-in.html)"
     },
     "aria_ops_for_logs_lifecycle_status": {
       "function": "Test-VcfAriaOpsForLogsLifecycleStatus",
@@ -558,8 +744,8 @@
         "vSphere"
       ],
       "requiresConnections": [],
-      "validationCriteria": "Configured forwarders report ACTIVE, SSL enabled, and at least 2 GB disk cache. Unavailable SSL settings warn. No forwarders passes.",
-      "remediation": "Check destination reachability, enable SSL, and allocate at least 2 GB of disk cache. For CFAPI delivery failures, see [Troubleshoot log forwarding between clusters (KB 384085)](https://knowledge.broadcom.com/external/article/384085/logs-not-ingesting-between-clusters-usin.html)."
+      "validationCriteria": "Configured forwarders report ACTIVE, SSL enabled, and at least 2 GB disk cache. Unavailable settings fail verification. No configured forwarders skips the check.",
+      "remediation": "Verify unavailable SSL settings in the affected forwarder. Correct confirmed delivery, SSL, or disk cache issues and verify event delivery. [Troubleshoot log forwarding between clusters (KB 384085)](https://knowledge.broadcom.com/external/article/384085/logs-not-ingesting-between-clusters-usin.html)"
     },
     "aria_ops_for_logs_disk_space": {
       "function": "Test-VcfAriaOpsForLogsDiskSpace",
@@ -576,7 +762,7 @@
         "AriaVCenter"
       ],
       "validationCriteria": "`/storage/core` is at or below 97% utilization, which is by design, and every other file system is at or below 90% on every Aria Operations for Logs node; a file system at 100% fails.",
-      "remediation": "Reclaim space on each filesystem flagged in the report. Review the expected utilization for `/storage/core`. See [Understand Logs data partition utilization (KB 395747)](https://knowledge.broadcom.com/external/article/395747)."
+      "remediation": "If a usage reading is missing or invalid, verify the reported mount in the guest and restore disk reporting before changing storage. For confirmed high usage, reclaim space on the affected filesystem. Review the expected utilization for `/storage/core`. See [Understand Logs data partition utilization (KB 395747)](https://knowledge.broadcom.com/external/article/395747)."
     },
     "aria_ops_for_logs_ntp_status": {
       "function": "Test-VcfAriaOpsForLogsNtpStatus",
@@ -642,7 +828,7 @@
         "AriaVCenter"
       ],
       "validationCriteria": "SSH is disabled on all configured Aria Operations for Logs nodes to reduce system exposure.",
-      "remediation": "For Logs 8.14/8.16/8.18, follow the snapshot, socket, service and reboot steps on each affected node. See [Disable SSH on Aria Operations for Logs (KB 374863)](https://knowledge.broadcom.com/external/article/374863)."
+      "remediation": "If the SSH state could not be verified, check the affected node or restore guest access. For active SSH on Logs 8.14/8.16/8.18, follow the snapshot, socket, service and reboot steps in [Disable SSH (KB 374863)](https://knowledge.broadcom.com/external/article/374863)."
     },
     "aria_ops_for_logs_vidm_status": {
       "function": "Test-VcfAriaOpsForLogsVidmStatus",
@@ -689,6 +875,18 @@
       "validationCriteria": "For 9.1 targets, platform and collector nodes must report matching software builds. Every discovered platform and collector reports healthy node and service status. Missing evidence reports an error.",
       "remediation": "If builds differ, verify the platform and collector versions before upgrading. [Resolve Networks build mismatches](https://knowledge.broadcom.com/external/article/450312) Review the flagged node and services under **Settings > Infrastructure and Support**. For a disconnected collector, see [Troubleshoot a disconnected Networks collector (KB 445123)](https://knowledge.broadcom.com/external/article/445123/aria-operations-for-networks-collector-d.html). For unhealthy time services, see [Restore Networks time synchronization (KB 340847)](https://knowledge.broadcom.com/external/article/340847)."
     },
+    "aria_ops_for_networks_data_source_health": {
+      "function": "Test-VcfAriaOpsForNetworksDataSourceHealth",
+      "area": "Aria Suite",
+      "targetType": "ariaopsfornetworks",
+      "subArea": "Aria Operations for Networks",
+      "displayName": "Aria Operations for Networks Data Source Health",
+      "blocking": false,
+      "supportedEnvironmentTypes": ["VCF5", "vSphere"],
+      "requiresConnections": [],
+      "validationCriteria": "Every enabled data source reports healthy collection. Disabled sources are skipped, and incomplete API evidence reports an error.",
+      "remediation": "Open Settings > Accounts and Data Sources and identify the affected source and collector. Check credentials, gateway, routing, and firewall connectivity. Confirm fresh collection after recovery. [Restore collector connectivity (KB 391732)](https://knowledge.broadcom.com/external/article/391732/vmware-aria-operations-for-networks-plat.html)."
+    },
     "aria_ops_for_networks_certificate_expiration": {
       "function": "Test-VcfAriaOpsForNetworksCertificateExpiration",
       "area": "Aria Suite",
@@ -702,7 +900,7 @@
       ],
       "requiresConnections": [],
       "validationCriteria": "Certificates fail at 30 whole days or fewer remaining. Later expiration warns within the configured window (default 45 days). Platform certificates must cover configured names and IP addresses. VCF 9.1 Fleet registration requires DNS and IP SANs on platform and collector certificates.",
-      "remediation": "For VCF 9.1 Fleet, [replace certificates](https://knowledge.broadcom.com/external/article/424807) missing DNS (FQDN) or IP SANs on platform and collector nodes. See [platform rotation](https://knowledge.broadcom.com/external/article/440459) and [Networks 6.x CA certificate installation and renewal](https://knowledge.broadcom.com/external/article/324471). Resolve access or inventory errors first. Configure GuestOS access if collector HTTPS is unavailable, then rerun."
+      "remediation": "Renew expired or critically expiring HTTPS certificates. Schedule renewal before the upgrade window. Verify the served certificate afterward. If HTTPS evidence is missing, check the installed certificate. [Correct Fleet DNS and IP SANs](https://knowledge.broadcom.com/external/article/424807). [Rotate platform certificates](https://knowledge.broadcom.com/external/article/440459). [Renew the Networks 6.x CA](https://knowledge.broadcom.com/external/article/324471)."
     },
     "aria_ops_for_networks_license": {
       "function": "Test-VcfAriaOpsForNetworksLicensing",
@@ -716,8 +914,8 @@
         "vSphere"
       ],
       "requiresConnections": [],
-      "validationCriteria": "Licenses are neither expired nor in grace period. Non-VCF entitlements remain valid through the configured warning window (default 90 days). An expired license causes the upgrade to fail.",
-      "remediation": "Check entitlement and expiry under **Settings > License and Usage**. For license-count errors in 6.13 or 6.14, see [Resolve a Networks license-count error (KB 411927)](https://knowledge.broadcom.com/external/article/411927/license-count-exceeded-please-add-additi.html)."
+      "validationCriteria": "Licenses are neither expired nor in grace period. Non-VCF entitlements remain valid through the configured warning window (default 90 days). An expired license causes the upgrade to fail. Unavailable allocation inventory or unreadable allocation expiry warns.",
+      "remediation": "In Settings > License and Usage, verify missing license data. Renew or replace an expired entitlement or one in grace or nearing expiry. Verify it is active. For matching 6.13 or 6.14 errors, [resolve the license-count error](https://knowledge.broadcom.com/external/article/411927/license-count-exceeded-please-add-additi.html)."
     },
     "aria_ops_for_networks_lifecycle_status": {
       "function": "Test-VcfAriaOpsForNetworksLifecycleStatus",
@@ -766,8 +964,8 @@
       "requiresConnections": [
         "AriaVCenter"
       ],
-      "validationCriteria": "The root partition (`/`) of every Aria Operations for Networks node has at least 12 GB available, which the upgrade requires, and is below 100% utilization.",
-      "remediation": "Free space on `/` on each affected node and confirm at least 12 GB is available. See [Free root filesystem space for a Networks upgrade (KB 314387)](https://knowledge.broadcom.com/external/article/314387) and [Troubleshoot platform and collector disk usage (KB 314424)](https://knowledge.broadcom.com/external/article/314424)."
+      "validationCriteria": "Each node has at least 12 GB available on `/`. A separate `/boot` at legacy capacity warns. A full monitored mount fails.",
+      "remediation": "Verify the filesystem and free space on the affected node. For upgrades from 6.13 or earlier, check the upgrade-bundle permissions issue. For genuinely low root space or a legacy boot partition, contact Broadcom Support for safe cleanup or expansion and verify the affected filesystem again. [Root space (KB 409323)](https://knowledge.broadcom.com/external/article/409323) · [Boot partition (KB 372215)](https://knowledge.broadcom.com/external/article/372215)."
     },
     "aria_ops_for_networks_ntp_status": {
       "function": "Test-VcfAriaOpsForNetworksNtpStatus",
@@ -802,7 +1000,7 @@
         "AriaVCenter"
       ],
       "validationCriteria": "SSH is disabled on all configured Aria Operations for Networks nodes to reduce system exposure. Incomplete or unrecognized states report Error.",
-      "remediation": "Run `ssh-service disable` as `consoleuser` on affected nodes. If disabling SSH causes a JournalNode health alert, see [Resolve a JournalNode health alert (KB 391210)](https://knowledge.broadcom.com/external/article/391210)."
+      "remediation": "If the SSH state could not be verified, check the appliance CLI. For confirmed active SSH, run `ssh-service disable` as `consoleuser` after troubleshooting. If disabling SSH triggers a JournalNode alert, [resolve it with KB 391210](https://knowledge.broadcom.com/external/article/391210)."
     },
     "aria_ops_for_networks_recent_backup": {
       "function": "Test-VcfAriaOpsForNetworksRecentBackup",
@@ -846,8 +1044,8 @@
         "vSphere"
       ],
       "requiresConnections": [],
-      "validationCriteria": "For a direct upgrade, the Broadcom Upgrade Path Matrix must support the installed and target releases.",
-      "remediation": "Follow the reported upgrade or migration guidance. Aria Operations 8.18.6 and 8.18.7 cannot upgrade to 9.0.x. For 8.18.6, select a supported 9.1 target. For 8.18.7, select 9.1.1.0 or a later supported release. [9.0 upgrade restrictions](https://knowledge.broadcom.com/external/article/438994) · [8.18.7 upgrade path](https://knowledge.broadcom.com/external/article/455088) · [9.1.1 source requirements](https://knowledge.broadcom.com/external/article/455991) · [Broadcom Upgrade Path Matrix](https://interopmatrix.broadcom.com/Upgrade)"
+      "validationCriteria": "For a direct upgrade, the Broadcom Upgrade Path Matrix must support the source and target pair.",
+      "remediation": "Verify each step in the [Broadcom Upgrade Path Matrix](https://interopmatrix.broadcom.com/Upgrade). Aria Operations 8.18.6 and 8.18.7 cannot upgrade to VCF Operations 9.0.x. For 8.18.6, select a supported 9.1 release. For 8.18.7, select 9.1.1.0 or a later supported release. [Upgrade to Aria Operations 8.18.x](https://knowledge.broadcom.com/external/article/405444/upgrading-to-aria-operations-818x.html) · [9.0 upgrade restrictions](https://knowledge.broadcom.com/external/article/438994) · [8.18.7 upgrade path](https://knowledge.broadcom.com/external/article/455088) · [9.1.1 source requirements](https://knowledge.broadcom.com/external/article/455991)"
     },
     "aria_ops_legacy_collector": {
       "function": "Test-VcfAriaOpsLegacyCollector",
@@ -877,7 +1075,7 @@
       ],
       "requiresConnections": [],
       "validationCriteria": "Unreachable nodes, missing HA replicas, excessive clock skew, and a rejected package installation can stop an upgrade. Analytics or Cloud Proxy faults can delay later stages.",
-      "remediation": "Follow the affected node or cluster finding. Restore peer connectivity and correct cluster NTP. For mixed node states or stalled analytics, use the recovery procedure that matches the symptom. [Troubleshoot missed node heartbeats](https://knowledge.broadcom.com/external/article/456701) · [Configure cluster NTP](https://knowledge.broadcom.com/external/article/451157) · [Resolve mixed node states blocking pack installation](https://knowledge.broadcom.com/external/article/391506) · [Troubleshoot nodes stuck on “Waiting for Analytics”](https://knowledge.broadcom.com/external/article/407781)"
+      "remediation": "If installer evidence is unavailable, run the native upgrade readiness check for the selected package and review its result before retrying installation. Follow the affected node or cluster finding. Restore peer connectivity and correct cluster NTP. For mixed node states or stalled analytics, use the recovery procedure that matches the symptom. [Troubleshoot missed node heartbeats](https://knowledge.broadcom.com/external/article/456701) · [Configure cluster NTP](https://knowledge.broadcom.com/external/article/451157) · [Resolve mixed node states blocking pack installation](https://knowledge.broadcom.com/external/article/391506) · [Troubleshoot nodes stuck on “Waiting for Analytics”](https://knowledge.broadcom.com/external/article/407781)"
     },
     "aria_ops_appliance_readiness": {
       "function": "Test-VcfAriaOpsApplianceReadiness",
@@ -911,7 +1109,7 @@
         "AriaVCenter"
       ],
       "validationCriteria": "Every file system on every Aria Operations node is at or below 80% utilization; a file system at 100% fails. Storage pressure can cause cluster instability during the upgrade.",
-      "remediation": "Follow [KB 318408](https://knowledge.broadcom.com/external/article/318408/troubleshooting-storage-issues-in-aria-o.html) for the full mount: `/storage/db` ([KB 318768](https://knowledge.broadcom.com/external/article/318768/), [KB 317811](https://knowledge.broadcom.com/external/article/317811)), `/storage/log` ([KB 318019](https://knowledge.broadcom.com/external/article/318019/), [KB 315972](https://knowledge.broadcom.com/external/article/315972)), or `/` ([KB 310960](https://knowledge.broadcom.com/external/article/310960)). Expanding an existing disk is not supported."
+      "remediation": "Verify current usage on the reported mount when measurements are missing or invalid. Use the relevant storage procedure for confirmed high usage. Follow [KB 318408](https://knowledge.broadcom.com/external/article/318408/troubleshooting-storage-issues-in-aria-o.html) for the full mount: `/storage/db` ([KB 318768](https://knowledge.broadcom.com/external/article/318768/), [KB 317811](https://knowledge.broadcom.com/external/article/317811)), `/storage/log` ([KB 318019](https://knowledge.broadcom.com/external/article/318019/), [KB 315972](https://knowledge.broadcom.com/external/article/315972)), or `/` ([KB 310960](https://knowledge.broadcom.com/external/article/310960)). Expanding an existing disk is not supported."
     },
     "aria_ops_ntp_status": {
       "function": "Test-VcfAriaOpsNtpStatus",
@@ -963,8 +1161,8 @@
         "vSphere"
       ],
       "requiresConnections": [],
-      "validationCriteria": "Reports CPU, memory, disk, network, and object sizing telemetry for Aria Operations nodes, flagging nodes missing active metric collections.",
-      "remediation": "Investigate nodes reporting Warnings; missing metrics may mean disconnected or stale nodes. Compare against [VCF Operations sizing guidelines](https://knowledge.broadcom.com/external/article/324340)."
+      "validationCriteria": "Reports CPU, memory, disk, network, and object sizing telemetry for Aria Operations nodes. Warns about missing metrics or incomplete resource inventory.",
+      "remediation": "For missing metrics, verify the affected node is connected and collecting current samples in Operations. Confirm fresh sizing metrics before assessing capacity. Compare against [VCF Operations sizing guidelines](https://knowledge.broadcom.com/external/article/324340)."
     },
     "aria_ops_ssh_server_status": {
       "function": "Test-VcfAriaOpsSshServerStatus",
@@ -982,7 +1180,7 @@
         "AriaVCenter"
       ],
       "validationCriteria": "SSH is disabled on all configured Aria Operations nodes to reduce system exposure.",
-      "remediation": "Disable SSH after troubleshooting using the [Aria Operations 8.18 SSH procedure](https://techdocs.broadcom.com/us/en/vmware-cis/aria/aria-operations/8-18/vrealize-operations-manager-security-guide-8-18/virtual-application-installation-ovf-secure-configuration/manage-ssh/enable-or-disable-secure-shell-on-vrealize-automation-virtual-appliances.html). Verify each affected node."
+      "remediation": "If the SSH state could not be verified, check the service on the affected node or restore guest access and rerun. If SSH is active, disable it after troubleshooting using the [Aria Operations 8.18 SSH procedure](https://techdocs.broadcom.com/us/en/vmware-cis/aria/aria-operations/8-18/vrealize-operations-manager-security-guide-8-18/virtual-application-installation-ovf-secure-configuration/manage-ssh/enable-or-disable-secure-shell-on-vrealize-automation-virtual-appliances.html). Verify each affected node."
     },
     "esx_hardware_detail": {
       "function": "Test-VcfEsxCpuCompatibility",
@@ -999,7 +1197,7 @@
         "SddcManager",
         "VCenter"
       ],
-      "validationCriteria": "CPUs support the target ESX release in the bundled compatibility data. Missing or discontinued CPUs fail, deprecated CPUs warn, and CPUs with unknown status require review.",
+      "validationCriteria": "Uses bundled data for the target ESX release. Missing or discontinued CPUs fail, deprecated CPUs warn, and unknown CPUs require review. Deprecated series remain supported on server models listed for that release in the Broadcom Compatibility Guide until future versions remove support.",
       "information": "",
       "remediation": "Verify CPUs against the target ESX release in [Broadcom Compatibility Guide](https://compatibilityguide.broadcom.com/). Review support dates in [KB 318697](https://knowledge.broadcom.com/external/article/318697). Resolve unknown models before upgrade planning."
     },
@@ -1018,7 +1216,7 @@
         "SddcManager",
         "VCenter"
       ],
-      "validationCriteria": "Each host's server make and model is listed for the target ESX release in the bundled Compatibility Guide data. A model listed without the target release fails. A model that cannot be matched in the bundled data warns. A BIOS below or between the certified versions warns, and a BIOS newer than the highest certified version passes.",
+      "validationCriteria": "The bundled Compatibility Guide lists each host model for the target ESX release. Known models without target support fail when the data is current. Unmatched models and missing BIOS evidence warn, as do Dell or HPE BIOS versions that the check cannot verify.",
       "remediation": "Confirm the server model and BIOS for the target ESX release in the [Broadcom Compatibility Guide](https://compatibilityguide.broadcom.com/search?program=server&persona=live). Update the BIOS with the server vendor, or plan replacement of servers not certified for the target release. Models that could not be matched need manual confirmation."
     },
     "esx_io_device_compatibility": {
@@ -1038,7 +1236,7 @@
       ],
       "validationCriteria": "Looks for an exact PCI match, with the vSAN HCL as a fallback for NICs. Memory-tiering drives also need an exact drive match. All devices need a certified target driver. NICs and memory-tiering drives also need compatible firmware. Unsupported, unverified, or restricted devices trigger non-blocking warnings.",
       "information": "Checks NICs, HBAs, and NVMe drives used for memory tiering. Skips hosts whose server model lacks certification for the target ESX release and nested lab hosts with both VMware PVSCSI and vmxnet3 adapters. The separate vSAN HCL check can report a different verdict.",
-      "remediation": "Expand the affected host for device details. Check the target release in the [I/O Devices Guide](https://compatibilityguide.broadcom.com/search?program=io&persona=live) or [Memory Tiering Guide](https://compatibilityguide.broadcom.com/search?program=memorytier&persona=live). If IDs are missing for a NIC or HBA, [find its PCI IDs (KB 323110)](https://knowledge.broadcom.com/external/article/323110). Follow any linked restrictions. Use certified driver and firmware versions, and confirm the update order with the vendor. Plan a certified replacement if the device lacks target support."
+      "remediation": "Expand the affected host for device details. For unverified compatibility, check for newer compatibility data in Data updates and rerun after applying any update. If the warning remains, verify the exact device and target release in the [I/O Devices Guide](https://compatibilityguide.broadcom.com/search?program=io&persona=live) or [Memory Tiering Guide](https://compatibilityguide.broadcom.com/search?program=memorytier&persona=live). If the live guide still doesn’t confirm compatibility, contact Broadcom Support with the device model, PCI IDs, target release, and reported driver and firmware versions. If IDs are missing for a NIC or HBA, [find its PCI IDs (KB 323110)](https://knowledge.broadcom.com/external/article/323110). Follow any linked restrictions. Use certified driver and firmware versions, and confirm the update order with the vendor. Plan a certified replacement if the device lacks target support."
     },
     "esx_boot_storage_readiness": {
       "function": "Test-VcfEsxBootStorageReadiness",
@@ -1072,7 +1270,7 @@
         "SddcManager",
         "VCenter"
       ],
-      "validationCriteria": "SDDC Manager uses each host\u2019s stored root credential for upgrades, patching, and password rotation, so a wrong credential stops them. It signs in once per host and closes the session. A rejected login (InvalidLogin), unavailable credential, unreachable host, or unconfirmed close fails the host.",
+      "validationCriteria": "SDDC Manager uses each host's stored root credential for upgrades, patching, and password rotation. VCF Upgrade PreCheck attempts one sign-in for each verified host and credential match, then closes the session. Ambiguous or incomplete inventory leaves credential validity unverified.",
       "remediation": "Verify endpoint reachability and root account state. For VCF 9 password mismatches, remediate stored credentials using [KB 436398](https://knowledge.broadcom.com/external/article/436398/esxi-root-account-is-shown-as-disconnect.html)."
     },
     "esx_distributed_networking": {
@@ -1090,7 +1288,7 @@
       ],
       "information": "A down uplink can interrupt host traffic when another link fails. VCF 9 upgrade readiness fails when an assigned distributed-switch uplink has no physical link.",
       "validationCriteria": "Required VMkernel interfaces, witness VM adapters, and assigned physical NICs use a vSphere Distributed Switch (vDS). In VCF 9, each assigned vDS uplink needs a physical link. Incomplete inventory fails the check.",
-      "remediation": "Restore the affected physical link and rerun the check. Move required standard-switch assignments to a vDS and preserve VLAN, MTU, teaming, and management access. [Troubleshoot a down uplink](https://knowledge.broadcom.com/external/article/324540) \u00b7 [Resolve vDS upgrade prerequisites](https://knowledge.broadcom.com/external/article/430625)"
+      "remediation": "Verify an unidentified witness VM in its hosting vCenter. Restore down uplinks and move required interfaces to vDS while preserving VLAN, MTU, teaming, and management access. Rerun the check. [Troubleshoot a down uplink](https://knowledge.broadcom.com/external/article/324540) \u00b7 [Resolve vDS upgrade prerequisites](https://knowledge.broadcom.com/external/article/430625)"
     },
     "esx_uplink_redundancy": {
       "function": "Test-VcfEsxUplinkRedundancy",
@@ -1100,13 +1298,14 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "VCenter"
       ],
       "information": "Physical links alone do not prove end-to-end failover, active/standby teaming, or independent physical switch paths. Unassigned NICs and standard switches are excluded.",
-      "validationCriteria": "All physical NICs assigned to each host vDS have a physical link, with at least two connected uplinks per host/vDS. Disconnected links or fewer than two connected uplinks report non-blocking Warning. Incomplete inventory reports Error.",
+      "validationCriteria": "All physical NICs assigned to each host vDS have a physical link, with at least two connected uplinks per host/vDS. Disconnected links, fewer than two connected uplinks, or deferred collection during worker cleanup report Warning. Incomplete inventory prevents a redundancy verdict.",
       "remediation": "Restore disconnected cables, transceivers, and physical switch ports. Provide at least two connected uplinks and verify active/standby teaming and physical path diversity for VMkernel networks. See [KB 324540](https://knowledge.broadcom.com/external/article/324540)."
     },
     "esx_maintenance_readiness": {
@@ -1114,7 +1313,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "area": "ESX",
       "displayName": "ESX Maintenance Mode Evacuation Readiness",
@@ -1132,7 +1332,8 @@
       "displayName": "ESX Hostname Resolution from SDDC Manager",
       "blocking": true,
       "supportedEnvironmentTypes": [
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "SddcManager",
@@ -1142,6 +1343,21 @@
       "information": "VCF upgrade readiness can fail when SDDC Manager cannot resolve an ESX inventory hostname.",
       "validationCriteria": "SDDC Manager can resolve each ESX inventory hostname in the selected domains. The check fails when resolution cannot be verified.",
       "remediation": "From SDDC Manager, verify forward and reverse DNS for the affected host. Correct its DNS records and rerun the check. Follow the supported procedure if the host must be renamed. [Resolve ESX hostname issues in VCF](https://knowledge.broadcom.com/external/article/447709)"
+    },
+    "esx_offline_vm_evacuation_policy": {
+      "function": "Test-VcfEsxOfflineVmEvacuationPolicy",
+      "area": "ESX",
+      "displayName": "ESX offline VM evacuation policy for import",
+      "blocking": false,
+      "supportedEnvironmentTypes": [
+        "vSphere"
+      ],
+      "requiresConnections": [
+        "VCenter"
+      ],
+      "information": "During vSphere 8 import, VCF compares the effective cluster policy with the SDDC Manager default. The default lets ESX move powered-off and suspended virtual machines (VMs) to other hosts when a host enters maintenance mode.",
+      "validationCriteria": "For Import, the check passes when every image-managed cluster with hosts enables Evacuate Offline VMs. A disabled setting warns. An unreadable policy reports Error.",
+      "remediation": "In vSphere Client, open the affected cluster. Under Updates > Hosts > Image, select Edit remediation settings from the Image Compliance menu. Enable migration of powered-off and suspended VMs. If the cluster inherits the setting, review Lifecycle Manager > Settings > Cluster Lifecycle > Image. Rerun the check. [Resolve the import policy mismatch (KB 409568)](https://knowledge.broadcom.com/external/article/409568)"
     },
     "esx_vlcm_depot_readiness": {
       "function": "Test-VcfEsxVlcmDepotReadiness",
@@ -1183,7 +1399,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "area": "ESX",
       "targetType": "esx",
@@ -1201,7 +1418,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "area": "ESX",
       "targetType": "esx",
@@ -1216,14 +1434,15 @@
         "vSphere": "Temporarily disable host Lockdown Mode before VCF import using [KB 430056](https://knowledge.broadcom.com/external/article/430056), allowing service-account creation. Rerun validation after import.",
         "VCF9": "Confirm registered VCF service-account identity. Add it to Lockdown Exception Users following [KB 409749](https://knowledge.broadcom.com/external/article/409749). Then retest connectivity."
       },
-      "remediation": "Add the VCF service account to the host Exception Users list per [KB 435394](https://knowledge.broadcom.com/external/article/435394/esxi-update-fails-with-error-upgrade-is.html)."
+      "remediation": "Before import, verify whether Lockdown Mode prevents the import workflow from creating a host service account. On a VCF-managed host with a confirmed missing exception, add the registered VCF service account to Exception Users per [KB 435394](https://knowledge.broadcom.com/external/article/435394/esxi-update-fails-with-error-upgrade-is.html)."
     },
     "nsxt_alarm": {
       "function": "Test-VcfNsxtAlarm",
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "area": "NSX",
       "displayName": "NSX Manager Active Alarms",
@@ -1232,7 +1451,7 @@
         "NsxManager"
       ],
       "information": "Seven native upgrade event rules follow the NSX QE 9.1.0 catalog. This does not establish complete target-bundle coverage.",
-      "validationCriteria": "Upgrade-relevant OPEN or ACKNOWLEDGED alarms are evaluated regardless of age using native event severity. Other OPEN alarms use the configured lookback and severity. Missing or invalid evidence fails. Native target-bundle prechecks remain required.",
+      "validationCriteria": "Upgrade-relevant OPEN or ACKNOWLEDGED alarms are evaluated regardless of age using native event severity. Other OPEN alarms use the configured lookback and severity. Incomplete collection reports Error and retains findings from validated pages. Invalid alarm state or reporting time fails. Native target-bundle prechecks remain required.",
       "remediation": "Resolve reported upgrade events and unhealthy OPEN alarms using [NSX alarm guidance](https://techdocs.broadcom.com/us/en/vmware-cis/nsx/vmware-nsx/4-0/administration-guide/system-monitoring/working-with-events-and-alarms.html). Acknowledgement alone does not clear an upgrade-relevant event. Verify incomplete API evidence and rerun."
     },
     "nsxt_backup_history": {
@@ -1240,7 +1459,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "area": "NSX",
       "displayName": "NSX Manager Backup History",
@@ -1262,6 +1482,7 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "VCF9",
+        "VCF9.1",
         "vSphere"
       ],
       "area": "NSX",
@@ -1279,7 +1500,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "area": "NSX",
       "displayName": "NSX Manager Restore State",
@@ -1289,14 +1511,15 @@
       ],
       "information": "A previous FAILED or ABORTED restore is inactive. This does not prove successful recovery.",
       "validationCriteria": "No restore is RUNNING, SUSPENDED, SUSPENDED_BY_USER, or SUSPENDED_FOR_USER_ACTION. INITIAL, SUCCESS, FAILED, and ABORTED are known inactive states. Missing or unknown restore state reports Fail. An active restore blocks the NSX upgrade.",
-      "remediation": "Complete or resolve the restore before upgrading. Never force cancellation solely for this finding. For matching NSX 4.2 suspended restores, follow [KB 404058](https://knowledge.broadcom.com/external/article/404058/nsx-manager-reports-upgrade-in-progress.html)."
+      "remediation": "If restore status is unknown, verify it in NSX Manager and restore API access. Complete or resolve an active restore before upgrading. Never force cancellation solely for this finding. For matching NSX 4.2 suspended restores, follow [KB 404058](https://knowledge.broadcom.com/external/article/404058/nsx-manager-reports-upgrade-in-progress.html)."
     },
     "nsxt_certificate_expiration": {
       "function": "Test-VcfNsxtCertificateExpiration",
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "area": "NSX",
       "displayName": "NSX Manager Certificates",
@@ -1306,7 +1529,7 @@
       ],
       "information": "Checks HTTPS certificates at the NSX VIP and each Manager node. Selected 9.1 destinations also validate bound CBM_CORFU certificate authentication purposes. Chain trust and revocation require separate validation.",
       "validationCriteria": "Critical expiry or not-yet-valid certificates fail; warning-window expiry warns. For 9.1, HTTPS endpoints require their own SAN identity and each Manager CBM_CORFU certificate must permit client and server authentication. Missing or ambiguous evidence fails. Other destinations retain existing rules.",
-      "remediation": "Renew affected certificates and verify service bindings. For 9.1, correct HTTPS SAN coverage using [KB 443348](https://knowledge.broadcom.com/external/article/443348/workload-domain-import-into-vcf-operatio.html) and CBM_CORFU authentication purposes using [KB 440244](https://knowledge.broadcom.com/external/article/440244). Resolve missing inventory or binding evidence before rerunning."
+      "remediation": "Verify endpoint identity for name warnings. Compare expiry with the upgrade window, renew as needed, and verify bindings. For VCF 9.1, verify HTTPS SANs ([KB 443348](https://knowledge.broadcom.com/external/article/443348/workload-domain-import-into-vcf-operatio.html)) and CBM_CORFU purposes ([KB 440244](https://knowledge.broadcom.com/external/article/440244)). Restore missing inventory before rerunning."
     },
     "nsxt_check_api_rate": {
       "function": "Test-VcfNsxtCheckApiRate",
@@ -1345,7 +1568,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "area": "NSX",
       "displayName": "NSX Manager Node Install/Upgrade Service",
@@ -1378,7 +1602,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "area": "NSX",
       "displayName": "NSX Compute Manager Registration Status",
@@ -1421,7 +1646,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "remediationByEnvironment": {
         "VCF9": "Verify unavailable Manager or transport-node telemetry. Review affected partitions using [KB 317683](https://knowledge.broadcom.com/external/article/317683) and ESX-host NSX log growth using [KB 408587](https://knowledge.broadcom.com/external/article/408587). Use supported cleanup procedures to resolve the reported filesystem issue."
@@ -1432,7 +1658,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "area": "NSX",
       "displayName": "NSX Edge Cluster Failover Readiness",
@@ -1492,10 +1719,10 @@
       "information": "The native NSX policy can differ from the expiry date reported by SDDC Manager. For NSX Manager, VCF 9.x can interpret 9999 days as no expiry. See [KB 441866](https://knowledge.broadcom.com/external/article/441866).",
       "validationCriteria": "NSX Manager and Edge admin, audit, and root passwords have a finite lifetime and remain valid through the configured warning window (default 30 days). Verified disabled expiration and unavailable native policy evidence warn for review.",
       "remediationByEnvironment": {
-        "VCF9": "Review Fleet Management > Passwords > VCF Instances. For empty inventory see [KB 408116](https://knowledge.broadcom.com/external/article/408116). For failed workflows see [KB 379319](https://knowledge.broadcom.com/external/article/379319). If NSX Manager still reports Password Expired after expiration was disabled through Linux, restore a finite interval through the NSX CLI. [KB 453339](https://knowledge.broadcom.com/external/article/453339)",
-        "vSphere": "Change local passwords directly on affected NSX nodes using [KB 338942](https://knowledge.broadcom.com/external/article/338942). Configure a finite lifetime using the NSX CLI and verify each account with `get user <username> password-expiration`. See [KB 453339](https://knowledge.broadcom.com/external/article/453339)."
+        "VCF9": "In Fleet Management > Passwords > VCF Instances, verify account ownership and rotation. Check empty inventory ([KB 408116](https://knowledge.broadcom.com/external/article/408116)) or failed rotation ([KB 379319](https://knowledge.broadcom.com/external/article/379319)). For Password Expired after expiration was disabled through Linux, restore finite NSX CLI expiry ([KB 453339](https://knowledge.broadcom.com/external/article/453339)).",
+        "vSphere": "Verify Manager or Edge account ownership and scheduled rotation. Change expiring passwords directly on affected NSX nodes ([KB 338942](https://knowledge.broadcom.com/external/article/338942)), configure finite expiry in the NSX CLI, and verify with `get user <username> password-expiration` ([KB 453339](https://knowledge.broadcom.com/external/article/453339))."
       },
-      "remediation": "Set finite expiration through the NSX CLI ([KB 453339](https://knowledge.broadcom.com/external/article/453339)). Rotate expiring passwords through SDDC Manager using the [rotation guide](https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-5-2-and-earlier/5-2/map-for-administering-vcf-5-2/manage-passwords-admin/rotate-passwords-admin.html) and [KB 379319](https://knowledge.broadcom.com/external/article/379319). Check NSX Manager health if expiry is unavailable. For a 403, see [KB 314657](https://knowledge.broadcom.com/external/article/314657)."
+      "remediation": "Verify account ownership or scheduled rotation before intervening. Check Manager health if expiry is unavailable. Set finite expiry ([KB 453339](https://knowledge.broadcom.com/external/article/453339)) and rotate through SDDC Manager ([rotation guide](https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-5-2-and-earlier/5-2/map-for-administering-vcf-5-2/manage-passwords-admin/rotate-passwords-admin.html), [KB 379319](https://knowledge.broadcom.com/external/article/379319)). For 403, see [KB 314657](https://knowledge.broadcom.com/external/article/314657)."
     },
     "sample": {
       "function": "Test-VcfSampleCheck",
@@ -1520,7 +1747,7 @@
         "SddcManager"
       ],
       "information": "Both VCF 5.2 and VCF 9.0 can upgrade directly to VCF 9.1.x. The manager can only offer an upgrade its manifest lists.",
-      "validationCriteria": "The active manifest lists an SDDC Manager release matching the selected VCF target\u2019s first three version segments. A missing entry fails. Unreadable evidence reports Fail. SDDC Manager cannot offer an upgrade its manifest does not list.",
+      "validationCriteria": "The active manifest lists an SDDC Manager release matching the selected VCF target\u2019s first three version segments. A readable manifest without that entry reports a Warning. Unreadable evidence reports Fail. SDDC Manager can offer only upgrades listed in its manifest.",
       "remediation": "For online depots, verify connectivity and credentials, then confirm a successful manifest poll in LCM logs. For offline depots, refresh metadata for [VCF 5.2](https://knowledge.broadcom.com/external/article/312168/vcf-offline-depot-deployment.html) or [VCF 9.0](https://knowledge.broadcom.com/external/article/451834). For an incorrect manifest filename, see [KB 418267](https://knowledge.broadcom.com/external/article/418267/sddc-manager-not-seeing-any-available-up.html). Rerun the check."
     },
     "sddc_check_async_patched_applied": {
@@ -1538,7 +1765,7 @@
       "requiresSddcManagerRootCredential": true,
       "information": "",
       "validationCriteria": "No async-patch history logs exist in `/var/log/vmware/vcf/lcm/tools/asyncpatchtool/`. Upgrading to a release that doesn't include an async patch's fix can remove that fix.",
-      "remediation": "Review async-patch history entries with Broadcom Support before upgrading. See [KB 344935](https://knowledge.broadcom.com/external/article/344935)."
+      "remediation": "If the log directory has no history files, verify patch history in SDDC Manager and compare installed component builds with the intended target release. If entries are present, review them with Broadcom Support before upgrading. See [KB 344935](https://knowledge.broadcom.com/external/article/344935)."
     },
     "sddc_check_cores_and_vsan_tib": {
       "function": "Test-VcfSddcCheckCpuCoresAndVsanTib",
@@ -1610,14 +1837,15 @@
       "displayName": "VCF Operations Node Time Skew",
       "blocking": true,
       "supportedEnvironmentTypes": [
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "VcfOperations"
       ],
       "information": "",
       "validationCriteria": "Cross-node clock skew over 30 seconds blocks native validation. A single-node comparison with the scanner clock can raise a warning.",
-      "remediation": "Restore access to nodes with missing clock evidence. Configure reachable NTP servers and verify synchronization on each node. Configure Cloud Proxy NTP separately. [KB 451157: Configure global Operations NTP](https://knowledge.broadcom.com/external/article/451157) · [Configure Cloud Proxy NTP](https://knowledge.broadcom.com/external/article/381486)"
+      "remediation": "For single-node comparisons, verify the VCF Upgrade PreCheck runner clock and node NTP separately. Restore missing clock evidence and configure NTP for the cluster and Cloud Proxies. [KB 451157: Configure global Operations NTP](https://knowledge.broadcom.com/external/article/451157) · [Configure Cloud Proxy NTP](https://knowledge.broadcom.com/external/article/381486)"
     },
     "ops_cluster_readiness": {
       "function": "Test-VcfOpsClusterReadiness",
@@ -1625,14 +1853,15 @@
       "displayName": "VCF Operations Node and HA Readiness",
       "blocking": true,
       "supportedEnvironmentTypes": [
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "VcfOperations"
       ],
       "information": "",
       "validationCriteria": "An unreachable node or missing replica in an offline HA cluster can block the upgrade. A degraded or offline cluster can require review.",
-      "remediation": "Restore connectivity between cluster members. Verify replica membership in the admin interface and use the startup procedure for your topology. [Operations cluster shutdown and startup](https://knowledge.broadcom.com/external/article/341964) · [Recover an inaccessible replica on VCF 9.x](https://knowledge.broadcom.com/external/article/450547)"
+      "remediation": "For transitional or uninitialized states, check active tasks and verify health after completion. For degraded HA, check peer connectivity and replica membership. [Operations cluster shutdown and startup](https://knowledge.broadcom.com/external/article/341964) · [Recover an inaccessible replica on VCF 9.x](https://knowledge.broadcom.com/external/article/450547)"
     },
     "ops_certificate_expiration": {
       "function": "Test-VcfOpsCertificateExpiration",
@@ -1640,7 +1869,8 @@
       "displayName": "VCF Operations Certificates",
       "blocking": true,
       "supportedEnvironmentTypes": [
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "VcfOperations"
@@ -1655,7 +1885,8 @@
       "displayName": "VCF Operations Adapter Collection Status",
       "blocking": false,
       "supportedEnvironmentTypes": [
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "VcfOperations"
@@ -1670,13 +1901,14 @@
       "displayName": "VCF Operations Active Critical Alerts",
       "blocking": false,
       "supportedEnvironmentTypes": [
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "VcfOperations"
       ],
       "information": "",
-      "validationCriteria": "Passes with no active Critical or Immediate alerts started within the alert and alarm window (default 30 days, adjustable in Advanced Settings). Fails when one is active within that window, results are incomplete, or an alert\u2019s identity or state is unconfirmed.",
+      "validationCriteria": "Confirmed active Critical or Immediate alerts fail. Incomplete alert evidence reports Error and preserves verified alerts. Set the lookback in Advanced Settings. The default is 30 days. Includes Log Management resource alerts that Operations returns.",
       "remediation": "Open each alert\u2019s symptoms and recommendations. Resolve its cause. For \u201cObjects are not receiving data\u201d alerts, identify affected objects using [KB 399614](https://knowledge.broadcom.com/external/article/399614)."
     },
     "ops_collector_health": {
@@ -1685,7 +1917,8 @@
       "displayName": "VCF Operations Collector Health and Inventory",
       "blocking": false,
       "supportedEnvironmentTypes": [
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "VcfOperations"
@@ -1707,7 +1940,53 @@
       ],
       "information": "",
       "validationCriteria": "A confirmed package readiness rejection blocks the next install. The 9.1 package warns when a node exceeds its resource limit. The assessment tool reports an error. Analytics and Cloud Proxy faults can stall later stages.",
-      "remediation": "Follow the cluster or node finding. Allow active operations to finish. Restore connectivity and use the recovery article that matches the failed stage. [Recover the cluster in startup order](https://knowledge.broadcom.com/external/article/341964) · [Configure cluster NTP](https://knowledge.broadcom.com/external/article/451157) · [Recover an interrupted VCF 9.1.x upgrade](https://knowledge.broadcom.com/external/article/462638) · [Recover a stalled Cloud Proxy renewal during 9.0.2 to 9.1.x](https://knowledge.broadcom.com/external/article/446552) · [Recover Fleet registration during VCF 5.2.3 to 9.1.1](https://knowledge.broadcom.com/external/article/460073) · [Size Operations for the target release](https://knowledge.broadcom.com/external/article/324340)"
+      "remediation": "For a resource-limit warning, verify the affected node against the sizing requirements for the selected package, correct the confirmed shortage, and rerun the native package precheck. Follow the cluster or node finding. Allow active operations to finish. Restore connectivity and use the recovery article that matches the failed stage. [Recover the cluster in startup order](https://knowledge.broadcom.com/external/article/341964) · [Configure cluster NTP](https://knowledge.broadcom.com/external/article/451157) · [Recover an interrupted VCF 9.1.x upgrade](https://knowledge.broadcom.com/external/article/462638) · [Recover a stalled Cloud Proxy renewal during 9.0.2 to 9.1.x](https://knowledge.broadcom.com/external/article/446552) · [Recover Fleet registration during VCF 5.2.3 to 9.1.1](https://knowledge.broadcom.com/external/article/460073) · [Size Operations for the target release](https://knowledge.broadcom.com/external/article/324340)"
+    },
+    "ops_log_forwarder_configuration": {
+      "function": "Test-VcfOpsLogForwarderConfiguration",
+      "area": "VCF Management Services",
+      "displayName": "Log Management Forwarder Configuration",
+      "blocking": false,
+      "supportedEnvironmentTypes": [
+        "VCF9.1"
+      ],
+      "requiresConnections": [
+        "VcfOperations"
+      ],
+      "information": "Shows the destination and TLS settings for each forwarder. Requires permission to view log forwarding.",
+      "validationCriteria": "Warns when a forwarder is disabled or TLS is off. Skips when no forwarders exist. An unreadable inventory or incomplete settings report an error.",
+      "remediation": "Review each destination in Log Management. Verify its address, port, and TLS settings. Enable forwarding for destinations that should receive logs. [Configure log forwarding](https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/infrastructure-operations/log-analysis/configuring-log-forwarding.html)"
+    },
+    "ops_log_collection": {
+      "function": "Test-VcfOpsLogCollection",
+      "area": "VCF Management Services",
+      "displayName": "Log Management vCenter Log Collection",
+      "blocking": false,
+      "optionalDiagnostic": true,
+      "supportedEnvironmentTypes": [
+        "VCF9.1"
+      ],
+      "requiresConnections": [
+        "VcfOperations"
+      ],
+      "information": "Use after cutover. Searches for recent events tagged with vCenter addresses from the Operations adapter inventory.",
+      "validationCriteria": "Warns when the search finds no matching events from the past hour for a listed vCenter. Skips when Operations lists no vCenter adapters.",
+      "remediation": "If you expect logs, verify that the vCenter adapter is running and log collection is enabled. Check collector connectivity and confirm that your account can view logs for the source. [Troubleshoot Log Collection (KB 433089)](https://knowledge.broadcom.com/external/article/433089/)"
+    },
+    "ops_identity_broker_health": {
+      "function": "Test-VcfOpsIdentityBrokerHealth",
+      "area": "VCF Management Services",
+      "displayName": "Identity Broker Health",
+      "blocking": false,
+      "supportedEnvironmentTypes": [
+        "VCF9.1"
+      ],
+      "requiresConnections": [
+        "VcfOperations"
+      ],
+      "information": "Reports broker health and single sign-on (SSO) realm issues from VCF Operations. The scan runner checks OpenID Connect discovery over HTTPS using the scan's TLS settings.",
+      "validationCriteria": "Warns when Operations reports an unhealthy broker or a realm issue, or when discovery fails. An HTTP 404 skips discovery when Operations lists no SSO realm for that broker. Reports an error when required evidence is missing. Skips the check when Operations lists no brokers.",
+      "remediation": "Review the Identity Broker Health adapter and SSO realm alerts in VCF Operations. If discovery returns an HTTP error, verify the broker's discovery URL and tenant configuration. For connection failures, verify DNS, HTTPS connectivity, and certificate trust from the scan runner. [Troubleshoot Identity Broker health (KB 459084)](https://knowledge.broadcom.com/external/article/459084)"
     },
     "ops_health": {
       "function": "Test-VcfOpsHealth",
@@ -1715,14 +1994,15 @@
       "displayName": "VCF Operations Service Health",
       "blocking": false,
       "supportedEnvironmentTypes": [
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "VcfOperations"
       ],
       "information": "",
       "validationCriteria": "Services on each Operations node should report OK. A service fault can interrupt package installation or prevent the cluster from coming online.",
-      "remediation": "Check service status and logs on the affected node. If analytics stays offline, follow the recovery procedure for your topology and release. [Operations startup sequence](https://knowledge.broadcom.com/external/article/341964) · [Recover analytics after an outage on 8.18.x or 9.0](https://knowledge.broadcom.com/external/article/406917) · [Recover an interrupted 9.1.x upgrade](https://knowledge.broadcom.com/external/article/462638)"
+      "remediation": "Locate the named resource in Operations self-monitoring. Check its alerts, service status, and node logs. For offline analytics, use the recovery procedure for your release. [Operations startup sequence](https://knowledge.broadcom.com/external/article/341964) · [8.18.x/9.0 analytics recovery](https://knowledge.broadcom.com/external/article/406917) · [9.1.x upgrade recovery](https://knowledge.broadcom.com/external/article/462638)"
     },
     "ops_license_manager": {
       "function": "Test-VcfOpsLicenseManager",
@@ -1736,7 +2016,7 @@
         "VcfOperations"
       ],
       "information": "",
-      "validationCriteria": "VCF Operations reports licensed=true. Expired licenses fail. A reported license expiration within the configured warning window (default and minimum 90 days) warns. An expired license causes the upgrade to fail.",
+      "validationCriteria": "VCF Operations reports licensed=true. Expired licenses fail. A reported license expiration within the configured warning window (default and minimum 90 days) warns. An expired license causes the upgrade to fail. Unavailable allocation inventory or unreadable allocation expiry warns.",
       "remediation": "Correct entitlement and assignment or renew expiring licensing in Operations License Management using [KB 437242](https://knowledge.broadcom.com/external/article/437242). Then refresh and rerun."
     },
     "ops_license_utilization": {
@@ -1752,7 +2032,7 @@
       ],
       "information": "Allocations may be shared across vCenters. The internal Operations API is unsupported and may change.",
       "validationCriteria": "Every reported license allocation remains below the configured utilization thresholds (default 85% warning, 95% critical). Usage without an allocation appears without a percentage.",
-      "remediation": "Review shared allocations in Operations License Management. Add capacity or reduce usage using [KB 437242](https://knowledge.broadcom.com/external/article/437242). Repair missing allocation evidence before rerunning."
+      "remediation": "Verify shared allocations and consumption when data is missing or inconsistent in Operations License Management. For confirmed capacity pressure, add capacity or reduce usage using [KB 437242](https://knowledge.broadcom.com/external/article/437242)."
     },
     "fleet_manager_status": {
       "function": "Test-VcfFleetManagerStatus",
@@ -1767,7 +2047,7 @@
       ],
       "information": "",
       "validationCriteria": "All four Fleet Manager services report UP.",
-      "remediation": "Inspect failed services with `vrlcm-cli --health-status` and service journals. For Fleet 9.0.1 PostgreSQL invalid-permissions errors, follow [KB 412351](https://knowledge.broadcom.com/external/article/412351)."
+      "remediation": "For a transitional service state, check active lifecycle tasks and verify service health again after those tasks finish. Inspect failed services with `vrlcm-cli --health-status` and service journals. For Fleet 9.0.1 PostgreSQL invalid-permissions errors, follow [KB 412351](https://knowledge.broadcom.com/external/article/412351)."
     },
     "fleet_backup": {
       "function": "Test-VcfFleetManagerBackup",
@@ -1782,7 +2062,7 @@
       ],
       "information": "",
       "validationCriteria": "Each component has an enabled schedule and a configured backup location. The repository host is reachable, Fleet's live SFTP check passes for Automation and Identity Broker, and the latest backup succeeded within 48 hours.",
-      "remediation": "If you use application-level backups, configure the location and enable the component schedules in Fleet Management [Backup Settings](https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/fleet-management.html), then run a backup and verify it completes. Rerun this check to retry any unverified repository checks."
+      "remediation": "Verify Management Node recovery for its installed build ([KB 420088](https://knowledge.broadcom.com/external/article/420088)). Configure native SFTP backups for Automation and Identity Broker ([KB 455965](https://knowledge.broadcom.com/external/article/455965)). In Fleet, verify repository access, review timed-out requests, and resolve failed jobs. Verify a current backup and test recovery."
     },
     "fleet_depot": {
       "function": "Test-VcfFleetManagerDepotConfiguration",
@@ -1851,13 +2131,14 @@
       "blocking": false,
       "supportedEnvironmentTypes": [
         "VCF5",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "SddcManager"
       ],
       "information": "",
-      "validationCriteria": "No unresolved failed tasks exist in SDDC Manager.",
+      "validationCriteria": "Checks a recent SDDC Manager task window for failures. Empty history skips. Incomplete history fails and retains observed failures.",
       "remediation": "Open each failed subtask. Fix its reported cause before retrying. Run [SDDC Manager diagnostics](https://knowledge.broadcom.com/external/article/314610). Retain task IDs and timestamps for unresolved failures."
     },
     "sddc_check_health_summary": {
@@ -1867,14 +2148,15 @@
       "blocking": false,
       "supportedEnvironmentTypes": [
         "VCF5",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "SddcManager"
       ],
       "information": "",
       "validationCriteria": "Five required services report UP. Health-summary collection succeeds without category failures. Pending collection or incomplete category status warns. Unavailable status reports Error.",
-      "remediation": "Inspect category findings in the generated health report archive under /var/log/vmware/vcf/sddc-support. Restore required services. For matching SOS collection failures, follow [KB 405472](https://knowledge.broadcom.com/external/article/405472)."
+      "remediation": "For incomplete subtasks, inspect category findings in the native task and archive under `/var/log/vmware/vcf/sddc-support`. Restore missing collection and rerun. For matching SOS failures, follow [KB 405472](https://knowledge.broadcom.com/external/article/405472)."
     },
     "sddc_check_license_key": {
       "function": "Test-VcfSddcCheckLicenseKey",
@@ -1888,7 +2170,7 @@
         "SddcManager"
       ],
       "information": "",
-      "validationCriteria": "Expired VCF-managed license keys fail. Keys expiring within the configured warning window (default 90 days) warn.",
+      "validationCriteria": "Expired VCF-managed license keys fail. Keys with unreadable expiry dates or expiry within the warning window (90 days by default) warn.",
       "remediation": "Renew or replace expiring license keys in SDDC Manager before upgrading. See [KB 145804](https://knowledge.broadcom.com/external/article/145804/download-license-keys-for-broadcom-ca-sy.html) for license retrieval guidance."
     },
     "sddc_check_repository": {
@@ -1904,7 +2186,7 @@
       ],
       "information": "",
       "validationCriteria": "The software depot is correctly configured. Without a working depot connection, SDDC Manager can't download upgrade bundles.",
-      "remediation": "To configure an online depot using a Download Token, see [KB 390098](https://knowledge.broadcom.com/external/article/390098). For general setup, see [Connect SDDC Manager to a Software Depot](https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-5-2-and-earlier/5-2/vmware-cloud-foundation-lifecycle-management/downloading-vmware-cloud-foundation-bundles-lifecycle/connect-sddc-manager-to-a-software-depot-for-downloading-bundles-lifecycle.html)."
+      "remediation": "If depot settings could not be read, verify SDDC Manager access and permissions to read depot settings. For an unhealthy account, open the reported depot in SDDC Manager and resolve its connection or authentication error. Test the connection before rerunning the check. If no depot is configured, [connect SDDC Manager to a software depot](https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-5-2-and-earlier/5-2/vmware-cloud-foundation-lifecycle-management/downloading-vmware-cloud-foundation-bundles-lifecycle/connect-sddc-manager-to-a-software-depot-for-downloading-vmware-cloud-foundation-bundles-lifecycle.html). For an online depot, [configure a download token (KB 390098)](https://knowledge.broadcom.com/external/article/390098)."
     },
     "sddc_root_password_expiration": {
       "function": "Test-VcfSddcRootPasswordExpiration",
@@ -1922,7 +2204,7 @@
       "requiresSddcManagerRootCredential": true,
       "information": "",
       "validationCriteria": "Expired or forced-change root, vcf, and backup passwords fail. Verified non-expiring passwords and passwords within the configured warning window (default 30 calendar days, inclusive) warn. Incomplete evidence fails.",
-      "remediation": "Configure a finite lifetime for affected accounts. See [KB 459764](https://knowledge.broadcom.com/external/article/459764). Change passwords before expiry. For expired or inaccessible root or vcf credentials, see [KB 323984](https://knowledge.broadcom.com/external/article/323984/how-to-reset-sddc-manager-vcf-and-root-u.html)."
+      "remediation": "Verify the reported account policy and forced-change state before rotating credentials. Configure a finite lifetime for affected accounts. See [KB 459764](https://knowledge.broadcom.com/external/article/459764). Change passwords before expiry. For expired or inaccessible root or vcf credentials, see [KB 323984](https://knowledge.broadcom.com/external/article/323984/how-to-reset-sddc-manager-vcf-and-root-u.html)."
     },
     "sddc_trust_and_known_hosts_health": {
       "function": "Test-VcfSddcTrustAndKnownHostsHealth",
@@ -2006,7 +2288,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ]
     },
     "sddc_cluster_resource_utilization": {
@@ -2047,7 +2330,8 @@
       "displayName": "SDDC Manager and vCenter Host Membership",
       "blocking": true,
       "supportedEnvironmentTypes": [
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "SddcManager",
@@ -2064,14 +2348,15 @@
       "blocking": true,
       "supportedEnvironmentTypes": [
         "VCF5",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "SddcManager"
       ],
       "information": "",
       "validationCriteria": "Certificates fail at 30 whole days or fewer remaining. Above that threshold, expiration within the configured warning window (default 45 days) warns.",
-      "remediation": "Renew the SDDC Manager certificate through supported management. If expired certificates prevent UI access or regeneration, follow [KB 336778](https://knowledge.broadcom.com/external/article/336778) and its prerequisites."
+      "remediation": "If Fleet reports failed renewal, inspect the renewal task and verify which certificate SDDC Manager serves before retrying renewal. Renew the SDDC Manager certificate through supported management. If expired certificates prevent UI access or regeneration, follow [KB 336778](https://knowledge.broadcom.com/external/article/336778) and its prerequisites."
     },
     "sddc_disconnected_service_account": {
       "function": "Test-VcfSddcDisconnectedServiceAccount",
@@ -2100,7 +2385,7 @@
         "SddcManager"
       ],
       "information": "Compares managed account inventory with SDDC Manager's cached sign-in status without attempting sign-ins.",
-      "validationCriteria": "A pass requires confirmed connectivity for all assessed credentials. A cached ERROR fails for assessed accounts. Missing or unknown status warns, except unconfirmed NSX-owned service accounts show as Not validated. Credentials on unavailable ESX hosts are skipped.",
+      "validationCriteria": "A pass requires confirmed connectivity for all assessed credentials. A cached ERROR fails for assessed accounts. Missing or unknown status warns, except unconfirmed NSX-owned service accounts show as Not validated. The check reports the manager\u2019s cached sign-in status independently of current vCenter connectivity.",
       "remediation": "In VCF Operations, open Fleet Management > Passwords. Verify the stored credential and remediate disconnected accounts as needed. Rerun after SDDC Manager refreshes connectivity. [Troubleshoot account disconnects](https://knowledge.broadcom.com/external/article/412269)"
     },
     "sddc_lock_table": {
@@ -2188,7 +2473,7 @@
       ],
       "information": "Starts only the SDDC Manager upgrade check-set. NSX, vCenter, and cluster check-sets are listed in the result and not started.",
       "validationCriteria": "The native assessment completes without critical or warning findings in classifications or domain summaries. Invalid summaries or unavailable evidence report Fail.",
-      "remediation": "Open the assessment\u2019s failed subtask and follow its reported remedy. Run [SDDC Manager diagnostics](https://knowledge.broadcom.com/external/article/314610). Retain the assessment report and task ID."
+      "remediation": "Open the reported run in SDDC Manager Tasks. Apply the native remedy and rerun. If no remedy appears, contact Broadcom Support with the assessment, run ID, source and target releases, and [diagnostics](https://knowledge.broadcom.com/external/article/314610). Record approved exceptions in the change record."
     },
     "sddc_version_alias_check": {
       "function": "Test-VcfSddcVersionAliasCheck",
@@ -2224,7 +2509,23 @@
       "requiresSddcManagerRootCredential": true,
       "information": "",
       "validationCriteria": "The `platform.vx_manager` table in the SDDC Manager database contains no error records. A VxRail Manager record in an error state can prevent the upgrade from being scheduled.",
-      "remediation": "Resolve VxRail Manager integration errors in SDDC Manager before upgrading. See [KB 316058](https://knowledge.broadcom.com/external/article/316058); confirm database changes with Broadcom or Dell."
+      "remediation": "Match the recorded ERROR and its timestamp to a native SDDC Manager lifecycle task before applying the integration procedure. Resolve VxRail Manager integration errors in SDDC Manager before upgrading. See [KB 316058](https://knowledge.broadcom.com/external/article/316058); confirm database changes with Broadcom or Dell."
+    },
+    "vcenter_workload_domain_cluster_folder": {
+      "function": "Test-VcfVcenterWorkloadDomainClusterFolder",
+      "area": "vCenter",
+      "displayName": "Workload Domain vCenter Cluster Folder",
+      "blocking": true,
+      "supportedEnvironmentTypes": [
+        "VCF9.1"
+      ],
+      "requiresConnections": [
+        "SddcManager",
+        "VCenter"
+      ],
+      "information": "On SDDC Manager 9.1.0, a custom folder above the hosting cluster can block workload-domain import or inventory sync.",
+      "validationCriteria": "Each registered workload-domain vCenter appliance runs in a cluster directly under its datacenter.",
+      "remediation": "If inventory is incomplete, verify the appliance owner and parent cluster in the hosting vCenter before moving the cluster. If the report confirms a custom folder, upgrade SDDC Manager to 9.1.1 or later. To retry import on 9.1.0, use the vSphere Client to move the cluster directly under its datacenter. Retry the import. After it completes, move the cluster back if needed. [Resolve workload-domain import failures (KB 446163)](https://knowledge.broadcom.com/external/article/446163/vcf-import-fails-when-workload-domain-vc.html)"
     },
     "vcenter_adoption_appliance_placement": {
       "function": "Test-VcfVcenterAdoptionAppliancePlacement",
@@ -2237,8 +2538,8 @@
       "requiresConnections": [
         "VCenter"
       ],
-      "validationCriteria": "Appliance VMs use a vCenter supported by the selected Converge or Import path. The vCenter VM uses a distributed port group. Management classification requires native validation.",
-      "remediation": "Move appliances according to the selected adoption path. Attach vCenter to a management distributed port group following [KB 420920](https://knowledge.broadcom.com/external/article/420920) for VCF 9 imports."
+      "validationCriteria": "Appliance placement meets the selected Converge or Import rules. The vCenter VM uses a distributed port group. Optional destination SDDC Manager credentials let the check verify VM_MANAGEMENT for a vCenter VM in the destination management domain.",
+      "remediation": "For unknown placement, identify the vCenter VM and verify its hosting inventory. For Import into an existing management domain, verify the VM uses a distributed port group with VM_MANAGEMENT using destination SDDC Manager or import validation. [Resolve import network failures (KB 420920)](https://knowledge.broadcom.com/external/article/420920)"
     },
     "vcenter_upgrade_placement_capacity": {
       "function": "Test-VcfVcenterUpgradePlacementCapacity",
@@ -2255,9 +2556,9 @@
       ],
       "information": "A migration upgrade needs enough host and datastore capacity for the replacement vCenter. In-place updates require bundle-specific free space inside the existing appliance.",
       "validationCriteria": "A compatible host accommodates both source and replacement appliances, including full replacement memory reservation. You must verify target sizing. Storage and migration feasibility require review. Targets outside the shipped sizing references (8.0.0 through 8.0.3, 9.0.0 through 9.0.2, 9.1.x or later) are skipped.",
-      "remediation": "Free capacity for both appliances and confirm the destination datastore has enough space. For an in-place update, review Pre-Update Check Results for the selected bundle. [Resolve deployment storage issues](https://knowledge.broadcom.com/external/article/369947).",
+      "remediation": "Verify target size, VMDK requirements, and placement if evidence is incomplete. For confirmed shortages, free capacity for both appliances. For in-place updates, review Pre-Update Check Results for the bundle. [Resolve deployment storage issues](https://knowledge.broadcom.com/external/article/369947)",
       "remediationByEnvironment": {
-        "VCF9": "Verify target sizing and free capacity for both appliances. For an in-place update, review Pre-Update Check Results for the selected bundle. [Resolve deployment storage issues](https://knowledge.broadcom.com/external/article/369947) · [Troubleshoot appliance storage](https://knowledge.broadcom.com/external/article/318953)"
+        "VCF9": "Verify target size, VMDK requirements, and placement if evidence is incomplete. Free capacity for confirmed shortages. For in-place updates, review Pre-Update Check Results for the bundle. [Resolve deployment storage issues](https://knowledge.broadcom.com/external/article/369947) · [Troubleshoot appliance storage](https://knowledge.broadcom.com/external/article/318953)"
       }
     },
     "vcenter_appliance_size_check": {
@@ -2285,7 +2586,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "SddcManager",
@@ -2310,7 +2612,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "remediationByEnvironment": {
         "VCF9": "Set DRS to fully automated and enable vSphere HA on each flagged cluster. Review mandatory rules and native evacuation recommendations with workload owners. Follow [KB 421742](https://knowledge.broadcom.com/external/article/421742) for upgrade-blocking rules, preserving application availability."
@@ -2331,7 +2634,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ]
     },
     "vcenter_check_hosts_memory_usage": {
@@ -2349,7 +2653,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ]
     },
     "cross_component_time_skew": {
@@ -2359,7 +2664,8 @@
       "blocking": true,
       "supportedEnvironmentTypes": [
         "VCF5",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "SddcManager",
@@ -2384,7 +2690,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ]
     },
     "vcenter_check_proxy": {
@@ -2402,7 +2709,7 @@
       ],
       "information": "",
       "validationCriteria": "No outbound proxy is enabled on any checked vCenter appliance. An enabled proxy warns so you can review connectivity before upgrading. An unhealthy proxy connection can cause issues during an online upgrade.",
-      "remediation": "Verify outbound proxy operational health before starting the upgrade. Reference [KB 370265](https://knowledge.broadcom.com/external/article/370265/how-to-configure-proxy-settings-for-vcen.html)."
+      "remediation": "If settings are unverified, check the affected protocol in the vCenter appliance management interface. Restore read access and rerun. For an enabled proxy, verify connectivity to the proxy and upgrade source. [Configure proxy settings (KB 370265)](https://knowledge.broadcom.com/external/article/370265/how-to-configure-proxy-settings-for-vcen.html)."
     },
     "vcenter_check_replication": {
       "function": "Test-VcfVcenterCheckReplication",
@@ -2413,13 +2720,14 @@
         "VCenter"
       ],
       "requiresVcenterRootCredential": true,
-      "information": "Doesn't assess VCF Linking.",
+      "information": "",
       "validationCriteria": "Passes when the check verifies there are no local ELM agreements. Configured agreements warn even when replication is healthy. Unreachable or lagging partners also warn. Incomplete or invalid replication evidence fails.",
       "remediation": "Resolve replication failures. Keep all vCenters running. Plan ELM changes only for the intended SSO transition: [ELM guide](https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/fleet-management/what-is/points-to-consider-while-setting-up-vmware-cloud-foundation-sso/how-to-deactivate-enhanced-link-mode-in-vcenter-without-downtime.html), [upgraded vCenters](https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/fleet-management/what-is/points-to-consider-while-setting-up-vmware-cloud-foundation-sso/deactivate-enhanced-link-mode--elm--for-upgraded-vmware-cloud-foundation-vcenters.html) and [VCF9 linking guidance](https://blogs.vmware.com/cloud-foundation/2026/06/02/vcenter-management-evolved-new-vcenter-linking-in-vmware-cloud-foundation-9-x/).",
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ]
     },
     "vcenter_CRL": {
@@ -2437,7 +2745,7 @@
       ],
       "information": "The 1,000-entry threshold is a legacy diagnostic baseline. Its supporting KB does not establish a VCF 9 upgrade threshold.",
       "validationCriteria": "The `TRUSTED_ROOT_CRLS` store in vCenter VECS contains fewer than 1,000 entries. Too many entries can make machine certificate renewal fail.",
-      "remediation": "Prune stale CRL entries from VECS using the script provided in [KB 374146](https://knowledge.broadcom.com/external/article/374146/certificatemanager-failed-at-0-because-t.html)."
+      "remediation": "If the entry count is unavailable, verify access to the TRUSTED_ROOT_CRLS store in VECS and confirm its entry count on the affected vCenter. For confirmed CRL accumulation, review the symptoms and prerequisites before running the [stale CRL cleanup procedure (KB 374146)](https://knowledge.broadcom.com/external/article/374146/certificatemanager-failed-at-0-because-t.html)."
     },
     "vcenter_detect_hcxplugin": {
       "function": "Test-VcfVcenterDetectHcxplugin",
@@ -2552,7 +2860,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ]
     },
     "vcenter_port_mirroring_uplink_traffic": {
@@ -2616,14 +2925,15 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "information": "",
       "validationCriteria": "The machine ID returned by `vmafd-cli get-machine-id` matches the GUID defined in `/etc/vmware-vpx/vpxd.cfg`. A mismatched machine ID can leave the vCenter System Configuration page unable to load.",
       "remediationByEnvironment": {
         "VCF9": "Preserve a backup. Collect [vCenter diagnostics](https://knowledge.broadcom.com/external/article/344917) and mismatched UUIDs for Support identity reconciliation. Restore failed command/configuration access. Avoid manual UUID edits."
       },
-      "remediation": "If IDs are missing or mismatched, reference [KB 71375](https://knowledge.broadcom.com/external/article?legacyId=71375) and contact Broadcom Support before proceeding."
+      "remediation": "If IDs are missing or mismatched, collect [vCenter diagnostics](https://knowledge.broadcom.com/external/article/344917) and contact Broadcom Support before proceeding."
     },
     "vcenter_machine_ssl_mismatch": {
       "function": "Test-VcfVcenterMachineSslMismatch",
@@ -2637,7 +2947,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "information": "",
       "validationCriteria": "Registered port443 trust identities match presented certificates. Mismatches warn. Incomplete evidence errors. Unpinned endpoints skip. Expiry, hostname validity and PKI trust require separate validation. A trust mismatch can cause upgrade failures.",
@@ -2653,7 +2964,7 @@
         "VCenter"
       ],
       "information": "",
-      "validationCriteria": "No virtual machine attached to this vCenter has multiwriter-enabled virtual disks. Virtual machines with multiwriter disks can't use live Storage vMotion, so they need a cold migration.",
+      "validationCriteria": "Passes when the VMs visible to the scan account have no multiwriter-enabled disks. Skips when no VMs are visible. Virtual machines with multiwriter disks can't use live Storage vMotion, so they need a cold migration.",
       "remediation": "Review storage migration and snapshot restrictions using [KB 390585](https://knowledge.broadcom.com/external/article/390585) and [KB 383195](https://knowledge.broadcom.com/external/article/383195). Plan application-supported evacuation without disabling disk sharing solely for this advisory.",
       "supportedEnvironmentTypes": [
         "VCF5",
@@ -2676,7 +2987,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "information": "",
       "validationCriteria": "With a reachable external peer, offset under 100 ms passes, 100 to under 1,000 ms warns, 1,000 ms or more fails. Unreachable peers warn.",
@@ -2694,13 +3006,14 @@
       "information": "Retained memory-alarm states are not an exhaustive event history. States within one second of alarm modification are excluded.",
       "validationCriteria": "Appliance endpoints are healthy and required services available. Red fails. Degraded health or memory alarms warn. Missing evidence and VCF 9 gray native health error.",
       "remediationByEnvironment": {
-        "VCF9": "Inspect the degraded VAMI category. Run [vCenter diagnostics](https://knowledge.broadcom.com/external/article/344917). For memory alarms, follow [KB 430034](https://knowledge.broadcom.com/external/article/430034). Verify gray health."
+        "VCF9": "For an uptime warning, verify uptime in VAMI and check recent reboots or active maintenance. Inspect the degraded VAMI category. Run [vCenter diagnostics](https://knowledge.broadcom.com/external/article/344917). For memory alarms, follow [KB 430034](https://knowledge.broadcom.com/external/article/430034). Verify gray health."
       },
-      "remediation": "Inspect the degraded VAMI category. Run [vCenter diagnostics](https://knowledge.broadcom.com/external/article/344917). For memory alarms, follow [KB 430034](https://knowledge.broadcom.com/external/article/430034). Gray health requires verification.",
+      "remediation": "For an uptime warning, verify uptime in VAMI and check recent reboots or active maintenance. Inspect the degraded VAMI category. Run [vCenter diagnostics](https://knowledge.broadcom.com/external/article/344917). For memory alarms, follow [KB 430034](https://knowledge.broadcom.com/external/article/430034). Gray health requires verification.",
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ]
     },
     "vcenter_password_policy_expiry": {
@@ -2733,21 +3046,21 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "VCenter"
       ],
-      "information": "Backup history does not confirm that backup contents are complete or restorable. In VCF, a destination on the owning SDDC Manager warns and an unverifiable destination fails. These findings appear separately from backup age.",
       "validationCriteria": "Pass: successful backup within the configured age (default 24 hours). Warning: a later job failed. Fail: none, too old, or unverifiable.",
       "validationCriteriaByEnvironment": {
         "VCF9": "Pass: successful backup within 24 hours. Warning: 24 to 72 hours old, none recorded, or a later job failed. Fail: over 72 hours, or unverifiable."
       },
       "remediationByEnvironment": {
-        "VCF5": "Create a [vCenter 8.0 file-based backup](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere-sdks-tools/8-0/automation-sdks-programming-guide/vcenter-server-management/vcenter-server-installation-and-setup/back-up-a-vcenter-server-instance-by-using-the-api.html) within the configured age limit (default 24h), using a destination separate from SDDC Manager.",
-        "VCF9": "Obtain a recent VAMI backup on a server separate from SDDC Manager. For scheduled server-validation failures, follow [KB 435925](https://knowledge.broadcom.com/external/article/435925). Restore missing destination evidence."
+        "VCF5": "In VAMI backup history, find the failed job by ID. Correct its error and verify the next backup succeeds. Create a [vCenter 8.0 file-based backup](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere-sdks-tools/8-0/automation-sdks-programming-guide/vcenter-server-management/vcenter-server-installation-and-setup/back-up-a-vcenter-server-instance-by-using-the-api.html) within the configured age limit (default 24h), using a destination separate from SDDC Manager.",
+        "VCF9": "In VAMI backup history, find the failed job by ID. Correct its error and verify the next backup succeeds. Obtain a recent VAMI backup on a server separate from SDDC Manager. For scheduled server-validation failures, follow [KB 435925](https://knowledge.broadcom.com/external/article/435925). Restore missing destination evidence."
       },
-      "remediation": "Configure scheduled backups or run a manual backup through VAMI. Follow [vCenter backup guidance](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere-sdks-tools/8-0/automation-sdks-programming-guide/vcenter-server-management/vcenter-server-installation-and-setup/back-up-a-vcenter-server-instance-by-using-the-api.html), then rerun the check."
+      "remediation": "In VAMI backup history, find the failed job by ID. Correct its error and verify the next backup succeeds. Configure scheduled backups or run a manual backup through VAMI. Follow [vCenter backup guidance](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere-sdks-tools/8-0/automation-sdks-programming-guide/vcenter-server-management/vcenter-server-installation-and-setup/back-up-a-vcenter-server-instance-by-using-the-api.html), then rerun the check."
     },
     "vcenter_filesystem_usage": {
       "function": "Test-VcfVcenterFilesystemUsage",
@@ -2755,7 +3068,8 @@
       "displayName": "vCenter Appliance Filesystem Usage",
       "blocking": false,
       "supportedEnvironmentTypes": [
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "VCenter"
@@ -2763,6 +3077,58 @@
       "information": "An in-place update can fail if a partition lacks space for the selected bundle. Review bundle-specific capacity in Pre-Update Check Results.",
       "validationCriteria": "Passes when every partition is below 80% used. Warns at 80% or more. Fails when VMware Tools cannot report capacity.",
       "remediation": "Free space on the affected partitions. Restore VMware Tools access if partitions are missing. Review Pre-Update Check Results for your selected bundle. [Troubleshoot full appliance partitions](https://knowledge.broadcom.com/external/article/318953) \u00b7 [Investigate in-place update capacity](https://knowledge.broadcom.com/external/article/423538)"
+    },
+    "vcenter_deprecated_vm_network_adapters": {
+      "function": "Test-VcfVcenterVmNetworkAdapterDeprecation",
+      "area": "vCenter",
+      "displayName": "Deprecated VM Network Adapters",
+      "blocking": false,
+      "supportedEnvironmentTypes": [
+        "VCF5",
+        "vSphere",
+        "VCF9",
+        "VCF9.1"
+      ],
+      "requiresConnections": [
+        "VCenter"
+      ],
+      "information": "VLANCE and VMXNET2 remain supported in VCF 9.0 and VCF 9.1. They are deprecated and will be removed in future versions. Flexible adapters can operate as VLANCE or VMXNET. [VCF 9.0 vSphere product support notes](https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/release-notes/vmware-cloud-foundation-90-release-notes/platform-product-support-notes/product-support-notes-vsphere.html)",
+      "validationCriteria": "Scans VMs in every power state. Warns on VLANCE, Flexible, VMXNET, or VMXNET2 (Enhanced VMXNET). Passes when at least one VM was assessed, no flagged adapters are found, and inventory is complete. Skips when no VMs other than templates are visible. Unreadable VM properties warn. A failed inventory page reports an error and retains earlier adapter findings.",
+      "remediation": "Choose E1000 or VMXNET3 based on guest operating system and driver support. Replace the affected adapter during a maintenance window and verify guest network connectivity. [Compare network adapter types](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/9-1/vsphere-virtual-machine-administration/configuring-virtual-machine-hardware/virtual-machine-network-configuration/network-adapter-types.html) · [Change the virtual network adapter configuration](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/9-1/vsphere-virtual-machine-administration/configuring-virtual-machine-hardware/virtual-machine-network-configuration/change-the-virtual-network-adapter-nic-configuration.html)"
+    },
+    "vcenter_vm_hardware_compatibility": {
+      "function": "Test-VcfVcenterVmHardwareCompatibility",
+      "area": "vCenter",
+      "displayName": "VM Virtual Hardware Compatibility",
+      "blocking": false,
+      "supportedEnvironmentTypes": [
+        "VCF5",
+        "vSphere",
+        "VCF9",
+        "VCF9.1"
+      ],
+      "requiresConnections": [
+        "VCenter"
+      ],
+      "validationCriteria": "The scan covers VMs on ESX 8.0 and newer in every power state. Critical means the version is below vmx-4 (the ESX 9.1 minimum) or above the recorded host limit. The check warns about versions below the minimum used, versions missing from the catalog, and VM or host data it can’t verify. It also warns if it lowers the scan minimum to match a host’s limit.",
+      "remediation": "Review the findings and verify any missing vCenter data. Upgrade only for a required feature or security control, such as CPU features the guest needs to mitigate vulnerabilities. Before upgrading, confirm that the guest OS supports the new virtual devices and every intended host supports the hardware version. [VM hardware versions (KB 315655)](https://knowledge.broadcom.com/external/article/315655/virtual-machine-hardware-versions.html) \u00b7 [Upgrade VM hardware](https://knowledge.broadcom.com/external/article/315390/upgrading-a-virtual-machine-to-the-lates.html) \u00b7 [vSphere Configuration Hardening Guide](https://knowledge.broadcom.com/external/article/396963)"
+    },
+    "vcenter_vmware_tools_compatibility": {
+      "function": "Test-VcfVcenterVmwareToolsCompatibility",
+      "area": "vCenter",
+      "displayName": "VMware Tools Compatibility",
+      "blocking": false,
+      "supportedEnvironmentTypes": [
+        "VCF5",
+        "vSphere",
+        "VCF9",
+        "VCF9.1"
+      ],
+      "requiresConnections": [
+        "VCenter"
+      ],
+      "validationCriteria": "Informational means VMware Tools isn’t installed.\nCritical means running VMware-managed Tools is incompatible with a destination or uses an unsupported release.\nWarning covers stopped, starting, or unverified Tools on powered-on VMs and VMware-managed releases below a configured minimum. Powered-off VMs warn if their last reported release is incompatible or unsupported.\nCompatible running Tools and guest-managed Tools pass. The check skips when no VMs other than templates are visible.",
+      "remediation": "Install VMware Tools only if the VM needs it. For upgrades, choose a release that supports both destinations and meets any configured minimum. Follow appliance-specific instructions and update guest-managed Tools through the guest OS.\n[Check the Broadcom Product Interoperability Matrix](https://interopmatrix.broadcom.com/Interoperability) · [Install or upgrade VMware Tools (KB 316546)](https://knowledge.broadcom.com/external/article/316546)"
     },
     "vcenter_root_credentials_validity": {
       "function": "Test-VcfVcenterRootCredentialsValidity",
@@ -2796,11 +3162,12 @@
       ],
       "information": "",
       "validationCriteria": "lookupsvc and vpxd report STARTED. Other required-service states fail, missing required-service evidence reports Fail, and unknown optional-service states warn.",
-      "remediation": "Diagnose stopped lookupsvc/vpxd and dependencies using [KB 328009](https://knowledge.broadcom.com/external/article/328009). Plan required restarts during maintenance. Restore missing service evidence, then rerun.",
+      "remediation": "For an unknown optional service, verify its current state and whether your deployment uses it. Diagnose stopped lookupsvc or vpxd services and plan required restarts during maintenance. Restore missing service evidence, then rerun. [Troubleshoot vCenter services (KB 328009)](https://knowledge.broadcom.com/external/article/328009).",
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ]
     },
     "vcenter_snapshot_size": {
@@ -2831,13 +3198,14 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "VCenter"
       ],
       "validationCriteria": "Checks current configuration, Kubernetes status, and conditions. When you select a VCF destination, shows saved precheck results for the recorded Supervisor versions.",
-      "remediation": "In vSphere Client, go to Workload Management > Supervisors. Select the Supervisor, open Update for the intended version, and review Pre-checks before proceeding. [Find the Pre-checks screen (KB 459027)](https://knowledge.broadcom.com/external/article/459027) \u00b7 [Resolve precheck findings (KB 371838)](https://knowledge.broadcom.com/external/article/371838) \u00b7 [Run Supervisor diagnostics](https://knowledge.broadcom.com/external/article/402184)"
+      "remediation": "If native precheck applicability is unknown, verify the installed vCenter version and access to the Supervisor before opening the precheck. In vSphere Client, go to Workload Management > Supervisors. Select the Supervisor, open Update for the intended version, and review Pre-checks before proceeding. [Find the Pre-checks screen (KB 459027)](https://knowledge.broadcom.com/external/article/459027) \u00b7 [Resolve precheck findings (KB 371838)](https://knowledge.broadcom.com/external/article/371838) \u00b7 [Run Supervisor diagnostics](https://knowledge.broadcom.com/external/article/402184)"
     },
     "vcenter_supervisor_namespace": {
       "function": "Test-VcfVcenterSupervisorNamespace",
@@ -2900,7 +3268,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "VCenter"
@@ -2926,6 +3295,33 @@
       "validationCriteria": "Passes when the local SSO Administrators group has the built-in Administrator role at the vCenter inventory root. Run the native vCenter upgrade precheck to verify machine-account access and EAM download certificate trust.",
       "remediation": "In the vSphere Client, select the vCenter inventory root and open Permissions. Verify that the reported local SSO group has the Administrator role. [Verify EAM authorization](https://knowledge.broadcom.com/external/article/461695) \u00b7 [Resolve EAM download certificate trust](https://knowledge.broadcom.com/external/article/313026)"
     },
+    "vcenter_license_upgrade_readiness": {
+      "function": "Test-VcfVcenterLicenseUpgradeReadiness",
+      "area": "vCenter",
+      "displayName": "vCenter License Upgrade Readiness",
+      "blocking": false,
+      "supportedEnvironmentTypes": ["VCF9", "VCF9.1", "vSphere"],
+      "requiresConnections": ["VCenter"],
+      "information": "Checks licensing evidence for standalone vCenter upgrades to 9.1.x.",
+      "validationCriteria": "A licensed vCenter 9.x source has one Operations licensing registration reporting Operations 9.1 or later. Confirmed evaluation mode and 8.x sources are outside this check. Missing or ambiguous evidence warns.",
+      "remediation": "Verify the installed release of the Operations instance that owns vCenter licensing. If the License Server endpoint is unknown, identify it in the licensing registration before testing connectivity. Verify which Operations instance manages vCenter licensing. Upgrade Operations first. Then configure the License Server and check connectivity from vCenter on TCP 443. [Restore licensing after an upgrade (KB 440471)](https://knowledge.broadcom.com/external/article/440471) · [Troubleshoot License Server connectivity (KB 424533)](https://knowledge.broadcom.com/external/article/424533)"
+    },
+    "vcenter_patch_timezone": {
+      "function": "Test-VcfVcenterPatchTimeZone",
+      "area": "vCenter",
+      "displayName": "vCenter Patch Time Zone",
+      "blocking": true,
+      "supportedEnvironmentTypes": [
+        "VCF9",
+        "VCF9.1"
+      ],
+      "requiresConnections": [
+        "VCenter"
+      ],
+      "information": "Checks the appliance time zone before patching vCenter 9.0.x or 9.1.0.x to 9.1.1.0.",
+      "validationCriteria": "The affected vCenter appliance uses UTC. An unreadable release or time zone reports Error.",
+      "remediation": "Open the vCenter appliance management interface on port 5480. Under Time > Time Zone, select Edit and set the time zone to UTC. Retry the 9.1.1.0 patch precheck. [Set the vCenter time zone to UTC (KB 455439)](https://knowledge.broadcom.com/external/article/455439)"
+    },
     "vcenter_update_readiness": {
       "function": "Test-VcfVcenterUpdateReadiness",
       "area": "vCenter",
@@ -2948,7 +3344,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "area": "vCenter",
       "displayName": "vCenter and ESX Certificates",
@@ -2962,10 +3359,10 @@
       "validationCriteriaByEnvironment": {
         "VCF9": "An ESX certificate must match the inventory hostname in its common name or a DNS subject alternative name. Fewer than 30 days remaining warns for ESX. Invalid dates or missing evidence fail."
       },
-      "remediation": "Renew affected certificates in vSphere Certificate Management. Verify the ESX inventory FQDN matches the renewed certificate and rerun the check. [Renew an ESX certificate](https://knowledge.broadcom.com/external/article/374032) \u00b7 [Recover an expired vCenter certificate](https://knowledge.broadcom.com/external/article/344201)",
+      "remediation": "For identity warnings, compare the ESX inventory FQDN with the certificate it serves. Check expiry against the change window. Renew affected certificates in vSphere Certificate Management and rerun. [Renew an ESX certificate](https://knowledge.broadcom.com/external/article/374032) \u00b7 [Expired vCenter certificate](https://knowledge.broadcom.com/external/article/344201)",
       "remediationByEnvironment": {
-        "VCF5": "Renew management-domain vCenter certificates through SDDC Manager. Renew ESX certificates through vSphere Certificate Management and rerun the check. [Replace VCF 5 vCenter certificates](https://knowledge.broadcom.com/external/article/455498) \u00b7 [Renew an ESX certificate](https://knowledge.broadcom.com/external/article/374032)",
-        "VCF9": "Renew the affected certificate. Confirm the ESX inventory FQDN appears in the certificate common name or a DNS subject alternative name, then rerun the check. [Resolve ESX certificate identity issues](https://knowledge.broadcom.com/external/article/392967) \u00b7 [Renew an ESX certificate](https://knowledge.broadcom.com/external/article/374032) \u00b7 [Recover an expired vCenter certificate](https://knowledge.broadcom.com/external/article/344201)"
+        "VCF5": "Verify ESX certificate identity and expiry. Renew management-domain vCenter certificates through SDDC Manager. Renew ESX certificates through vSphere Certificate Management. [Replace VCF 5 vCenter certificates](https://knowledge.broadcom.com/external/article/455498) \u00b7 [Renew an ESX certificate](https://knowledge.broadcom.com/external/article/374032)",
+        "VCF9": "Verify that the ESX inventory FQDN appears in the served certificate CN or DNS SAN. Compare expiry with the change window and renew as needed. [ESX certificate identity](https://knowledge.broadcom.com/external/article/392967) \u00b7 [Renew an ESX certificate](https://knowledge.broadcom.com/external/article/374032) \u00b7 [Expired vCenter certificate](https://knowledge.broadcom.com/external/article/344201)"
       }
     },
     "vcenter_vum_db_consistency": {
@@ -3011,7 +3408,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "VCenter"
@@ -3087,7 +3485,7 @@
       ],
       "information": "Upgrading to Aria Suite Lifecycle 8.18 may be required to update downstream Aria components for VCF 9.x.",
       "validationCriteria": "The Aria Suite Lifecycle root partition has at least 3 GB of free space.",
-      "remediation": "Free disk space on the root filesystem following [KB 95238](https://knowledge.broadcom.com/external/article?legacyId=95238)."
+      "remediation": "If no usable root usage reading was collected, verify the root mount and its free space in the guest and rerun collection. For a confirmed shortage, free space on the root filesystem following [KB 345982](https://knowledge.broadcom.com/external/article/345982/the-devsda4-partition-has-insufficient-f.html)."
     },
     "vrslcm_appliance_health": {
       "function": "Test-VcfVrslcmApplianceHealth",
@@ -3104,7 +3502,7 @@
       ],
       "information": "Reads the Aria Suite Lifecycle service health status without triggering any operation.",
       "validationCriteria": "Every Aria Suite Lifecycle service reports UP.",
-      "remediation": "Restart or investigate any service that is not UP on the Aria Suite Lifecycle appliance."
+      "remediation": "If service states are unavailable, verify access to the affected Aria Suite Lifecycle appliance and confirm its health API returns service states. For a reported unhealthy service, review its status and logs on that appliance. Resolve the reported issue and rerun the check."
     },
     "vrslcm_root_password_expiration": {
       "function": "Test-VcfVrslcmRootPasswordExpiration",
@@ -3121,7 +3519,7 @@
       ],
       "requiresVcenterRootCredential": true,
       "validationCriteria": "Root passwords on Aria Suite Lifecycle appliance nodes must remain valid for at least the configured warning period (30 days by default), or never expire. Near expiration raises Warning. An expired password or unavailable expiration data fails this check.",
-      "remediation": "Verify root SSH credentials for Aria Suite Lifecycle in SDDC Manager if no nodes are found. Follow [Broadcom KB 322721](https://knowledge.broadcom.com/external/article/322721) to change or reset the Lifecycle appliance's own root password, then rerun the check."
+      "remediation": "If expiry or password policy is unknown, verify it on the Lifecycle appliance before deciding whether to rotate the root credential. Verify root SSH credentials for Aria Suite Lifecycle in SDDC Manager if no nodes are found. Follow [Broadcom KB 322721](https://knowledge.broadcom.com/external/article/322721) to change or reset the Lifecycle appliance's own root password, then rerun the check."
     },
     "vsan_check_disk_and_group": {
       "function": "Test-VcfVsanCheckDiskAndGroup",
@@ -3139,7 +3537,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ]
     },
     "vsan_diskformat_version_check": {
@@ -3152,7 +3551,7 @@
         "VCenter"
       ],
       "information": "",
-      "validationCriteria": "The Original Storage Architecture (OSA) format is version 3 or later. OSA and Express Storage Architecture (ESA) formats must support the installed and target releases. Unknown evidence errors. The target maximum is not a prerequisite. vSAN release interoperability is dictated by the on-disk format version.",
+      "validationCriteria": "The Original Storage Architecture (OSA) format is version 3 or later. OSA and Express Storage Architecture (ESA) formats must support the installed and target releases. Unknown evidence reports Fail. The target maximum is not a prerequisite. On-disk format version determines vSAN release interoperability.",
       "remediation": "Resolve legacy formats and native faults before ESX upgrade. Convert compatible formats after dependent hosts and witnesses finish. Review readiness, capacity and movement evidence; revalidate afterward. Object upgrades can add resync and prevent rollback. See [KB 327034](https://knowledge.broadcom.com/external/article/327034) and [KB 381160](https://knowledge.broadcom.com/external/article/381160).",
       "supportedEnvironmentTypes": [
         "VCF5",
@@ -3189,11 +3588,12 @@
       ],
       "information": "File Services affinity rules can prevent its nodes from evacuating during a major ESX upgrade.",
       "validationCriteria": "Reports overall Skyline Health and required native tests. For a 9.1 destination, flags enabled File Services for evacuation review.",
-      "remediation": "Open each Skyline Health finding and follow its linked remedy. For VCF 5.2/9 upgrade-precheck failures, use [KB 400362](https://knowledge.broadcom.com/external/article/400362). Rerun after recovery. If File Services is enabled, verify the version supports evacuation across the source and target ESX versions. [Resolve File Services evacuation blockers](https://knowledge.broadcom.com/external/article/430981)",
+      "remediation": "Open the affected Skyline Health test. Follow its remedy or collect the test ID and diagnostics for Broadcom Support. Rerun after recovery. For File Services, verify evacuation support for both ESX releases. [KB 400362](https://knowledge.broadcom.com/external/article/400362) · [File Services evacuation](https://knowledge.broadcom.com/external/article/430981)",
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ]
     },
     "vsan_inaccessible_object": {
@@ -3211,7 +3611,8 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ]
     },
     "vsan_resync_headroom": {
@@ -3224,12 +3625,32 @@
         "VCenter"
       ],
       "information": "",
-      "validationCriteria": "Fail if full data evacuation cannot fit, required data is unavailable or invalid, or less than 20% of cluster capacity would remain free after evacuation and live resync. Warn if the estimated rebuild exceeds 12 hours or resync is active or suspended. Hosts already in maintenance mode warn and skip the assessment.",
-      "remediation": "For hosts already in maintenance mode, rerun after they return to service through the normal maintenance workflow; their headroom and forecast were not assessed. Wait for active resync to finish and resolve suspended resync. Free or add capacity, reduce data, or lower the policy footprint before maintenance. For stretched or fault-domain clusters, confirm each site or domain can absorb a host's data. Diagnose with [KB 389599](https://knowledge.broadcom.com/external/article/389599). Rerun after remediation.",
+      "validationCriteria": "Fail if vSAN cannot fully evacuate a host. Also fail if less than 20% of cluster capacity would remain free after evacuation and live resync. Missing or invalid data also causes a failure. The report keeps completed host findings when a later evacuation plan fails. Warn if the estimated rebuild exceeds 12 hours or resync is active or suspended. Hosts already in maintenance mode receive a warning. VCF Upgrade PreCheck skips their evacuation assessment.",
+      "remediation": "Verify there is no active resync before starting a rolling vSAN cluster upgrade. After each upgraded host exits maintenance mode, wait for resync to finish before putting the next host into maintenance mode. Check Resyncing Objects in vCenter and resolve suspended resync. [vSAN upgrade best practices (KB 326927)](https://knowledge.broadcom.com/external/article/326927). If VCF Upgrade PreCheck could not verify evacuation capacity, run the vSAN Data Migration Pre-check in vCenter. Select Full Data Migration for the affected host. If vSAN reports insufficient capacity or the check reports low headroom, address the shortfall before maintenance. Free or add capacity, reduce stored data, or reduce the storage policy footprint. For stretched or fault-domain clusters, confirm each site or domain can absorb a host's data. If a host is already in maintenance mode, rerun the check after it returns to service. See [Broadcom KB 389599](https://knowledge.broadcom.com/external/article/389599) for troubleshooting. Rerun the check after you resolve the reported issue.",
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
+      ]
+    },
+    "vsan_service_authentication": {
+      "function": "Test-VcfVsanServiceAuthentication",
+      "area": "vSAN",
+      "displayName": "vSAN Service Authentication",
+      "blocking": false,
+      "requiresConnections": [
+        "SddcManager",
+        "VCenter"
+      ],
+      "information": "",
+      "validationCriteria": "vSAN returns the configuration of one vSAN-enabled cluster per vCenter. Persistent session rejection after reconnecting fails the check. A recent log entry can confirm a vSAN service-account lockout when appliance access is available.",
+      "remediation": "On the affected vCenter, review the vSphere Client vSAN view and /var/log/vmware/vsan-health/vsanvcmgmtd.log for an STS rejection of the vsansvc account. For a confirmed service-account lockout on vSAN 9.0.x or 9.1.x, follow [Broadcom KB 459439](https://knowledge.broadcom.com/external/article/459439/notauthenticated-error-occurs-during-vsa.html). Rerun the check after resolving the authentication issue.",
+      "supportedEnvironmentTypes": [
+        "VCF5",
+        "vSphere",
+        "VCF9",
+        "VCF9.1"
       ]
     },
     "vsan_witnessnode_version": {
@@ -3244,13 +3665,14 @@
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "information": "",
-      "validationCriteria": "Every host in a stretched cluster runs the same build as its witness host. A mismatch, a disconnected host, or a missing build number fails. Clusters without a witness are skipped as NotStretched. A mismatch can partition the witness from the data hosts.",
-      "remediation": "Upgrade the witness host or the data hosts until their builds match, following [KB 326958](https://knowledge.broadcom.com/external/article/326958). Reconnect any disconnected host, then rerun the check. Validate the upgrade order for your target release separately.",
+      "validationCriteria": "Every host in a stretched cluster runs the same build as its witness. A mismatch, disconnected host, or missing build fails. A stretched cluster without a witness assignment warns. Clusters explicitly reported as non-stretched are skipped.",
+      "remediation": "If the witness assignment is missing, verify it in the owning vCenter. Reconnect disconnected hosts and rerun. For a confirmed build mismatch, [align the host builds (KB 326958)](https://knowledge.broadcom.com/external/article/326958). Validate the upgrade order for your target release separately.",
       "remediationByEnvironment": {
-        "VCF9": "Upgrade the witness host or the data hosts until their builds match, following [KB 438341](https://knowledge.broadcom.com/external/article/438341). Reconnect any disconnected host, then rerun the check. Validate the upgrade order for your target release separately."
+        "VCF9": "If the witness assignment is missing, verify it in the owning vCenter. Reconnect disconnected hosts and rerun. For a confirmed build mismatch, [align the host builds (KB 438341)](https://knowledge.broadcom.com/external/article/438341). Validate the upgrade order for your target release separately."
       }
     },
     "vcenter_host_profile_version": {
@@ -3266,8 +3688,8 @@
       "requiresConnections": [
         "VCenter"
       ],
-      "information": "Deprecated in VCF 9 and vSphere 9. Unattached profiles do not warn. Rows show cached compliance per cluster or host, informational only.",
-      "validationCriteria": "Passes when no cluster or host has a Host Profile attached. Warns per attached cluster or host. Fails when attachment data is incomplete. Host Profiles are deprecated in vSphere 9 and VCF 9.",
+      "information": "Host Profiles remain supported in VCF 9.0 and VCF 9.1. They are deprecated and will be removed in future versions. Unattached profiles do not warn. Rows show cached compliance per cluster or host, informational only.",
+      "validationCriteria": "Passes when no cluster or host has a Host Profile attached. Warns per attached cluster or host. Fails when attachment data is incomplete.",
       "remediation": "Migrate host configuration to [vSphere Configuration Profiles (VCP)](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/9-0/managing-host-and-cluster-lifecycle/using-vsphere-config-profiles-to-manage-host-configuration-at-a-cluster-level.html), then detach and retire the Host Profiles."
     },
     "vsphere_component_upgrade_path": {
@@ -3298,7 +3720,7 @@
       ],
       "requiresConnections": [],
       "validationCriteria": "The configured vIDM account is active and unlocked. Its password has no expiry, or remains valid for at least the configured password warning threshold (default 30 days). A locked, inactive, or expired account fails.",
-      "remediation": "Unlock or reactivate the account, or reset its password in the vIDM administration console. Set the password to never expire if the account is used for automation."
+      "remediation": "Compare password expiry with the migration and rollback window. Rotate the password in the vIDM administration console if needed, then update and verify stored access. For a locked or inactive account, restore it in the console and verify access."
     },
     "vidm_root_password_expiration": {
       "function": "Test-VcfVidmRootPasswordExpiration",
@@ -3313,7 +3735,7 @@
       ],
       "requiresConnections": [],
       "validationCriteria": "The root and sshuser shell-account passwords never expire, or remain valid for at least the configured password warning threshold (default 30 days). An expired or undeterminable expiry fails.",
-      "remediation": "Change the shell account password on each appliance node, or run `sudo chage -M 99999 <user>` to stop it from expiring."
+      "remediation": "If expiry is unknown, verify the password expiry for each reported shell account on the affected appliance. For a confirmed expired or soon-to-expire password, rotate it, verify access, and rerun the check."
     },
     "vidm_dns": {
       "function": "Test-VcfVidmDns",
@@ -3378,7 +3800,7 @@
         "AriaVCenter"
       ],
       "validationCriteria": "SSH is disabled on all configured VMware Identity Manager (vIDM) nodes to reduce system exposure. Incomplete or unrecognized states report Error.",
-      "remediation": "On nodes with an active SSH service, disable it with `systemctl disable --now sshd` after you finish maintenance."
+      "remediation": "If the SSH state could not be verified, check the service on the affected node or restore guest access and rerun. On nodes with an active SSH service, disable it with `systemctl disable --now sshd` after you finish maintenance."
     },
     "vidm_disk_space": {
       "function": "Test-VcfVidmDiskSpace",
@@ -3395,7 +3817,7 @@
         "AriaVCenter"
       ],
       "validationCriteria": "Every file system on every VMware Identity Manager (vIDM) node is at or below 90% utilization and below 100%.",
-      "remediation": "Free space on the nearly full file system, for example by removing old log archives and support bundles, then recheck `df -h`."
+      "remediation": "If a usage reading is missing or invalid, verify the affected filesystem with `df -h` and restore guest collection before reclaiming space. For confirmed high usage, reclaim space from old log archives and support bundles, then recheck `df -h`."
     },
     "vidm_lifecycle_status": {
       "function": "Test-VcfVidmLifecycleStatus",
@@ -3419,13 +3841,14 @@
       "blocking": false,
       "supportedEnvironmentTypes": [
         "VCF5",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "SddcManager"
       ],
       "information": "",
-      "validationCriteria": "The latest successful backup passes within 24 hours and warns at 24 to 48 hours. Older or failed backups, disabled scheduling, and unresolved destinations fail. Missing history or location and SDDC Manager destinations warn.",
+      "validationCriteria": "Backups pass within 24 hours and warn at 24 to 48 hours. Older or failed backups, disabled scheduling, and unresolved destinations fail. No completed backup, missing locations, and manager-hosted destinations warn. Incomplete task history reports an error.",
       "remediation": "In SDDC Manager, open Administration > Backup, set an SFTP location outside SDDC Manager, and enable scheduled backups. Run a manual backup and confirm it completes, per the [upgrade backup and restore guidance](https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/deployment/upgrading-cloud-foundation/upgrade-backup-and-restore.html)."
     },
     "vcf_automation_cluster_health": {
@@ -3449,14 +3872,15 @@
       "displayName": "VCF Automation Certificate Expiration",
       "blocking": true,
       "supportedEnvironmentTypes": [
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "VcfAutomation"
       ],
       "information": "Reads public certificates from the Automation certificate library and trusted certificate store using the configured provider account. Assesses every certificate in returned PEM chains; does not establish active endpoint identity, chain trust or renewal status.",
       "validationCriteria": "Expired, not-yet-valid, unreadable or critically expiring certificates (30 whole days or fewer) fail. Expiration within the warning window (45 days by default) warns. Date findings for library items with zero consumers warn. Unknown library usage and incomplete API inventory fail. An unconfigured Automation endpoint skips; missing credentials for a configured endpoint fail.",
-      "remediation": "In the Automation Provider Portal, open Administration > Certificate Management and review the named library or trusted certificate. Renew or replace certificates used by services before expiration; review unused library items before removal. For Supervisor trust-store refresh scenarios, follow [KB 407830](https://knowledge.broadcom.com/external/article/407830/vcf-automation-organization-services-sho.html) only when its conditions apply. Verify provider permissions and API connectivity if inventory is incomplete. Use the [certificate library API reference](https://developer.broadcom.com/xapis/provider-infrastructure-apis/latest/certificate-library/) for collection details."
+      "remediation": "In the Automation Provider Portal, open Administration > Certificate Management. Verify usage for library certificates that show zero consumers before deciding whether to renew or remove them. For certificates in use, check expiry against the upgrade and rollback dates and renew if needed. Verify provider permissions and API connectivity if inventory is incomplete. For Supervisor trust-store refresh, check whether [KB 407830](https://knowledge.broadcom.com/external/article/407830/vcf-automation-organization-services-sho.html) applies. [Certificate library API reference](https://developer.broadcom.com/xapis/provider-infrastructure-apis/latest/certificate-library/)."
     }
   }
 }

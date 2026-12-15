@@ -72,8 +72,10 @@ function Invoke-VcfUpgradePrecheckOperationsCasaGet {
             $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("${username}:${plainPassword}"))
             $headers = @{ Authorization = "Basic $encoded"; Accept = 'application/json' }
             try {
-                $response = Invoke-RestMethod -Uri "https://$Fqdn$Path" -Headers $headers -Method Get -TimeoutSec $TimeoutSeconds `
-                    -SkipCertificateCheck:$AllowInsecureTls -ErrorAction Stop
+                $response = Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "VCF Operations CASA read at $Fqdn" -ReadOnly -Request {
+                    Invoke-RestMethod -Uri "https://$Fqdn$Path" -Headers $headers -Method Get -TimeoutSec $TimeoutSeconds `
+                        -SkipCertificateCheck:$AllowInsecureTls -ErrorAction Stop
+                }
                 return $response
             } catch {
                 if ($_.Exception.Response.StatusCode.value__ -eq 401 -and $username -ne $usernames[-1]) { continue }

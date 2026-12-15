@@ -76,6 +76,15 @@
         "minUpgradeProducts": 18,
         "uniqueUpgradeProductVersions": true
       },
+      "VmwareTools.json": {
+        "kind": "vmwareToolsMatrix",
+        "optional": true,
+        "minTargetReleases": {
+          "Esx": 19,
+          "Vcenter": 21
+        },
+        "minToolsReleases": 43
+      },
       "Vidb.json": {
         "kind": "productMatrix",
         "productId": "1956",

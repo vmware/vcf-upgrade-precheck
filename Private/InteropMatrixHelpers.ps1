@@ -123,10 +123,10 @@ function Test-VcfUpgradePrecheckInstalledInteropContent {
 
     <#
         .SYNOPSIS
-        Confirms every dataset file of the downloaded interop bundle satisfies the interop data contract.
+        Confirms the downloaded interop bundle satisfies the local interop data contract.
 
         .DESCRIPTION
-        Reads each file listed in the manifest and validates the whole set with Test-VcfUpgradePrecheckInteropBundleContent.
+        Reads manifest-listed files recognized by the local contract and validates them with Test-VcfUpgradePrecheckInteropBundleContent.
         The result is cached per bundle version and manifest timestamp, so the files are parsed once rather than
         on every lookup. A bundle that fails is ignored in full and the shipped data is used instead.
 
@@ -156,11 +156,18 @@ function Test-VcfUpgradePrecheckInstalledInteropContent {
         $problems = @('the interop data contract is not available')
     } else {
         $bundleDirectory = Split-Path -Path $ManifestPath -Parent
+        $listedPaths = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+        foreach ($entry in @($Manifest.files)) { [Void]$listedPaths.Add([String]$entry.path) }
+
         $fileText = @{}
-        foreach ($entry in @($Manifest.files)) {
-            $filePath = Join-Path -Path $bundleDirectory -ChildPath ([String]$entry.path)
-            if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) { continue }
-            $fileText[[String]$entry.path] = Get-Content -LiteralPath $filePath -Raw -ErrorAction SilentlyContinue
+        foreach ($dataset in $contract.datasets.PSObject.Properties) {
+            foreach ($file in $dataset.Value.PSObject.Properties) {
+                $path = "datasets/$($dataset.Name)/$($file.Name)"
+                if (-not $listedPaths.Contains($path)) { continue }
+                $filePath = Join-Path -Path $bundleDirectory -ChildPath $path
+                if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) { continue }
+                $fileText[$path] = Get-Content -LiteralPath $filePath -Raw -ErrorAction SilentlyContinue
+            }
         }
         $problems = @(Test-VcfUpgradePrecheckInteropBundleContent -FileText $fileText -Contract $contract)
     }
@@ -209,6 +216,13 @@ function Resolve-VcfUpgradePrecheckInteropDataPath {
     $entry = @($manifest.files | Where-Object { $_.path -ceq $entryName }) | Select-Object -First 1
     if (-not $entry) { return $shippedPath }
 
+    $contract = Get-VcfUpgradePrecheckInteropDataContract
+    if (-not $contract) { return $shippedPath }
+    $datasetRule = $contract.datasets.PSObject.Properties[$Dataset]
+    if (-not $datasetRule -or $datasetRule.Name -cne $Dataset) { return $shippedPath }
+    $fileRule = $datasetRule.Value.PSObject.Properties[$FileName]
+    if (-not $fileRule -or $fileRule.Name -cne $FileName) { return $shippedPath }
+
     $installedPath = Join-Path -Path $env:VcfUpgradePrecheckBaseDirectory.Trim() -ChildPath (Join-Path -Path 'Config' -ChildPath (Join-Path -Path 'InteropData' -ChildPath (Join-Path -Path 'current' -ChildPath (Join-Path -Path 'datasets' -ChildPath (Join-Path -Path $Dataset -ChildPath $FileName)))))
     if (-not (Test-Path -LiteralPath $installedPath -PathType Leaf)) { return $shippedPath }
 
@@ -219,6 +233,52 @@ function Resolve-VcfUpgradePrecheckInteropDataPath {
         return $shippedPath
     }
     return $installedPath
+}
+function Get-VcfUpgradePrecheckInteropDataSnapshot {
+
+    <#
+        .SYNOPSIS
+        Reads one verified interoperability dataset while its bundle is stable.
+
+        .DESCRIPTION
+        Holds the same workspace lock used to replace the current bundle through
+        selection, hash verification, and the content read.
+
+        .PARAMETER Dataset
+        Interoperability dataset directory name.
+
+        .PARAMETER FileName
+        JSON file name inside the dataset.
+
+        .OUTPUTS
+        [PSCustomObject] with the source path and its raw JSON text, or null text for a missing file.
+
+        .EXAMPLE
+        Get-VcfUpgradePrecheckInteropDataSnapshot -Dataset Interoperability -FileName 'SddcManager.json'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [ValidatePattern('^[A-Za-z0-9_-]+$')] [String]$Dataset,
+        [Parameter(Mandatory = $true)] [ValidatePattern('^[A-Za-z0-9_-][A-Za-z0-9_.-]*\.json$')] [String]$FileName
+    )
+
+    $read = {
+        $path = Resolve-VcfUpgradePrecheckInteropDataPath -Dataset $Dataset -FileName $FileName
+        $content = $null
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $content = Get-Content -LiteralPath $path -Raw -ErrorAction Stop
+        }
+        [PSCustomObject]@{ Path = $path; Content = $content }
+    }
+    $baseDirectory = ([String]$env:VcfUpgradePrecheckBaseDirectory).Trim()
+    if ($baseDirectory -and [IO.Directory]::Exists($baseDirectory)) {
+        $root = Join-Path -Path $baseDirectory -ChildPath 'Config/InteropData'
+        Invoke-VcfUpgradePrecheckWorkspaceFileTransaction -Path (Join-Path -Path $root -ChildPath 'current') -Action $read
+        return
+    }
+    & $read
 }
 function Get-VcfUpgradePrecheckMarketingVersionAliasMap {
 
@@ -243,15 +303,14 @@ function Get-VcfUpgradePrecheckMarketingVersionAliasMap {
 
     if (-not $Script:VcfUpgradePrecheckMarketingVersionAliasCache.ContainsKey($Component)) {
         $fileName = if ($Component -eq 'ESX') { 'EsxMarketingVersionAliases.json' } else { 'VcenterMarketingVersionAliases.json' }
-        $path = Resolve-VcfUpgradePrecheckInteropDataPath -Dataset 'MarketingVersionAliases' -FileName $fileName
         $map = @{}
-        if (Test-Path -LiteralPath $path -PathType Leaf) {
-            try {
-                $map = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
-            } catch {
-                Write-LogMessage -Type WARNING -Message "Could not parse marketing version alias file `"$path`": $($_.Exception.Message)"
-                $map = @{}
+        try {
+            $snapshot = Get-VcfUpgradePrecheckInteropDataSnapshot -Dataset 'MarketingVersionAliases' -FileName $fileName
+            if ($null -ne $snapshot.Content) {
+                $map = $snapshot.Content | ConvertFrom-Json -AsHashtable -ErrorAction Stop
             }
+        } catch {
+            Write-LogMessage -Type WARNING -Message "Could not parse marketing version alias file `"$fileName`": $($_.Exception.Message)"
         }
         $Script:VcfUpgradePrecheckMarketingVersionAliasCache[$Component] = $map
     }
@@ -358,16 +417,15 @@ function Invoke-VcfUpgradePrecheckInteropMatrixUpgrade {
         if (-not $fileName) {
             Write-LogMessage -Type WARNING -Message "No shipped Interop Matrix data file is mapped to product ID ${ProductId}"
         } else {
-            $path = Resolve-VcfUpgradePrecheckInteropDataPath -Dataset 'Interoperability' -FileName "$fileName.json"
-            if (Test-Path -LiteralPath $path -PathType Leaf) {
-                try {
-                    $data = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-                } catch {
-                    Write-LogMessage -Type WARNING -Message "Could not parse Interop Matrix data file `"$path`": $($_.Exception.Message)"
-                    $data = $null
+            try {
+                $snapshot = Get-VcfUpgradePrecheckInteropDataSnapshot -Dataset 'Interoperability' -FileName "$fileName.json"
+                if ($null -ne $snapshot.Content) {
+                    $data = $snapshot.Content | ConvertFrom-Json -ErrorAction Stop
+                } else {
+                    Write-LogMessage -Type WARNING -Message "No shipped Interop Matrix data file for product ID ${ProductId}: `"$($snapshot.Path)`" not found"
                 }
-            } else {
-                Write-LogMessage -Type WARNING -Message "No shipped Interop Matrix data file for product ID ${ProductId}: `"$path`" not found"
+            } catch {
+                Write-LogMessage -Type WARNING -Message "Could not parse Interop Matrix data file `"$fileName.json`": $($_.Exception.Message)"
             }
         }
         $Script:VcfUpgradePrecheckInteropMatrixDataCache[$ProductId] = $data
@@ -522,6 +580,37 @@ function Resolve-VcfUpgradePrecheckInteropMatrixReleaseEntry {
     if ([String]$status -cnotmatch '^[123]$') { return $null }
     return $matchedEntries[0]
 }
+function Test-VcfUpgradePrecheckInteropMatrixTwoStepPath {
+    <#
+        .SYNOPSIS
+        Verifies both matrix pairs for a path through one intermediate release.
+        .PARAMETER Component
+        Aria product identifier in the Interop Matrix.
+        .PARAMETER InstalledVersion
+        Installed release to upgrade from.
+        .PARAMETER IntermediateVersion
+        Release to upgrade to before moving to the destination.
+        .PARAMETER DestinationVersion
+        Final release to upgrade or migrate to.
+        .OUTPUTS
+        [Bool] indicating whether the matrix supports both pairs.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Bool])]
+    Param (
+        [Parameter(Mandatory = $true)] [ValidateSet('VRA', 'VROPS')] [String]$Component,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$InstalledVersion,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$IntermediateVersion,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$DestinationVersion
+    )
+
+    $firstStep = Get-VcfUpgradePrecheckInteropMatrixCompatibilityVerdict -Component $Component -InstalledVersion $InstalledVersion -DestinationVersion $IntermediateVersion
+    if ($firstStep -ne 'Compatible') { return $false }
+
+    $secondStep = Get-VcfUpgradePrecheckInteropMatrixCompatibilityVerdict -Component $Component -InstalledVersion $IntermediateVersion -DestinationVersion $DestinationVersion
+    return $secondStep -eq 'Compatible'
+}
 function Get-VcfUpgradePrecheckInteropMatrixFailureReason {
 
     <#
@@ -579,8 +668,12 @@ function Get-VcfUpgradePrecheckInteropMatrixFailureReason {
         $footnote = $releaseEntry.footnotes
         if ($Component -in @('VRA', 'VROPS', 'VRNI', 'VRLI')) {
             $reason = "The direct upgrade from $InstalledVersion to $DestinationVersion is unsupported."
+            if ($Component -eq 'VROPS') {
+                $targetProduct = if ($destinationParsed.Major -ge 9) { 'VCF Operations' } else { 'Aria Operations' }
+                $reason = "Aria Operations $InstalledVersion cannot upgrade directly to $targetProduct $DestinationVersion."
+            }
             if ($Component -eq 'VRA' -and $InstalledVersion -match '^8\.' -and $destinationParsed.Major -eq 9 -and $destinationParsed.Minor -eq 1) {
-                $reason = "The migration path from Aria Automation $InstalledVersion to VCF $DestinationVersion is unsupported."
+                $reason = "Aria Automation $InstalledVersion cannot upgrade directly to VCF Automation $DestinationVersion."
             }
             if (-not [String]::IsNullOrWhiteSpace($footnote)) {
                 return "$reason $($footnote.Trim())"
@@ -591,7 +684,10 @@ function Get-VcfUpgradePrecheckInteropMatrixFailureReason {
             $minimum = ConvertTo-VcfUpgradePrecheckSimpleVersion -VersionString $minimumVersion
             if ($installed -and $minimum -and $installed -lt $minimum) {
                 if ($Component -eq 'VROPS') {
-                    return "$reason Upgrade to at least $minimumVersion first, or migrate your data to a new deployment."
+                    if (Test-VcfUpgradePrecheckInteropMatrixTwoStepPath -Component $Component -InstalledVersion $InstalledVersion -IntermediateVersion $minimumVersion -DestinationVersion $DestinationVersion) {
+                        return "$reason Upgrade to Aria Operations $minimumVersion first. Then upgrade to $targetProduct $DestinationVersion."
+                    }
+                    return "$reason Check the Broadcom Upgrade Path Matrix for a path through Aria Operations $minimumVersion or a later supported release."
                 }
                 return "$reason Check the Broadcom Upgrade Path Matrix for an upgrade to $minimumVersion or a later supported release."
             }

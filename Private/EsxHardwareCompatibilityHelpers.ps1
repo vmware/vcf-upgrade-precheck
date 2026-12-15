@@ -55,15 +55,15 @@ function Get-VcfUpgradePrecheckEsxHardwareDataFile {
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$FileName
     )
 
-    $path = Resolve-VcfUpgradePrecheckInteropDataPath -Dataset 'EsxHardware' -FileName $FileName
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-        Write-LogMessage -Type WARNING -Message "No shipped $Description file found: `"$path`" not found"
-        return @()
-    }
     try {
-        return @(Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop)
+        $snapshot = Get-VcfUpgradePrecheckInteropDataSnapshot -Dataset 'EsxHardware' -FileName $FileName
+        if ($null -eq $snapshot.Content) {
+            Write-LogMessage -Type WARNING -Message "No shipped $Description file found: `"$($snapshot.Path)`" not found"
+            return @()
+        }
+        return @($snapshot.Content | ConvertFrom-Json -ErrorAction Stop)
     } catch {
-        Write-LogMessage -Type WARNING -Message "Could not parse $Description file `"$path`": $($_.Exception.Message)"
+        Write-LogMessage -Type WARNING -Message "Could not parse $Description file `"$FileName`": $($_.Exception.Message)"
         return @()
     }
 }
@@ -192,6 +192,30 @@ function ConvertTo-VcfUpgradePrecheckEsxHardwareKey {
     if ([String]::IsNullOrWhiteSpace($Value)) { return '' }
     return ([Regex]::Replace($Value.Trim(), '\s+', ' ')).ToLowerInvariant()
 }
+function Get-VcfUpgradePrecheckEsxSnapshotFamily {
+    <#
+        .SYNOPSIS
+        Lists ESX release families represented in a hardware snapshot.
+        .PARAMETER Entry
+        Snapshot rows with supported releases or release-specific records.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckEsxSnapshotFamily -Entry $rows
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String[]])]
+    Param (
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [Object[]]$Entry
+    )
+
+    $families = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+    foreach ($row in $Entry) {
+        foreach ($family in @($row.SupportedEsx) + @($row.Releases.PSObject.Properties.Name)) {
+            if ($family -match '^\d+\.\d+$') { $null = $families.Add($family) }
+        }
+    }
+    return [String[]]@($families)
+}
 function Get-VcfUpgradePrecheckEsxServerCompatibilityIndex {
 
     <#
@@ -224,6 +248,7 @@ function Get-VcfUpgradePrecheckEsxServerCompatibilityIndex {
         if (-not $index[$vendorKey].ContainsKey($modelKey)) { $index[$vendorKey][$modelKey] = [Collections.Generic.List[Object]]::new() }
         $index[$vendorKey][$modelKey].Add($row)
     }
+    $index | Add-Member -NotePropertyName CoveredEsxFamilies -NotePropertyValue @(Get-VcfUpgradePrecheckEsxSnapshotFamily -Entry $data)
     $Script:VcfUpgradePrecheckEsxServerCompatibilityIndexCache = @{
         Source = $Script:VcfUpgradePrecheckEsxServerCompatibilityDataCache; Index = $index
     }
@@ -633,7 +658,7 @@ function Get-VcfUpgradePrecheckEsxBiosCertificationComparison {
         $comparison.SourceNote = "Installed BIOS $Installed has no exact listing for the current release, ESX $Source$modeScope, in the bundled Compatibility Guide. Confirm support with the server vendor before continuing to run this BIOS or starting the upgrade."
     }
     if (-not $mode -and $bootRestrictions.Count -gt 0) {
-        $comparison.Message = "PreCheck couldn't detect the host's boot mode. Verify whether the host boots in UEFI or legacy BIOS mode before choosing a BIOS for ESX $Source and $Destination."
+        $comparison.Message = "VCF Upgrade PreCheck couldn't detect the host's boot mode. Verify whether the host boots in UEFI or legacy BIOS mode before choosing a BIOS for ESX $Source and $Destination."
         if ($bootRestrictions.Count -eq 1 -and $bootRestrictions.Contains('UEFI')) {
             if ($Installed -and $Installed -in $sourceList -and $Installed -notin $unrestrictedLists[$Source]) {
                 $comparison.SourceNote = "Installed BIOS $Installed is listed for the current release, ESX $Source, in UEFI mode."
@@ -645,7 +670,7 @@ function Get-VcfUpgradePrecheckEsxBiosCertificationComparison {
                 if ($revision -notin $unrestrictedLists[$Source] -or $revision -notin $unrestrictedLists[$Destination]) {
                     $certification = "Legacy BIOS mode falls outside the Compatibility Guide's shared certification for ESX $Source and $Destination. See KB 313152 for guidance on switching to UEFI."
                 }
-                $comparison.Recommendation = "Upgrade to BIOS $revision and ensure the host boots successfully in UEFI mode. $certification PreCheck could not verify the current boot mode."
+                $comparison.Recommendation = "Upgrade to BIOS $revision and ensure the host boots successfully in UEFI mode. $certification VCF Upgrade PreCheck could not verify the current boot mode."
                 $comparison.Message = $comparison.Recommendation
             }
         }
@@ -729,7 +754,7 @@ function Resolve-VcfUpgradePrecheckEsxServerCompatibility {
 
     $esxFamily = [Regex]::Match($EsxVersion, '^\d+\.\d+').Value
     $index = Get-VcfUpgradePrecheckEsxServerCompatibilityIndex
-    if ($esxFamily -eq '' -or $index.Count -eq 0) { return $result }
+    if ($esxFamily -notin $index.CoveredEsxFamilies) { return $result }
 
     $aliases = Get-VcfUpgradePrecheckEsxVendorAliasData
     $guideVendor = if ($aliases.ContainsKey($vendorKey)) { $aliases[$vendorKey] } else { $Vendor.Trim() }
@@ -793,4 +818,32 @@ function Get-VcfUpgradePrecheckVMHostClusterName {
     return ''
 }
 
+function Get-VcfUpgradePrecheckVMHostReportIdentity {
+    <#
+        .SYNOPSIS
+        Reads stable IDs for a host and its parent in the owning vCenter.
+        .PARAMETER VMHost
+        VMHost inventory object.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $hostItem
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$VMHost
+    )
+
+    $hostId = ''
+    $clusterId = ''
+    try { $hostId = [String]$VMHost.Id } catch { $hostId = '' }
+    try { $clusterId = [String]$VMHost.Parent.Id } catch { $clusterId = '' }
+    if (-not $hostId) {
+        try { $hostId = [String]$VMHost.ExtensionData.MoRef.Value } catch { $hostId = '' }
+    }
+    if (-not $clusterId) {
+        try { $clusterId = [String]$VMHost.ExtensionData.Parent.Value } catch { $clusterId = '' }
+    }
+    return [PSCustomObject]@{ HostId = $hostId; ClusterId = $clusterId }
+}
 #endregion

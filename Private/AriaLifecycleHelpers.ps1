@@ -67,9 +67,13 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
         $source = $null
         $validSource = [Version]::TryParse($InstalledVersion, [Ref]$source)
         if (-not $validSource -or ($source.Major -ne 8 -or $source -lt [Version]'8.18.1')) {
-            $reason = "Aria Automation $InstalledVersion does not meet the source requirement for migration to VCF $DestinationVersion. Use Aria Automation 8.18.1 or a later 8.x release."
+            $reason = "Aria Automation $InstalledVersion cannot upgrade directly to VCF Automation $DestinationVersion."
             if (-not $validSource) {
                 $reason = 'VCF Upgrade PreCheck could not verify the installed Aria Automation version. Verify the installed release and rerun the check.'
+            } elseif ($source.Major -eq 8 -and (Test-VcfUpgradePrecheckInteropMatrixTwoStepPath -Component VRA -InstalledVersion $InstalledVersion -IntermediateVersion '8.18.1' -DestinationVersion $DestinationVersion)) {
+                $reason += " Upgrade to Aria Automation 8.18.1 first. Then upgrade to VCF Automation $DestinationVersion."
+            } else {
+                $reason += ' This upgrade requires Aria Automation 8.18.1 or a later 8.x release. Check the Broadcom Upgrade Path Matrix for a supported path.'
             }
             return [PSCustomObject]@{
                 Status = 'Fail'; Detail = $reason
@@ -86,7 +90,7 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
     $resolvedFloor = Get-VcfUpgradePrecheckInteropMatrixMinimumCompatibleVersion -Component $InteropComponent -DestinationVersion $DestinationVersion
     $unverifiedPath = "VCF Upgrade PreCheck could not verify a direct upgrade from $Component $InstalledVersion to $DestinationVersion."
     if ($isAutomationMigration -or ($InteropComponent -eq 'VRA' -and $DestinationVersion -eq 'latest')) {
-        $unverifiedPath = "VCF Upgrade PreCheck could not verify a migration path from Aria Automation $InstalledVersion to VCF $DestinationVersion."
+        $unverifiedPath = "VCF Upgrade PreCheck could not verify a direct upgrade from Aria Automation $InstalledVersion to VCF Automation $DestinationVersion."
     }
     $verifyPath = 'Check the installed and target releases in the Broadcom Upgrade Path Matrix.'
     if ($InteropComponent -eq 'VRNI' -and ($DestinationVersion -match '^9\.1(?:\.|$)' -or $DestinationVersion -eq 'latest')) {
@@ -173,7 +177,7 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
     $detail = if (-not $row.ReadyforUpgrade) {
         $row.FailureReason
     } elseif ($isAutomationMigration -and $complianceRow.VerdictSource -eq 'Interop Matrix') {
-        "Aria Automation $InstalledVersion meets the source version requirement for migration to VCF $DestinationVersion."
+        "Aria Automation $InstalledVersion meets the source version requirement for an upgrade to VCF Automation $DestinationVersion."
     } elseif ($complianceRow.VerdictSource -eq 'Interop Matrix') {
         "You can upgrade directly from $Component $InstalledVersion to $DestinationVersion."
     } else {

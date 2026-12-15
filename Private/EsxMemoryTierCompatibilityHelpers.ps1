@@ -116,6 +116,7 @@ function Get-VcfUpgradePrecheckEsxMemoryTierCompatibilityIndex {
             if (-not $index.ContainsKey($key)) { $index[$key] = [System.Collections.Generic.List[PSObject]]::new() }
             $index[$key].Add($entry)
         }
+        $index | Add-Member -NotePropertyName CoveredEsxFamilies -NotePropertyValue @(Get-VcfUpgradePrecheckEsxSnapshotFamily -Entry $entries)
         $Script:VcfUpgradePrecheckEsxMemoryTierIndexCache = $index
     }
     return $Script:VcfUpgradePrecheckEsxMemoryTierIndexCache
@@ -204,9 +205,10 @@ function Resolve-VcfUpgradePrecheckEsxMemoryTierDevice {
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$EsxVersion
     )
 
+    $esxFamily = [Regex]::Match($EsxVersion, '^\d+\.\d+').Value
     $index = Get-VcfUpgradePrecheckEsxMemoryTierCompatibilityIndex
     $key = "$($Adapter.VendorId)|$($Adapter.DeviceId)|$($Adapter.SubVendorId)|$($Adapter.SubDeviceId)".ToLowerInvariant()
-    if ($index.Count -eq 0 -or $key -notmatch '^[0-9a-f]{4}\|[0-9a-f]{4}\|[0-9a-f]{4}\|[0-9a-f]{4}$' -or [String]::IsNullOrWhiteSpace($Drive.Model)) {
+    if ($esxFamily -notin $index.CoveredEsxFamilies -or $key -notmatch '^[0-9a-f]{4}\|[0-9a-f]{4}\|[0-9a-f]{4}\|[0-9a-f]{4}$' -or [String]::IsNullOrWhiteSpace($Drive.Model)) {
         return New-VcfUpgradePrecheckEsxIoVerdict -Status Unknown
     }
     $model = ([String]$Drive.Model).Trim()
@@ -224,7 +226,7 @@ function Resolve-VcfUpgradePrecheckEsxMemoryTierDevice {
     if ($candidates.Count -eq 0) { return New-VcfUpgradePrecheckEsxIoVerdict -Status NotListed }
     if ($candidates.Count -ne 1) { return New-VcfUpgradePrecheckEsxIoVerdict -Status Unknown }
     $entry = $candidates[0]
-    $verdict = Resolve-VcfUpgradePrecheckEsxMemoryTierEntry -Entry $entry -Drive $Drive -EsxVersion $EsxVersion
+    $verdict = Resolve-VcfUpgradePrecheckEsxMemoryTierEntry -Entry $entry -Drive $Drive -EsxVersion $esxFamily
     $verdict | Add-Member -NotePropertyMembers @{ Source = 'Memory Tiering Compatibility Guide'
         SourceSnapshot = $entry.SourceSnapshot
         SourceLink = "https://compatibilityguide.broadcom.com/detail?program=memorytier&productId=$($entry.Uuid)&persona=live" }

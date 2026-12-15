@@ -49,6 +49,37 @@
         "vcf_automation": {
           "required": false,
           "list": false
+        },
+        "vcf_ops_for_networks": {
+          "required": false,
+          "list": true
+        }
+      }
+    },
+    "VCF9.1": {
+      "label": "VCF 9.1",
+      "description": "Scan installed VCF 9.1 fleets for infrastructure and management service health.",
+      "supported": true,
+      "endpoints": {
+        "vcf_ops": {
+          "required": true,
+          "list": false
+        },
+        "sddc_manager": {
+          "required": true,
+          "list": true
+        },
+        "fleet_management": {
+          "required": true,
+          "list": false
+        },
+        "vcf_automation": {
+          "required": false,
+          "list": false
+        },
+        "vcf_ops_for_networks": {
+          "required": false,
+          "list": true
         }
       }
     }

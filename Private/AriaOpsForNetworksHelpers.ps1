@@ -52,6 +52,9 @@ function Invoke-VcfUpgradePrecheckAriaOpsForNetworksApi {
         Session.AllowInsecureTls is $true, matching every other hand-rolled-REST connector in
         this repo.
 
+        .PARAMETER Body
+        JSON request body for a POST operation.
+
         .PARAMETER Session
         The object returned by Connect-VcfUpgradePrecheckAriaOpsForNetworksEndpoint.
 
@@ -62,23 +65,38 @@ function Invoke-VcfUpgradePrecheckAriaOpsForNetworksApi {
         The Aria Operations for Networks API path, e.g. '/api/ni/info/version'.
 
         .OUTPUTS
-        The parsed JSON response.
+        [Object] The parsed JSON response.
+
+        .EXAMPLE
+        Invoke-VcfUpgradePrecheckAriaOpsForNetworksApi -Session $session -Path '/api/ni/info/version'
+
+        .NOTES
+        Requests use the appliance origin from the authenticated session.
     #>
+
     [CmdletBinding()]
+    [OutputType([Object])]
     Param (
-        [Parameter(Mandatory = $true)] [PSObject]$Session,
+        [Parameter()] [ValidateNotNullOrEmpty()] [String]$Body,
         [Parameter(Mandatory = $false)] [ValidateSet('GET', 'POST')] [String]$Method = 'GET',
-        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Path
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Path,
+        [Parameter(Mandatory = $true)] [PSObject]$Session
     )
 
+    $pathAndQuery = $Path.Split('?', 2)
+    $uri = [UriBuilder]::new('https', $Session.Fqdn, $Session.Port, $pathAndQuery[0])
+    if ($pathAndQuery.Count -gt 1) { $uri.Query = $pathAndQuery[1] }
     $parameters = @{
-        Uri                  = "https://$($Session.Fqdn):$($Session.Port)$Path"
+        Uri                  = $uri.Uri
         Method               = $Method
         Headers              = @{ Authorization = "NetworkInsight $($Session.Token)"; Accept = 'application/json' }
         ContentType          = 'application/json'
         SkipCertificateCheck = $Session.AllowInsecureTls
+        MaximumRedirection   = 0
+        TimeoutSec           = 30
         ErrorAction          = 'Stop'
     }
+    if ($PSBoundParameters.ContainsKey('Body')) { $parameters.Body = $Body }
 
     try {
         return Invoke-RestMethod @parameters
@@ -139,7 +157,9 @@ function Get-VcfUpgradePrecheckEnvironmentAriaOpsForNetworksEndpoint {
             $username = if ($integration.SharedCredentials) { $integration.Username } else { $endpoint.Username }
             $vCenterFqdn = $null
             $vCenterUsername = $null
+            $proxyVCenterGroups = @()
             if ($integration.EnableGuestOsChecks) {
+                $proxyVCenterGroups = @($endpoint.ProxyVCenterGroups | Where-Object { $_ })
                 if ($integration.AriaVCenterSharedAcrossEndpoints) {
                     $vCenterFqdn = $integration.AriaVCenterFqdn
                     $vCenterUsername = $integration.AriaVCenterUsername
@@ -158,6 +178,8 @@ function Get-VcfUpgradePrecheckEnvironmentAriaOpsForNetworksEndpoint {
                 Username        = $username
                 VCenterFqdn     = $vCenterFqdn
                 VCenterUsername = $vCenterUsername
+                ProxyVCenterGroups = $proxyVCenterGroups
+                GuestUsername   = 'support'
                 VmNamesCollectorAppliances = @($endpoint.VmNamesCollectorAppliances | Where-Object { -not [String]::IsNullOrWhiteSpace([String]$_) })
                 VmNamesPlatformAppliances = @($endpoint.VmNamesPlatformAppliances | Where-Object { -not [String]::IsNullOrWhiteSpace([String]$_) })
                 CertificateFqdns = @($endpoint.CertificateFqdns | Where-Object { -not [String]::IsNullOrWhiteSpace([String]$_) })
@@ -241,18 +263,25 @@ function Connect-VcfUpgradePrecheckAriaOpsForNetworksEndpoint {
         domain   = @{ domain_type = 'LOCAL' }
     } | ConvertTo-Json
     $parameters = @{
-        Uri                  = "https://${Fqdn}:${Port}/api/ni/auth/token"
+        Uri                  = [UriBuilder]::new('https', $Fqdn, $Port, '/api/ni/auth/token').Uri.AbsoluteUri
         Method               = 'POST'
         Body                 = $body
         ContentType          = 'application/json'
         Headers              = @{ Accept = 'application/json' }
         SkipCertificateCheck = [Bool]$Context.AllowInsecureTls
+        MaximumRedirection   = 0
+        TimeoutSec           = 30
         ErrorAction          = 'Stop'
     }
 
     Write-LogMessage -Type INFO -NoNewline -Message "Connecting to Aria Operations for Networks `"$Fqdn`"..."
     try {
-        $response = Invoke-RestMethod @parameters
+        $response = Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "Aria Operations for Networks login at $Fqdn" -Request {
+            Invoke-RestMethod @parameters
+        }
+        if ($response.token -isnot [String] -or [String]::IsNullOrWhiteSpace($response.token)) {
+            throw [IO.InvalidDataException]::new('The appliance returned no Networks authentication token.')
+        }
         Write-LogMessage -Type INFO -Continuation -Message 'connected.'
     } catch {
         Write-LogMessage -Type WARNING -Message "Failed to connect to Aria Operations for Networks `"$Fqdn`"."
@@ -271,6 +300,36 @@ function Connect-VcfUpgradePrecheckAriaOpsForNetworksEndpoint {
     }
     $Context.AriaOpsForNetworksEndpointConnections[$Fqdn] = $session
     return $session
+}
+function Disconnect-VcfUpgradePrecheckAriaOpsForNetworksEndpoint {
+    <#
+        .SYNOPSIS
+        Revokes the authentication token for one Networks endpoint.
+        .DESCRIPTION
+        Clears the caller's token reference even if Networks cannot complete the revoke request.
+        .PARAMETER Session
+        Authenticated Networks REST session that the caller has finished using.
+        .EXAMPLE
+        Disconnect-VcfUpgradePrecheckAriaOpsForNetworksEndpoint -Session $session
+        .NOTES
+        Networks limits the number of active tokens per account.
+    #>
+
+    [CmdletBinding()]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Session
+    )
+
+    if (-not $Session.Token) { return }
+    try {
+        $uri = [UriBuilder]::new('https', $Session.Fqdn, $Session.Port, '/api/ni/auth/token').Uri
+        $null = Invoke-RestMethod -Method Delete -Uri $uri -Headers @{ Authorization = "NetworkInsight $($Session.Token)" } `
+            -MaximumRedirection 0 -SkipCertificateCheck:$Session.AllowInsecureTls -TimeoutSec 10 -ErrorAction Stop
+    } catch {
+        Write-LogMessage -Type DEBUG -FileOnly -Message "Could not revoke the Networks session token for $($Session.Fqdn)."
+    } finally {
+        $Session.Token = $null
+    }
 }
 function ConvertTo-VcfUpgradePrecheckFriendlyAriaOpsForNetworksError {
     <#
@@ -773,8 +832,9 @@ function Get-VcfUpgradePrecheckAriaOpsForNetworksNodeInventory {
         $InventoryResponse = Invoke-VcfUpgradePrecheckAriaOpsForNetworksApi -Session $Session -Method GET -Path '/api/ni/infra/expanded-nodes'
     }
     $nodes = $InventoryResponse.results
+    $total = $InventoryResponse.total_count
     if ($nodes -isnot [Collections.IList] -or $nodes.Count -eq 0 -or
-        $InventoryResponse.total_count -isnot [ValueType] -or $InventoryResponse.total_count -ne $nodes.Count) {
+        ($total -isnot [Int] -and $total -isnot [Long]) -or $total -ne $nodes.Count) {
         throw [System.IO.InvalidDataException]::new('The Networks API did not return a complete cluster inventory.')
     }
     $seen = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -792,19 +852,21 @@ function Get-VcfUpgradePrecheckAriaOpsForNetworksNodeInventory {
 function Get-VcfUpgradePrecheckNetworksManagementEvidence {
     <#
         .SYNOPSIS
-        Reads node service status, node inventory, or both from the management API.
+        Reads node service status, node inventory, and optional upgrade activity from the management API.
         .DESCRIPTION
         Uses a short-lived local UI session for the read-only management endpoint.
         .PARAMETER Credential
         Configured local Networks administrator credential.
         .PARAMETER IncludeInventory
         Retrieves the management inventory when the public API omits the platform.
+        .PARAMETER IncludeUpgradeStatus
+        Reads the current upgrade status without starting a workflow.
         .PARAMETER InventoryOnly
         Reads node inventory without requesting service status.
         .PARAMETER Session
         REST session carrying the appliance address and its TLS policy.
         .OUTPUTS
-        [PSCustomObject] Service status map, optional inventory, and inventory error.
+        [PSCustomObject] Service status map, optional inventory and upgrade status, and inventory error.
         .EXAMPLE
         Get-VcfUpgradePrecheckNetworksManagementEvidence -Credential $credential -Session $session
         .NOTES
@@ -817,6 +879,7 @@ function Get-VcfUpgradePrecheckNetworksManagementEvidence {
     Param (
         [Parameter(Mandatory = $true)] [PSCredential]$Credential,
         [Parameter(Mandatory = $false)] [Switch]$IncludeInventory,
+        [Parameter()] [Switch]$IncludeUpgradeStatus,
         [Parameter(Mandatory = $false)] [Switch]$InventoryOnly,
         [Parameter(Mandatory = $true)] [PSObject]$Session
     )
@@ -862,6 +925,15 @@ function Get-VcfUpgradePrecheckNetworksManagementEvidence {
                 $evidence.InventoryError = 'Could not read the platform inventory from the Networks management API.'
             }
         }
+        if ($IncludeUpgradeStatus) {
+            $upgrade = $null
+            try {
+                $upgrade = Invoke-RestMethod @requests -Uri ([Uri]::new($origin, '/api/management/upgrade/status')) -Method Get -Headers $headers
+            } catch {
+                Write-LogMessage -Type DEBUG -FileOnly -Message "Could not read Networks upgrade status at $($Session.Fqdn)."
+            }
+            $evidence | Add-Member -NotePropertyName UpgradeStatus -NotePropertyValue $upgrade
+        }
         return $evidence
     } finally {
         try {
@@ -894,7 +966,7 @@ function ConvertTo-VcfUpgradePrecheckNetworksManagementInventory {
     [CmdletBinding()]
     [OutputType([Object[]])]
     Param (
-        [Parameter(Mandatory = $true)] [Object[]]$PublicCollectors,
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$PublicCollectors,
         [Parameter(Mandatory = $true)] [AllowNull()] [AllowEmptyCollection()] [Object]$Response
     )
 

@@ -169,32 +169,29 @@ function Read-VcfUpgradePrecheckVcenterTargetOvf {
     $diskBytes=Get-VcfUpgradePrecheckVcenterOvfDiskBytes -Document $document -Items $items -Namespaces $namespaces
     return [PSCustomObject]@{ DeclaredDiskBytes=$diskBytes;Descriptor=$document.OuterXml; Sha256=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)); DeclaredVersion=$declared; DeploymentOption=$DeploymentOption; HardwareVersion=$hardware[0]; CpuCount=[Int]$cpuValue; MemoryMb=[Int64]$memoryMb }
 }
-function Resolve-VcfUpgradePrecheckManagerComponentRelease {
+function Get-VcfUpgradePrecheckManagerDestinationRelease {
 
     <#
         .SYNOPSIS
-        Resolves a selected VCF destination to its owning manager's component BOM version.
+        Finds the selected VCF release in the owning manager's release catalog.
         .DESCRIPTION
         Requires a complete catalog and a unique VCF release/BOM entry. Families and latest
-        select the newest matching manager catalog release, preserving component build information.
-        .PARAMETER Component
-        VCENTER or ESX component in the selected release BOM.
+        select the newest matching manager catalog release.
         .PARAMETER Context
         One owning SDDC Manager SDK connection.
         .PARAMETER Destination
         VCF release, three-part family or latest.
         .OUTPUTS
-        [String] Manager-published component target version.
+        [PSObject] The selected VCF release with its component BOM.
         .EXAMPLE
-        Resolve-VcfUpgradePrecheckManagerComponentRelease -Component VCENTER -Context $context -Destination '5.2.2.0'
+        Get-VcfUpgradePrecheckManagerDestinationRelease -Context $context -Destination '5.2.2.0'
         .NOTES
-        Does not assume that the VCF version equals the component version.
+        Callers comparing multiple components can reuse this release record.
     #>
 
     [CmdletBinding()]
-    [OutputType([String])]
+    [OutputType([PSObject])]
     Param (
-        [Parameter(Mandatory = $true)] [ValidateSet('VCENTER', 'ESX')] [String]$Component,
         [Parameter(Mandatory = $true)] [PSObject]$Context,
         [Parameter(Mandatory = $true)] [String]$Destination
     )
@@ -217,9 +214,46 @@ function Resolve-VcfUpgradePrecheckManagerComponentRelease {
         throw $missingRelease
     }
     if (@($ordered | Where-Object Version -CEQ $ordered[0].Version).Count -ne 1) { throw [InvalidOperationException]::new('The selected VCF release is absent or ambiguous in the manager catalog.') }
+    return $ordered[0]
+}
+function Resolve-VcfUpgradePrecheckManagerComponentRelease {
+    <#
+        .SYNOPSIS
+        Resolves the ESX or vCenter release in an owning manager's BOM.
+        .DESCRIPTION
+        Accepts a release already resolved from the manager catalog or selects one from the
+        requested destination. Requires one matching component entry.
+        .PARAMETER Component
+        VCENTER or ESX component in the selected release BOM.
+        .PARAMETER Context
+        One owning SDDC Manager SDK connection.
+        .PARAMETER Destination
+        VCF release, three-part family or latest.
+        .PARAMETER Release
+        Previously resolved VCF release record from the owning manager.
+        .OUTPUTS
+        [String] Manager-published component target version.
+        .EXAMPLE
+        Resolve-VcfUpgradePrecheckManagerComponentRelease -Component VCENTER -Context $context -Destination '5.2.2.0'
+        .NOTES
+        The component target retains its published build information.
+    #>
+
+    [CmdletBinding(DefaultParameterSetName = 'Manager')]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory = $true)] [ValidateSet('VCENTER', 'ESX')] [String]$Component,
+        [Parameter(Mandatory = $true, ParameterSetName = 'Manager')] [PSObject]$Context,
+        [Parameter(Mandatory = $true, ParameterSetName = 'Manager')] [String]$Destination,
+        [Parameter(Mandatory = $true, ParameterSetName = 'Release')] [PSObject]$Release
+    )
+
+    if ($PSCmdlet.ParameterSetName -eq 'Manager') {
+        $Release = Get-VcfUpgradePrecheckManagerDestinationRelease -Context $Context -Destination $Destination
+    }
     $componentNames = @($Component)
     if ($Component -eq 'ESX') { $componentNames = @('HOST', 'ESX_HOST', 'ESX') }
-    $bom=@($ordered[0].Bom | Where-Object { $_.Name -cin $componentNames })
+    $bom=@($Release.Bom | Where-Object { $_.Name -cin $componentNames })
     $componentLabel = $Component
     if ($Component -eq 'VCENTER') { $componentLabel = 'vCenter' }
     if ($bom.Count -ne 1 -or $bom[0].Version -isnot [String] -or $bom[0].Version -notmatch '^\d+(?:\.\d+){2,5}(?:-\d+)?$') { throw [InvalidOperationException]::new("The selected VCF release has no unique supported $componentLabel BOM target.") }
@@ -612,11 +646,14 @@ function Get-VcfUpgradePrecheckVcenterPlacementInventory {
 
     $identities = @{}
     $seenIds = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
-    Get-VcfUpgradePrecheckSnapshotVmInventory -Server $Server -IncludeGuestIpAddress | ForEach-Object {
+    $incomplete = @{ Hostname = $false; Address = $false }
+    Get-VcfUpgradePrecheckSnapshotVmInventory -Server $Server -IncludeGuestIpAddress -Coverage $incomplete | ForEach-Object {
         $vmId = [String]$_.Id
         if ([String]::IsNullOrWhiteSpace($vmId) -or -not $seenIds.Add($vmId)) {
             throw [InvalidOperationException]::new('Placement VM inventory contains missing or duplicate stable identities.')
         }
+        if ('guest.hostName' -in $_.MissingPaths) { $incomplete.Hostname = $true }
+        if ('guest.ipAddress' -in $_.MissingPaths -or 'guest.net' -in $_.MissingPaths) { $incomplete.Address = $true }
         $keys = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
         $hostname = ([String]$_.ExtensionData.Guest.HostName).TrimEnd('.')
         if ($hostname) { $null = $keys.Add("host:$hostname") }
@@ -632,7 +669,7 @@ function Get-VcfUpgradePrecheckVcenterPlacementInventory {
             $identities[$key].Add($vmId)
         }
     }
-    return [PSCustomObject]@{ VmCount = $seenIds.Count; Identities = $identities }
+    return [PSCustomObject]@{ VmCount = $seenIds.Count; Identities = $identities; Incomplete = $incomplete }
 }
 function Get-VcfUpgradePrecheckVcenterPlacementAppliance {
     <#
@@ -672,16 +709,22 @@ function Get-VcfUpgradePrecheckVcenterPlacementAppliance {
     $keys.Add("host:$identity")
     if ([Net.IPAddress]::TryParse($identity, [Ref]$parsedAddress)) { $keys.Add("ip:$parsedAddress") }
     $matchedItem = [System.Collections.Generic.List[Object]]::new()
+    $incompleteServers = [Collections.Generic.List[String]]::new()
     foreach ($server in @($Servers | Select-Object -Unique)) {
         if (-not $InventoryCache.ContainsKey($server)) {
             Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $server
             $InventoryCache[$server] = Get-VcfUpgradePrecheckVcenterPlacementInventory -Server $server
         }
+        $inventory = $InventoryCache[$server]
+        if ($inventory.Incomplete.PageError -or $inventory.Incomplete.Hostname -or ($parsedAddress -and $inventory.Incomplete.Address)) { $incompleteServers.Add($server) }
         $matchedIds = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
         foreach ($key in $keys) {
             foreach ($vmId in $InventoryCache[$server].Identities[$key]) { $null = $matchedIds.Add($vmId) }
         }
         foreach ($vmId in $matchedIds) { $matchedItem.Add([PSCustomObject]@{ Server = $server; Id = $vmId }) }
+    }
+    if ($matchedItem.Count -lt 2 -and $incompleteServers.Count) {
+        throw [System.InvalidOperationException]::new("Could not verify a unique appliance identity for $VCenterFqdn. VM guest identity inventory was incomplete on $($incompleteServers -join ', ').")
     }
     if ($matchedItem.Count -ne 1) {
         throw [System.InvalidOperationException]::new("Expected one appliance for $VCenterFqdn; found $($matchedItem.Count). Verify guest identity and hosting inventory access.")

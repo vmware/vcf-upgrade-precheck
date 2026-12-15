@@ -63,7 +63,8 @@ function Test-VcfAriaOpsUpgradeHealth {
     foreach ($target in $targets) {
         $fqdn = $target.Fqdn
         if ($target.ConnectError) {
-            New-VcfUpgradePrecheckResult @resultArgs -TargetComponent $fqdn -Status Fail -Exception $target.ConnectError -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @resultArgs -TargetComponent $fqdn -Status Fail -Exception $target.ConnectError -CompletedAt (Get-Date) `
+                -Remediation "Verify network access and the configured Operations credentials for $fqdn, then rerun the check."
             continue
         }
         $credentialInfo = $target.CredentialInfo
@@ -87,17 +88,28 @@ function Test-VcfAriaOpsUpgradeHealth {
                     $health = [String]$service.Health
                     $name = [String]$service.Name
                     $status = 'Pass'
-                    if (-not $health -or -not $name) { $health = 'Unverified' }
-                    if (-not $name) { $name = 'Unnamed service' }
+                    if ([String]::IsNullOrWhiteSpace($health) -or [String]::IsNullOrWhiteSpace($name)) { $health = 'Unverified' }
+                    if ([String]::IsNullOrWhiteSpace($name)) { $name = 'Unnamed service' }
                     if ($health -ne 'OK') { $status = 'Warning' }
-                    [PSCustomObject]@{ Node = $service.Node; Check = $name; State = $health; Status = $status }
+                    $action = ''
+                    if ($health -eq 'Unverified') {
+                        $action = 'Verify the service name and health on this node in Operations self-monitoring. Restore access to service health data, then rerun the check.'
+                    } elseif ($status -eq 'Warning') {
+                        $action = 'Check the alerts and logs for this service in Operations self-monitoring. Resolve the reported fault, then rerun the check.'
+                    }
+                    [PSCustomObject]@{ Node = $service.Node; Check = $name; State = $health; Status = $status; Action = $action }
                 }
             } catch {
-                [PSCustomObject]@{ Node = 'Cluster'; Check = 'Node network evidence'; State = 'Unverified'; Status = 'Fail' }
+                [PSCustomObject]@{ Node = 'Cluster'; Check = 'Node network evidence'; State = 'Unverified'; Status = 'Fail'; Action = 'Verify the node inventory in Operations and restore read access to it, then rerun the check.' }
             }
             Get-VcfUpgradePrecheckOperationsPackageHealthRow -CasaParameter $casa -CredentialInfo $credentialInfo `
                 -AllowInsecureTls:$Context.AllowInsecureTls -Node $nodes -IncludeSizing:($destination -match '^9\.1\.')
         )
+        foreach ($row in $rows) {
+            if (-not $row.PSObject.Properties['Action'] -and -not ($row -is [System.Collections.IDictionary] -and $row.Contains('Action'))) {
+                $row | Add-Member -NotePropertyName Action -NotePropertyValue ''
+            }
+        }
         $status = if ('Fail' -in $rows.Status) { 'Fail' } elseif ('Warning' -in $rows.Status -or 'Skipped' -in $rows.Status) { 'Warning' } else { 'Pass' }
         New-VcfUpgradePrecheckResult @resultArgs -TargetComponent $fqdn -Rows $rows -Status $status -CompletedAt (Get-Date) `
             -Detail 'Checked whether the cluster can install an upgrade package and whether its nodes and Cloud Proxies are ready.'

@@ -51,6 +51,13 @@
     Minimum non-vSAN datastore free percentage; default10.
     .PARAMETER VsanDatastoreFreeThresholdPercent
     Minimum vSAN datastore free percentage; default20.
+    .PARAMETER VmwareToolsMinimumVersionsJson
+    Shared VMware Tools minimum versions as a JSON object keyed by major release family.
+
+    .PARAMETER VmHardwareMinimumVersion
+    Minimum virtual hardware version. Zero uses the bundled ESX 9.1 baseline.
+    .PARAMETER WarnOnE1000Adapters
+    Include E1000 and E1000e adapters in the VM network adapter performance review.
     .PARAMETER VsanHclMaxConcurrentHosts
     Host concurrency forwarded to infrastructure checks.
     .OUTPUTS
@@ -93,7 +100,10 @@ Param (
     [Parameter()] [ValidateRange(1, 999)] [Int]$SnapshotSizeWarningGb = 5,
     [Parameter(Mandatory = $false)] [ValidateNotNullOrEmpty()] [String]$VcfDestinationRelease = 'latest',
     [Parameter(Mandatory = $false)] [ValidateRange(1, 100)] [Int]$VsanDatastoreFreeThresholdPercent = 20,
-    [Parameter(Mandatory = $false)] [ValidateRange(1, 50)] [Int]$VsanHclMaxConcurrentHosts = 10
+    [Parameter(Mandatory = $false)] [ValidateRange(1, 50)] [Int]$VsanHclMaxConcurrentHosts = 10,
+    [Parameter()] [ValidateRange(0, [Int]::MaxValue)] [Int]$VmHardwareMinimumVersion = 0,
+    [Parameter()] [ValidateNotNullOrEmpty()] [String]$VmwareToolsMinimumVersionsJson = '{}',
+    [Parameter()] [Switch]$WarnOnE1000Adapters
 )
 
 if ($env:VCF_UPGRADE_PRECHECK_MEMORY_JOB_GATE) {
@@ -106,6 +116,7 @@ if ($env:VCF_UPGRADE_PRECHECK_MEMORY_JOB_GATE) {
 
 if ($null -ne $PSStyle) { $PSStyle.OutputRendering = 'PlainText' }
 . (Join-Path -Path $PSScriptRoot -ChildPath 'Read-VcfUpgradePrecheckLauncherCredentialInput.ps1')
+$browserLaunch = $env:VCF_UPGRADE_PRECHECK_CREDENTIAL_STDIN -ceq '1'
 $runJson = (Read-VcfUpgradePrecheckLauncherCredentialInput -Name 'VCF_UPGRADE_PRECHECK_VCF9_RUN_JSON')['VCF_UPGRADE_PRECHECK_VCF9_RUN_JSON']
 try {
     if ([String]::IsNullOrWhiteSpace($runJson)) {
@@ -113,6 +124,10 @@ try {
     }
     $runPayload = ConvertFrom-Json -InputObject $runJson -ErrorAction Stop
     $runJson = $null
+    $environmentType = 'VCF9'
+    if ($runPayload.environmentType) { $environmentType = [String]$runPayload.environmentType }
+    $fleetPlanId = [Guid]::Empty
+    if ($runPayload.fleetPlanId) { $fleetPlanId = [Guid]$runPayload.fleetPlanId }
     $managers = @($runPayload.sddcManagers)
     if ($managers.Count -eq 0) {
         throw [System.ArgumentException]::new('VCF 9.0 SDDC Managers are missing.')
@@ -143,6 +158,7 @@ try {
         }
         $fleetManager = [PSCustomObject]@{
             Fqdn = [String]$runPayload.fleetManager.fqdn
+            Username = [String]$runPayload.fleetManager.username
             Password = ConvertTo-SecureString -String ([String]$runPayload.fleetManager.password) -AsPlainText -Force
         }
     }
@@ -172,6 +188,16 @@ try {
             Password = ConvertTo-SecureString -String ([String]$runPayload.automation.password) -AsPlainText -Force
         }
     }
+    $networks = @(foreach ($endpoint in $runPayload.networks) {
+            if ([Uri]::CheckHostName([String]$endpoint.fqdn) -eq [UriHostNameType]::Unknown -or
+                [String]::IsNullOrWhiteSpace([String]$endpoint.username) -or [String]::IsNullOrEmpty([String]$endpoint.password)) {
+                throw [ArgumentException]::new('VCF Operations for Networks credentials are incomplete.')
+            }
+            [PSCustomObject]@{
+                Fqdn = [String]$endpoint.fqdn; Username = [String]$endpoint.username
+                Password = ConvertTo-SecureString -String ([String]$endpoint.password) -AsPlainText -Force
+            }
+        })
     $managementEndpoint=@($runPayload.managementEndpoints | Where-Object { $null -ne $_ } | ForEach-Object { [PSCustomObject]@{Type=[String]$_.type;Fqdn=[String]$_.fqdn} })
     $managers = $null
     $runPayload = $null
@@ -180,6 +206,7 @@ try {
         $modulePath = Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'VcfUpgradePrecheck.psd1'
     }
     Import-Module -Name $modulePath -Force -ErrorAction Stop
+    Initialize-VcfUpgradePrecheckLauncherCertificatePolicy -BrowserLaunch:$browserLaunch
     $checkIds = @($CheckId -split ',' | Where-Object { -not [String]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
     if ($env:VCF_UPGRADE_PRECHECK_DOMAIN_RENDER -ceq $RunId) {
         & (Get-Module -Name VcfUpgradePrecheck) {
@@ -196,9 +223,10 @@ try {
         exit 0
     }
 
-    $results = @(Invoke-VcfUpgradePrecheckVcf9Check -CheckId $checkIds -SddcManager $secureManagers -FleetManager $fleetManager `
-        -Operations $operations -Automation $automation -ManagementEndpoint $managementEndpoint `
+    $results = @(Invoke-VcfUpgradePrecheckVcf9Check -CheckId $checkIds -EnvironmentType $environmentType -FleetPlanId $fleetPlanId -SddcManager $secureManagers -FleetManager $fleetManager `
+        -Operations $operations -Automation $automation -Networks $networks -ManagementEndpoint $managementEndpoint `
         -AriaOpsAlertLookbackDays $AriaOpsAlertLookbackDays `
+        -VmwareToolsMinimumVersions (ConvertFrom-Json -InputObject $VmwareToolsMinimumVersionsJson -ErrorAction Stop) `
         -SnapshotSizeWarningGb $SnapshotSizeWarningGb `
         -SnapshotSizeCriticalGb $SnapshotSizeCriticalGb `
         -SnapshotCountWarning $SnapshotCountWarning `
@@ -209,7 +237,7 @@ try {
         -LicenseWarningPercent $LicenseWarningPercent -LicenseCriticalPercent $LicenseCriticalPercent `
         -LicenseWarningThresholdDays $LicenseWarningThresholdDays `
         -HealthSummaryMaxPollAttempts $HealthSummaryMaxPollAttempts -PreUpgradeCheckSetMaxPollAttempts $PreUpgradeCheckSetMaxPollAttempts `
-        -VsanHclMaxConcurrentHosts $VsanHclMaxConcurrentHosts -VcfDestinationRelease $VcfDestinationRelease `
+        -VmHardwareMinimumVersion $VmHardwareMinimumVersion -WarnOnE1000Adapters:$WarnOnE1000Adapters -VsanHclMaxConcurrentHosts $VsanHclMaxConcurrentHosts -VcfDestinationRelease $VcfDestinationRelease `
         -MemoryWarningThresholdPercent $MemoryWarningThresholdPercent -MemoryCriticalThresholdPercent $MemoryCriticalThresholdPercent `
         -DatastoreFreeThresholdPercent $DatastoreFreeThresholdPercent -VsanDatastoreFreeThresholdPercent $VsanDatastoreFreeThresholdPercent `
         -DisableGuestOsChecks:$DisableGuestOsChecks `
@@ -232,5 +260,6 @@ try {
     $fleetManager = $null
     $operations = $null
     $automation = $null
+    $networks = $null
     $managementEndpoint = $null
 }

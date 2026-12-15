@@ -41,6 +41,7 @@
 # - Checks/Esx/EsxBootStorageHelpers.ps1: read-only boot capacity evidence (loaded by check discovery).
 # - Checks/Nsxt/Test-VcfNsxtManagementClusterHealth.ps1: three cluster-health predicates (loaded by check discovery).
 # - Checks/VCenter/Test-VcfVcenterHostProfileVersion.ps1: read-only profile minimum versions (loaded by check discovery).
+# - Checks/VCenter/Test-VcfVcenterWorkloadDomainClusterFolder.ps1: workload-domain vCenter hosting cluster folder (loaded by check discovery).
 #   Private/Logging.ps1             - Write-LogMessage, log initialization
 #   Private/SecureStringHelpers.ps1 - SecureString <-> plaintext conversion primitives
 #   Private/Models.ps1              - New-VcfUpgradePrecheckResult, New-VcfUpgradePrecheckContext
@@ -67,6 +68,8 @@
 #   Private/VcfFleetManagerHelpers.ps1 - VCF 9.0 Fleet REST connection and product inventory
 #   Private/FleetCertificateHelpers.ps1 - Complete Fleet certificate renewal evidence
 #   Private/CertificateHelpers.ps1 - Credential-free presented HTTPS certificate inspection
+#   Private/Fleet91Scan.ps1         - VCF 9.1 runtime and patch readiness checks
+#   Private/Fleet91NetworksStorage.ps1 - VCF 9.1 Operations for Networks appliance storage
 #   Private/Vcf9Discovery.ps1       - staged VCF 9 Operations and Fleet discovery results
 #   Private/Vcf9SddcScan.ps1        - isolated VCF 9 SDDC Manager check fan-out
 #   Private/Vcf9Extensions.ps1      - partner package execution inside VCF 9 scans
@@ -162,14 +165,18 @@ $privateFiles = @(
     'ComponentClockHelpers.ps1'
     'VcfOperationsTimeHelpers.ps1'
     'VcfOperationsHelpers.ps1'
+    'VcfOperationsLogDiagnostics.ps1'
     'VcfAutomationHealthHelpers.ps1'
     'VcfFleetManagerHelpers.ps1'
     'Fleet91Evidence.ps1'
+    'Fleet91NetworksStorage.ps1'
+    'Fleet91Scan.ps1'
     'Vcf91SourceReadiness.ps1'
     'CertificateHelpers.ps1'
     'FleetCertificateHelpers.ps1'
     'VcfAutomationHelpers.ps1'
     'VcfAutomationScan.ps1'
+    'VcfNetworksScan.ps1'
     'Vcf9Discovery.ps1'
     'Vcf9SddcScan.ps1'
     'Vcf9Extensions.ps1'
@@ -213,7 +220,7 @@ if (Test-Path -LiteralPath $checksPath) {
 
 # Module constants - set once at load time, never mutate.
 $Script:VcfUpgradePrecheckModuleLoaded = $true
-$Script:VcfUpgradePrecheckVersion      = '1.0.0.1022'
+$Script:VcfUpgradePrecheckVersion      = '1.0.0.1023'
 
 # Environment variable that stores the active base directory (set by Initialize-VcfUpgradePrecheck).
 $Script:VCF_UPGRADE_PRECHECK_ENV_VAR     = 'VcfUpgradePrecheckBaseDirectory'
@@ -266,14 +273,17 @@ $Script:CHECK_TOOL_FILE_NAMES = @(
     'vcf_upgrade_precheck_server/extension_validator.py'
     'vcf_upgrade_precheck_server/scale_io.py'
     'vcf_upgrade_precheck_server/json_utils.py'
+    'vcf_upgrade_precheck_server/report_evidence.py'
     'vcf_upgrade_precheck_server/run_recovery.py'
     'vcf_upgrade_precheck_server/domain_execution.py'
     'vcf_upgrade_precheck_server/memory_limits.py'
     'vcf_upgrade_precheck_server/log_scrub.py'
     'vcf_upgrade_precheck_server/logs.py'
     'vcf_upgrade_precheck_server/paths.py'
-    'vcf_upgrade_precheck_server/powershell.py'
+    'vcf_upgrade_precheck_server/workspace_lock.py'
+    'vcf_upgrade_precheck_server/server_process.py'
     'vcf_upgrade_precheck_server/permissions.py'
+    'vcf_upgrade_precheck_server/powershell.py'
     'vcf_upgrade_precheck_server/security_events.py'
     'vcf_upgrade_precheck_server/session_auth.py'
     'vcf_upgrade_precheck_server/sizing.py'

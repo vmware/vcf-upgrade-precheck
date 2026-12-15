@@ -36,8 +36,10 @@ function Get-VcfUpgradePrecheckEsxHostConnectivityDetail {
         Host inventory objects for one vCenter.
         .PARAMETER Context
         Optional run context retaining confirmed host reachability failures.
+        .PARAMETER Server
+        Owning vCenter endpoint.
         .OUTPUTS
-        [Object[]] Per-host objects with ClusterName, HostName, ConnectionState, Status, and Detail.
+        [Object[]] Per-host observations with stable host and cluster IDs when available.
         .EXAMPLE
         Get-VcfUpgradePrecheckEsxHostConnectivityDetail -VMHost $hosts
         .NOTES
@@ -48,12 +50,13 @@ function Get-VcfUpgradePrecheckEsxHostConnectivityDetail {
     [OutputType([Object[]])]
     Param (
         [Parameter()] [PSObject]$Context,
+        [Parameter()] [AllowEmptyString()] [String]$Server,
         [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$VMHost
     )
 
     $reportedFailures = $Context.UnavailableEsxHostFailures
     $hostDetails = foreach ($hostItem in $VMHost) {
-        $responding = Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -VMHost $hostItem
+        $responding = Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $Server -VMHost $hostItem
         $connectionState = [String]$hostItem.ConnectionState
         $detail = ''
         $status = 'Pass'
@@ -62,13 +65,15 @@ function Get-VcfUpgradePrecheckEsxHostConnectivityDetail {
             $detail = "vCenter reports connection state '$connectionState'. Restore host connectivity before proceeding with the upgrade."
             if ([String]::IsNullOrWhiteSpace($connectionState)) { $detail = 'vCenter did not provide a host connection state. Verify host connectivity and rerun this check.' }
             if ($connectionState -in @('Connected', 'Maintenance')) { $detail = "Host was unavailable earlier in this run; current inventory reports '$connectionState'. Rerun this check to reassess connectivity." }
-            if ($null -ne $reportedFailures -and -not $reportedFailures.TryAdd(([String]$hostItem.Name).TrimEnd('.'), $true)) {
+            $key = Get-VcfUpgradePrecheckHostInventoryKey -Server $Server -VMHost $hostItem
+            if ($key -and $null -ne $reportedFailures -and -not $reportedFailures.TryAdd($key, $true)) {
                 $status = 'Skipped'
                 $detail = "Host unavailability was already reported by an earlier check; current inventory connection state is '$connectionState'."
             }
         }
         [PSCustomObject]@{
-            ClusterName = [String]$hostItem.Parent.Name; HostName = [String]$hostItem.Name; ConnectionState = $connectionState
+            ClusterName = [String]$hostItem.Parent.Name; ClusterId = [String]$hostItem.Parent.Id
+            HostName = [String]$hostItem.Name; HostId = [String]$hostItem.Id; ConnectionState = $connectionState
             Status = $status; Detail = $detail
         }
     }
@@ -119,7 +124,7 @@ function Test-VcfEsxHostConnectivity {
             Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vcenterFqdn
             $hosts = @(Get-VcfUpgradePrecheckVMHostInventory -Server $vcenterFqdn)
             if ($hosts.Count -eq 0) { throw [System.InvalidOperationException]::new('No ESX hosts were returned for this vCenter.') }
-            $hostDetails = @(Get-VcfUpgradePrecheckEsxHostConnectivityDetail -Context $Context -VMHost $hosts)
+            $hostDetails = @(Get-VcfUpgradePrecheckEsxHostConnectivityDetail -Context $Context -Server $vcenterFqdn -VMHost $hosts)
             $failedCount = 0
             $skippedCount = 0
             $failureSample = [System.Collections.Generic.List[String]]::new($failureSampleLimit)

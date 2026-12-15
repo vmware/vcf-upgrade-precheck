@@ -32,15 +32,18 @@
     Runs one VCF 9 discovery stage for the local UI server.
     .PARAMETER Stage
     Operations or Fleet.
+    .PARAMETER EnvironmentType
+    VCF9 for VCF 9.0 or VCF9.1 for VCF 9.1.
     .PARAMETER Fqdn
     Target appliance FQDN.
     .PARAMETER Username
-    VCF Operations username. Fleet Manager always uses admin@local.
+    VCF Operations or management VSP username. Fleet Manager 9.0 always uses admin@local.
     .OUTPUTS
     A single JSON object with success and result or error.
 #>
 [CmdletBinding()]
 Param (
+    [Parameter()] [ValidateSet('VCF9', 'VCF9.1')] [String]$EnvironmentType = 'VCF9',
     [Parameter(Mandatory = $true)] [ValidateSet('Operations', 'Fleet')] [String]$Stage,
     [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Fqdn,
     [Parameter(Mandatory = $false)] [String]$Username = ''
@@ -63,9 +66,11 @@ try {
     $allowInsecureTls = $env:VCF_UPGRADE_PRECHECK_ALLOW_INSECURE_TLS -eq 'true'
     if ($Stage -eq 'Operations') {
         $credential = [PSCredential]::new($Username, $password)
-        $result = Invoke-VcfUpgradePrecheckVcf9OperationsDiscovery -Fqdn $Fqdn -Credential $credential -AllowInsecureTls:$allowInsecureTls
+        $result = Invoke-VcfUpgradePrecheckVcf9OperationsDiscovery -Fqdn $Fqdn -Credential $credential -EnvironmentType $EnvironmentType -AllowInsecureTls:$allowInsecureTls
     } else {
-        $result = Invoke-VcfUpgradePrecheckVcf9FleetDiscovery -Fqdn $Fqdn -Password $password -AllowInsecureTls:$allowInsecureTls
+        $fleetParameters = @{ Fqdn = $Fqdn; Password = $password; EnvironmentType = $EnvironmentType; AllowInsecureTls = $allowInsecureTls }
+        if ($Username) { $fleetParameters.Username = $Username }
+        $result = Invoke-VcfUpgradePrecheckVcf9FleetDiscovery @fleetParameters
     }
     @{ success = $true; result = $result } | ConvertTo-Json -Depth 12 -Compress
 } catch {

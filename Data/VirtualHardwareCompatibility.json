@@ -1,0 +1,2064 @@
+{
+  "schemaVersion": 1,
+  "source": "https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/9-1/vsphere-virtual-machine-administration/configuring-virtual-machine-hardware/virtual-machine-compatibility/hardware-features-available-with-virtual-machine-compatibility-levels.html",
+  "hostCompatibilitySource": "https://knowledge.broadcom.com/external/article/312100",
+  "defaultVersion": 4,
+  "minimumScanEsx": "8.0.0",
+  "maximumVerifiedEsxFamily": "9.1",
+  "versions": [
+    {
+      "version": 4,
+      "minimumEsx": "3.0.0"
+    },
+    {
+      "version": 7,
+      "minimumEsx": "4.0.0"
+    },
+    {
+      "version": 8,
+      "minimumEsx": "5.0.0"
+    },
+    {
+      "version": 9,
+      "minimumEsx": "5.1.0"
+    },
+    {
+      "version": 10,
+      "minimumEsx": "5.5.0"
+    },
+    {
+      "version": 11,
+      "minimumEsx": "6.0.0"
+    },
+    {
+      "version": 13,
+      "minimumEsx": "6.5.0"
+    },
+    {
+      "version": 14,
+      "minimumEsx": "6.7.0"
+    },
+    {
+      "version": 15,
+      "minimumEsx": "6.7.2"
+    },
+    {
+      "version": 17,
+      "minimumEsx": "7.0.0"
+    },
+    {
+      "version": 18,
+      "minimumEsx": "7.0.1"
+    },
+    {
+      "version": 19,
+      "minimumEsx": "7.0.2"
+    },
+    {
+      "version": 20,
+      "minimumEsx": "8.0.0"
+    },
+    {
+      "version": 21,
+      "minimumEsx": "8.0.2"
+    },
+    {
+      "version": 22,
+      "minimumEsx": "9.0.0"
+    }
+  ],
+  "features": [
+    {
+      "name": "BIOS firmware",
+      "category": "Compute and platform",
+      "values": {
+        "4": true,
+        "7": true,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      },
+      "notes": [
+        1
+      ]
+    },
+    {
+      "name": "UEFI firmware",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      },
+      "notes": [
+        1
+      ]
+    },
+    {
+      "name": "Secure Boot",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Maximum number of logical processors",
+      "category": "Compute and platform",
+      "values": {
+        "4": 4,
+        "7": 8,
+        "8": 32,
+        "9": 64,
+        "10": 64,
+        "11": 128,
+        "13": 128,
+        "14": 128,
+        "15": 256,
+        "17": 256,
+        "18": 768,
+        "19": 768,
+        "20": 768,
+        "21": 768,
+        "22": 960
+      },
+      "notes": [
+        2
+      ]
+    },
+    {
+      "name": "Maximum number of cores (virtual CPUs) per socket",
+      "category": "Compute and platform",
+      "values": {
+        "4": 1,
+        "7": 8,
+        "8": 32,
+        "9": 64,
+        "10": 64,
+        "11": 64,
+        "13": 64,
+        "14": 64,
+        "15": 64,
+        "17": 64,
+        "18": 64,
+        "19": 64,
+        "20": 256,
+        "21": 256,
+        "22": 960
+      },
+      "notes": [
+        3
+      ]
+    },
+    {
+      "name": "CPU Hot Add support",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Maximum memory (GB)",
+      "category": "Compute and platform",
+      "values": {
+        "4": 64,
+        "7": 256,
+        "8": 1011,
+        "9": 1011,
+        "10": 1011,
+        "11": 4080,
+        "13": 6128,
+        "14": 6128,
+        "15": 6128,
+        "17": 6128,
+        "18": 24560,
+        "19": 24560,
+        "20": 24560,
+        "21": 24560,
+        "22": 24560
+      },
+      "notes": [
+        4
+      ]
+    },
+    {
+      "name": "Memory Hot Add Support",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": true,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Virtual NUMA Topology",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Synthetic Timers",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": true,
+        "21": true,
+        "22": true
+      },
+      "notes": [
+        18
+      ]
+    },
+    {
+      "name": "Maximum PCI passthrough devices",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": 16,
+        "14": 16,
+        "15": 16,
+        "17": 16,
+        "18": 16,
+        "19": 16,
+        "20": {
+          "8.0.0": 32,
+          "8.0.1": 64
+        },
+        "21": 128,
+        "22": 128
+      }
+    },
+    {
+      "name": "Enable passthrough device peer to peer",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": false,
+        "21": false,
+        "22": true
+      }
+    },
+    {
+      "name": "PCI Hot Add support",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Virtual PMC support",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Dynamic DirectPath",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Enhanced DirectPath",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Vendor Device Groups",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Intel Advanced Matrix eXtensions (AMX)",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "AMD SEV-ES",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "AMD SEV-SNP",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": false,
+        "21": false,
+        "22": true
+      }
+    },
+    {
+      "name": "Intel TDX",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": false,
+        "21": false,
+        "22": true
+      }
+    },
+    {
+      "name": "E2E 4KN support - Support for 4KN VMDK and 4KN local drives",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": false,
+        "21": false,
+        "22": true
+      }
+    },
+    {
+      "name": "Virtual Hyperthreading",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Virtual I/O MMU for Intel hosts",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Virtual I/O MMU for AMD hosts",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Virtual I/O MMU for Enhanced DirectPath",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": false,
+        "21": false,
+        "22": true
+      }
+    },
+    {
+      "name": "Virtual SGX device",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Nested virtualization",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      },
+      "notes": [
+        5
+      ]
+    },
+    {
+      "name": "Microsoft VBS for Intel hosts",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Microsoft VBS for AMD hosts",
+      "category": "Compute and platform",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Maximum Serial ports",
+      "category": "Communication Interfaces",
+      "values": {
+        "4": 4,
+        "7": 4,
+        "8": 4,
+        "9": 4,
+        "10": 4,
+        "11": 32,
+        "13": 32,
+        "14": 32,
+        "15": 32,
+        "17": 32,
+        "18": 32,
+        "19": 32,
+        "20": 32,
+        "21": 32,
+        "22": 32
+      }
+    },
+    {
+      "name": "Maximum Parallel ports",
+      "category": "Communication Interfaces",
+      "values": {
+        "4": 3,
+        "7": 3,
+        "8": 3,
+        "9": 3,
+        "10": 3,
+        "11": 3,
+        "13": 3,
+        "14": 3,
+        "15": 3,
+        "17": 3,
+        "18": 3,
+        "19": 3,
+        "20": 3,
+        "21": 3,
+        "22": 3
+      }
+    },
+    {
+      "name": "USB 2.0",
+      "category": "Communication Interfaces",
+      "values": {
+        "4": false,
+        "7": true,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      },
+      "notes": [
+        13
+      ]
+    },
+    {
+      "name": "USB 3.1 SuperSpeed",
+      "category": "Communication Interfaces",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      },
+      "notes": [
+        14
+      ]
+    },
+    {
+      "name": "USB 3.1 SuperSpeedPlus",
+      "category": "Communication Interfaces",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      },
+      "notes": [
+        14
+      ]
+    },
+    {
+      "name": "USB 3.2",
+      "category": "Communication Interfaces",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": false,
+        "21": true,
+        "22": true
+      },
+      "notes": [
+        14
+      ]
+    },
+    {
+      "name": "Maximum USB devices",
+      "category": "Communication Interfaces",
+      "values": {
+        "4": false,
+        "7": null,
+        "8": null,
+        "9": null,
+        "10": null,
+        "11": null,
+        "13": null,
+        "14": null,
+        "15": null,
+        "17": 20,
+        "18": 20,
+        "19": 20,
+        "20": 20,
+        "21": 20,
+        "22": 20
+      }
+    },
+    {
+      "name": "VMCI",
+      "category": "Communication Interfaces",
+      "values": {
+        "4": false,
+        "7": true,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "DataSets Service",
+      "category": "Communication Interfaces",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "vMotion App Notification",
+      "category": "Communication Interfaces",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Maximum NICs",
+      "category": "Networking",
+      "values": {
+        "4": 4,
+        "7": 10,
+        "8": 10,
+        "9": 10,
+        "10": 10,
+        "11": 10,
+        "13": 10,
+        "14": 10,
+        "15": 10,
+        "17": 10,
+        "18": 10,
+        "19": 10,
+        "20": 10,
+        "21": 10,
+        "22": 10
+      }
+    },
+    {
+      "name": "VMXNet3 version",
+      "category": "Networking",
+      "values": {
+        "4": false,
+        "7": 1,
+        "8": 1,
+        "9": 1,
+        "10": 1,
+        "11": 2,
+        "13": 3,
+        "14": 4,
+        "15": 5,
+        "17": 5,
+        "18": 6,
+        "19": 7,
+        "20": 8,
+        "21": 8,
+        "22": 9
+      }
+    },
+    {
+      "name": "VMXNet2 version",
+      "category": "Networking",
+      "values": {
+        "4": true,
+        "7": true,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "VMXNet version",
+      "category": "Networking",
+      "values": {
+        "4": true,
+        "7": true,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "PCNet32",
+      "category": "Networking",
+      "values": {
+        "4": true,
+        "7": true,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      },
+      "notes": [
+        6
+      ]
+    },
+    {
+      "name": "E1000e",
+      "category": "Networking",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "E1000",
+      "category": "Networking",
+      "values": {
+        "4": true,
+        "7": true,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "PVRDMA RoCE versions",
+      "category": "Networking",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": "RoCEv1",
+        "14": "RoCEv1, RoCEv2",
+        "15": "RoCEv1, RoCEv2",
+        "17": "RoCEv1, RoCEv2",
+        "18": "RoCEv1, RoCEv2",
+        "19": "RoCEv1, RoCEv2",
+        "20": "RoCEv2",
+        "21": "RoCEv2",
+        "22": "RoCEv2"
+      }
+    },
+    {
+      "name": "Maximum PVRDMA NICs",
+      "category": "Networking",
+      "values": {
+        "4": null,
+        "7": null,
+        "8": null,
+        "9": null,
+        "10": null,
+        "11": null,
+        "13": 10,
+        "14": 10,
+        "15": 10,
+        "17": 1,
+        "18": 1,
+        "19": 10,
+        "20": 10,
+        "21": 10,
+        "22": 10
+      }
+    },
+    {
+      "name": "PVRDMA native endpoints",
+      "category": "Networking",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      },
+      "notes": [
+        7
+      ]
+    },
+    {
+      "name": "Maximum Floppy Devices",
+      "category": "ATA Storage",
+      "values": {
+        "4": 2,
+        "7": 2,
+        "8": 2,
+        "9": 2,
+        "10": 2,
+        "11": 2,
+        "13": 2,
+        "14": 2,
+        "15": 2,
+        "17": 2,
+        "18": 2,
+        "19": 2,
+        "20": 2,
+        "21": 2,
+        "22": 2
+      }
+    },
+    {
+      "name": "Maximum IDE controllers",
+      "category": "ATA Storage",
+      "values": {
+        "4": 1,
+        "7": 1,
+        "8": 1,
+        "9": 1,
+        "10": 1,
+        "11": 1,
+        "13": 1,
+        "14": 1,
+        "15": 1,
+        "17": 1,
+        "18": 1,
+        "19": 1,
+        "20": 1,
+        "21": 1,
+        "22": 1
+      }
+    },
+    {
+      "name": "Maximum Virtual IDE disks and Virtual IDE CD-ROMs in any combination",
+      "category": "ATA Storage",
+      "values": {
+        "4": 4,
+        "7": 4,
+        "8": 4,
+        "9": 4,
+        "10": 4,
+        "11": 4,
+        "13": 4,
+        "14": 4,
+        "15": 4,
+        "17": 4,
+        "18": 4,
+        "19": 4,
+        "20": 4,
+        "21": 4,
+        "22": 4
+      }
+    },
+    {
+      "name": "Maximum Virtual IDE CD-ROMs",
+      "category": "ATA Storage",
+      "values": {
+        "4": true,
+        "7": true,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Virtual IDE Disks",
+      "category": "ATA Storage",
+      "values": {
+        "4": false,
+        "7": true,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "IDE hot add support",
+      "category": "ATA Storage",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": false,
+        "21": false,
+        "22": false
+      }
+    },
+    {
+      "name": "Maximum disks per Virtual SATA controller",
+      "category": "ATA Storage",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": null,
+        "11": null,
+        "13": null,
+        "14": null,
+        "15": null,
+        "17": 30,
+        "18": 30,
+        "19": 30,
+        "20": 30,
+        "21": 30,
+        "22": 30
+      }
+    },
+    {
+      "name": "Maximum SATA controllers",
+      "category": "ATA Storage",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": 4,
+        "11": 4,
+        "13": 4,
+        "14": 4,
+        "15": 4,
+        "17": 4,
+        "18": 4,
+        "19": 4,
+        "20": 4,
+        "21": 4,
+        "22": 4
+      }
+    },
+    {
+      "name": "Maximum Virtual SCSI disks",
+      "category": "SCSI Storage",
+      "values": {
+        "4": null,
+        "7": null,
+        "8": null,
+        "9": null,
+        "10": null,
+        "11": null,
+        "13": null,
+        "14": null,
+        "15": null,
+        "17": 256,
+        "18": 256,
+        "19": 256,
+        "20": 256,
+        "21": 256,
+        "22": 256
+      }
+    },
+    {
+      "name": "Maximum SCSI controllers",
+      "category": "SCSI Storage",
+      "values": {
+        "4": 4,
+        "7": 4,
+        "8": 4,
+        "9": 4,
+        "10": 4,
+        "11": 4,
+        "13": 4,
+        "14": 4,
+        "15": 4,
+        "17": 4,
+        "18": 4,
+        "19": 4,
+        "20": 4,
+        "21": 4,
+        "22": 4
+      },
+      "notes": [
+        12
+      ]
+    },
+    {
+      "name": "Maximum disks per VMware Paravirtual SCSI controllers",
+      "category": "SCSI Storage",
+      "values": {
+        "4": false,
+        "7": null,
+        "8": null,
+        "9": null,
+        "10": null,
+        "11": null,
+        "13": null,
+        "14": null,
+        "15": null,
+        "17": 64,
+        "18": 64,
+        "19": 64,
+        "20": 64,
+        "21": 64,
+        "22": 64
+      }
+    },
+    {
+      "name": "Maximum disks per LSI Logic SAS SCSI controllers",
+      "category": "SCSI Storage",
+      "values": {
+        "4": false,
+        "7": null,
+        "8": null,
+        "9": null,
+        "10": null,
+        "11": null,
+        "13": null,
+        "14": null,
+        "15": null,
+        "17": 15,
+        "18": 15,
+        "19": 15,
+        "20": 15,
+        "21": 15,
+        "22": 15
+      }
+    },
+    {
+      "name": "Maximum disks per LSI Logic SCSI controllers",
+      "category": "SCSI Storage",
+      "values": {
+        "4": null,
+        "7": null,
+        "8": null,
+        "9": null,
+        "10": null,
+        "11": null,
+        "13": null,
+        "14": null,
+        "15": null,
+        "17": 15,
+        "18": 15,
+        "19": 15,
+        "20": 15,
+        "21": 15,
+        "22": 15
+      }
+    },
+    {
+      "name": "Maximum disks per Bus Logic SCSI controllers",
+      "category": "SCSI Storage",
+      "values": {
+        "4": null,
+        "7": null,
+        "8": null,
+        "9": null,
+        "10": null,
+        "11": null,
+        "13": null,
+        "14": null,
+        "15": null,
+        "17": 15,
+        "18": 15,
+        "19": 15,
+        "20": 15,
+        "21": 15,
+        "22": 15
+      }
+    },
+    {
+      "name": "SCSI passthrough support",
+      "category": "SCSI Storage",
+      "values": {
+        "4": true,
+        "7": true,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "SCSI hot add support",
+      "category": "SCSI Storage",
+      "values": {
+        "4": true,
+        "7": true,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "SCSI Read only support",
+      "category": "SCSI Storage",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": false,
+        "18": false,
+        "19": false,
+        "20": false,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Maximum Virtual NVMe disks",
+      "category": "NVMe Storage",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": 60,
+        "14": 60,
+        "15": 60,
+        "17": 60,
+        "18": 60,
+        "19": 60,
+        "20": 60,
+        "21": 256,
+        "22": 256
+      }
+    },
+    {
+      "name": "Maximum NVMe controllers",
+      "category": "NVMe Storage",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": 4,
+        "14": 4,
+        "15": 4,
+        "17": 4,
+        "18": 4,
+        "19": 4,
+        "20": 4,
+        "21": 4,
+        "22": 4
+      }
+    },
+    {
+      "name": "Maximum NVMe disks per controller",
+      "category": "NVMe Storage",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": 15,
+        "14": 15,
+        "15": 15,
+        "17": 15,
+        "18": 15,
+        "19": 15,
+        "20": 15,
+        "21": 64,
+        "22": 64
+      }
+    },
+    {
+      "name": "NVMe version",
+      "category": "NVMe Storage",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": "1.0e",
+        "14": "1.0e",
+        "15": "1.0e",
+        "17": "1.0e",
+        "18": "1.0e",
+        "19": "1.3c",
+        "20": "1.3c",
+        "21": "1.3c",
+        "22": "1.4"
+      },
+      "notes": [
+        8,
+        10,
+        11,
+        19
+      ]
+    },
+    {
+      "name": "Maximum Virtual disk size",
+      "category": "Virtual Disk",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": null,
+        "14": null,
+        "15": null,
+        "17": "62 TB",
+        "18": "62 TB",
+        "19": "62 TB",
+        "20": "62 TB",
+        "21": "62 TB",
+        "22": "62 TB"
+      }
+    },
+    {
+      "name": "Maximum redo log depth",
+      "category": "Virtual Disk",
+      "values": {
+        "4": 255,
+        "7": 255,
+        "8": 255,
+        "9": 255,
+        "10": 255,
+        "11": 255,
+        "13": 255,
+        "14": 255,
+        "15": 255,
+        "17": 255,
+        "18": 255,
+        "19": 255,
+        "20": 255,
+        "21": 255,
+        "22": 255
+      }
+    },
+    {
+      "name": "Maximum snapshot levels",
+      "category": "Snapshots",
+      "values": {
+        "4": 32,
+        "7": 32,
+        "8": 32,
+        "9": 32,
+        "10": 32,
+        "11": 32,
+        "13": 32,
+        "14": 32,
+        "15": 32,
+        "17": 32,
+        "18": 32,
+        "19": 32,
+        "20": 32,
+        "21": 32,
+        "22": 32
+      },
+      "notes": [
+        16
+      ]
+    },
+    {
+      "name": "Maximum total snapshots",
+      "category": "Snapshots",
+      "values": {
+        "4": "optional",
+        "7": "optional",
+        "8": "optional",
+        "9": "optional",
+        "10": "optional",
+        "11": "optional",
+        "13": "optional",
+        "14": "optional",
+        "15": "optional",
+        "17": "optional",
+        "18": "optional",
+        "19": "optional",
+        "20": "optional",
+        "21": "optional",
+        "22": "optional"
+      },
+      "notes": [
+        17
+      ]
+    },
+    {
+      "name": "Virtual PMEM disks support",
+      "category": "Persistent Memory",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Maximum NVDIMM controllers",
+      "category": "Persistent Memory",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": 1,
+        "15": 1,
+        "17": 1,
+        "18": 1,
+        "19": 1,
+        "20": 1,
+        "21": 1,
+        "22": 1
+      }
+    },
+    {
+      "name": "Maximum NVDIMM devices",
+      "category": "Persistent Memory",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": 64,
+        "15": 64,
+        "17": 64,
+        "18": 64,
+        "19": 64,
+        "20": 64,
+        "21": 64,
+        "22": 64
+      }
+    },
+    {
+      "name": "Maximum vGPUs",
+      "category": "Graphics",
+      "values": {
+        "4": false,
+        "7": null,
+        "8": null,
+        "9": null,
+        "10": null,
+        "11": null,
+        "13": 4,
+        "14": 4,
+        "15": 4,
+        "17": 4,
+        "18": 4,
+        "19": 4,
+        "20": 8,
+        "21": 16,
+        "22": 16
+      }
+    },
+    {
+      "name": "Maximum SVGA displays",
+      "category": "Graphics",
+      "values": {
+        "4": 1,
+        "7": 10,
+        "8": 10,
+        "9": 10,
+        "10": 10,
+        "11": 10,
+        "13": 10,
+        "14": 10,
+        "15": 10,
+        "17": 10,
+        "18": 10,
+        "19": 10,
+        "20": 10,
+        "21": 10,
+        "22": 10
+      }
+    },
+    {
+      "name": "Maximum video memory (MB)",
+      "category": "Graphics",
+      "values": {
+        "4": 128,
+        "7": 128,
+        "8": 128,
+        "9": 512,
+        "10": 512,
+        "11": 128,
+        "13": 128,
+        "14": 128,
+        "15": 128,
+        "17": 128,
+        "18": 256,
+        "19": 256,
+        "20": 256,
+        "21": 256,
+        "22": 256
+      }
+    },
+    {
+      "name": "Maximum 3D graphics memory (GB)",
+      "category": "Graphics",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": 2,
+        "13": 2,
+        "14": 2,
+        "15": 2,
+        "17": 4,
+        "18": 8,
+        "19": 8,
+        "20": 8,
+        "21": 8,
+        "22": 8
+      }
+    },
+    {
+      "name": "SVGA 3D hardware acceleration",
+      "category": "Graphics",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "WDDM version",
+      "category": "Graphics",
+      "values": {
+        "4": false,
+        "7": "1.0",
+        "8": "1.0",
+        "9": "1.0",
+        "10": "1.0",
+        "11": "1.0",
+        "13": "1.0",
+        "14": "1.0",
+        "15": "1.0",
+        "17": "1.1",
+        "18": "1.1",
+        "19": "1.1",
+        "20": "1.2",
+        "21": "1.2",
+        "22": "1.2"
+      }
+    },
+    {
+      "name": "Direct3D version",
+      "category": "Graphics",
+      "values": {
+        "4": false,
+        "7": "9.x",
+        "8": "9.x",
+        "9": "9.x",
+        "10": "9.x",
+        "11": "9.x",
+        "13": "10.0",
+        "14": "10.0",
+        "15": "10.0",
+        "17": "10.1",
+        "18": "10.1",
+        "19": "11.0",
+        "20": "11.0",
+        "21": "11.0",
+        "22": "11.0"
+      },
+      "notes": [
+        9,
+        15
+      ]
+    },
+    {
+      "name": "OpenGL version",
+      "category": "Graphics",
+      "values": {
+        "4": null,
+        "7": null,
+        "8": null,
+        "9": null,
+        "10": null,
+        "11": null,
+        "13": "3.3",
+        "14": "3.3",
+        "15": "3.3",
+        "17": "3.3",
+        "18": "3.3",
+        "19": "4.0",
+        "20": "4.3",
+        "21": "4.3",
+        "22": "4.3"
+      },
+      "notes": [
+        15
+      ]
+    },
+    {
+      "name": "Memory ballooning",
+      "category": "Other Virtual Devices",
+      "values": {
+        "4": true,
+        "7": true,
+        "8": true,
+        "9": true,
+        "10": true,
+        "11": true,
+        "13": true,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Virtual TPM 2.0",
+      "category": "Other Virtual Devices",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": true,
+        "15": true,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Virtual Precision Clock device",
+      "category": "Other Virtual Devices",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    },
+    {
+      "name": "Virtual Watchdog Timer device",
+      "category": "Other Virtual Devices",
+      "values": {
+        "4": false,
+        "7": false,
+        "8": false,
+        "9": false,
+        "10": false,
+        "11": false,
+        "13": false,
+        "14": false,
+        "15": false,
+        "17": true,
+        "18": true,
+        "19": true,
+        "20": true,
+        "21": true,
+        "22": true
+      }
+    }
+  ],
+  "notes": {
+    "1": "The guest OS and compatibility level determine the default firmware. Choose a different supported firmware before installing the guest OS. Firmware versions are documented in KB 313364.",
+    "2": "More than 128 logical processors requires UEFI.",
+    "3": "More than 64 virtual CPUs per socket requires UEFI.",
+    "4": "More than 6 TB of virtual memory requires UEFI.",
+    "5": "See KB 313547 for nested virtualization support limits.",
+    "6": "Supported only on 32-bit VMs.",
+    "7": "PVRDMA native endpoints at hardware version 18 cannot use vMotion.",
+    "8": "Windows VMs at hardware version 20 default to NVMe 1.0e.",
+    "9": "Direct3D on Windows requires the VMware WDDM driver.",
+    "10": "Windows VMs at hardware versions 19 and 20 default to an NVMe 1.0 controller.",
+    "11": "At hardware version 21, Windows Server 2022 and Windows 11 or newer default to NVMe 1.3c.",
+    "12": "The four SCSI controllers can use a mix of PVSCSI, LSI, and BusLogic.",
+    "13": "Selecting USB 2.0 adds UHCI for USB 1.x and EHCI for USB 2.0.",
+    "14": "A VM can have one USB 3.x controller alongside an additional USB 2.0 controller.",
+    "15": "Direct3D 11.0 and OpenGL 4.0 or newer require available host graphics hardware to power on.",
+    "16": "The maximum snapshot depth is 32 for up to 184 virtual disks, 17 for 185 to 256 disks, and 3 above 256 disks.",
+    "17": "Use snapshot.maxSnapshots to impose a total snapshot limit. The default is unlimited.",
+    "18": "Synthetic timers require Windows 10 or newer.",
+    "19": "Hardware version 22 and newer supports NVMe 1.4."
+  },
+  "upgradeGuidance": {
+    "text": "Upgrade VM hardware only when you need a newer feature or must meet a security requirement. Security compliance may require a newer version to expose CPU flags that help the guest mitigate known vulnerabilities. A hardware upgrade changes the virtual devices presented to the guest. Verify that the guest OS can handle the change before upgrading.",
+    "links": [
+      {
+        "label": "vSphere Configuration Hardening Guide",
+        "url": "https://knowledge.broadcom.com/external/article/396963"
+      },
+      {
+        "label": "Upgrade virtual machine hardware (KB 1010675)",
+        "url": "https://knowledge.broadcom.com/external/article/315390/upgrading-a-virtual-machine-to-the-lates.html"
+      },
+      {
+        "label": "Upgrading the virtual hardware (KB 315655)",
+        "url": "https://knowledge.broadcom.com/external/article/315655/virtual-machine-hardware-versions.html"
+      }
+    ]
+  }
+}

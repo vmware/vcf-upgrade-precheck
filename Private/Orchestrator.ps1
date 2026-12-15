@@ -147,6 +147,7 @@ function Resolve-VcfUpgradePrecheckWarningThresholdOverride {
         'aria_automation_root_password_expiration' = 'Password'
         'sddc_certificate_expiration'              = 'Certificate'
         'vcf_management_https_certificate'        = 'Certificate'
+        'fleet91_certificate_inventory'           = 'Certificate'
         'vcf_automation_certificate_expiration'    = 'Certificate'
         'nsxt_certificate_expiration'               = 'Certificate'
         'vcenter_verify_certificate_expirationdate' = 'Certificate'
@@ -670,6 +671,21 @@ function Test-VcfUpgradePrecheckAriaEndpointCredential {
             continue
         }
 
+        if ($EndpointType -eq 'AriaAutomation') {
+            $connectionError = $null
+            if ((Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $probe.ErrorMessage) -eq 'ServiceUnavailable') {
+                $connectionError = $probe.ErrorMessage
+            } elseif ($probe.ErrorMessage -match '^Failed to connect to Aria Automation ') {
+                $connectionError = "Could not connect to Aria Automation at $label. Check network connectivity and the engine log."
+            }
+            if ($connectionError) {
+                Write-LogMessage -Type WARNING -Message $connectionError
+                $failures.Add($connectionError)
+                & $reportPhase $reachabilityPhase 'pass' $null
+                & $reportPhase $authenticationPhase 'fail' $connectionError
+                continue
+            }
+        }
         Write-LogMessage -Type WARNING -Message "Authentication failed: $displayName `"$label`" - $($probe.ErrorMessage)"
         if ($probe.ErrorMessage -match 'Could not reach.*on port \d+') {
             $reachabilityError = "$displayName (`"$label`") is not reachable on port $($typeInfo.Port). Check VPN/network connectivity, firewall rules, and DNS resolution."
@@ -781,16 +797,17 @@ function Get-VcfUpgradePrecheckAriaRootValidationPlan {
     )
 
     $plan = [System.Collections.Generic.List[Object]]::new()
-    $componentByVmName = Get-VcfUpgradePrecheckAriaComponentByVmName -GuestOsEndpointEntries $GuestOsEndpointEntries
     $vcenterFqdns = @($GuestOsEndpointEntries | ForEach-Object { $_.VCenterFqdn } | Where-Object { $_ } | Select-Object -Unique)
     foreach ($vcenterFqdn in $vcenterFqdns) {
         $userEntry = $VCenterCredentialEntries | Where-Object { $_.Fqdn -eq $vcenterFqdn -and $_.CredentialType -eq 'vCenterUser' } | Select-Object -First 1
         $rootEntries = @($VCenterCredentialEntries | Where-Object { $_.Fqdn -eq $vcenterFqdn -and $_.CredentialType -eq 'vCenterRoot' })
-        $vmNames = @($GuestOsEndpointEntries | Where-Object { $_.VCenterFqdn -eq $vcenterFqdn } | ForEach-Object { $_.VmNames } | Where-Object { $_ } | Select-Object -Unique)
+        $inventory = @($GuestOsEndpointEntries | Where-Object { $_.VCenterFqdn -eq $vcenterFqdn })
+        $vmNames = @($inventory | ForEach-Object { $_.VmNames } | Where-Object { $_ } | Select-Object -Unique)
         if (-not $userEntry -or $rootEntries.Count -eq 0 -or $vmNames.Count -eq 0) {
             Write-LogMessage -Type DEBUG -Message "Skipping Aria appliance root credential validation for vCenter `"$vcenterFqdn`" - vCenter login, root password, or VM name(s) not supplied."
             continue
         }
+        $componentByVmName = Get-VcfUpgradePrecheckAriaComponentByVmName -GuestOsEndpointEntries $inventory
         $plan.Add([PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; UserEntry = $userEntry; RootEntries = $rootEntries; VmNames = $vmNames; ComponentByVmName = $componentByVmName })
     }
 
@@ -908,6 +925,7 @@ function Get-VcfUpgradePrecheckAriaGuestOsProbeFailureMessage {
     }
     switch ($ProbeResult.ErrorCategory) {
         'VmNotFound' { return "$applianceLabel was not found in vCenter `"$VCenterFqdn`". Verify the appliance VM name in the Aria configuration and the vCenter that hosts it." }
+        'VmAmbiguous' { return "Multiple VMs match $applianceLabel in vCenter `"$VCenterFqdn`". Configure a unique inventory name for the appliance." }
         'ToolsNotRunning' { return "VMware Tools is unavailable on $applianceLabel in vCenter `"$VCenterFqdn`". Check that the VM is powered on and VMware Tools is running. $detail".Trim() }
         'GuestAuthenticationFailed' { return "Guest OS login failed for $applianceLabel in vCenter `"$VCenterFqdn`". Check the `"$($ProbeResult.UserName)`" password for this appliance.$sharedPasswordGuidance" }
         'TlsConnectionFailed' { return "$applianceLabel (vCenter `"$VCenterFqdn`"): $(Get-VcfUpgradePrecheckGuestOpsTlsFailureMessage -Detail $detail -ApplianceLabel $applianceLabel)" }
@@ -972,7 +990,7 @@ function Test-VcfUpgradePrecheckAriaApplianceRootCredential {
             Connect-VcfUpgradePrecheckAriaVCenterForValidation -Context $Context -Fqdn $vcenterFqdn -UserEntry $vcenterPlan.UserEntry -ConnectivityTimeoutSeconds $ConnectivityTimeoutSeconds
         } catch {
             Write-LogMessage -Type WARNING -Message "Could not connect to Aria vCenter `"$vcenterFqdn`" for root credential validation: $($_.Exception.Message)"
-            $connectError = "Could not connect to vCenter `"$vcenterFqdn`". Verify the vCenter FQDN and login supplied for this Aria component."
+            $connectError = "Could not connect to vCenter `"$vcenterFqdn`" to check $($vcenterPlan.VmNames -join ', '). Verify the vCenter FQDN and login."
             $failures.Add($connectError)
             & $reportPhase $phaseName 'fail' $connectError
             continue
@@ -1005,7 +1023,7 @@ function Test-VcfUpgradePrecheckAriaApplianceRootCredential {
         }
         foreach ($probeResult in $probeResults) {
             if ($probeResult.Success) {
-                Write-LogMessage -Type INFO -Message "Authentication successful: $(Get-VcfUpgradePrecheckAriaApplianceLabel -VmName $probeResult.VmName -ComponentByVmName $vcenterPlan.ComponentByVmName) as `"root`" via vCenter `"$vcenterFqdn`"."
+                Write-LogMessage -Type INFO -Message "Authentication successful: $(Get-VcfUpgradePrecheckAriaApplianceLabel -VmName $probeResult.VmName -ComponentByVmName $vcenterPlan.ComponentByVmName) as `"$($probeResult.UserName)`" via vCenter `"$vcenterFqdn`"."
             } else {
                 $probeErrorText = $probeResult.ErrorMessage
                 if ($probeResult.ErrorCategory -eq 'TlsConnectionFailed') { $probeErrorText = Get-VcfUpgradePrecheckGuestOpsTlsFailureMessage -Detail $probeResult.ErrorMessage }
@@ -1102,6 +1120,7 @@ function Invoke-VcfUpgradePrecheckVSphereCredentialValidation {
         Seeds a run context from the supplied credentials, runs Test-VcfUpgradePrecheckVSphereCredential and
         returns the phase list plus the overall outcome, so the browser's credential stepper can
         show vCenter, root and NSX Manager outcomes the same way it does for an SDDC Manager.
+        When supplied, the destination SDDC Manager credential is verified with an isolated sign-in.
         When Aria credentials are supplied, Test-VcfUpgradePrecheckAriaCredential then adds the Aria API
         login and appliance root password outcomes. Connections opened for the check are closed
         before returning.
@@ -1127,6 +1146,12 @@ function Invoke-VcfUpgradePrecheckVSphereCredentialValidation {
         .PARAMETER NsxManagerPassword
         NSX Manager password, required with NsxManagerFqdn.
 
+        .PARAMETER ImportSddcManagerFqdn
+        Optional destination SDDC Manager FQDN for vSphere Import.
+
+        .PARAMETER ImportSddcManagerCredential
+        Destination SDDC Manager credential, required with ImportSddcManagerFqdn.
+
         .PARAMETER AriaEndpointCredentials
         Optional hashtable keyed by AriaOperations, AriaAutomation, AriaOpsForLogs and
         AriaOpsForNetworks, each holding objects with Fqdn, Username and a plain-text Password.
@@ -1138,7 +1163,7 @@ function Invoke-VcfUpgradePrecheckVSphereCredentialValidation {
         Optional Aria appliance VM names per vCenter (VCenterFqdn, VmNames).
 
         .PARAMETER ConnectivityTimeoutSeconds
-        Maximum time to wait for each Aria TCP reachability pre-flight check.
+        Maximum time to wait for each destination or Aria TCP reachability check.
 
         .PARAMETER OnPhase
         Optional script block invoked as (Name, Status, ErrorMessage) whenever a phase changes.
@@ -1161,6 +1186,8 @@ function Invoke-VcfUpgradePrecheckVSphereCredentialValidation {
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$NsxManagerFqdn = '',
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$NsxManagerUser = '',
         [Parameter(Mandatory = $false)] [AllowNull()] [SecureString]$NsxManagerPassword = $null,
+        [Parameter(Mandatory = $false)] [String]$ImportSddcManagerFqdn = '',
+        [Parameter(Mandatory = $false)] [PSCredential]$ImportSddcManagerCredential,
         [Parameter(Mandatory = $false)] [Hashtable]$AriaEndpointCredentials = @{},
         [Parameter(Mandatory = $false)] [Object[]]$AriaVCenterCredentialEntries = @(),
         [Parameter(Mandatory = $false)] [Object[]]$AriaGuestOsEndpointEntries = @(),
@@ -1188,6 +1215,38 @@ function Invoke-VcfUpgradePrecheckVSphereCredentialValidation {
         Initialize-VcfUpgradePrecheckVSphereRun -Context $context -VCenterFqdn $VCenterFqdn -VCenterUser $VCenterUser -VCenterPassword $VCenterPassword `
             -VCenterRootPassword $VCenterRootPassword -NsxManagerFqdn $NsxManagerFqdn -NsxManagerUser $NsxManagerUser -NsxManagerPassword $NsxManagerPassword
         $failures = @(Test-VcfUpgradePrecheckVSphereCredential -Context $context -OnPhase $recordPhase)
+        if ($ImportSddcManagerFqdn -or $ImportSddcManagerCredential) {
+            if (-not $ImportSddcManagerFqdn -or -not $ImportSddcManagerCredential) {
+                throw [System.ArgumentException]::new('The destination SDDC Manager FQDN and credential are required together.')
+            }
+            $phaseName = "Destination SDDC Manager Authentication ($ImportSddcManagerFqdn)"
+            & $recordPhase $phaseName 'running' $null
+            $connect = {
+                $manager = Connect-VcfSddcManagerServer -Server $ImportSddcManagerFqdn -Credential $ImportSddcManagerCredential -NotDefault `
+                    -IgnoreInvalidCertificate:($context.AllowInsecureTls -eq $true) -ErrorAction Stop
+                if (-not $manager) {
+                    throw [System.InvalidOperationException]::new('The destination SDDC Manager did not return a session.')
+                }
+                try {
+                    Disconnect-VcfSddcManagerServer -Server $manager -Force -ErrorAction Stop
+                } catch {
+                    Write-LogMessage -Type WARNING -Message "Could not close the destination SDDC Manager session for `"$ImportSddcManagerFqdn`"."
+                }
+            }
+            $probe = Invoke-VcfUpgradePrecheckEndpointCredentialProbe -Name 'Destination SDDC Manager' -Fqdn $ImportSddcManagerFqdn `
+                -Connect $connect -TimeoutSeconds ([Math]::Min($ConnectivityTimeoutSeconds, 300))
+            $message = Format-VcfUpgradePrecheckCredentialProbeMessage -Result $probe -Username $ImportSddcManagerCredential.UserName
+            if ($probe.Status -eq 'success') {
+                & $recordPhase $phaseName 'pass' $null
+                Write-LogMessage -Type INFO -Message $message
+            } else {
+                if ($probe.Status -eq 'authentication failed') {
+                    $message += ' Verify the username and password, then retry.'
+                }
+                & $recordPhase $phaseName 'fail' $message
+                $failures += $message
+            }
+        }
         $failures += @(Test-VcfUpgradePrecheckAriaCredential -Context $context -EndpointCredentials $AriaEndpointCredentials `
             -VCenterCredentialEntries $AriaVCenterCredentialEntries -GuestOsEndpointEntries $AriaGuestOsEndpointEntries `
             -ConnectivityTimeoutSeconds $ConnectivityTimeoutSeconds -OnPhase $recordPhase)
@@ -1226,6 +1285,10 @@ function Resolve-VcfUpgradePrecheckAriaManagementVCenterReference {
     $cacheKey = $managementFqdn.ToLowerInvariant()
     foreach ($endpoint in $referencingEndpoints) {
         $endpoint.VCenterFqdn = $managementFqdn
+    }
+    foreach ($key in @($Context.AriaOpsCollectorVmNames.Keys | Where-Object { $_ -and $_.StartsWith("$reference|", [StringComparison]::OrdinalIgnoreCase) })) {
+        $Context.AriaOpsCollectorVmNames[$cacheKey + $key.Substring($reference.Length)] = $true
+        $Context.AriaOpsCollectorVmNames.Remove($key)
     }
     if ($Context.AriaOnlyVCenterFqdns) {
         $Context.AriaOnlyVCenterFqdns.Remove($reference)
@@ -1307,7 +1370,7 @@ function Register-VcfUpgradePrecheckAriaVCenterCredential {
 function Initialize-VcfUpgradePrecheckEnvironmentEndpoint {
     <#
         .SYNOPSIS
-        Loads a saved environment's migration path and standalone Aria/vIDM endpoints into the run context.
+        Loads the saved environment's migration path and standalone endpoints.
 
         .DESCRIPTION
         Standalone Aria Operations, Aria Automation, Aria Operations for Logs, Aria Operations for
@@ -1323,6 +1386,7 @@ function Initialize-VcfUpgradePrecheckEnvironmentEndpoint {
         .OUTPUTS
         [Bool] $true when the matched environment enables root credential (guest OS) checks.
     #>
+
     [CmdletBinding()]
     [OutputType([Bool])]
     Param (
@@ -1346,6 +1410,12 @@ function Initialize-VcfUpgradePrecheckEnvironmentEndpoint {
             if (-not $resolvedEndpoint.VCenterFqdn) { continue }
             foreach ($vmName in @($configuredEndpoint.VmNamesCloudProxies | Where-Object { $_ })) {
                 $Context.AriaOpsCollectorVmNames["$($resolvedEndpoint.VCenterFqdn.ToLowerInvariant())|$($vmName.ToLowerInvariant())"] = $true
+            }
+            foreach ($group in $resolvedEndpoint.ProxyVCenterGroups) {
+                $vCenterKey = $group.VCenterFqdn.ToLowerInvariant()
+                foreach ($vmName in $group.VmNames) {
+                    $Context.AriaOpsCollectorVmNames["$vCenterKey|$($vmName.ToLowerInvariant())"] = $true
+                }
             }
         }
     }
@@ -1492,13 +1562,16 @@ function Invoke-VcfUpgradePrecheck {
         Explicit path to settings.json. When omitted, resolved from $env:VcfUpgradePrecheckBaseDirectory.
 
         .PARAMETER SddcManagerFqdn
-        Explicit SDDC Manager FQDN, overriding settings.json/interactive prompt.
+        Explicit SDDC Manager FQDN, overriding settings.json or interactive prompts.
+        For a saved vSphere Import environment, supply the destination SDDC Manager FQDN.
 
         .PARAMETER SddcManagerUser
-        Explicit SDDC Manager username, overriding settings.json/interactive prompt.
+        Explicit SDDC Manager username, overriding settings.json or interactive prompts.
+        For a vSphere Import destination, the account must be able to read the management domain PSC credential and cluster network inventory.
 
         .PARAMETER SddcManagerPassword
-        Explicit SDDC Manager password as a SecureString. When omitted, the operator is prompted.
+        Explicit SDDC Manager password as a SecureString. VCF 5 scans prompt when omitted.
+        For a vSphere Import destination, provide the FQDN, username, and password together.
 
         .PARAMETER SddcManagerRootPassword
         Explicit SDDC Manager appliance root/OS password as a SecureString, for the checks that use
@@ -1622,6 +1695,13 @@ function Invoke-VcfUpgradePrecheck {
         .PARAMETER SnapshotAgeCriticalHours
         Oldest snapshot age critical limit in hours (default 168).
 
+        .PARAMETER VmwareToolsMinimumVersions
+        Shared VMware Tools minimum versions keyed by major release family.
+        .PARAMETER VmHardwareMinimumVersion
+        Minimum virtual hardware version. Zero uses the bundled ESX 9.1 baseline.
+        .PARAMETER WarnOnE1000Adapters
+        Include E1000 and E1000e adapters in the VM network adapter performance review.
+
         .PARAMETER AriaOpsAlertLookbackDays
         Aria Operations Open Alerts only evaluates alerts that started within this many days, and
         NSX Manager Open Alarms only evaluates alarms last reported within this many days.
@@ -1711,7 +1791,10 @@ function Invoke-VcfUpgradePrecheck {
         [Parameter(Mandatory = $false)] [Object[]]$AriaOpsForLogsEndpointCredentials = @(),
         [Parameter(Mandatory = $false)] [Object[]]$AriaOpsForNetworksEndpointCredentials = @(),
         [Parameter(Mandatory = $false)] [Object[]]$VidmEndpointCredentials = @(),
-        [Parameter(Mandatory = $false)] [Object[]]$AriaVCenterCredentials = @()
+        [Parameter(Mandatory = $false)] [Object[]]$AriaVCenterCredentials = @(),
+        [Parameter()] [ValidateRange(0, [Int]::MaxValue)] [Int]$VmHardwareMinimumVersion = 0,
+        [Parameter()] [AllowNull()] [PSObject]$VmwareToolsMinimumVersions,
+        [Parameter()] [Switch]$WarnOnE1000Adapters
     )
 
     # PowerCLI cmdlets (Invoke-VMScript in particular) render their own Write-Progress records as
@@ -1794,6 +1877,7 @@ function Invoke-VcfUpgradePrecheck {
         Get-VcfUpgradePrecheckCredential -Settings $settings -SddcManagerFqdn $SddcManagerFqdn -SddcManagerUser $SddcManagerUser -SddcManagerPassword $SddcManagerPassword
     }
     $Context = New-VcfUpgradePrecheckContext -Settings $settings
+    $Context.VmwareToolsMinimumVersions = $VmwareToolsMinimumVersions
     $Context.AllowInsecureTls = $allowInsecureTls
     $Context.SelectedDomains = $Domain
     $Context.OutputPath = $resolvedOutputPath
@@ -1817,6 +1901,10 @@ function Invoke-VcfUpgradePrecheck {
 
     Register-VcfUpgradePrecheckAriaVCenterCredential -Context $Context -Entry $AriaVCenterCredentials
     $guestOsEnabled = Initialize-VcfUpgradePrecheckEnvironmentEndpoint -Context $Context -EnvironmentName $EnvironmentName
+    if ($isVSphereRun -and $Context.MigrationPath -eq 'Import' -and $SddcManagerFqdn -and $SddcManagerUser -and $SddcManagerPassword) {
+        $Context.ImportSddcManagerFqdn = $SddcManagerFqdn
+        $Context.ImportSddcManagerCredential = [PSCredential]::new($SddcManagerUser, $SddcManagerPassword)
+    }
     Resolve-VcfUpgradePrecheckStandaloneEndpointCredential -Context $Context -PreSuppliedCredential @{
         AriaOpsEndpoints            = $AriaOpsEndpointCredentials
         AriaAutomationEndpoints     = $AriaAutomationEndpointCredentials
@@ -1850,7 +1938,7 @@ function Invoke-VcfUpgradePrecheck {
         $connectionFailed = $false
         try {
             if ($isVSphereRun) {
-                Write-LogMessage -Type INFO -Message "vSphere run: checks connect to vCenter `"$VCenterFqdn`" directly (no SDDC Manager)."
+                Write-LogMessage -Type INFO -Message "vSphere run: checks connect directly to source vCenter `"$VCenterFqdn`"."
             } else {
                 Connect-VcfUpgradePrecheckSddcManager -Context $Context -Fqdn $credential.Fqdn -User $credential.User -Password $credential.Password `
                     -IgnoreInvalidCertificate:$allowInsecureTls -ConnectivityTimeoutSeconds $ConnectivityTimeoutSeconds
@@ -1858,10 +1946,14 @@ function Invoke-VcfUpgradePrecheck {
             }
         } catch {
             Write-LogMessage -Type ERROR -Message "Could not connect to SDDC Manager `"$($credential.Fqdn)`": $($_.Exception.Message)"
+            $remediation = 'Verify network/VPN connectivity and DNS resolution to the SDDC Manager FQDN, that port 443 is reachable, and that the credentials are correct, then retry.'
+            if ((Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_.Exception.Message) -eq 'ServiceUnavailable') {
+                $remediation = 'Check SDDC Manager service health, then retry.'
+            }
             $results.Add((New-VcfUpgradePrecheckResult -CheckId 'sddc_manager_connection' -Area 'SDDC Manager' -DisplayName 'SDDC Manager Connection' -Status Error -Blocking `
                 -TargetComponent $credential.Fqdn -Exception $_.Exception.Message `
                 -ValidationCriteria 'A connection to SDDC Manager can be established before any checks run.' `
-                -Remediation 'Verify network/VPN connectivity and DNS resolution to the SDDC Manager FQDN, that port 443 is reachable, and that the credentials are correct, then retry.' `
+                -Remediation $remediation `
                 -StartedAt $startedAt -CompletedAt (Get-Date)))
             $connectionFailed = $true
         }
@@ -1969,7 +2061,7 @@ function Invoke-VcfUpgradePrecheck {
                 SnapshotSizeWarningGb = $SnapshotSizeWarningGb; SnapshotSizeCriticalGb = $SnapshotSizeCriticalGb
                 SnapshotCountWarning = $SnapshotCountWarning; SnapshotCountCritical = $SnapshotCountCritical
                 SnapshotAgeWarningHours = $SnapshotAgeWarningHours; SnapshotAgeCriticalHours = $SnapshotAgeCriticalHours
-                AriaOpsAlertLookbackDays = $AriaOpsAlertLookbackDays
+                AriaOpsAlertLookbackDays = $AriaOpsAlertLookbackDays; VmHardwareMinimumVersion = $VmHardwareMinimumVersion; WarnOnE1000Adapters = $WarnOnE1000Adapters.IsPresent
             }
             if (-not $isVSphereRun -and -not $SkipAllChecks.IsPresent -and -not $skipManagementChecks -and $checks.Count -gt 0) {
                 Initialize-VcfUpgradePrecheckDeferredHealthSummary -Context $Context -CheckId @($checks.Id) -RunId $runId -MaxPollAttempts $HealthSummaryMaxPollAttempts
@@ -1979,6 +2071,7 @@ function Invoke-VcfUpgradePrecheck {
                 $deferredIds = @('sddc_check_health_summary', 'sddc_pre_check_ui')
                 $checks = @($checks | Where-Object { $_.Id -notin $deferredIds }) + @($checks | Where-Object { $_.Id -in $deferredIds })
             }
+            $Context.RunCheckIds = @($checks.Id)
             $checkIndex = 0
             $currentArea = $null
             foreach ($check in $checks) {
@@ -2055,39 +2148,48 @@ function Invoke-VcfUpgradePrecheck {
 
                 $results.AddRange(@($result))
 
-                $partialReport = ConvertTo-VcfUpgradePrecheckReportJson -RunId $runId -SddcManagerFqdn $credential.Fqdn -CheckId $reportCheckIds -Results $results.ToArray() -StartedAt $startedAt -CompletedAt (Get-Date) -VcfVersion $vcfVersion `
+                $partialReport = ConvertTo-VcfUpgradePrecheckReportJson -RunId $runId -EnvironmentName $EnvironmentName -SddcManagerFqdn $credential.Fqdn -CheckId $reportCheckIds -Results $results.ToArray() -StartedAt $startedAt -CompletedAt (Get-Date) -VcfVersion $vcfVersion `
                     -EnvironmentType $Context.Mode -VCenterFqdn $(if ($isVSphereRun) { $VCenterFqdn } else { '' }) -SelectedDomain $Domain -ScopeExclusion $preRunExclusions -ScopeObservation $scopeObservations.ToArray() -ExtensionDiagnostics $extensionDiagnostics
                 $null = Write-VcfUpgradePrecheckReport -Report $partialReport -OutputPath $resolvedOutputPath -EnvironmentName $EnvironmentName -SerializedResultCache $serializedResultCache -PublicationState $publicationState
                 Assert-VcfUpgradePrecheckNoMemoryPressure
+                if (-not $NoSummary.IsPresent) { Write-VcfUpgradePrecheckCheckCompletion -CheckId $check.Id }
             }
 
             if ($extensionIds.Count -gt 0) {
                 $extensionAddress = $credential.Fqdn
                 if ($isVSphereRun) { $extensionAddress = $VCenterFqdn }
-                $extensionOutcome = Invoke-VcfUpgradePrecheckSelectedExtension -SelectedIds $extensionIds -Context $Context -SddcManagerAddress $extensionAddress `
-                    -GuestOsEnabled:$guestOsEnabled -SkipManagement:$skipManagementChecks -SkipReason $managementScopeReason
-                $extensionDiagnostics = @($extensionOutcome.Diagnostics)
-                foreach ($extensionResult in @($extensionOutcome.Results)) {
-                    if ([String]::IsNullOrWhiteSpace($extensionResult.Domain) -and [String]::IsNullOrWhiteSpace($extensionResult.Component)) {
-                        try {
-                            $defaultDomain = Get-VcfUpgradePrecheckDefaultResultDomain -Context $Context
-                            $extensionResult.Domain = $defaultDomain.Domain
-                            $extensionResult.DomainType = $defaultDomain.DomainType
-                        } catch {
-                            Write-LogMessage -Type DEBUG -Message "Could not resolve the default domain for partner check '$($extensionResult.CheckId)'."
+                Invoke-VcfUpgradePrecheckSelectedExtension -SelectedIds $extensionIds -Context $Context -SddcManagerAddress $extensionAddress `
+                    -GuestOsEnabled:$guestOsEnabled -SkipManagement:$skipManagementChecks -SkipReason $managementScopeReason -StreamPackageUpdates | ForEach-Object {
+                    $packageUpdate = $_
+                    $extensionDiagnostics = @($packageUpdate.Diagnostics)
+                    $previousFindingCount = $results.Count
+                    foreach ($extensionResult in @($packageUpdate.Results)) {
+                        if ([String]::IsNullOrWhiteSpace($extensionResult.Domain) -and [String]::IsNullOrWhiteSpace($extensionResult.Component)) {
+                            try {
+                                $defaultDomain = Get-VcfUpgradePrecheckDefaultResultDomain -Context $Context
+                                $extensionResult.Domain = $defaultDomain.Domain
+                                $extensionResult.DomainType = $defaultDomain.DomainType
+                            } catch {
+                                Write-LogMessage -Type DEBUG -Message "Could not resolve the default domain for partner check '$($extensionResult.CheckId)'."
+                            }
+                        }
+                        if ($Domain.Count -eq 0 -or $extensionResult.Domain -in $Domain -or (
+                            [String]::IsNullOrWhiteSpace($extensionResult.Domain) -and
+                            -not [String]::IsNullOrWhiteSpace($extensionResult.Component)
+                        )) {
+                            $results.Add($extensionResult)
+                            if (-not $NoSummary.IsPresent) { Write-VcfUpgradePrecheckCheckOutcome -Result $extensionResult }
                         }
                     }
-                    if ($Domain.Count -eq 0 -or $extensionResult.Domain -in $Domain -or (
-                        [String]::IsNullOrWhiteSpace($extensionResult.Domain) -and
-                        -not [String]::IsNullOrWhiteSpace($extensionResult.Component)
-                    )) {
-                        $results.Add($extensionResult)
-                        if (-not $NoSummary.IsPresent) { Write-VcfUpgradePrecheckCheckOutcome -Result $extensionResult }
+                    if ($packageUpdate.CheckId -and $packageUpdate.Results.Count -gt 0) {
+                        $outcome = if ($results.Count -eq $previousFindingCount) { 'domain' } else { 'ran' }
+                        $scopeObservations.Add([PSCustomObject]@{ CheckId = $packageUpdate.CheckId; Area = 'Custom'; Outcome = $outcome })
                     }
+                    $partialReport = ConvertTo-VcfUpgradePrecheckReportJson -RunId $runId -EnvironmentName $EnvironmentName -SddcManagerFqdn $credential.Fqdn -CheckId $reportCheckIds -Results $results.ToArray() -StartedAt $startedAt -CompletedAt (Get-Date) -VcfVersion $vcfVersion `
+                        -EnvironmentType $Context.Mode -VCenterFqdn $(if ($isVSphereRun) { $VCenterFqdn } else { '' }) -SelectedDomain $Domain -ScopeExclusion $preRunExclusions -ScopeObservation $scopeObservations.ToArray() -ExtensionDiagnostics $extensionDiagnostics
+                    $null = Write-VcfUpgradePrecheckReport -Report $partialReport -OutputPath $resolvedOutputPath -EnvironmentName $EnvironmentName -SerializedResultCache $serializedResultCache -PublicationState $publicationState
+                    Assert-VcfUpgradePrecheckNoMemoryPressure
                 }
-                $partialReport = ConvertTo-VcfUpgradePrecheckReportJson -RunId $runId -SddcManagerFqdn $credential.Fqdn -CheckId $reportCheckIds -Results $results.ToArray() -StartedAt $startedAt -CompletedAt (Get-Date) -VcfVersion $vcfVersion `
-                    -EnvironmentType $Context.Mode -VCenterFqdn $(if ($isVSphereRun) { $VCenterFqdn } else { '' }) -SelectedDomain $Domain -ScopeExclusion $preRunExclusions -ScopeObservation $scopeObservations.ToArray() -ExtensionDiagnostics $extensionDiagnostics
-                $null = Write-VcfUpgradePrecheckReport -Report $partialReport -OutputPath $resolvedOutputPath -EnvironmentName $EnvironmentName -SerializedResultCache $serializedResultCache -PublicationState $publicationState
             }
 
             if (-not ($env:VCF_UPGRADE_PRECHECK_SUPERVISED_RUN -and $env:VCF_UPGRADE_PRECHECK_PROCESS_BATCH_FINAL -ceq 'false')) {
@@ -2115,13 +2217,16 @@ function Invoke-VcfUpgradePrecheck {
         Disconnect-VcfUpgradePrecheckAll -Context $Context
     }
 
-    $finalReport = ConvertTo-VcfUpgradePrecheckReportJson -RunId $runId -SddcManagerFqdn $credential.Fqdn -CheckId $reportCheckIds -Results $results.ToArray() -StartedAt $startedAt -CompletedAt (Get-Date) -VcfVersion $vcfVersion `
+    $finalReport = ConvertTo-VcfUpgradePrecheckReportJson -RunId $runId -EnvironmentName $EnvironmentName -SddcManagerFqdn $credential.Fqdn -CheckId $reportCheckIds -Results $results.ToArray() -StartedAt $startedAt -CompletedAt (Get-Date) -VcfVersion $vcfVersion `
         -EnvironmentType $Context.Mode -VCenterFqdn $(if ($isVSphereRun) { $VCenterFqdn } else { '' }) -VCenterVersion $vCenterVersion -SelectedDomain $Domain -ScopeExclusion $scopeExclusions -ScopeObservation $scopeObservations.ToArray() -ScanInventory $scanInventory -ExtensionDiagnostics $extensionDiagnostics
     $reportPath = Write-VcfUpgradePrecheckReport -Report $finalReport -OutputPath $resolvedOutputPath -EnvironmentName $EnvironmentName -SerializedResultCache $serializedResultCache -PublicationState $publicationState -Final
     $runElapsed = (Get-Date) - $startedAt
     $runElapsedText = "{0}m {1}s" -f [Int][Math]::Floor($runElapsed.TotalMinutes), $runElapsed.Seconds
     $runToolErrorCount = $finalReport.summary.error
-    $runStatusText = if ($runToolErrorCount -gt 0) {
+    $invalidVerdictCount = $finalReport.results.Count - $finalReport.summary.total
+    $runStatusText = if ($invalidVerdictCount -gt 0) {
+        "INCOMPLETE ($invalidVerdictCount result(s) with missing or unsupported verdicts)"
+    } elseif ($runToolErrorCount -gt 0) {
         "COMPLETED with $runToolErrorCount check error$(if ($runToolErrorCount -ne 1) { 's' }) (see TOOL ERRORS)"
     } else { 'SUCCESS' }
     Write-LogMessage -Type INFO -Message "Run `"$runId`" complete in $runElapsedText. Status: $runStatusText. Report written to `"$reportPath`"."

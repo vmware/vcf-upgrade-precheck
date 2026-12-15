@@ -40,6 +40,7 @@ from pathlib import Path
 from vcf_upgrade_precheck_server.environments import _delta_result_key, _previous_report_path
 from vcf_upgrade_precheck_server.json_utils import _load_json_file
 from vcf_upgrade_precheck_server.permissions import private_directory, private_file
+from vcf_upgrade_precheck_server.report_evidence import is_blocking_failure, is_valid_result, result_verdict
 
 logger = logging.getLogger("VcfUpgradePrecheck-Server")
 STAGING_ENDPOINT = "https://scapi-stg.telemetry.broadcom.com"
@@ -54,7 +55,6 @@ BATCH_SIZE = 100
 MAX_PAYLOAD_BYTES = 64 * 1024
 MAX_PENDING_EVENTS = 8
 MAX_FAILURES = 3
-_STATUSES = {"Pass": "pass", "Warning": "warning", "Fail": "fail", "Error": "error"}
 _RECHECK_SEVERITY = {"pass": 0, "warning": 1, "fail": 2, "blocking": 3, "error": 4}
 _SCAN_OUTCOMES = {"completed", "failed", "launch_failed", "cancelled"}
 _SCAN_INTENTS = {"broad", "custom", "issue_rerun"}
@@ -151,9 +151,10 @@ def _known_environment_type(value):
 
 
 def _check_status(result):
-    value = result.get("Status")
-    status = _STATUSES.get(value) if isinstance(value, str) else None
-    return "blocking" if status == "fail" and result.get("Blocking") is True else status
+    status = result_verdict(result)
+    if status == "skipped":
+        return None
+    return "blocking" if status == "fail" and is_blocking_failure(result) else status
 
 
 def _report_time(value):
@@ -351,8 +352,10 @@ def _scan_rows(report, catalog, environment_type, requested_target=None, *, mult
     if not has_report:
         report = {"results": []}
     checks = set()
+    invalid_evidence = False
     for result in report["results"]:
-        if not isinstance(result, dict):
+        if not is_valid_result(result):
+            invalid_evidence = True
             continue
         check_id = result.get("CheckId")
         if not isinstance(check_id, str) or check_id not in catalog:
@@ -366,6 +369,7 @@ def _scan_rows(report, catalog, environment_type, requested_target=None, *, mult
     execution = report.get("execution")
     incomplete = (
         scan_outcome != "completed"
+        or invalid_evidence
         or any(status == "error" for _, status in checks)
         or isinstance(execution, dict)
         and (execution.get("unassessedCheckIds") or execution.get("status") in ("failed", "completed_with_errors"))

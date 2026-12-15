@@ -256,7 +256,8 @@ function Get-VcfUpgradePrecheckVmdirSsoPasswordRow {
         [PSCustomObject]@{
             Status = 'Fail'
             Detail = $Detail
-            Row    = [PSCustomObject]@{ Username = $account; 'Days Until' = 'Unknown'; 'Expiry Date' = 'Unknown'; 'Last Password Change' = 'Unknown'; Status = 'Unknown' }
+            Row    = [PSCustomObject]@{ Username = $account; 'Days Until' = 'Unknown'; 'Expiry Date' = 'Unknown'; 'Last Password Change' = 'Unknown'; Status = 'Unknown'
+                Action = 'Verify this SSO account and its password expiry in the vCenter directory before changing the password.' }
         }
     }
 
@@ -283,7 +284,7 @@ function Get-VcfUpgradePrecheckVmdirSsoPasswordRow {
         return [PSCustomObject]@{
             Status = 'Pass'
             Detail = $detail
-            Row    = [PSCustomObject]@{ Username = $account; 'Days Until' = 'N/A'; 'Expiry Date' = 'Never'; 'Last Password Change' = $changed; Status = 'Pass' }
+            Row    = [PSCustomObject]@{ Username = $account; 'Days Until' = 'N/A'; 'Expiry Date' = 'Never'; 'Last Password Change' = $changed; Status = 'Pass'; Action = '' }
         }
     }
     if ($null -eq $parsed.PasswordLastSet) {
@@ -320,6 +321,7 @@ function Get-VcfUpgradePrecheckVmdirSsoPasswordRow {
             'Expiry Date'          = $expiryDate.ToString('o')
             'Last Password Change' = $parsed.PasswordLastSet.ToString('yyyy-MM-dd')
             Status                 = $rowStatus
+            Action                 = ''
         }
     }
 }
@@ -469,7 +471,8 @@ function ConvertTo-VcfUpgradePrecheckSsoExpirationRow {
         [Parameter(Mandatory = $true)] [ValidateRange(1, 365)] [Int]$WarningThresholdDays
     )
 
-    $row = [PSCustomObject]@{Username=$Account.Username;SsoDomain=$Account.DomainName;'Days Until'='Unknown';'Expiry Date'='Unknown';NativeStatus='Unknown';Status='Fail';Detail='Password expiry could not be determined for this registered SSO credential.'}
+    $row = [PSCustomObject]@{Username=$Account.Username;SsoDomain=$Account.DomainName;'Days Until'='Unknown';'Expiry Date'='Unknown';NativeStatus='Unknown';Status='Fail';Detail='Password expiry could not be determined for this registered SSO credential.'
+        Action='Verify this SSO account and its password expiry in the vCenter directory before changing the password.'}
     if ($null -eq $Expiration -or $Expiration.Id -cne $Account.Id -or $Expiration.Username -ine $Account.Username) { return $row }
     $expiry = $Expiration.Expiry
     if ($expiry.Status -in @('ACTIVE','EXPIRING','EXPIRED','UNKNOWN')) { $row.NativeStatus=[String]$expiry.Status }
@@ -479,9 +482,9 @@ function ConvertTo-VcfUpgradePrecheckSsoExpirationRow {
     if ($expiry.ExpiryDate -isnot [String] -or $expiry.ExpiryDate -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$' -or -not [DateTimeOffset]::TryParse($expiry.ExpiryDate,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[Ref]$date)) { $row.Detail='Native SSO expiration date is missing or is not a valid timestamp with an explicit time zone.'; return $row }
     $row.'Expiry Date' = $date.UtcDateTime.ToString('o')
     $row.'Days Until' = [Math]::Max(0,[Math]::Floor(($date-$Now).TotalDays))
-    if ($date -le $Now) { $row.Status='Fail';$row.Detail='SSO credential has expired.';return $row }
+    if ($date -le $Now) { $row.Status='Fail';$row.Detail='SSO credential has expired.';$row.Action='';return $row }
     if ($expiry.Status -eq 'EXPIRED') { $row.Detail='Native EXPIRED status contradicts the future expiration date.';return $row }
-    $row.Status='Pass';$row.Detail='SSO credential remains valid beyond the configured warning window.'
+    $row.Status='Pass';$row.Detail='SSO credential remains valid beyond the configured warning window.';$row.Action=''
     if ($date -lt $Now.AddDays($WarningThresholdDays)) { $row.Status='Warning';$row.Detail="SSO credential expires within $WarningThresholdDays day(s)." }
     return $row
 }
@@ -539,7 +542,7 @@ function Get-VcfUpgradePrecheckSsoDirectoryAssessment {
     $parsed=ConvertFrom-VcfUpgradePrecheckVmdirPasswordOutput -Output ($user+"`n"+$policy)
     if ($null -eq $parsed.PasswordLastSet -or $parsed.PasswordLastSet -gt $Now.UtcDateTime -or $null -eq $parsed.LifetimeDays) { return $row }
     if ($parsed.NeverExpires) {
-        $row.Status='Pass';$row.NativeStatus='Explicit directory exemption';$row.'Days Until'='N/A';$row.'Expiry Date'='Never';$row.Detail='Directory account explicitly exempts this password from expiration.'
+        $row.Status='Pass';$row.NativeStatus='Explicit directory exemption';$row.'Days Until'='N/A';$row.'Expiry Date'='Never';$row.Detail='Directory account explicitly exempts this password from expiration.';$row.Action=''
         return $row
     }
     if ($parsed.LifetimeDays -le 0) { $row.Detail='Domain lifetime is zero or invalid without a verified account exemption; expiration cannot be determined.'; return $row }
@@ -647,13 +650,22 @@ function Test-VcfVcenterPasswordPolicyExpiry {
     $name = $DisplayName
     if ([String]::IsNullOrEmpty($name)) { $name=$entry.displayName }
     $remediation = Get-VcfUpgradePrecheckRemediation -CatalogEntry $entry -EnvironmentType $Context.Mode
+    $verifyExpiry = 'Verify the affected SSO account and its password expiry in the vCenter directory. Restore directory and appliance access as needed, then rerun the check.'
     try { $targets = @(Get-VcfUpgradePrecheckExecutionVCenterFqdn -Context $Context) }
-    catch { return New-VcfUpgradePrecheckResult -CheckId $checkId -Area vCenter -Status Error -Detail 'Could not resolve selected vCenter targets.' -ValidationCriteria $entry.validationCriteria -Remediation $remediation -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $name }
+    catch { return New-VcfUpgradePrecheckResult -CheckId $checkId -Area vCenter -Status Error -Detail 'Could not resolve selected vCenter targets.' -ValidationCriteria $entry.validationCriteria -Remediation 'Verify the selected vCenter targets and rerun the check.' -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $name }
     $blocking = Get-VcfUpgradePrecheckBlockingStatusFromCatalog -CheckId $checkId
     $outcomes = @(foreach ($fqdn in $targets) {
         $start = Get-Date
         if ($Context.Mode -eq 'vSphere') { $outcome = Get-VcfUpgradePrecheckVSphereSsoPasswordOutcome -Context $Context -VCenterFqdn $fqdn -WarningThresholdDays $WarningThresholdDays -Blocking $blocking }
         else { $outcome = Get-VcfUpgradePrecheckManagedSsoPasswordOutcome -Context $Context -VCenterFqdn $fqdn -WarningThresholdDays $WarningThresholdDays }
+        $hasUnverified = -not $outcome.Rows -or ($outcome.Rows | Where-Object Action | Select-Object -First 1)
+        if ($outcome.Status -in @('Fail', 'Warning') -and $hasUnverified) {
+            $action = $verifyExpiry
+            if ($outcome.Rows | Where-Object { $_.Status -in @('Fail', 'Warning') -and -not $_.Action } | Select-Object -First 1) {
+                $action = "$action For accounts with confirmed expiry, follow this guidance. $remediation"
+            }
+            $outcome | Add-Member -NotePropertyName Remediation -NotePropertyValue $action -Force
+        }
         $outcome | Add-Member -NotePropertyName VCenterFqdn -NotePropertyValue $fqdn -Force
         $outcome | Add-Member -NotePropertyName Blocking -NotePropertyValue $blocking -Force
         $outcome | Add-Member -NotePropertyName StartedAt -NotePropertyValue $start -Force

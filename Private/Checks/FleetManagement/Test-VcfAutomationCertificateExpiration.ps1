@@ -175,6 +175,8 @@ function Test-VcfAutomationCertificateExpiration {
         Empty verified stores pass; inaccessible stores fail rather than implying healthy certificates.
         .PARAMETER Connection
         Authenticated Automation provider session.
+        .PARAMETER EnvironmentType
+        Installed VCF release family.
         .PARAMETER WarningThresholdDays
         Warning window in days, default 45, with critical expiry at 30 whole days or fewer.
         .EXAMPLE
@@ -187,10 +189,11 @@ function Test-VcfAutomationCertificateExpiration {
     [OutputType([PSCustomObject])]
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Connection,
+        [Parameter()] [ValidateSet('VCF9', 'VCF9.1')] [String]$EnvironmentType = 'VCF9',
         [Parameter()] [ValidateRange(31, 365)] [Int]$WarningThresholdDays = 45
     )
 
-    $resultArgs = @{ CheckId = 'vcf_automation_certificate_expiration'; TargetComponent = [String]$Connection.Fqdn; TargetType = 'VCF Automation'; Component = 'VCF Automation'; EnvironmentType = 'VCF9'; StartedAt = Get-Date }
+    $resultArgs = @{ CheckId = 'vcf_automation_certificate_expiration'; TargetComponent = [String]$Connection.Fqdn; TargetType = 'VCF Automation'; Component = 'VCF Automation'; EnvironmentType = $EnvironmentType; StartedAt = Get-Date }
     $rows = [Collections.Generic.List[Object]]::new()
     $now = [DateTime]::UtcNow
     foreach ($store in @('certificateLibrary', 'trustedCertificates')) {

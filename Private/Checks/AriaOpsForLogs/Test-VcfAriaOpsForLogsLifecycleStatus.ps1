@@ -93,19 +93,22 @@ function Test-VcfAriaOpsForLogsLifecycleStatus {
             continue
         }
         if ($target.ConnectError) {
-            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Detail 'Could not connect to the Logs source to read its version.' -Exception $target.ConnectError -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Detail 'Could not connect to the Logs source to read its version.' -Remediation "Verify network access and the configured Logs credentials for $($target.Fqdn), then rerun the check." `
+                -Exception $target.ConnectError -CompletedAt (Get-Date)
             continue
         }
 
         try {
             $installed = Get-VcfUpgradePrecheckAriaOpsForLogsVersion -Session $target.Session -ErrorAction Stop
         } catch {
-            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Detail 'Could not read the Logs source version.' -Exception $_.Exception.Message -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Detail 'Could not read the Logs source version.' -Remediation "Verify that the scan account can read the installed Logs version on $($target.Fqdn), then rerun the check." `
+                -Exception $_.Exception.Message -CompletedAt (Get-Date)
             continue
         }
         $sourceVersion = $null
         if (-not [Version]::TryParse(($installed -replace '-[0-9]+$', ''), [Ref]$sourceVersion) -or $sourceVersion.Build -lt 0) {
-            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Detail 'The Logs source returned an empty or invalid version. Verify the installed release and rerun the check.' -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Remediation "Verify that the scan account can read the installed Logs version on $($target.Fqdn), then rerun the check." `
+                -Detail 'The Logs source returned an empty or invalid version. Verify the installed release and rerun the check.' -CompletedAt (Get-Date)
             continue
         }
 

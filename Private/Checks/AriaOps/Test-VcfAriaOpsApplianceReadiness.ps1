@@ -190,14 +190,6 @@ function ConvertTo-VcfUpgradePrecheckAriaOpsApplianceReadinessRow {
     $httpd = $match.Groups[4].Value
     $status = 'Pass'
     $issues = [System.Collections.Generic.List[String]]::new()
-    if ($PackageRequirement -eq 0) {
-        $status = 'Warning'
-        $issues.Add('The scan could not verify the disk space requirement for the selected installer.')
-        if ($PackageBaseline -gt 0 -and $available -gt $PackageBaseline) {
-            $issues.Add("Free space on /storage/db clears the $($PackageBaseline / 1GB) GiB minimum for this check.")
-        }
-        $issues.Add('Check the installer manifest for the exact requirement.')
-    }
     if ($httpd -eq 'unhealthy') {
         $status = 'Warning'
         $issues.Add('Check HTTPD configuration and service status. An HTTPD fault can prevent the upgrade from completing.')
@@ -213,10 +205,17 @@ function ConvertTo-VcfUpgradePrecheckAriaOpsApplianceReadinessRow {
     }
     if ($PackageRequirement -gt 0 -and $available -le $PackageRequirement) {
         $status = 'Fail'
-        $issues.Add('The database filesystem lacks the required free space for the full upgrade package. Reclaim space or add a supported data disk before upgrading.')
+        $issues.Add('/storage/db needs more free space for the selected upgrade package. Reclaim space or add a supported data disk before upgrading.')
     } elseif ($PackageRequirement -eq 0 -and $PackageBaseline -gt 0 -and $available -le $PackageBaseline) {
         $status = 'Fail'
-        $issues.Add("Database free space must exceed the $($PackageBaseline / 1GB) GiB baseline. Reclaim space or add a supported data disk before upgrading.")
+        $issues.Add("/storage/db needs more than $($PackageBaseline / 1GB) GiB of free space. Check the installer manifest for the exact requirement, then reclaim space or add a supported data disk.")
+    } elseif ($PackageRequirement -eq 0) {
+        $status = 'Warning'
+        if ($PackageBaseline -gt 0) {
+            $issues.Add("/storage/db has more than $($PackageBaseline / 1GB) GiB free. Check the installer manifest to confirm this is enough for the selected upgrade package.")
+        } else {
+            $issues.Add('Check the installer manifest to confirm how much free space the selected upgrade package needs on /storage/db.')
+        }
     }
     if ($tmpCount -gt 30000) {
         $status = 'Fail'

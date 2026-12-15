@@ -250,13 +250,16 @@ function Connect-VcfUpgradePrecheckAriaOpsForLogsEndpoint {
         Method               = 'POST'
         Body                 = $body
         ContentType          = 'application/json'
+        MaximumRedirection   = 0
         SkipCertificateCheck = [Bool]$Context.AllowInsecureTls
         ErrorAction          = 'Stop'
     }
 
     Write-LogMessage -Type INFO -NoNewline -Message "Connecting to Aria Operations for Logs `"$Fqdn`"..."
     try {
-        $response = Invoke-RestMethod @parameters
+        $response = Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "Aria Operations for Logs login at $Fqdn" -Request {
+            Invoke-RestMethod @parameters
+        }
         Write-LogMessage -Type INFO -Continuation -Message 'connected.'
     } catch {
         Write-LogMessage -Type WARNING -Message "Failed to connect to Aria Operations for Logs `"$Fqdn`"."

@@ -616,7 +616,7 @@ function Get-VcfUpgradePrecheckVsanDiskGroupVCenterInventory {
         The connected vCenter FQDN.
 
         .OUTPUTS
-        [PSCustomObject] with DiskGroups, ClusterConfigs, FailedCall and FailureMessage. FailedCall is
+        [PSCustomObject] with disk groups, cluster configurations, inventory gaps and failure details. FailedCall is
         $null when both calls succeed.
     #>
 
@@ -626,15 +626,19 @@ function Get-VcfUpgradePrecheckVsanDiskGroupVCenterInventory {
         [Parameter(Mandatory = $true)] [String]$Server
     )
 
-    $result = [PSCustomObject]@{ DiskGroups = @(); ClusterConfigs = @(); FailedCall = $null; FailureMessage = $null; UnassessedHostCount = 0 }
+    $result = [PSCustomObject]@{ DiskGroups = @(); ClusterConfigs = @(); FailedCall = $null; FailureMessage = $null; FailureAction = ''; FailureStatus = 'Error'; UnassessedHostCount = 0; InventoryGaps = @() }
     try {
         $result.DiskGroups = @(Get-VcfUpgradePrecheckVsanDiskGroupInventory -Server $Server)
     } catch {
         if ($_.Exception.Data.Contains('VsanDiskGroups')) {
             $result.DiskGroups = @($_.Exception.Data['VsanDiskGroups'])
             $result.UnassessedHostCount = [Int]$_.Exception.Data['VsanUnassessedHostCount']
+            $result.InventoryGaps = @($_.Exception.Data['VsanInventoryGaps'] | Where-Object { $null -ne $_ })
         } else { $result.FailedCall = 'Get-VsanDiskGroup' }
-        $result.FailureMessage = $_.Exception.Message
+        $failure = Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_ -Target $Server -Evidence 'vSAN disk group inventory'
+        $result.FailureStatus = $failure.Status
+        $result.FailureMessage = $failure.Detail
+        $result.FailureAction = $failure.Remediation
         Write-LogMessage -Type ERROR -Message "Get-VsanDiskGroup failed on '$Server': $($result.FailureMessage)"
     }
     if ($result.FailedCall) { return $result }
@@ -642,11 +646,40 @@ function Get-VcfUpgradePrecheckVsanDiskGroupVCenterInventory {
         $result.ClusterConfigs = @(Get-VcfUpgradePrecheckVsanClusterConfig -Server $Server)
     } catch {
         $result.FailedCall = 'Get-VsanClusterConfiguration'
-        $result.FailureMessage = $_.Exception.Message
+        $failure = Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_ -Target $Server -Evidence 'vSAN cluster configuration'
+        $result.FailureStatus = $failure.Status
+        $result.FailureMessage = $failure.Detail
+        $result.FailureAction = $failure.Remediation
         Write-LogMessage -Type ERROR -Message "vSAN Disk Group Mount Status: $($result.FailedCall) failed on `"$Server`": $($result.FailureMessage)"
     }
 
     return $result
+}
+function Get-VcfUpgradePrecheckVsanDiskInventoryKey {
+
+    <#
+        .SYNOPSIS
+        Returns the vCenter inventory identity of a disk-check host or cluster.
+        .DESCRIPTION
+        Uses the managed object ID when available. Name-only inventory retains a separately tagged key.
+        .PARAMETER InventoryObject
+        PowerCLI host or cluster from one vCenter.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckVsanDiskInventoryKey -InventoryObject $vmHost
+        .NOTES
+        Managed object IDs are scoped to the owning vCenter.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$InventoryObject
+    )
+
+    $id = [String]$InventoryObject.Id
+    if (-not $id) { $id = [String]$InventoryObject.ExtensionData.MoRef.Value }
+    if ($id) { return "id:$($id -creplace '^(?:HostSystem|ClusterComputeResource|ComputeResource)-', '')" }
+    return "name:$($InventoryObject.Name)"
 }
 function Get-VcfUpgradePrecheckVsanEsaHostWorkItem {
 
@@ -656,36 +689,44 @@ function Get-VcfUpgradePrecheckVsanEsaHostWorkItem {
 
         .DESCRIPTION
         Walks the hosts of each vSAN-enabled cluster and returns one work item per host that is not
-        in OsaHostNames, for Get-VcfUpgradePrecheckVsanHostDiskResult to read from its storage pool. A cluster
-        whose hosts cannot be listed is counted in UnreadableClusterCount rather than failing the check.
+        in OsaHostKeys, for Get-VcfUpgradePrecheckVsanHostDiskResult to read from its storage pool. A cluster
+        whose hosts cannot be listed is recorded as an inventory gap.
 
         .PARAMETER ClusterConfigs
         vSAN cluster configurations for the vCenter.
 
-        .PARAMETER OsaHostNames
-        Names of hosts that own disk groups and are evaluated by the OSA path.
+        .PARAMETER OsaHostKeys
+        Inventory keys of hosts that own disk groups and are evaluated by the OSA path.
 
         .OUTPUTS
-        [PSCustomObject] with WorkItems ([PSObject[]]) and UnreadableClusterCount ([Int]).
+        [PSCustomObject] with WorkItems, InventoryGaps and UnreadableClusterCount.
     #>
 
     [CmdletBinding()]
     [OutputType([PSObject])]
     Param (
         [Parameter(Mandatory = $false)] [AllowEmptyCollection()] [Object[]]$ClusterConfigs = @(),
-        [Parameter(Mandatory = $false)] [AllowEmptyCollection()] [String[]]$OsaHostNames = @()
+        [Parameter(Mandatory = $false)] [AllowEmptyCollection()] [String[]]$OsaHostKeys = @()
     )
 
-    $workItems = @()
-    $unreadableClusters = 0
+    $workItems = [Collections.Generic.List[Object]]::new()
+    $osaKeys = [Collections.Generic.HashSet[String]]::new($OsaHostKeys, [StringComparer]::OrdinalIgnoreCase)
+    $gaps = [Collections.Generic.List[Object]]::new()
     foreach ($config in @($ClusterConfigs | Where-Object { $_.VsanEnabled })) {
-        $hosts = try { @(Get-VcfUpgradePrecheckVMHostInClusterInventory -Cluster $config.Cluster) } catch { $unreadableClusters++; @() }
-        foreach ($vmHost in @($hosts | Where-Object { $OsaHostNames -notcontains $_.Name })) {
-            $workItems += [PSCustomObject]@{ Kind = 'Esa'; VMHost = $vmHost; ClusterConfig = $config; DiskGroups = @() }
+        try {
+            $hosts = @(Get-VcfUpgradePrecheckVMHostInClusterInventory -Cluster $config.Cluster)
+        } catch {
+            $gaps.Add([PSCustomObject]@{ Target = $config.Cluster.Name; Inventory = 'Cluster hosts'; Detail = 'Could not list cluster hosts to assess their storage pools.' })
+            continue
+        }
+        foreach ($vmHost in $hosts) {
+            $key = Get-VcfUpgradePrecheckVsanDiskInventoryKey -InventoryObject $vmHost
+            if ($osaKeys.Contains($key)) { continue }
+            $workItems.Add([PSCustomObject]@{ Kind = 'Esa'; VMHost = $vmHost; ClusterConfig = $config; DiskGroups = @() })
         }
     }
 
-    return [PSCustomObject]@{ WorkItems = @($workItems); UnreadableClusterCount = $unreadableClusters }
+    return [PSCustomObject]@{ WorkItems = $workItems.ToArray(); UnreadableClusterCount = $gaps.Count; InventoryGaps = $gaps.ToArray() }
 }
 function Get-VcfUpgradePrecheckVsanHostDiskResult {
 
@@ -711,7 +752,7 @@ function Get-VcfUpgradePrecheckVsanHostDiskResult {
         vSAN cluster configurations for the vCenter, used to resolve an OSA host's cluster fallback values.
 
         .OUTPUTS
-        [PSCustomObject] with Rows, DiskDetailFailures, StoragePoolHostCount and UnreadableHostCount.
+        [PSCustomObject] with disk rows, inventory gaps and collection counts.
     #>
 
     [CmdletBinding()]
@@ -722,11 +763,13 @@ function Get-VcfUpgradePrecheckVsanHostDiskResult {
         [Parameter(Mandatory = $false)] [AllowEmptyCollection()] [Object[]]$ClusterConfigs = @()
     )
 
-    $result = [PSCustomObject]@{ Rows = @(); DiskDetailFailures = 0; StoragePoolHostCount = 0; UnreadableHostCount = 0 }
+    $result = [PSCustomObject]@{ Rows = @(); DiskDetailFailures = 0; StoragePoolHostCount = 0; UnreadableHostCount = 0; InventoryGaps = @() }
 
     $unavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -VMHost $WorkItem.VMHost
     if ($unavailableReason) {
         $result.UnreadableHostCount = 1
+        $source = if ($WorkItem.Kind -eq 'Esa') { 'Storage pool' } else { 'Disk group members' }
+        $result.InventoryGaps = @([PSCustomObject]@{ Target = $WorkItem.VMHost.Name; Inventory = $source; Detail = $unavailableReason })
         return $result
     }
     if ($WorkItem.Kind -eq 'Esa') {
@@ -734,6 +777,7 @@ function Get-VcfUpgradePrecheckVsanHostDiskResult {
             $entries = @(Get-VcfUpgradePrecheckVsanStoragePoolListForHost -VMHost $WorkItem.VMHost)
         } catch {
             $result.UnreadableHostCount = 1
+            $result.InventoryGaps = @([PSCustomObject]@{ Target = $WorkItem.VMHost.Name; Inventory = 'Storage pool'; Detail = 'Could not read the storage pool with ESXCLI.' })
             return $result
         }
         if ($entries.Count -gt 0) {
@@ -746,7 +790,12 @@ function Get-VcfUpgradePrecheckVsanHostDiskResult {
     $esxCliQueryFailed = $false
     $esxCliEntries = try { @(Get-VcfUpgradePrecheckVsanStorageListForHost -VMHost $WorkItem.VMHost) } catch { $esxCliQueryFailed = $true; $null }
     $cluster = Get-VcfUpgradePrecheckClusterForVMHost -VMHost $WorkItem.VMHost -Server $Server
-    $clusterConfig = $ClusterConfigs | Where-Object { $cluster -and $_.Cluster.Name -eq $cluster.Name } | Select-Object -First 1
+    $clusterConfig = $null
+    if ($cluster) {
+        $clusterKey = Get-VcfUpgradePrecheckVsanDiskInventoryKey -InventoryObject $cluster
+        $matchingConfigs = @($ClusterConfigs | Where-Object { $_.Cluster -and (Get-VcfUpgradePrecheckVsanDiskInventoryKey -InventoryObject $_.Cluster) -eq $clusterKey })
+        if ($matchingConfigs.Count -eq 1) { $clusterConfig = $matchingConfigs[0] }
+    }
 
     $rows = @()
     foreach ($diskGroup in $WorkItem.DiskGroups) {
@@ -822,13 +871,13 @@ function Test-VcfVsanCheckDiskAndGroup {
 
         $inventory = Get-VcfUpgradePrecheckVsanDiskGroupVCenterInventory -Server $VCenterFqdn
         if ($inventory.FailedCall) {
-            return [PSCustomObject]@{ Status = 'Error'; Detail = "$($inventory.FailedCall) failed on `"$VCenterFqdn`": $($inventory.FailureMessage)"; Rows = @() }
+            return [PSCustomObject]@{ Status = $inventory.FailureStatus; Detail = "$($inventory.FailedCall) failed on `"$VCenterFqdn`": $($inventory.FailureMessage)"; Remediation = $inventory.FailureAction; Rows = @() }
         }
         $diskGroups = $inventory.DiskGroups
         $clusterConfigs = $inventory.ClusterConfigs
-        $osaHostNames = @($diskGroups | ForEach-Object { $_.VMHost.Name } | Select-Object -Unique)
-        $esaHosts = Get-VcfUpgradePrecheckVsanEsaHostWorkItem -ClusterConfigs $clusterConfigs -OsaHostNames $osaHostNames
-        $osaWorkItems = @($diskGroups | Group-Object -Property { $_.VMHost.Name } | ForEach-Object {
+        $osaGroups = @($diskGroups | Group-Object -Property { Get-VcfUpgradePrecheckVsanDiskInventoryKey -InventoryObject $_.VMHost })
+        $esaHosts = Get-VcfUpgradePrecheckVsanEsaHostWorkItem -ClusterConfigs $clusterConfigs -OsaHostKeys @($osaGroups.Name)
+        $osaWorkItems = @($osaGroups | ForEach-Object {
             [PSCustomObject]@{ Kind = 'Osa'; VMHost = $_.Group[0].VMHost; ClusterConfig = $null; DiskGroups = @($_.Group) }
         })
 
@@ -841,23 +890,31 @@ function Test-VcfVsanCheckDiskAndGroup {
         $diskDetailFailures = [Int](@($hostResults | ForEach-Object { $_.DiskDetailFailures }) | Measure-Object -Sum).Sum
         $storagePoolHostCount = [Int](@($hostResults | ForEach-Object { $_.StoragePoolHostCount }) | Measure-Object -Sum).Sum
         $unreadableCount = $inventory.UnassessedHostCount + $esaHosts.UnreadableClusterCount + [Int](@($hostResults | ForEach-Object { $_.UnreadableHostCount }) | Measure-Object -Sum).Sum
-
+        $gaps = @($inventory.InventoryGaps + $esaHosts.InventoryGaps + @($hostResults | ForEach-Object { $_.InventoryGaps }) | Where-Object { $null -ne $_ })
         if ($hostResults.Count -ne $workItems.Count) { $unreadableCount += [Math]::Max(1, $workItems.Count - $hostResults.Count) }
         if ($diskGroups.Count -eq 0 -and $rows.Count -eq 0 -and $unreadableCount -eq 0 -and $diskDetailFailures -eq 0) {
             return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'No vSAN disk groups or ESA storage pools found on this vCenter.'; SkipReasonTag = 'no vSAN disk groups'; Rows = @() }
         }
 
-        $detail = Format-VcfUpgradePrecheckVsanDiskGroupCheckDetail -Rows $rows -DiskGroupCount $diskGroups.Count -StoragePoolHostCount $storagePoolHostCount
-        if ($diskDetailFailures -gt 0) {
-            $detail += " Disk evidence is unavailable for $diskDetailFailures groups. Restore host/API access; for disconnected hosts, see [KB 344682](https://knowledge.broadcom.com/external/article/344682)."
+        $verifiedFailures = @($rows | Where-Object { $_.Status -eq 'Fail' -and $_.Issue -ne 'DiskDetailsUnavailable' })
+        $detail = ''
+        if ($verifiedFailures.Count -gt 0 -or ($unreadableCount -eq 0 -and $diskDetailFailures -eq 0)) {
+            $detail = Format-VcfUpgradePrecheckVsanDiskGroupCheckDetail -Rows $rows -DiskGroupCount $diskGroups.Count -StoragePoolHostCount $storagePoolHostCount
         }
-
+        $messages = @($detail)
         if ($unreadableCount -gt 0) {
-            $detail += " vSAN disk inventory could not be read on $unreadableCount host(s) or cluster(s); those were not evaluated."
+            if ($gaps.Count -lt $unreadableCount) {
+                $gaps += [PSCustomObject]@{ Target = $VCenterFqdn; Inventory = 'vSAN disks'; Detail = 'Some inventory could not be verified. See the scan log for collection details.' }
+            }
+            $messages += 'vSAN disk assessment is incomplete. Review the affected inventory below, restore access, and rerun the check.'
+        }
+        if ($diskDetailFailures -gt 0) {
+            $groupLabel = if ($diskDetailFailures -eq 1) { 'disk group' } else { 'disk groups' }
+            $messages += "Disk health evidence is unavailable for $diskDetailFailures $groupLabel. Restore host and API access, then rerun the check. For disconnected hosts, see [KB 344682](https://knowledge.broadcom.com/external/article/344682)."
         }
 
         $status = if (@($rows | Where-Object { $_.Status -eq 'Fail' }).Count -gt 0 -or $diskDetailFailures -gt 0 -or $unreadableCount -gt 0) { 'Fail' } else { 'Pass' }
         $hostDetails = @($rows | ForEach-Object { ConvertTo-VcfUpgradePrecheckVsanDiskHostDetail -Row $_ })
-        return [PSCustomObject]@{ Status = $status; Detail = $detail; Rows = @(); HostDetails = $hostDetails; HostDetailsLabel = 'Disks' }
+        return [PSCustomObject]@{ Status = $status; Detail = ($messages.Where({ $_ }) -join ' '); Rows = @($gaps | Sort-Object -Property Target, Inventory); HostDetails = $hostDetails; HostDetailsLabel = 'Disks' }
     }
 }

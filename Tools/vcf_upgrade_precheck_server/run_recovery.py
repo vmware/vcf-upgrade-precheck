@@ -37,6 +37,10 @@ from pathlib import Path
 
 from .json_utils import _load_latest_findings_json
 from .permissions import private_file
+from .report_evidence import (
+    RESULT_VERDICTS, is_blocking_failure, is_valid_result, result_check_id, result_matches_plan, result_verdict,
+    scope_exclusions,
+)
 
 MAX_CRASH_RECOVERIES = 3
 MAX_CHECK_CRASH_RETRIES = 1
@@ -125,28 +129,90 @@ def write_report(path, payload, *, replace_attempts=1):
             os.unlink(temporary)
 
 
+def scope_identity(value):
+    return value.strip().rstrip(".").casefold() if isinstance(value, str) else ""
+
+
+def _row_manager_candidates(row, scopes):
+    instance = scope_identity(row.get("InstanceName"))
+    component = scope_identity(row.get("Component"))
+    target = scope_identity(row.get("TargetComponent"))
+    by_instance = set()
+    by_component = set()
+    by_target = set()
+    for index, (host, aliases, suffixes) in enumerate(scopes):
+        if instance in aliases:
+            by_instance.add(index)
+        if component.endswith(suffixes):
+            by_component.add(index)
+        if target and target == host:
+            by_target.add(index)
+    matches = [owners for owners in (by_instance, by_component, by_target) if owners]
+    if not matches:
+        return set()
+    return set.intersection(*matches) or None
+
+
+def _manager_evidence(item, rows):
+    environment_ids = set(item.get("environmentCheckIds", []))
+    scopes = []
+    for manager in item.get("vcf9Run", {}).get("sddcManagers", []):
+        host = scope_identity(manager.get("fqdn"))
+        aliases = {host, scope_identity(manager.get("instanceName"))} - {""}
+        scopes.append((host, aliases, tuple(f" ({alias})" for alias in aliases)))
+    for row in rows:
+        if row["CheckId"] in environment_ids:
+            yield row, set()
+        else:
+            yield row, _row_manager_candidates(row, scopes)
+
+
+def has_conflicting_manager_evidence(item, rows):
+    if item.get("environmentType") not in {"VCF9", "VCF9.1"}:
+        return False
+    return any(owners is None for _, owners in _manager_evidence(item, rows))
+
+
+def _salvage_report(item, report):
+    name = item.get("name")
+    if isinstance(name, str) and name.strip():
+        report["environmentName"] = name
+    planned = set(item["checkIds"])
+    valid = [row for row in report["results"] if result_matches_plan(row, planned)]
+    if item.get("environmentType") in {"VCF9", "VCF9.1"}:
+        valid = [row for row, owners in _manager_evidence(item, valid) if owners is not None]
+    report["results"] = valid
+    scope = report.get("scope", {})
+    if not isinstance(scope, dict):
+        report.pop("scope")
+    elif scope_exclusions(scope) is None:
+        scope.pop("excludedAreas")
+
+
+def scope_completed_check_ids(report, planned, excluded_areas=()):
+    """Return planned checks completed by a scope decision."""
+    scope = report.get("scope")
+    observations = scope.get("checkOutcomes") if isinstance(scope, dict) else None
+    return {row["CheckId"] for row in (observations if isinstance(observations, list) else ())
+            if result_check_id(row) in planned and row.get("Outcome") in ("mode", "endpoint", "domain", "absent")
+            and (not isinstance(row.get("Area"), str) or row["Area"] not in excluded_areas)}
+
+
 def completed_ids(item, report):
     """A manager-scoped check is complete only after every selected manager returned evidence."""
-    rows = report.get("results", [])
-    if item.get("environmentType") != "VCF9":
-        scoped = {row.get("CheckId") for row in report.get("scope", {}).get("checkOutcomes", [])
-                  if isinstance(row, dict) and row.get("Outcome") in ("mode", "endpoint", "domain", "absent")
-                  and row.get("CheckId") in item["checkIds"]}
-        return scoped | {row.get("CheckId") for row in rows if isinstance(row, dict)}
+    planned = set(item["checkIds"])
+    rows = [row for row in report.get("results", []) if is_valid_result(row) and row["CheckId"] in planned]
+    if item.get("environmentType") not in {"VCF9", "VCF9.1"}:
+        return scope_completed_check_ids(report, planned) | {row["CheckId"] for row in rows}
     environment_ids = set(item.get("environmentCheckIds", []))
     managers = item.get("vcf9Run", {}).get("sddcManagers", [])
     identities = {}
-    for row in rows:
-        if not isinstance(row, dict):
+    for row, owners in _manager_evidence(item, rows):
+        if owners is None:
             continue
-        check_id = row.get("CheckId")
-        identities.setdefault(check_id, set())
-        for index, manager in enumerate(managers):
-            name = manager.get("instanceName") or manager.get("fqdn")
-            component = str(row.get("Component") or "")
-            target = str(row.get("TargetComponent") or "").lower()
-            if component.endswith(f" ({name})") or target == str(manager.get("fqdn") or "").lower():
-                identities[check_id].add(index)
+        targets = identities.setdefault(row["CheckId"], set())
+        if len(owners) == 1:
+            targets.update(owners)
     return {check_id for check_id, targets in identities.items()
             if check_id in environment_ids or (managers and len(targets) == len(managers) and
                 (check_id != "vcenter_snapshot_size" or any(row.get("CheckId") == check_id and
@@ -158,12 +224,20 @@ def launch_completion_failure(item, report, catalog):
     if not isinstance(report, dict) or report.get("runId") != item["runId"]:
         return "PowerShell exited without a report for this scan."
     scope = report.get("scope", {})
-    if (not isinstance(report.get("results"), list) or not isinstance(scope, dict)
-            or not isinstance(scope.get("checkOutcomes", []), list)
-            or not isinstance(scope.get("excludedAreas", []), list)):
+    exclusions = scope_exclusions(scope)
+    if (not isinstance(report.get("results"), list) or exclusions is None
+            or not isinstance(scope.get("checkOutcomes", []), list)):
         return "PowerShell exited without a valid evidence report for this scan."
-    excluded = {row["area"] for row in scope.get("excludedAreas", [])
-                if isinstance(row, dict) and isinstance(row.get("area"), str) and row["area"]}
+    if any(result_verdict(row) is None for row in report["results"]):
+        return "PowerShell reported an invalid or missing result status."
+    if any(result_check_id(row) is None for row in report["results"]):
+        return "PowerShell reported an invalid or missing result check ID."
+    planned = set(item["checkIds"])
+    if any(not result_matches_plan(row, planned) for row in report["results"]):
+        return "PowerShell reported a check outside the scan plan."
+    if has_conflicting_manager_evidence(item, report["results"]):
+        return "PowerShell reported conflicting SDDC Manager identities for a result."
+    excluded = {row["area"] for row in exclusions}
     finished = completed_ids(item, report) | set(item.get("crashedCheckIds", []))
     missing = [check_id for check_id in item.get("launchedCheckIds", item["checkIds"])
                if check_id not in finished and catalog.get(check_id, {}).get("area") not in excluded]
@@ -177,6 +251,7 @@ def record_process_cancellation(directory, item):
     report = _load_latest_findings_json(directory / "latest.json")
     if not isinstance(report, dict) or report.get("runId") != item["runId"] or not isinstance(report.get("results"), list):
         report = {"runId": item["runId"], "startedAt": item.get("runStartedAt"), "checkIds": item["checkIds"], "results": []}
+    _salvage_report(item, report)
     finished = completed_ids(item, report) - {item.get("activeCheckId")}
     report["completedAt"] = datetime.now(timezone.utc).isoformat()
     report["execution"] = {**report.get("execution", {}), "status": "cancelled",
@@ -258,6 +333,20 @@ def crash_recovery_plan(item, report, active, crashes, *, allow_retry=True):
             "crashRetryCounts": attempts, "retryingCheckId": active if retrying else None}
 
 
+def retry_report_seed(report, retry_check_ids):
+    """Remove findings and scope decisions for checks the next attempt will reassess."""
+    retry_ids = set(retry_check_ids)
+    seed = {**report, "results": [row for row in report["results"] if result_check_id(row) not in retry_ids]}
+    scope = report.get("scope")
+    if isinstance(scope, dict) and isinstance(scope.get("checkOutcomes"), list):
+        observations = [row for row in scope["checkOutcomes"] if result_check_id(row) not in retry_ids]
+        if len(observations) != len(scope["checkOutcomes"]):
+            seed["scope"] = {**scope, "checkOutcomes": observations}
+            seed["scope"].pop("excludedAreas", None)
+    summarize(seed)
+    return seed
+
+
 def discard_host_checkpoints(directory, run_id):
     """Remove redundant host evidence only after the complete report is durable."""
     if not run_id or any(character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for character in run_id):
@@ -276,7 +365,7 @@ def annotate_recovered_report(report, item):
     terminal = list(item.get("crashedCheckIds", []))
     attempts = dict(item.get("crashRetryCounts", {}))
     summarize(report)
-    errors = any(row.get("Status") == "Error" for row in report.get("results", []) if isinstance(row, dict))
+    errors = report["summary"]["error"]
     reason = item.get("failureReason", "") if terminal else "Interrupted checks were retried once in fresh PowerShell processes."
     report["execution"] = {"status": "completed_with_errors" if terminal or errors else "completed",
                            "reason": reason, "crashedCheckIds": terminal,
@@ -284,7 +373,7 @@ def annotate_recovered_report(report, item):
                            "memoryBackoffEvents": list(item.get("memoryBackoffEvents", []))}
 
 
-def record_process_failure(directory, item, exit_code, catalog, reason=None):
+def record_process_failure(directory, item, exit_code, catalog, reason=None, *, persist=True):
     """Retain committed findings and add an explicit unassessed outcome for the interrupted check."""
     run_id = item["runId"]
     report = _load_latest_findings_json(directory / "latest.json")
@@ -294,8 +383,9 @@ def record_process_failure(directory, item, exit_code, catalog, reason=None):
     if active not in item["checkIds"]:
         active = None
     reason = reason or process_failure_reason(exit_code)
+    _salvage_report(item, report)
     report["results"] = [row for row in report["results"]
-                         if not (isinstance(row, dict) and row.get("CheckId") == active and row.get("ProcessFailure"))]
+                         if not (row["CheckId"] == active and row.get("ProcessFailure"))]
     check_id = active or "scan_execution"
     entry = catalog.get(check_id, {})
     detail = f"{reason} This check was not fully assessed. Completed findings were retained."
@@ -308,7 +398,7 @@ def record_process_failure(directory, item, exit_code, catalog, reason=None):
         "Remediation": "Export the support bundle and investigate the process failure before treating this check as assessed.",
     }
     managers = item.get("vcf9Run", {}).get("sddcManagers", [])
-    if active and item.get("environmentType") == "VCF9" and active not in item.get("environmentCheckIds", []) and managers:
+    if active and item.get("environmentType") in {"VCF9", "VCF9.1"} and active not in item.get("environmentCheckIds", []) and managers:
         for manager in managers:
             name = manager.get("instanceName") or manager.get("fqdn")
             component = f"{failure['Area']} ({name})"
@@ -331,24 +421,26 @@ def record_process_failure(directory, item, exit_code, catalog, reason=None):
         report["execution"]["memoryBackoffEvents"] = item["memoryBackoffEvents"]
     report["completedAt"] = datetime.now(timezone.utc).isoformat()
     summarize(report)
-    persist_reports(directory, report)
+    if persist:
+        persist_reports(directory, report)
     return report, active, crashes, reason
 
 
 def summarize(report):
-    summary = {key: 0 for key in ("total", "pass", "warning", "fail", "error", "skipped", "blockingFailures")}
+    summary = {key: 0 for key in ("total", *RESULT_VERDICTS, "blockingFailures")}
     for row in report.get("results", []):
-        status = str(row.get("Status", "")).lower()
+        status = result_verdict(row)
+        if status is None or result_check_id(row) is None:
+            continue
         summary["total"] += 1
-        if status in summary:
-            summary[status] += 1
-        if status == "fail" and row.get("Blocking"):
+        summary[status] += 1
+        if status == "fail" and is_blocking_failure(row):
             summary["blockingFailures"] += 1
     report["summary"] = summary
 
 
 def persist_reports(directory, report):
-    """Update only snapshots belonging to this run; preserve earlier runs and recovery seeds."""
+    """Update this run's snapshots and return the paths of its archived JSON copies."""
     targets = [directory / "latest.json"]
     try:
         started = datetime.fromisoformat(str(report.get("startedAt", "")).replace("Z", "+00:00")).timestamp()
@@ -366,3 +458,4 @@ def persist_reports(directory, report):
         targets.append(directory / f"run-{report['runId']}.json")
     for target in targets:
         write_report(target, report)
+    return targets[1:]

@@ -26,6 +26,27 @@
 #
 # =============================================================================
 #region Networks Appliance Health
+function Get-VcfNetworksJournalNodeAction {
+    <#
+        .SYNOPSIS
+        Returns the scoped remediation for a reported JournalNode failure.
+        .PARAMETER Services
+        Comma-separated names of unhealthy services.
+        .PARAMETER Version
+        Installed Networks version reported by the node.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter()] [String]$Services,
+        [Parameter()] [String]$Version
+    )
+
+    if ($Version -match '^6\.14\.0(?:$|[.-])' -and $Services -match '(?i)(?:^|,\s*)Journal\s*Node(?:,|$)') {
+        return 'For a failed upgrade to 6.14.2, check the affected platform for inter-node SSH errors. If ssh reports Bad configuration option, replace /etc/ssh/ssh_config with the contents from a healthy platform peer. Verify JournalNode is healthy on every platform before retrying (KB 436725).'
+    }
+}
 function Get-VcfUpgradePrecheckNetworksNodeHealthRow {
     <#
         .SYNOPSIS
@@ -115,7 +136,7 @@ function Test-VcfAriaOpsForNetworksNodeServiceHealth {
         Joins inventory to the appliance's service observations by node ID. Uses the
         management inventory when the expanded public inventory omits the platform.
         .PARAMETER Context
-        Current PreCheck context.
+        Current VCF Upgrade PreCheck context.
         .PARAMETER DisplayName
         Optional check title.
         .PARAMETER VcfDestinationRelease
@@ -152,13 +173,15 @@ function Test-VcfAriaOpsForNetworksNodeServiceHealth {
         $resultParameters.TargetComponent = $target.Fqdn
         if ($targets.Count -gt 1 -and $DisplayName) { $resultParameters.DisplayName = "$DisplayName ($($target.Name))" }
         if ($target.ConnectError) {
-            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Exception $target.ConnectError -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Remediation "Verify network access and the configured Networks credentials for $($target.Fqdn), then rerun the check." `
+                -Exception $target.ConnectError -CompletedAt (Get-Date)
             continue
         }
         try {
             $nodes = @(Get-VcfUpgradePrecheckAriaOpsForNetworksNodeInventory -Session $target.Session -AllowMissingPlatform)
         } catch {
-            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Exception $_.Exception.Message -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Remediation "Verify that the scan account can read the Networks node inventory on $($target.Fqdn), then rerun the check." `
+                -Exception $_.Exception.Message -CompletedAt (Get-Date)
             continue
         }
 
@@ -204,7 +227,63 @@ function Test-VcfAriaOpsForNetworksNodeServiceHealth {
                 $detail = 'Could not verify a software version for every Networks node.'
             }
         }
-        New-VcfUpgradePrecheckResult @resultParameters -Status $status -Detail $detail -Exception $evidenceError -Rows $rows -CompletedAt (Get-Date)
+        $result = New-VcfUpgradePrecheckResult @resultParameters -Status $status -Detail $detail -Exception $evidenceError -Rows $rows -CompletedAt (Get-Date)
+        $journalNodeActions = @($rows | Where-Object Role -eq 'PLATFORM_VM' | ForEach-Object {
+                Get-VcfNetworksJournalNodeAction -Services $_.UnhealthyServices -Version $_.Version
+            } | Select-Object -Unique)
+        if ($journalNodeActions.Count -gt 0) {
+            $result.Remediation += " $($journalNodeActions -join ' ') [Resolve the documented JournalNode failure (KB 436725)](https://knowledge.broadcom.com/external/article/436725/upgrade-to-vcf-operations-for-networks-6.html)"
+        }
+        $result
+    }
+}
+function Test-VcfAriaOpsForNetworksDataSourceHealth {
+    <#
+        .SYNOPSIS
+        Checks collection for enabled Aria Operations for Networks data sources.
+        .PARAMETER Context
+        Scan context with configured Networks endpoints and credentials.
+        .PARAMETER DisplayName
+        Check title supplied by the catalog.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter()] [String]$DisplayName = ''
+    )
+
+    $parameters = @{
+        CheckId = 'aria_ops_for_networks_data_source_health'; Component = 'Aria Operations for Networks'
+        DisplayName = $DisplayName; StartedAt = Get-Date
+    }
+    $targets = @(Get-VcfUpgradePrecheckAriaOpsForNetworksTarget -Context $Context)
+    if ($targets.Count -eq 0) {
+        return New-VcfUpgradePrecheckResult @parameters -Status Skipped -SkipReasonTag 'Aria Networks not deployed' -CompletedAt (Get-Date)
+    }
+    foreach ($target in $targets) {
+        $parameters.TargetComponent = $target.Fqdn
+        if ($targets.Count -gt 1 -and $DisplayName) { $parameters.DisplayName = "$DisplayName ($($target.Name))" }
+        if ($target.ConnectError) {
+            New-VcfUpgradePrecheckResult @parameters -Status Error -Exception $target.ConnectError -CompletedAt (Get-Date)
+            continue
+        }
+        try {
+            $rows = @(Test-VcfNetworksDataSourceHealth -Session $target.Session)
+        } catch {
+            New-VcfUpgradePrecheckResult @parameters -Status Error -CompletedAt (Get-Date) `
+                -Exception 'Could not verify data source collection health. Verify Networks API access and open Settings > Accounts and Data Sources.'
+            continue
+        }
+        if ($rows.Status -contains 'Fail') { $status = 'Fail' }
+        elseif ($rows.Status -contains 'Warning') { $status = 'Warning' }
+        elseif ($rows.Status -contains 'Pass') { $status = 'Pass' }
+        else {
+            New-VcfUpgradePrecheckResult @parameters -Status Skipped -SkipReasonTag 'No enabled data sources' -Rows $rows -CompletedAt (Get-Date)
+            continue
+        }
+        New-VcfUpgradePrecheckResult @parameters -Status $status -Rows $rows -CompletedAt (Get-Date)
     }
 }
 #endregion
