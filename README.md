@@ -13,7 +13,7 @@ Use VCF Upgrade PreCheck from a Windows, macOS, or Linux workstation. Assess vSp
 <!-- markdownlint-configure-file { "MD033": { "allowed_elements": ["a"] } } -->
 
 - [Install and launch](#install-and-launch)
-  - [Choose a native installation method](#choose-a-native-installation-method)
+  - [Installation](#installation)
     - [PowerShell Gallery](#install-from-the-powershell-gallery)
     - [GitHub release ZIP](#install-from-a-github-release-zip)
     - [Git clone](#install-from-a-git-clone)
@@ -51,7 +51,7 @@ Choose a native installation or [run VCF Upgrade PreCheck in Docker](docker/READ
 For a native installation, use the PowerShell Gallery unless you need an offline ZIP or a repository checkout.
 
 1. Check the [prerequisites](#prerequisites). [Install VCF PowerCLI](#install-vcf-powercli) if needed. Then [configure it for multiple vCenter connections](#configure-powercli-for-multiple-vcenter-connections).
-2. Choose a [native installation method](#choose-a-native-installation-method).
+2. Choose a [native installation method](#installation).
 3. In a fresh PowerShell session, run `Initialize-VcfUpgradePrecheck`. When it succeeds, run `Start-VcfUpgradePrecheckServer` to open the app. See [Initialize and launch](#initialize-and-launch).
 
 <a id="software"></a>
@@ -94,9 +94,9 @@ If the saved value is anything other than `Multiple`, set it before continuing. 
 Set-PowerCLIConfiguration -Scope User -DefaultVIServerMode Multiple
 ```
 
-<a id="installation"></a>
+<a id="choose-a-native-installation-method"></a>
 
-### Choose a native installation method
+### Installation
 
 - [PowerShell Gallery](#install-from-the-powershell-gallery). Install the published module from PowerShell.
 - [GitHub release ZIP](#install-from-a-github-release-zip). Download and extract the published ZIP, then run the bundled installer.
