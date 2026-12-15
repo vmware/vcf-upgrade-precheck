@@ -1795,7 +1795,8 @@ def _vmware_tools_minimum_versions(floors) -> dict:
     return {
         family: version for family, version in floors.items()
         if family in ("11", "12", "13") and isinstance(version, str)
-        and re.fullmatch(rf"{family}\.[0-9]{{1,2}}\.[0-9]{{1,2}}", version)
+        and version.startswith(f"{family}.")
+        and re.fullmatch(r"[0-9]{2}\.[0-9]{1,2}\.[0-9]{1,2}", version)
     }
 
 
