@@ -6,7 +6,7 @@
 
 - **26 new checks, 230 in total.** The new checks cover fleet health and patch readiness in VMware Cloud Foundation (VCF) 9.1, appliance health in VCF 9.0 and 9.1, and upgrade and import readiness across vSphere and VCF.
 - **Health checks for installed VCF 9.1 fleets.** Check fleet services, backups, certificates, identity, and log collection after a fresh deployment or an upgrade.
-- **Run VCF Upgrade PreCheck in Docker.** Use Docker Compose to run a prebuilt AMD64 or ARM64 image on Windows, macOS, or Linux. Open the app in your browser on the same workstation.
+- **Run VCF Upgrade PreCheck in Docker.** Use Docker to run a prebuilt AMD64 or ARM64 image on Windows, macOS, or Linux. Open the app in your browser on the same workstation.
 - **Finding-specific remediation.** Reports explain what to verify for warnings and what to fix for critical findings.
 
 ### New checks for VCF 9.1 Environments
