@@ -94,6 +94,7 @@
     }
 
     function renderInteropUpdateState(current) {
+        if (current.stateRevision < state.stateRevision) return;
         state = current;
         urlHidden = previewEnabled === null ? !!current.enabled : previewEnabled;
         renderUpdatesPageUrl(current.updatesPageUrl);
@@ -203,8 +204,18 @@
         return runProbe("/api/interop-update/check", "Checking for interoperability data updates…", false);
     };
 
+    var revertPending = false;
     function revert() {
-        return fetchState("/api/interop-update/revert", { method: "POST" }).then(function (result) {
+        if (revertPending || !state.installedVersion) return;
+        revertPending = true;
+        var button = element("interop-update-revert-button");
+        button.disabled = true;
+        return fetchState("/api/interop-update/revert", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                expectedInstalledVersion: state.installedVersion, expectedInstalledRevision: state.installedRevision
+            })
+        }).then(function (result) {
             if (result.ok) {
                 renderInteropUpdateState(result.body);
             }
@@ -215,6 +226,9 @@
         }).catch(function (error) {
             console.warn("Interoperability revert failed:", error);
             VcfUpgradePrecheckUI.showUpdateResult("interop", "The revert did not complete.", false);
+        }).finally(function () {
+            revertPending = false;
+            button.disabled = false;
         });
     }
 

@@ -495,7 +495,7 @@ function Test-VcfSddcComponentUpgradePath {
         $legacy = $Context.Mode -eq 'VCF5'
         $hostNameIdentity = $Context.Mode -eq 'VCF9' -and $Context.VcfVersion -is [String] -and $Context.VcfVersion -match '\A9\.0\.(?:0|2)(?:\.[0-9]+){0,2}(?:-[0-9]+)?\z'
         $inventory = @(Get-VcfUpgradePrecheckVersionDriftRecord -Snapshot $snapshot -HostNameIdentity:$hostNameIdentity -LegacyHostIdentity:$legacy | Where-Object { $_.Component -cne 'NSX' })
-        $actual = Get-VcfUpgradePrecheckVersionDriftObservation -Context $Context -Records $inventory -LegacyVersionFormat:$legacy
+        $actual = Get-VcfUpgradePrecheckVersionDriftObservation -Context $Context -Records $inventory -LegacyVersionFormat:$legacy -AllowBuildBasedRelease
         $direct = Get-VcfUpgradePrecheckUnassignedHostVersionObservation -Context $Context -Records $inventory -LegacyVersionFormat:$legacy -MaxConcurrentHosts $MaxConcurrentHosts
         foreach ($key in $direct.Keys) { $actual[$key] = $direct[$key] }
         $sddcManager = Get-VcfUpgradePrecheckSddcManagerUpgradePathRecord -Context $Context -Snapshot $snapshot

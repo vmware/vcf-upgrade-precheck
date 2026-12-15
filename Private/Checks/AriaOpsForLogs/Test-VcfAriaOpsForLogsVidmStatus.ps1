@@ -85,7 +85,8 @@ function Test-VcfAriaOpsForLogsVidmStatus {
 
         if ($target.ConnectError) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
-                -TargetComponent $target.Fqdn -Exception $target.ConnectError `
+                -TargetComponent $target.Fqdn -Remediation "Verify network access and the configured Logs credentials for $($target.Fqdn), then rerun the check." `
+                -Exception $target.ConnectError `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
@@ -95,6 +96,7 @@ function Test-VcfAriaOpsForLogsVidmStatus {
         } catch {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
+                -Remediation "Verify that the scan account can read VMware Identity Manager connection status on $($target.Fqdn), then rerun the check." `
                 -Exception "Failed to query $component for vIDM connection status: $($_.Exception.Message)" `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
@@ -103,6 +105,7 @@ function Test-VcfAriaOpsForLogsVidmStatus {
         if ($state -isnot [String] -or $state -cnotin @('CONNECTED', 'DISCONNECTED', 'UNCONFIGURED')) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail -TargetComponent $target.Fqdn `
                 -Detail 'The authentication API did not return a recognized vIDM connection state. Verify API access and retry.' `
+                -Remediation "Verify that the scan account can read VMware Identity Manager connection status on $($target.Fqdn), then rerun the check." `
                 -Rows @([PSCustomObject]@{ State = 'Unknown' }) `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue

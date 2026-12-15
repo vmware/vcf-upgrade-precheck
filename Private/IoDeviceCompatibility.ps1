@@ -718,7 +718,7 @@ function Get-VcfUpgradePrecheckVMHostVCenterFqdn {
 
     <#
         .SYNOPSIS
-        Extracts the connected vCenter FQDN from a VMHost object's Uid.
+        Reads the owning vCenter from the PowerCLI host UID or an explicit worker scope.
 
         .OUTPUTS
         [String] the vCenter FQDN, or an empty string if it cannot be determined.
@@ -733,7 +733,7 @@ function Get-VcfUpgradePrecheckVMHostVCenterFqdn {
     if ($VMHost.Uid -match '@([^@/]+):\d+/') {
         return $Matches[1]
     }
-    return ''
+    return [String]$VMHost.VCenterFqdn
 }
 function Get-VcfUpgradePrecheckNestedLabHostReason {
 
@@ -774,7 +774,7 @@ function Get-VcfUpgradePrecheckCachedHostHardwareDetail {
         .DESCRIPTION
         Wraps Get-VcfUpgradePrecheckVMHostNetworkDevice, Get-VcfUpgradePrecheckVMHostStorageAdapter, and
         Get-VcfUpgradePrecheckVMHostScsiDevice behind a per-run cache on
-        $Context.EsxHostHardwareDetailCache, keyed by vCenter FQDN + host name, so multiple checks
+        $Context.EsxHostHardwareDetailCache, keyed by owning vCenter, managed-object ID, and section, so multiple checks
         that need the same host's device data (e.g. Test-VcfEsxIoDeviceCompatibility and
         Test-VcfVsanHclCompliance) don't each pay for the expensive per-host esxcli/SCSI
         collection independently. Shared PCI, VIB and esxcli state is released after each host,
@@ -813,16 +813,12 @@ function Get-VcfUpgradePrecheckCachedHostHardwareDetail {
     $selected = @($Context.HardwareCheckIds)
     if ($IoOnly -and $Context.PSObject.Properties['HardwareCheckIds'] -and ($selected.Count -eq 0 -or 'vsan_hcl_compliance' -in $selected)) { $IoOnly = [Switch]$false }
     $vcenterFqdn = Get-VcfUpgradePrecheckVMHostVCenterFqdn -VMHost $VMHost
-    $fullKey = "$vcenterFqdn|$($VMHost.Name)"
-    $cacheKey = $fullKey
-    $section = 'Devices'
-    if ($IoOnly) { $cacheKey = "$fullKey|IoDevices"; $section = 'IoDevices' }
+    $section = if ($IoOnly) { 'IoDevices' } else { 'Devices' }
+    $cacheKey = Get-VcfUpgradePrecheckHardwareCacheKey -Section $section -VMHost $VMHost
 
-    $unavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -VMHost $VMHost
+    $unavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -Server $vcenterFqdn -VMHost $VMHost
     if ($unavailableReason) {
-        $detail = New-VcfUpgradePrecheckHardwareCollectionError -Message $unavailableReason
-        $Context.EsxHostHardwareDetailCache[$cacheKey] = $detail
-        return $detail
+        return New-VcfUpgradePrecheckHardwareCollectionError -Message $unavailableReason
     }
     $scope = $null
     if (-not $MemoryOnly) { $scope = Get-VcfUpgradePrecheckHardwareInventoryScope -Context $Context -VCenterFqdn $vcenterFqdn }
@@ -831,7 +827,8 @@ function Get-VcfUpgradePrecheckCachedHostHardwareDetail {
             $full = Invoke-VcfUpgradePrecheckHardwareInventorySection -Context $Context -VMHost $VMHost -Section Devices -ReadOnly
             if ($null -ne $full) { return $full }
         }
-        if ($Context.EsxHostHardwareDetailCache.ContainsKey($fullKey)) {
+        $fullKey = Get-VcfUpgradePrecheckHardwareCacheKey -Section Devices -VMHost $VMHost
+        if ($fullKey -and $Context.EsxHostHardwareDetailCache.ContainsKey($fullKey)) {
             $full = $Context.EsxHostHardwareDetailCache[$fullKey]
             if ($full.HardwareInventoryCommitted) { throw [IO.InvalidDataException]::new('Committed hardware inventory is missing its durable record.') }
             if ($full.DeviceScope -and $full.DeviceScope -cne 'Full') { throw [IO.InvalidDataException]::new('Reduced inventory was stored under a full coverage key.') }
@@ -844,7 +841,7 @@ function Get-VcfUpgradePrecheckCachedHostHardwareDetail {
             Get-VcfUpgradePrecheckCachedHostHardwareDetail -Context $ScanContext -VMHost $HostEntry -MemoryOnly -IoOnly:($section -eq 'IoDevices')
         }
     }
-    if ($Context.EsxHostHardwareDetailCache.ContainsKey($cacheKey)) {
+    if ($cacheKey -and $Context.EsxHostHardwareDetailCache.ContainsKey($cacheKey)) {
         $cached = $Context.EsxHostHardwareDetailCache[$cacheKey]
         if ($cached.HardwareInventoryCommitted) { throw [IO.InvalidDataException]::new('Committed hardware inventory is missing its durable record.') }
         if ($section -eq 'Devices' -and $cached.DeviceScope -and $cached.DeviceScope -cne 'Full') { throw [IO.InvalidDataException]::new('Reduced inventory was stored under a full coverage key.') }
@@ -861,7 +858,7 @@ function Get-VcfUpgradePrecheckCachedHostHardwareDetail {
         }
     } finally { $collectionState.Clear() }
     if ($IoOnly) { $detail | Add-Member DeviceScope 'Io' }
-    $Context.EsxHostHardwareDetailCache[$cacheKey] = $detail
+    if ($cacheKey) { $Context.EsxHostHardwareDetailCache[$cacheKey] = $detail }
     return $detail
 }
 

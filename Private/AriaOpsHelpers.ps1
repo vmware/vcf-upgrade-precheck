@@ -144,7 +144,9 @@ function Get-VcfUpgradePrecheckEnvironmentAriaOpsEndpoint {
             $username = if ($integration.SharedCredentials) { $integration.Username } else { $endpoint.Username }
             $vCenterFqdn = $null
             $vCenterUsername = $null
+            $proxyVCenterGroups = @()
             if ($integration.EnableGuestOsChecks) {
+                $proxyVCenterGroups = @($endpoint.ProxyVCenterGroups | Where-Object { $_ })
                 if ($integration.AriaVCenterSharedAcrossEndpoints) {
                     $vCenterFqdn = $integration.AriaVCenterFqdn
                     $vCenterUsername = $integration.AriaVCenterUsername
@@ -164,6 +166,8 @@ function Get-VcfUpgradePrecheckEnvironmentAriaOpsEndpoint {
                 VCenterFqdn     = $vCenterFqdn
                 VCenterUsername = $vCenterUsername
                 VmNamesClusterNodes = @($endpoint.VmNamesClusterNodes | Where-Object { -not [String]::IsNullOrWhiteSpace([String]$_) })
+                ProxyVCenterGroups = $proxyVCenterGroups
+                GuestUsername   = 'root'
                 CertificateFqdns = @($endpoint.CertificateFqdns | Where-Object { -not [String]::IsNullOrWhiteSpace([String]$_) })
                 VmNames         = @(Get-VcfUpgradePrecheckAriaEndpointVmName -Endpoint $endpoint -IntegrationType $integration.Type)
             })
@@ -241,7 +245,9 @@ function Connect-VcfUpgradePrecheckAriaOpsEndpoint {
     Assert-VcfUpgradePrecheckPowerCliCommand -CommandName 'Connect-VcfOpsServer' -ModuleName 'VMware.Sdk.Vcf.Ops'
     Write-LogMessage -Type INFO -NoNewline -Message "Connecting to Aria Operations `"$Fqdn`"..."
     try {
-        $connection = Connect-VcfOpsServer -Server $Fqdn -Credential $Credential -NotDefault -IgnoreInvalidCertificate:$Context.AllowInsecureTls -ErrorAction Stop
+        $connection = Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "Aria Operations login at $Fqdn" -Request {
+            Connect-VcfOpsServer -Server $Fqdn -Credential $Credential -NotDefault -IgnoreInvalidCertificate:$Context.AllowInsecureTls -ErrorAction Stop
+        }
         Write-LogMessage -Type INFO -Continuation -Message 'connected.'
     } catch {
         Write-LogMessage -Type WARNING -Message "Failed to connect to Aria Operations `"$Fqdn`"."
@@ -699,9 +705,11 @@ function Get-VcfUpgradePrecheckAriaOpsApiToken {
     } | ConvertTo-Json -Depth 2
 
     try {
-        $response = Invoke-RestMethod -Uri "https://$($CredentialInfo.Fqdn)/suite-api/api/auth/token/acquire" `
-            -Method POST -Body $body -ContentType 'application/json' -Headers @{ Accept = 'application/json' } `
-            -SkipCertificateCheck:$CredentialInfo.AllowInsecureTls -ErrorAction Stop
+        $response = Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "Aria Operations token request at $($CredentialInfo.Fqdn)" -Request {
+            Invoke-RestMethod -Uri "https://$($CredentialInfo.Fqdn)/suite-api/api/auth/token/acquire" `
+                -Method POST -Body $body -ContentType 'application/json' -Headers @{ Accept = 'application/json' } `
+                -SkipCertificateCheck:$CredentialInfo.AllowInsecureTls -ErrorAction Stop
+        }
     } catch {
         $message = Get-VcfUpgradePrecheckTlsTrustErrorMessage -ComponentName 'Aria Operations' -Fqdn $CredentialInfo.Fqdn -ErrorMessage $_.Exception.Message -ExceptionDetail $_.Exception.ToString()
         if (-not $message) {

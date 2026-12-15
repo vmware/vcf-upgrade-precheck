@@ -76,25 +76,28 @@ def _load_check_descriptions(base_directory: Path) -> dict:
     return _load_json_file(_data_dir(base_directory) / "CheckDescription.json") or {}
 
 
-def vcf9_check_group(check_id, entry):
+def vcf9_check_group(check_id, entry, environment_type="VCF9"):
     """Classify a first-party check for admission and evidence counting."""
-    if "VCF9" in entry.get("supportedEnvironmentTypes", []):
+    if environment_type in entry.get("supportedEnvironmentTypes", []):
         area = entry.get("area")
         required = set(entry.get("requiresConnections", []))
         if area in {"VCF Management Services", "SDDC Manager"} and required == {"VcfOperations"}:
             return "operations"
         if area == "VCF Management Services":
-            if required == {"FleetManager"}:
+            if required in ({"FleetManager"}, {"FleetLifecycle"}, {"FleetLifecycle", "SddcManager", "VCenter"}):
                 return "fleet"
             if required == {"VcfAutomation"}:
                 return "automation"
+            if required == {"VcfOperationsForNetworks"}:
+                return "networks"
         if check_id == "password_complexity" and area == "vCenter" and not required:
             return "manager"
         if area in {"SDDC Manager", "ESX", "vCenter", "vSAN"} and required and required <= {"SddcManager", "VCenter"}:
             return "manager"
         if area == "NSX" and required and required <= {"SddcManager", "NsxManager"}:
             return "manager"
-    raise ValueError(f"Check {check_id!r} is not enabled for VCF 9.0 scans.")
+    release = "VCF 9.1" if environment_type == "VCF9.1" else "VCF 9.0"
+    raise ValueError(f"Check {check_id!r} is not enabled for {release} scans.")
 
 
 def _checks_by_area(catalog: dict, descriptions: dict) -> dict:

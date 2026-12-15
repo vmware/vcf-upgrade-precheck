@@ -34,11 +34,14 @@ function Test-VcfOpsCriticalAlert {
         .DESCRIPTION
         Reads alert pages for alerts started within the configured window (default 30 days) and resolves resource names through the public Operations API.
         Alerts reported with a state other than ACTIVE are excluded from the rows and counted in the detail.
-        The scope includes every monitored resource in this Operations instance.
+        Includes every monitored resource returned by Operations, including Log Management resources.
+        The report keeps verified alerts from completed pages when collection is incomplete.
         .PARAMETER AlertLookbackDays
         Only alerts started within this many days are evaluated (1 through 365, default 30).
         .PARAMETER Connection
         Authenticated Operations SDK connection.
+        .PARAMETER EnvironmentType
+        Installed VCF release family used in the report.
         .PARAMETER Fqdn
         Operations endpoint used as the report target.
         .PARAMETER AllowInsecureTls
@@ -57,19 +60,22 @@ function Test-VcfOpsCriticalAlert {
         [Parameter(Mandatory = $false)] [ValidateRange(1, 365)] [Int]$AlertLookbackDays = 30,
         [Parameter(Mandatory = $false)] [Switch]$AllowInsecureTls,
         [Parameter(Mandatory = $true)] [PSObject]$Connection,
+        [Parameter()] [ValidateSet('VCF9', 'VCF9.1')] [String]$EnvironmentType = 'VCF9',
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Fqdn
     )
 
     $resultArgs = @{
         CheckId = 'ops_active_critical_alert'; TargetComponent = $Fqdn; TargetType = 'VCF Operations'
-        Component = 'VCF Operations'; EnvironmentType = 'VCF9'; StartedAt = (Get-Date)
+        Component = 'VCF Operations'; EnvironmentType = $EnvironmentType; StartedAt = (Get-Date)
     }
+    $coverage = @{ Complete = $false }
     try {
-        $response = Get-VcfUpgradePrecheckOperationsCriticalAlert -Connection $Connection -LookbackDays $AlertLookbackDays
+        $response = Get-VcfUpgradePrecheckOperationsCriticalAlert -Connection $Connection -LookbackDays $AlertLookbackDays -Coverage $coverage
         $returnedAlerts = @($response._Alerts)
     } catch {
-        return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
-            -Exception 'Could not read all VCF Operations alert pages. Check its connection and credentials.'
+        return New-VcfUpgradePrecheckResult @resultArgs -Status Error -CompletedAt (Get-Date) `
+            -Exception 'Could not query VCF Operations alerts.' `
+            -Remediation 'Restore connectivity and read access to VCF Operations, then rerun the check to collect the alerts.'
     }
     $alerts = @($returnedAlerts | Where-Object { [String]::IsNullOrWhiteSpace([String]$_.Status) -or [String]$_.Status -eq 'ACTIVE' })
     $ignoredAlerts = $returnedAlerts.Count - $alerts.Count
@@ -77,6 +83,7 @@ function Test-VcfOpsCriticalAlert {
     $resourceNames = @{}
     $unresolvedNames = 0
     $unverifiedAlerts = 0
+    $verifyAlert = 'Find the alert in VCF Operations by ID, resource, or start time. Confirm its status and criticality before applying a recommendation. If you cannot find it, restore alert visibility and rerun this check.'
     foreach ($alert in $alerts) {
         $resourceId = [String]$alert.ResourceId
         if (-not $resourceNames.ContainsKey($resourceId)) {
@@ -97,23 +104,40 @@ function Test-VcfOpsCriticalAlert {
         $level = [String]$alert.AlertLevel
         $state = [String]$alert.Status
         $alertId = [Guid]::Empty
+        $hasAlertId = [Guid]::TryParse([String]$alert.AlertId, [ref]$alertId) -and $alertId -ne [Guid]::Empty
+        $action = ''
         $rowStatus = 'Fail'
-        if (-not ($state -eq 'ACTIVE' -and $level -in @('CRITICAL', 'IMMEDIATE') -and [Guid]::TryParse([String]$alert.AlertId, [ref]$alertId))) {
+        if (-not ($state -eq 'ACTIVE' -and $level -in @('CRITICAL', 'IMMEDIATE') -and $hasAlertId -and
+                $resourceNames[$resourceId] -ne 'Resource unavailable' -and -not [String]::IsNullOrWhiteSpace([String]$alert.AlertDefinitionName))) {
             $unverifiedAlerts++
+            $rowStatus = 'Error'
+            $action = $verifyAlert
         }
         $started = 'Not reported'
         try { $started = ConvertTo-VcfUpgradePrecheckOperationsUtcTimestamp -Timestamp $alert.StartTimeUTC } catch { $started = 'Invalid timestamp' }
         $rows.Add([PSCustomObject]@{
             Alert = [String]$alert.AlertDefinitionName; Resource = $resourceNames[$resourceId]
-            Criticality = $level; 'Started (UTC)' = $started; Status = $rowStatus
+            Criticality = $level; 'Started (UTC)' = $started
+            'Alert ID' = $(if ($hasAlertId) { $alertId.ToString() } else { 'Unavailable' })
+            Status = $rowStatus; Action = $action
         })
     }
-    $states = @($rows | ForEach-Object { $_.Status })
-    $status = if ('Fail' -in $states) { 'Fail' } else { 'Pass' }
-    $detail = "Operations reported $($rows.Count) active Critical/Immediate alert(s) started within the last $AlertLookbackDays day(s) across all monitored resources."
-    if ($unresolvedNames -gt 0) { $detail += " Names were unavailable for $unresolvedNames resource(s); their IDs remain visible." }
+    $states = @($rows | ForEach-Object Status)
+    if (-not $coverage.Complete) { $states += 'Error' }
+    elseif ($states.Count -eq 0) { $states += 'Pass' }
+    $status = Resolve-VcfUpgradePrecheckEvidenceStatus -Status $states
+    $verifiedCount = $rows.Count - $unverifiedAlerts
+    $detail = if ($coverage.Complete -and $unverifiedAlerts -eq 0) {
+        "Operations reported $verifiedCount active Critical/Immediate alert(s) started within the last $AlertLookbackDays day(s) across all monitored resources."
+    } elseif ($coverage.Complete) {
+        "Operations verified $verifiedCount active Critical/Immediate alert(s). Other records need verification."
+    } else {
+        'VCF Operations alert coverage is incomplete. Restore connectivity and read access, then rerun the check.'
+    }
+    if (-not $coverage.Complete -and $verifiedCount -gt 0) { $detail += " The report shows $verifiedCount verified alert(s) from completed pages." }
+    if ($unresolvedNames -gt 0) { $detail += " Names were unavailable for $unresolvedNames resource(s). The table shows their IDs when available." }
     if ($ignoredAlerts -gt 0) { $detail += " Ignored $ignoredAlerts returned alert(s) that are not active." }
-    if ($unverifiedAlerts -gt 0) { $detail += ' Some alert identity or state data could not be verified.' }
+    if ($unverifiedAlerts -gt 0) { $detail += " Open Alerts to verify for $unverifiedAlerts record(s) with incomplete identity, state, or criticality." }
     return New-VcfUpgradePrecheckResult @resultArgs -Status $status -Rows @($rows.ToArray() | Sort-Object Resource, Alert) `
         -Detail $detail -CompletedAt (Get-Date)
 }

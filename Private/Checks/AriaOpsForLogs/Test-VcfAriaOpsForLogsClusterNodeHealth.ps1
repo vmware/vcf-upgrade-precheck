@@ -216,19 +216,22 @@ function Test-VcfAriaOpsForLogsClusterNodeHealth {
         $resultParameters.TargetComponent = $target.Fqdn
         if ($targets.Count -gt 1) { $resultParameters.DisplayName = "$DisplayName ($($target.Name))" }
         if ($target.ConnectError) {
-            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Exception $target.ConnectError -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Remediation "Verify network access and the configured Logs credentials for $($target.Fqdn), then rerun the check." `
+                -Exception $target.ConnectError -CompletedAt (Get-Date)
             continue
         }
 
         try {
             $response = Invoke-VcfUpgradePrecheckAriaOpsForLogsApi -Session $target.Session -Method GET -Path '/api/v2/cluster/nodes'
         } catch {
-            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Exception $_.Exception.Message -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Remediation "Verify that the scan account can read the cluster node inventory on $($target.Fqdn), then rerun the check." `
+                -Exception $_.Exception.Message -CompletedAt (Get-Date)
             continue
         }
 
         if ($response.nodes -isnot [Collections.IList] -or $response.nodes.Count -eq 0) {
-            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Detail 'The appliance returned no cluster node inventory.' -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Remediation "Verify that the scan account can read the cluster node inventory on $($target.Fqdn), then rerun the check." `
+                -Detail 'The appliance returned no cluster node inventory.' -CompletedAt (Get-Date)
             continue
         }
 
@@ -238,18 +241,21 @@ function Test-VcfAriaOpsForLogsClusterNodeHealth {
         $rows = foreach ($node in $response.nodes) {
             $id = ''
             $state = ''
+            $action = ''
             if ($node.id -is [String]) { $id = $node.id }
             if ($node.status -is [String]) { $state = $node.status }
             if ([String]::IsNullOrWhiteSpace($id) -or -not $seenIds.Add($id) -or $state -notin $knownStates) {
                 $incompleteCount++
+                $action = 'Open Management > Cluster. Verify this member has a unique identity and a reported connection state, then rerun the check.'
             } elseif ($state -ne 'connected') {
                 $unhealthyCount++
+                $action = 'Open Management > Cluster. Finish any maintenance for this member and troubleshoot its connection until it reconnects. Rerun the check.'
             }
             $reportedAddress = ([String]$node.ip).Trim()
             $nodeName = ([String]$node.hostname).Trim()
             if (-not $nodeName) { $nodeName = $reportedAddress }
             $nodeName = Resolve-VcfUpgradePrecheckLogsNodeAddress -Address $nodeName -DnsNames $dnsNames
-            [PSCustomObject]@{ Node = $nodeName; IpAddress = $reportedAddress; Version = [String]$node.version; Status = $state; Id = $id }
+            [PSCustomObject]@{ Node = $nodeName; IpAddress = $reportedAddress; Version = [String]$node.version; Status = $state; Id = $id; Action = $action }
         }
 
         $unresolved = @($rows | Where-Object { -not $_.Node -or [Uri]::CheckHostName($_.Node) -in @('IPv4', 'IPv6') })
@@ -277,6 +283,11 @@ function Test-VcfAriaOpsForLogsClusterNodeHealth {
         if ($incompleteCount -gt 0) {
             $status = 'Error'
             $detail = "$incompleteCount cluster node record(s) have missing or duplicated identity or unrecognized status. $unhealthyCount other node(s) report a state other than connected."
+            if ($unhealthyCount -eq 0) {
+                New-VcfUpgradePrecheckResult @resultParameters -Status $status -Detail $detail -Rows @($rows) -CompletedAt (Get-Date) `
+                    -Remediation "Verify the flagged cluster members under Management > Cluster on $($target.Fqdn), then rerun the check."
+                continue
+            }
         } elseif ($unhealthyCount -gt 0) {
             $status = 'Warning'
             $detail = "$unhealthyCount of $($response.nodes.Count) cluster nodes report a state other than connected."

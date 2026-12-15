@@ -65,11 +65,13 @@ function Get-VcfUpgradePrecheckSddcCredentialRecord {
     $headers = @{ Authorization = "Bearer $($connection.SessionSecret)"; Accept = 'application/json' }
     $response = Invoke-RestMethod -Uri $uri -Method Get -Headers $headers `
         -SkipCertificateCheck:$Context.AllowInsecureTls -TimeoutSec 60 -ErrorAction Stop
-    if ($null -eq $response -or $null -eq $response.Elements) {
+    if ($response.Elements -isnot [Collections.IList]) {
         throw [System.InvalidOperationException]::new("SDDC Manager did not return the $source.")
     }
-    $elements = @($response.Elements | Where-Object { $_ })
-    if ($null -ne $response.PageMetadata -and $response.PageMetadata.TotalElements -gt $elements.Count) {
+    $elements = $response.Elements
+    $metadata = $response.PageMetadata
+    if ($null -in $elements -or ($null -ne $metadata -and
+        (($null -ne $metadata.TotalElements -and $metadata.TotalElements -ne $elements.Count) -or $metadata.TotalPages -gt 1))) {
         throw [System.InvalidOperationException]::new("SDDC Manager returned an incomplete $source.")
     }
     return @($elements | ForEach-Object {
@@ -215,10 +217,8 @@ function ConvertTo-VcfUpgradePrecheckCredentialConnectivityRow {
         Not validated because SDDC Manager does not support validating them.
         .PARAMETER Account
         Projected cache record.
-        .PARAMETER Context
-        Optional run context retaining confirmed host unavailability.
         .OUTPUTS
-        [PSCustomObject] Row with a Status of Pass, Fail, Warning, Not validated, or Skipped.
+        [PSCustomObject] Row with a Status of Pass, Fail, Warning or Not validated.
         .EXAMPLE
         ConvertTo-VcfUpgradePrecheckCredentialConnectivityRow -Account $account
         .NOTES
@@ -229,8 +229,7 @@ function ConvertTo-VcfUpgradePrecheckCredentialConnectivityRow {
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     Param (
-        [Parameter(Mandatory = $true)] [PSObject]$Account,
-        [Parameter()] [PSObject]$Context
+        [Parameter(Mandatory = $true)] [PSObject]$Account
     )
 
     $connectivity = [String]$Account.Connectivity
@@ -241,13 +240,7 @@ function ConvertTo-VcfUpgradePrecheckCredentialConnectivityRow {
     } elseif ([String]::IsNullOrWhiteSpace($connectivity)) {
         $detail = 'SDDC Manager returned no cached connectivity status for this account.'
     }
-    $unavailableReason = $null
-    if ($Account.ResourceType -in @('ESXI', 'ESX', 'ESX_HOST')) {
-        $unavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -VMHost ([PSCustomObject]@{ Name = $Account.ResourceName })
-    }
-    if ($unavailableReason) {
-        $status = 'Skipped'; $detail = $unavailableReason
-    } elseif ($connectivity -ceq 'ACTIVE') {
+    if ($connectivity -ceq 'ACTIVE') {
         $status = 'Pass'
         $detail = 'SDDC Manager signed in with the stored credential.'
     } elseif ($connectivity -ceq 'ERROR') {
@@ -278,7 +271,8 @@ function Test-VcfSddcCredentialConnectivity {
         .DESCRIPTION
         Matches managed credentials to the sign-in status SDDC Manager last recorded. Fails when
         any assessed account reports ERROR and warns when sign-in evidence is missing or unconfirmed.
-        Accounts on hosts already known unavailable are skipped.
+        The credential inventory identifies hosts by resource name and reports the manager's
+        sign-in evidence independently of vCenter connectivity.
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object. Must already be connected to SDDC Manager.
         .PARAMETER DisplayName
@@ -310,7 +304,7 @@ function Test-VcfSddcCredentialConnectivity {
         if ($accounts.Count -eq 0) {
             throw [System.InvalidOperationException]::new('SDDC Manager returned no managed credentials.')
         }
-        $rows = @($accounts | ForEach-Object { ConvertTo-VcfUpgradePrecheckCredentialConnectivityRow -Account $_ -Context $Context })
+        $rows = @($accounts | ForEach-Object { ConvertTo-VcfUpgradePrecheckCredentialConnectivityRow -Account $_ })
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Error -Blocking `
             -TargetComponent $Context.SddcManagerFqdn -Exception $_.Exception.Message `
@@ -320,7 +314,6 @@ function Test-VcfSddcCredentialConnectivity {
     $failedRows = @($rows | Where-Object { $_.Status -eq 'Fail' })
     $warningRows = @($rows | Where-Object { $_.Status -eq 'Warning' })
     $notValidatedRows = @($rows | Where-Object { $_.Status -eq 'Not validated' })
-    $skippedRows = @($rows | Where-Object Status -EQ 'Skipped')
     $reportRows = @($rows | Where-Object { $_.Status -ne 'Pass' })
     $remediation = Get-VcfUpgradePrecheckRemediation -CatalogEntry $catalogEntry -EnvironmentType $Context.Mode
     if ($failedRows.Count -gt 0) {
@@ -335,17 +328,11 @@ function Test-VcfSddcCredentialConnectivity {
             -Remediation $remediation -Rows $reportRows -ValidationCriteria $validationCriteria `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
     }
-    if ($skippedRows.Count -eq $rows.Count) {
-        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Skipped -SkipReasonTag 'Hosts unavailable' -TargetComponent $Context.SddcManagerFqdn `
-            -Detail 'Stored credential checks were skipped for unavailable hosts. See ESX Host Connectivity.' -Rows $reportRows `
-            -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
-    }
     $passDetail = "SDDC Manager signed in with all $($rows.Count) stored credential(s)."
     if ($reportRows.Count -gt 0) {
         $passDetail = "SDDC Manager confirmed sign-in for $($rows.Count - $reportRows.Count) of $($rows.Count) stored credential(s)."
     }
     if ($notValidatedRows.Count -gt 0) { $passDetail += " SDDC Manager did not validate $($notValidatedRows.Count) NSX-owned service account(s)." }
-    if ($skippedRows.Count -gt 0) { $passDetail += " Skipped $($skippedRows.Count) account(s) on unavailable hosts. See ESX Host Connectivity." }
     return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Pass -Blocking `
         -TargetComponent $Context.SddcManagerFqdn -Detail $passDetail `
         -Rows $reportRows -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName

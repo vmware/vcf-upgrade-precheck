@@ -51,8 +51,11 @@ function ConvertTo-VcfOpsLicenseExpiration {
     )
 
     if ($null -eq $Value -or [String]$Value -eq '0' -or [String]::IsNullOrWhiteSpace([String]$Value)) { return $null }
-    $number = [Int64]$Value
-    if ([Math]::Abs($number) -lt 100000000000) { return [DateTimeOffset]::FromUnixTimeSeconds($number) }
+    $number = 0L
+    if (-not [Int64]::TryParse([String]$Value, [Ref]$number)) {
+        throw [FormatException]::new('License expiration timestamp must be a whole number.')
+    }
+    if ($number -gt -100000000000 -and $number -lt 100000000000) { return [DateTimeOffset]::FromUnixTimeSeconds($number) }
     return [DateTimeOffset]::FromUnixTimeMilliseconds($number)
 }
 function Get-VcfOpsLicenseEntry {
@@ -67,6 +70,8 @@ function Get-VcfOpsLicenseEntry {
         Uses the scan's explicit appliance certificate exception.
         .PARAMETER Connection
         Authenticated VCF Operations SDK connection.
+        .PARAMETER Coverage
+        Tracks allocation collection and malformed expiry values.
         .PARAMETER LicenseInfo
         Product license response with optional LicenseName and ExpirationDate.
         .OUTPUTS
@@ -80,29 +85,33 @@ function Get-VcfOpsLicenseEntry {
     Param (
         [Parameter(Mandatory = $false)] [Switch]$AllowInsecureTls,
         [Parameter(Mandatory = $true)] [PSObject]$Connection,
+        [Parameter()] [Hashtable]$Coverage,
         [Parameter(Mandatory = $true)] [PSObject]$LicenseInfo
     )
 
     $allocations = @()
+    if ($null -ne $Coverage) { $Coverage.AllocationsComplete = $true }
     try {
         $allocations = @(Get-VcfOpsCurrentLicenseAllocation -Connection $Connection -AllowInsecureTls:$AllowInsecureTls.IsPresent)
     } catch {
-        Write-LogMessage -Type WARNING -Message "VCF Operations license allocation search failed; reporting the product license only: $($_.Exception.Message)"
+        if ($null -ne $Coverage) { $Coverage.AllocationsComplete = $false }
+        Write-LogMessage -Type WARNING -Message "VCF Operations license allocation search failed; reporting the product license only."
         $allocations = @()
     }
     $entries = [System.Collections.Generic.List[Object]]::new()
     foreach ($allocation in $allocations) {
         $expiration = $null
-        try { $expiration = ConvertTo-VcfOpsLicenseExpiration -Value $allocation.ExpirationTimestamp } catch { $expiration = $null }
-        Write-LogMessage -Type DEBUG -Message "VCF Operations license allocation '$($allocation.Name)' raw expirationTimestamp: $($allocation.ExpirationTimestamp)"
+        $expirationInvalid = $false
+        try { $expiration = ConvertTo-VcfOpsLicenseExpiration -Value $allocation.ExpirationTimestamp } catch { $expirationInvalid = $true }
         $name = [String]$allocation.Name
         if ([String]::IsNullOrWhiteSpace($name)) { $name = [String]$allocation.ProductDisplayName }
-        $entries.Add([PSCustomObject]@{ Name = $name; Expiration = $expiration })
+        $entries.Add([PSCustomObject]@{ Name = $name; Expiration = $expiration; ExpirationInvalid = $expirationInvalid })
     }
     if ($entries.Count -eq 0) {
         $entries.Add([PSCustomObject]@{
             Name = [String]$LicenseInfo.LicenseName
             Expiration = ConvertTo-VcfOpsLicenseExpiration -Value $LicenseInfo.ExpirationDate
+            ExpirationInvalid = $false
         })
     }
     return $entries.ToArray()
@@ -115,7 +124,8 @@ function Test-VcfOpsLicenseManager {
         .DESCRIPTION
         Reads the supported product licensing endpoint and every license allocation. An unlicensed
         or expired response fails; a reported expiration within the warning window warns. Missing
-        licensing state or unavailable data reports Fail.
+        licensing state reports Fail. Incomplete allocation or expiry evidence reports Warning
+        alongside the product status and any verified expiry findings.
         .PARAMETER AllowInsecureTls
         Uses the scan's explicit appliance certificate exception.
         .PARAMETER Connection
@@ -159,33 +169,42 @@ function Test-VcfOpsLicenseManager {
         return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
             -Exception 'VCF Operations did not report whether it is licensed.'
     }
+    $coverage = @{ AllocationsComplete = $false }
     try {
-        $entries = @(Get-VcfOpsLicenseEntry -Connection $Connection -LicenseInfo $licenseInfo -AllowInsecureTls:$AllowInsecureTls.IsPresent)
+        $entries = @(Get-VcfOpsLicenseEntry -Connection $Connection -LicenseInfo $licenseInfo -AllowInsecureTls:$AllowInsecureTls.IsPresent -Coverage $coverage)
     } catch {
         return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
             -Exception 'VCF Operations returned an invalid license expiration date.'
     }
     $rows = @($entries | ForEach-Object {
         $name = if ([String]::IsNullOrWhiteSpace($_.Name)) { 'Not reported' } else { $_.Name }
-        $label = if ($null -eq $_.Expiration) { 'Not reported' } else { $_.Expiration.UtcDateTime.ToString('yyyy-MM-dd') }
+        $label = if ($_.ExpirationInvalid) { 'Unverified' } elseif ($null -eq $_.Expiration) { 'Not reported' } else { $_.Expiration.UtcDateTime.ToString('yyyy-MM-dd') }
         [PSCustomObject]@{ Licensed = [Bool]$licenseInfo.Licensed; LicenseName = $name; ExpirationDate = $label }
     })
     $now = [DateTimeOffset]::UtcNow
     $dated = @($entries | Where-Object { $null -ne $_.Expiration })
+    $status = 'Pass'
+    $detail = 'VCF Operations reports an active license.'
     if (-not $licenseInfo.Licensed) {
-        return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -Rows $rows -CompletedAt (Get-Date) `
-            -Detail 'VCF Operations reports that it is not licensed.'
+        $status = 'Fail'
+        $detail = 'VCF Operations reports that it is not licensed.'
+    } elseif (@($dated | Where-Object { $_.Expiration -le $now }).Count -gt 0) {
+        $status = 'Fail'
+        $detail = 'VCF Operations reports an expired license.'
+    } elseif (@($dated | Where-Object { $_.Expiration -lt $now.AddDays($WarningThresholdDays) }).Count -gt 0) {
+        $status = 'Warning'
+        $detail = "VCF Operations license expires within $WarningThresholdDays day(s)."
     }
-    if (@($dated | Where-Object { $_.Expiration -le $now }).Count -gt 0) {
-        return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -Rows $rows -CompletedAt (Get-Date) `
-            -Detail 'VCF Operations reports an expired license.'
+    if (-not $coverage.AllocationsComplete) {
+        $detail += ' License allocation inventory is unavailable.'
+        if ($status -eq 'Pass') { $status = 'Warning' }
     }
-    if (@($dated | Where-Object { $_.Expiration -lt $now.AddDays($WarningThresholdDays) }).Count -gt 0) {
-        return New-VcfUpgradePrecheckResult @resultArgs -Status Warning -Rows $rows -CompletedAt (Get-Date) `
-            -Detail "VCF Operations license expires within $WarningThresholdDays day(s)."
+    $invalidExpiration = @($entries | Where-Object ExpirationInvalid).Count
+    if ($invalidExpiration -gt 0) {
+        $detail += " The expiry date is unverified for $invalidExpiration allocation(s)."
+        if ($status -eq 'Pass') { $status = 'Warning' }
     }
-    return New-VcfUpgradePrecheckResult @resultArgs -Status Pass -Rows $rows -CompletedAt (Get-Date) `
-        -Detail 'VCF Operations reports an active license.'
+    return New-VcfUpgradePrecheckResult @resultArgs -Status $status -Rows $rows -CompletedAt (Get-Date) -Detail $detail
 }
 
 #endregion VCF Operations licensing

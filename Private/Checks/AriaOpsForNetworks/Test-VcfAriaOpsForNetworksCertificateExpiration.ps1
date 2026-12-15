@@ -342,6 +342,7 @@ function Get-VcfAriaOpsForNetworksPlatformCertificateAssessment {
     if ($Target.ConnectError -and -not $useGuestOs) {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail -TargetComponent $Target.Fqdn `
             -Exception $Target.ConnectError -StartedAt $StartedAt -CompletedAt (Get-Date) `
+            -Remediation "Verify network access and the configured Networks credentials for $($Target.Fqdn), then rerun the certificate check." `
             -DisplayName $DisplayName -Component $component
     }
     try {
@@ -356,18 +357,24 @@ function Get-VcfAriaOpsForNetworksPlatformCertificateAssessment {
             $evaluation = Get-VcfAriaOpsForNetworksPresentedCertificateResult -Session $Target.Session -Now $Now -WarningThresholdDays $WarningThresholdDays @inventoryArgs
         }
     } catch {
+        $collectionAction = "Verify access to Networks node inventory on $($Target.Fqdn) and to HTTPS on the reported nodes. Rerun the certificate check."
+        if ($useGuestOs) {
+            $collectionAction = "Verify that the scan account can read the installed certificate on the Networks platform VM through $($Endpoint.VCenterFqdn). Rerun the certificate check."
+        }
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail -TargetComponent $Target.Fqdn `
             -Exception "Failed to query $component certificates: $($_.Exception.Message)" `
+            -Remediation $collectionAction `
             -StartedAt $StartedAt -CompletedAt (Get-Date) -DisplayName $DisplayName -Component $component
     }
     $platformCertificateEndpoint = $Endpoint
-    if ($Endpoint.VmNamesCollectorAppliances) {
+    $collectorNames = @($Endpoint.VmNamesCollectorAppliances) + @($Endpoint.ProxyVCenterGroups | ForEach-Object { $_.VmNames })
+    if ($collectorNames | Where-Object { $_ }) {
         $platformCertificateEndpoint = [PSCustomObject]@{
             CertificateFqdns = @(
                 foreach ($name in $Endpoint.CertificateFqdns) {
                     $hostName = ([String]$name).Trim().TrimEnd('.')
                     $shortName = ($hostName -split '\.', 2)[0]
-                    if ($hostName -notin $Endpoint.VmNamesCollectorAppliances -and $shortName -notin $Endpoint.VmNamesCollectorAppliances) {
+                    if ($hostName -notin $collectorNames -and $shortName -notin $collectorNames) {
                         $name
                     }
                 }
@@ -377,7 +384,19 @@ function Get-VcfAriaOpsForNetworksPlatformCertificateAssessment {
     $nodeSet = Get-VcfUpgradePrecheckAriaCertificateNodeSet -Fqdn $Target.Fqdn -Endpoint $platformCertificateEndpoint -IncludeIpAddress
     $outcome = Get-VcfUpgradePrecheckAriaEndpointCertificateOutcome -Component $component -Endpoint $platformCertificateEndpoint -ProbeHost $nodeSet.ProbeHost -RequiredName $nodeSet.RequiredName -Status $evaluation.Status -Detail $evaluation.Detail -IncludeIpAddress -WarningThresholdDays $WarningThresholdDays
     $remediationParams = @{}
-    if ($outcome.Remediation) { $remediationParams.Remediation = $outcome.Remediation }
+    if ($outcome.Remediation) {
+        $criticalNodes = (@($evaluation.Rows | Where-Object { $_.Status -eq 'Fail' -and $_.DaysRemaining -is [ValueType] }).Node | Select-Object -Unique) -join ', '
+        $warningNodes = (@($evaluation.Rows | Where-Object Status -eq 'Warning').Node | Select-Object -Unique) -join ', '
+        $actions = @(
+            $outcome.Remediation
+            if ($criticalNodes) { "Renew or replace the expired or critically expiring platform certificates on $criticalNodes before upgrading. Verify the certificates these nodes serve after replacement." }
+            if ($warningNodes) { "Compare platform certificate expiry on $warningNodes with the upgrade and rollback window. Renew before upgrading if expiry falls within that window." }
+            if ($evaluation.ReadError -or @($evaluation.Rows | Where-Object { $_.Status -eq 'Fail' -and $null -eq $_.DaysRemaining }).Count -gt 0) {
+                'Verify the platform certificates on the nodes with missing expiry evidence and restore access to read their validity dates. Rerun the check.'
+            }
+        )
+        $remediationParams.Remediation = $actions -join ' '
+    }
     $expiryRows = @($evaluation.Rows | ForEach-Object {
         [PSCustomObject]@{ NodeName = $_.Node; ExpiryDate = $_.ExpiryDate; DaysRemaining = $_.DaysRemaining; IssuedTo = $_.Node; ExpiryStatus = $_.Status }
     })
@@ -547,7 +566,19 @@ function Test-VcfAriaOpsForNetworksCertificateExpiration {
             $exception = $fleet.Exception
         }
         $remediationParams = @{}
-        if ($fleet.Status -ne 'Fail' -and $platform.Remediation) { $remediationParams.Remediation = $platform.Remediation }
+        if ($fleet.Status -eq 'Fail' -and $fleet.Rows.Count -eq 0 -and $fleet.Exception) {
+            $remediationParams.Remediation = 'Resolve access or inventory errors first, then rerun the check to verify platform and collector certificate SANs.'
+            if ($platform.Status -ne 'Pass' -and $platform.Rows.Count -gt 0 -and $platform.Remediation) {
+                $remediationParams.Remediation = "$($remediationParams.Remediation) $($platform.Remediation)"
+            }
+        } elseif ($platform.Status -ne 'Pass' -and $platform.Remediation) {
+            if ($fleet.Status -eq 'Fail') {
+                $fleetRemediation = Get-VcfUpgradePrecheckRemediation -CatalogEntry (Get-VcfUpgradePrecheckCatalog)[$checkId] -EnvironmentType $Context.Mode
+                $remediationParams.Remediation = (@($platform.Remediation, $fleetRemediation) | Select-Object -Unique) -join ' '
+            } else {
+                $remediationParams.Remediation = $platform.Remediation
+            }
+        }
         New-VcfUpgradePrecheckResult -CheckId $checkId -Component $component -TargetComponent $target.Fqdn -DisplayName $resultDisplayName `
             -Status $status -Detail $detail -Exception $exception -Rows $rows -StartedAt $startedAt -CompletedAt (Get-Date) @remediationParams
     }

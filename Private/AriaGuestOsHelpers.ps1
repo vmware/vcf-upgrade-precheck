@@ -71,6 +71,33 @@ function Get-VcfUpgradePrecheckAriaEndpointVmName {
     }
     return $names.ToArray()
 }
+function Get-VcfUpgradePrecheckAriaGuestVmGroup {
+    <#
+        .SYNOPSIS
+        Lists the hosting vCenters and appliance VM names for an Aria endpoint.
+        .DESCRIPTION
+        Exposes the default inventory followed by each configured proxy or collector inventory.
+        .PARAMETER Endpoint
+        Resolved Aria endpoint.
+        .OUTPUTS
+        [PSCustomObject[]] with VCenterFqdn, VCenterUsername and VmNames.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckAriaGuestVmGroup -Endpoint $endpoint
+        .NOTES
+        VCenterUsername is supplied only for explicit proxy or collector assignments.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject[]])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Endpoint
+    )
+
+    [PSCustomObject]@{ VCenterFqdn = $Endpoint.VCenterFqdn; VCenterUsername = ''; VmNames = @($Endpoint.VmNames | Where-Object { $_ }) }
+    foreach ($group in $Endpoint.ProxyVCenterGroups) {
+        [PSCustomObject]@{ VCenterFqdn = $group.VCenterFqdn; VCenterUsername = $group.VCenterUsername; VmNames = @($group.VmNames) }
+    }
+}
 function Get-VcfUpgradePrecheckAriaGuestOsTarget {
     <#
         .SYNOPSIS
@@ -139,7 +166,10 @@ function Get-VcfUpgradePrecheckAriaGuestOsTarget {
                 -StartedAt $StartedAt -CompletedAt (Get-Date) -DisplayName $DisplayName -Component $Component
         } else {
             $nodeNames = @($endpoint.VmNames)
-            if ($nodeNames.Count -eq 0) {
+            if ($endpoint.ProxyVCenterGroups) {
+                $nodeNames = @(Get-VcfUpgradePrecheckAriaGuestVmGroup -Endpoint $endpoint | ForEach-Object { $_.VmNames })
+                $credential = [PSCredential]::Empty
+            } elseif ($nodeNames.Count -eq 0) {
                 if ($SingleNode) {
                     $detail = "No VM name is configured for `"$($Target.Fqdn)`" - guestOS checks never guess a VM name, since a wrong guess could silently check the wrong node; add one in the environment editor to run this check."
                     $skipReasonTag = 'VM name not configured'
@@ -163,6 +193,59 @@ function Get-VcfUpgradePrecheckAriaGuestOsTarget {
         }
     }
     return [PSCustomObject]@{ Endpoint = $endpoint; Credential = $credential; NodeNames = $nodeNames; Result = $result }
+}
+function Invoke-VcfUpgradePrecheckAriaGuestOsGroup {
+    <#
+        .SYNOPSIS
+        Runs the appliance evaluator against each configured vCenter inventory.
+        .DESCRIPTION
+        Keeps failures local to the affected inventory and labels every returned row with its vCenter.
+        .PARAMETER Component
+        Product display name for progress.
+        .PARAMETER Context
+        Current scan context.
+        .PARAMETER Endpoint
+        Resolved product endpoint with proxy or collector assignments.
+        .PARAMETER NodeCommand
+        Evaluator for one appliance VM.
+        .PARAMETER NodeParameters
+        Additional named parameters for the evaluator.
+        .OUTPUTS
+        [Object[]] of node or account rows.
+        .EXAMPLE
+        Invoke-VcfUpgradePrecheckAriaGuestOsGroup -Component 'Aria Operations' -Context $context -Endpoint $endpoint -NodeCommand 'Test-VcfUpgradePrecheckAriaNodeSshServerStatus' -NodeParameters @{ Profile = 'Standard' }
+        .NOTES
+        Each guest operation remains scoped to the vCenter assigned to the VM.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Object[]])]
+    Param (
+        [Parameter(Mandatory = $true)] [String]$Component,
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter(Mandatory = $true)] [PSObject]$Endpoint,
+        [Parameter(Mandatory = $true)] [String]$NodeCommand,
+        [Parameter(Mandatory = $true)] [Hashtable]$NodeParameters
+    )
+
+    foreach ($group in Get-VcfUpgradePrecheckAriaGuestVmGroup -Endpoint $Endpoint) {
+        if ($group.VmNames.Count -eq 0) { continue }
+        $server = $group.VCenterFqdn
+        try {
+            Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $server -AriaVCenterUsername $group.VCenterUsername
+            $guestCredential = Get-VcfUpgradePrecheckAriaVCenterRootCredential -Context $Context -Fqdn $server `
+                -VmName $group.VmNames -Username $Endpoint.GuestUsername
+            foreach ($row in Invoke-VcfUpgradePrecheckAriaGuestOsNode -Component $Component -Context $Context -Credential $guestCredential `
+                -Endpoint $group -NodeCommand $NodeCommand -NodeNames $group.VmNames -NodeParameters $NodeParameters) {
+                $row | Add-Member -NotePropertyName VCenterFqdn -NotePropertyValue $server -Force -PassThru
+            }
+        } catch {
+            $detail = "Guest OS access failed on vCenter `"$server`": $($_.Exception.Message)"
+            foreach ($vmName in $group.VmNames) {
+                [PSCustomObject]@{ HostName = $vmName; Status = 'Fail'; Detail = $detail; VCenterFqdn = $server }
+            }
+        }
+    }
 }
 function Invoke-VcfUpgradePrecheckAriaGuestOsNode {
     <#
@@ -204,6 +287,10 @@ function Invoke-VcfUpgradePrecheckAriaGuestOsNode {
         [Parameter(Mandatory = $false)] [Hashtable]$NodeParameters = @{}
     )
 
+    if ($Endpoint.ProxyVCenterGroups) {
+        return Invoke-VcfUpgradePrecheckAriaGuestOsGroup -Component $Component -Context $Context -Endpoint $Endpoint `
+            -NodeCommand $NodeCommand -NodeParameters $NodeParameters
+    }
     $hostDetails = [System.Collections.Generic.List[PSCustomObject]]::new()
     $nodeIndex = 0
     $vCenterCacheKey = $Endpoint.VCenterFqdn.ToLowerInvariant()

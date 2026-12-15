@@ -243,12 +243,15 @@
         saveVcfDestinationReleasePreference(this.value.trim());
     });
 
+    var destinationOptionsLoad = 0;
     VcfUpgradePrecheckUI.loadVcfDestinationReleaseOptions = function (savedValue) {
+        var load = ++destinationOptionsLoad;
         var hint = document.getElementById("vcf-destination-release-hint");
         var select = document.getElementById("vcf-destination-release-input");
-        fetch("/api/vcf-destination-releases").then(function (response) {
+        return fetch("/api/vcf-destination-releases").then(function (response) {
             return response.json();
         }).then(function (data) {
+            if (load !== destinationOptionsLoad) return;
             var versions = data.versions || [];
             select.innerHTML = "";
             versions.forEach(function (version) {
@@ -277,6 +280,7 @@
                 }
             }
         }).catch(function (error) {
+            if (load !== destinationOptionsLoad) return;
             console.warn("Failed to load VCF destination release options:", error);
             hint.textContent = "Could not reach Broadcom's Interop Matrix - showing 'latest' only.";
             select.innerHTML = "";

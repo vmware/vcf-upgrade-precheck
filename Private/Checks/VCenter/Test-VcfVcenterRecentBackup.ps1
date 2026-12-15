@@ -346,7 +346,7 @@ function Get-VcfUpgradePrecheckVcenterBackupScheduleRow {
     } catch {
         $state = 'Not assessed'
     }
-    return [PSCustomObject]@{ 'Job ID' = ''; Status = $state; Type = 'Backup configuration'; 'Completed (UTC)' = ''; Target = '' }
+    return [PSCustomObject]@{ Type = 'Backup configuration'; Status = $state }
 }
 function Test-VcfVcenterRecentBackup {
 
@@ -401,7 +401,7 @@ function Test-VcfVcenterRecentBackup {
         [Parameter(Mandatory = $false)] [ValidateRange(1, 8760)] [Int]$MaxBackupAgeHours = 24
     )
 
-    return Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'vcenter_recent_backup' -Area vCenter -DisplayName $DisplayName -Body {
+    $results = Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'vcenter_recent_backup' -Area vCenter -DisplayName $DisplayName -Body {
         param($Context, $VCenterFqdn)
         try {
             $details = Get-VcfUpgradePrecheckApplianceBackupJobDetail -Server $VCenterFqdn
@@ -412,4 +412,10 @@ function Test-VcfVcenterRecentBackup {
         $outcome.Rows = @($outcome.Rows) + (Get-VcfUpgradePrecheckVcenterBackupScheduleRow -Server $VCenterFqdn)
         return $outcome
     }
+    foreach ($result in $results) {
+        if ($result.Rows.'Job ID' -match '\S') {
+            $result.RowsCaption = 'vCenter assigns a Job ID to each backup attempt. Use it to find the attempt in backup history. The backup configuration row has no Job ID.'
+        }
+    }
+    return $results
 }

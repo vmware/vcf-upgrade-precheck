@@ -274,7 +274,8 @@ function Merge-VcfUpgradePrecheckAriaCertificateNameResult {
         .EXAMPLE
         Merge-VcfUpgradePrecheckAriaCertificateNameResult -Component 'Aria Operations' -Status Pass -Detail 'ok' -NameResult $nameResult
         .NOTES
-        Unreadable certificates fail without the new-certificate remediation because the names can't be compared.
+        Unreadable certificates fail without a replacement instruction. When a name mismatch
+        supplies remediation, the action also covers other affected endpoints.
     #>
 
     [CmdletBinding()]
@@ -295,7 +296,7 @@ function Merge-VcfUpgradePrecheckAriaCertificateNameResult {
     }
     $combinedStatus = $Status
     $additions = [System.Collections.Generic.List[String]]::new()
-    $remediation = $null
+    $actions = [System.Collections.Generic.List[String]]::new()
     if (-not $NameResult.Passed) {
         $problems = [System.Collections.Generic.List[String]]::new()
         foreach ($entry in $NameResult.Missing) {
@@ -309,7 +310,12 @@ function Merge-VcfUpgradePrecheckAriaCertificateNameResult {
             $url = Get-VcfUpgradePrecheckAriaCertificateNameGuideUrl -Component $Component
             $nameKinds = 'FQDN'
             if ($Component -eq 'Aria Operations for Networks') { $nameKinds = 'FQDN and IP' }
-            $remediation = "Request a new certificate with every configured $nameKinds in the CN and SAN fields, and install it before the upgrade. See the [Broadcom guidance on $Component certificate names]($url)."
+            $hostsWithMissingNames = ($NameResult.Missing.Host | Select-Object -Unique) -join ', '
+            $actions.Add("For $hostsWithMissingNames, install a certificate with every configured $nameKinds in the CN and SAN fields before the upgrade. See [Certificate names for $Component]($url).")
+            if ($NameResult.Unreadable.Count -gt 0) {
+                $unreadableHosts = ($NameResult.Unreadable.Host | Select-Object -Unique) -join ', '
+                $actions.Add("Verify HTTPS reachability and inspect the certificates served by $unreadableHosts. Rerun the check when the certificates can be read.")
+            }
         }
         $additions.Add($nameDetail)
         $combinedStatus = 'Fail'
@@ -322,6 +328,16 @@ function Merge-VcfUpgradePrecheckAriaCertificateNameResult {
         elseif ($combinedStatus -eq 'Pass') { $combinedStatus = 'Warning' }
     }
     $combinedDetail = (@($Detail) + $additions | Where-Object { -not [String]::IsNullOrWhiteSpace($_) }) -join ' '
+    $remediation = $null
+    if ($actions.Count -gt 0) {
+        $criticalHosts = (@($expiring | Where-Object Result -eq 'Fail').Host | Select-Object -Unique) -join ', '
+        $warningHosts = (@($expiring | Where-Object Result -eq 'Warning').Host | Select-Object -Unique) -join ', '
+        if ($criticalHosts) {
+            $actions.Add("Check certificate validity dates and endpoint clocks on $criticalHosts. Renew or replace invalid or critically expiring certificates before upgrading. Verify the certificates those endpoints serve.")
+        }
+        if ($warningHosts) { $actions.Add("Compare certificate expiry on $warningHosts with the upgrade and rollback window. Renew before the upgrade if expiry falls within that window.") }
+        $remediation = $actions -join ' '
+    }
     return [PSCustomObject]@{ Status = $combinedStatus; Detail = $combinedDetail; Remediation = $remediation; Rows = $rows }
 }
 function ConvertTo-VcfUpgradePrecheckAriaCertificateReportRow {

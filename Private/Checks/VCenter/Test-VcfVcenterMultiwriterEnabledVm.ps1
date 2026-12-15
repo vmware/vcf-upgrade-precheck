@@ -60,7 +60,7 @@ function ConvertTo-VcfUpgradePrecheckMultiwriterViewEvidence {
         .PARAMETER View
         One vSphere VM view with Config.Hardware.Device.
         .OUTPUTS
-        [PSCustomObject] HasHardware, DiskCount, and SharedDisks.
+        [PSCustomObject] Hardware availability, disk-sharing evidence, and coverage.
         .EXAMPLE
         ConvertTo-VcfUpgradePrecheckMultiwriterViewEvidence -View $view
         .NOTES
@@ -75,15 +75,19 @@ function ConvertTo-VcfUpgradePrecheckMultiwriterViewEvidence {
 
     $sharedDisks = [Collections.Generic.List[String]]::new()
     $diskCount = 0
+    $incomplete = $false
     foreach ($disk in $View.Config.Hardware.Device) {
+        if ($null -eq $disk) { $incomplete = $true; continue }
         if ($disk -isnot [VMware.Vim.VirtualDisk]) { continue }
         $diskCount++
+        if ($null -eq $disk.Backing) { $incomplete = $true; continue }
         if ($disk.Backing.Sharing -eq 'sharingMultiWriter') { $sharedDisks.Add($disk.DeviceInfo.Label) }
     }
     return [PSCustomObject]@{
         HasHardware = $null -ne $View.Config.Hardware.Device
         DiskCount = $diskCount
         SharedDisks = $sharedDisks.ToArray()
+        Incomplete = $incomplete
     }
 }
 function Get-VcfUpgradePrecheckMultiwriterFallbackDiskEvidence {
@@ -120,7 +124,8 @@ function Get-VcfUpgradePrecheckMultiwriterFallbackDiskEvidence {
     if ($shared.Count -gt 0) {
         $rows = @([PSCustomObject]@{ VMName = $shared[0].Parent.Name; SharedDisks = (@($shared | ForEach-Object { $_.Name }) -join ', ') })
     }
-    return [PSCustomObject]@{ DiskCount = $disks.Count; Rows = $rows }
+    $incomplete = $disks.Where({ $null -eq $_.ExtensionData.Backing }, 'First').Count -gt 0
+    return [PSCustomObject]@{ DiskCount = $disks.Count; Rows = $rows; Incomplete = $incomplete }
 }
 function Get-VcfUpgradePrecheckMultiwriterDiskEvidence {
 
@@ -136,7 +141,7 @@ function Get-VcfUpgradePrecheckMultiwriterDiskEvidence {
         .PARAMETER Server
         Connected vCenter FQDN.
         .OUTPUTS
-        [PSCustomObject] Disk count and one row per VM that has multiwriter disks.
+        [PSCustomObject] Disk count, findings, and collection coverage.
         .EXAMPLE
         Get-VcfUpgradePrecheckMultiwriterDiskEvidence -Context $context -Server $server
         .NOTES
@@ -153,26 +158,54 @@ function Get-VcfUpgradePrecheckMultiwriterDiskEvidence {
     $vms = @(Get-VcfUpgradePrecheckVMInventory -Context $Context -Server $Server)
     $rows = [System.Collections.Generic.List[Object]]::new()
     $diskCount = 0
-    if ($vms.Count -eq 0) { return [PSCustomObject]@{ DiskCount = 0; Rows = @() } }
+    $incomplete = $false
+    $collectionError = ''
+    if ($vms.Count -eq 0) { return [PSCustomObject]@{ VmCount = 0; DiskCount = 0; Rows = @(); Incomplete = $false; CollectionError = '' } }
     $viewsById = @{}
-    Get-VcfUpgradePrecheckMultiwriterInventoryView -Server $Server | ForEach-Object {
-        if (-not [String]::IsNullOrEmpty($_.MoRef.Value)) {
-            $viewsById["VirtualMachine-$($_.MoRef.Value)"] = ConvertTo-VcfUpgradePrecheckMultiwriterViewEvidence -View $_
+    try {
+        Get-VcfUpgradePrecheckMultiwriterInventoryView -Server $Server | ForEach-Object {
+            if (-not [String]::IsNullOrEmpty($_.MoRef.Value)) {
+                $id = "VirtualMachine-$($_.MoRef.Value)"
+                $view = ConvertTo-VcfUpgradePrecheckMultiwriterViewEvidence -View $_
+                if ($viewsById.ContainsKey($id)) {
+                    $previous = $viewsById[$id]
+                    $view.SharedDisks = @($previous.SharedDisks + $view.SharedDisks | Select-Object -Unique)
+                    $view.DiskCount = [Math]::Max($previous.DiskCount, $view.DiskCount)
+                    $view.HasHardware = $previous.HasHardware -or $view.HasHardware
+                    $view.Incomplete = $true
+                }
+                $viewsById[$id] = $view
+            }
         }
+    } catch {
+        $collectionError = Protect-VcfUpgradePrecheckLogMessage -Message $_.Exception.Message
+        $incomplete = $true
     }
+    $seenVm = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($vm in $vms) {
         $view = $null
-        if (-not [String]::IsNullOrEmpty($vm.Id)) { $view = $viewsById[$vm.Id] }
+        if (-not [String]::IsNullOrEmpty($vm.Id)) {
+            if (-not $seenVm.Add($vm.Id)) { $incomplete = $true; continue }
+            $view = $viewsById[$vm.Id]
+        }
+        $incomplete = $incomplete -or $view.Incomplete
         if ($null -eq $view -or -not $view.HasHardware) {
-            $fallback = Get-VcfUpgradePrecheckMultiwriterFallbackDiskEvidence -VM $vm
-            $diskCount += $fallback.DiskCount
-            foreach ($row in $fallback.Rows) { $rows.Add($row) }
+            if ($collectionError) { continue }
+            try {
+                $fallback = Get-VcfUpgradePrecheckMultiwriterFallbackDiskEvidence -VM $vm
+                $diskCount += $fallback.DiskCount
+                $incomplete = $incomplete -or $fallback.Incomplete
+                foreach ($row in $fallback.Rows) { $rows.Add($row) }
+            } catch {
+                $collectionError = Protect-VcfUpgradePrecheckLogMessage -Message $_.Exception.Message
+                $incomplete = $true
+            }
             continue
         }
         $diskCount += $view.DiskCount
         if ($view.SharedDisks.Count -gt 0) { $rows.Add([PSCustomObject]@{ VMName = $vm.Name; SharedDisks = ($view.SharedDisks -join ', ') }) }
     }
-    return [PSCustomObject]@{ DiskCount = $diskCount; Rows = $rows.ToArray() }
+    return [PSCustomObject]@{ VmCount = $vms.Count; DiskCount = $diskCount; Rows = $rows.ToArray(); Incomplete = $incomplete; CollectionError = $collectionError }
 }
 function Test-VcfVcenterMultiwriterEnabledVm {
 
@@ -190,8 +223,10 @@ function Test-VcfVcenterMultiwriterEnabledVm {
         configuration; this inventory does not prove that host evacuation will fail.
 
         Evaluation logic:
-        - Pass: No virtual disks are configured with multi-writer sharing.
+        - Pass: Assessed visible VMs and found no virtual disks with multi-writer sharing.
+        - Skipped: The scan account sees no VMs on the target vCenter.
         - Warning: One or more virtual disks have multi-writer sharing enabled.
+        - Error: Disk ownership or backing evidence is incomplete. Confirmed findings remain visible.
 
         Populates a structured Rows table with one row per VM: VMName and SharedDisks.
         Delegates per-vCenter execution and per-domain outcome packaging to Invoke-VcfUpgradePrecheckPerVCenterCheck.
@@ -221,6 +256,14 @@ function Test-VcfVcenterMultiwriterEnabledVm {
         param($Context, $VCenterFqdn)
 
         $evidence = Get-VcfUpgradePrecheckMultiwriterDiskEvidence -Context $Context -Server $VCenterFqdn
+        if ($evidence.Incomplete) {
+            $detail = 'Disk sharing could not be fully verified because VM hardware evidence was duplicated or incomplete. Confirmed findings are shown.'
+            if ($evidence.CollectionError) { $detail += " $($evidence.CollectionError)" }
+            return [PSCustomObject]@{ Status = 'Error'; Detail = $detail; Rows = $evidence.Rows }
+        }
+        if ($evidence.VmCount -eq 0) {
+            return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'The scan account sees no VMs on this vCenter. Disk sharing could not be assessed.'; SkipReasonTag = 'No visible VMs'; Rows = @() }
+        }
         if ($evidence.Rows.Count -gt 0) {
             $rows = $evidence.Rows
             $vmNames = ($rows | ForEach-Object { $_.VMName } | Select-Object -Unique) -join '; '

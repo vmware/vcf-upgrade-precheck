@@ -148,6 +148,63 @@ function Find-VcfUpgradePrecheckPasswordLikePropertyName {
 
     return $null
 }
+$Script:VcfUpgradePrecheckWorkspaceFileTransactions = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+function Invoke-VcfUpgradePrecheckWorkspaceFileTransaction {
+
+    <#
+        .SYNOPSIS
+        Runs an operation under the workspace file's shared lock.
+        .PARAMETER Path
+        Resolved workspace file or directory path. The lock is a sibling with the .lock suffix.
+        .PARAMETER Action
+        Operation that reads or replaces the protected data.
+        .PARAMETER TimeoutMilliseconds
+        Maximum time to wait for a contended lock.
+        .OUTPUTS
+        [Object] The operation's output, if any.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Object])]
+    Param (
+        [Parameter(Mandatory = $true)] [ScriptBlock]$Action,
+        [Parameter(Mandatory = $true)] [String]$Path,
+        [Parameter(Mandatory = $false)] [ValidateRange(1, [Int]::MaxValue)] [Int]$TimeoutMilliseconds = 15000
+    )
+
+    $lockPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath("$Path.lock")
+    if ($Script:VcfUpgradePrecheckWorkspaceFileTransactions.Contains($lockPath)) {
+        & $Action
+        return
+    }
+    $parent = [IO.Path]::GetDirectoryName($lockPath)
+    if (-not [IO.Directory]::Exists($parent)) {
+        $null = New-VcfUpgradePrecheckOwnerOnlyDirectory -Path $parent -Force
+    }
+    $sharing = [IO.FileShare]::None
+    if ($IsWindows) { $sharing = [IO.FileShare]::ReadWrite }
+    $stream = $null
+    try {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            try {
+                $stream = [IO.FileStream]::new($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, $sharing)
+                if ($IsWindows) { $stream.Lock(0, 1) }
+                break
+            } catch [IO.IOException] {
+                if ($stream) { $stream.Dispose(); $stream = $null }
+                $remainingMilliseconds = $TimeoutMilliseconds - $timer.ElapsedMilliseconds
+                if ($remainingMilliseconds -le 0) { throw [TimeoutException]::new("Timed out waiting to access workspace data at '$Path'.", $_.Exception) }
+                Start-Sleep -Milliseconds ([Math]::Min(50, $remainingMilliseconds))
+            }
+        }
+        $null = $Script:VcfUpgradePrecheckWorkspaceFileTransactions.Add($lockPath)
+        try { & $Action }
+        finally { $null = $Script:VcfUpgradePrecheckWorkspaceFileTransactions.Remove($lockPath) }
+    } finally {
+        if ($stream) { $stream.Dispose() }
+    }
+}
 function Get-VcfUpgradePrecheckEnvironment {
 
     <#
@@ -186,56 +243,58 @@ function Get-VcfUpgradePrecheckEnvironment {
 
     $resolvedPath = Resolve-VcfUpgradePrecheckEnvironmentsPath -Path $Path
 
-    if (-not (Test-Path -LiteralPath $resolvedPath -PathType Leaf)) {
-        $settings = $null
+    Invoke-VcfUpgradePrecheckWorkspaceFileTransaction -Path $resolvedPath -Action {
+        if (-not (Test-Path -LiteralPath $resolvedPath -PathType Leaf)) {
+            $settings = $null
+            try {
+                $settings = Get-VcfUpgradePrecheckSetting -Path $SettingsPath
+            } catch {
+                if ($_.Exception.Message -notmatch 'missing required key') {
+                    Write-LogMessage -Type WARNING -Message "Could not read settings.json while checking for an environments migration: $($_.Exception.Message)"
+                }
+            }
+
+            if (-not $settings -or [String]::IsNullOrWhiteSpace($settings.SddcManagerFqdn) -or [String]::IsNullOrWhiteSpace($settings.SddcManagerUser)) {
+                return @()
+            }
+
+            $migratedAt = (Get-Date).ToUniversalTime().ToString('o')
+            $migrated = @([PSCustomObject]@{
+                Id                         = New-VcfUpgradePrecheckEnvironmentId
+                Name                       = $settings.SddcManagerFqdn
+                SddcManagerFqdn            = $settings.SddcManagerFqdn
+                SddcManagerUser            = $settings.SddcManagerUser
+                EnableRootCredentialChecks = $false
+                CreatedAt                  = $migratedAt
+                UpdatedAt                  = $migratedAt
+            })
+
+            Write-LogMessage -Type INFO -Message "Migrated settings.json's single SDDC Manager target into environments.json as `"$($migrated[0].Name)`"."
+            Save-VcfUpgradePrecheckEnvironment -Environments $migrated -Path $resolvedPath
+            return $migrated
+        }
+
         try {
-            $settings = Get-VcfUpgradePrecheckSetting -Path $SettingsPath
+            $raw = @(Get-Content -LiteralPath $resolvedPath -Raw -ErrorAction Stop | ConvertFrom-Json -Depth 10 -ErrorAction Stop)
         } catch {
-            if ($_.Exception.Message -notmatch 'missing required key') {
-                Write-LogMessage -Type WARNING -Message "Could not read settings.json while checking for an environments migration: $($_.Exception.Message)"
+            throw [System.InvalidOperationException]::new("Failed to parse environments file `"$resolvedPath`": $($_.Exception.Message)")
+        }
+
+        foreach ($environment in $raw) {
+            $passwordLikeProperties = @($environment.PSObject.Properties.Name | Where-Object { $_ -match '(?i)password' })
+            foreach ($passwordLikeProperty in $passwordLikeProperties) {
+                Write-LogMessage -Type WARNING -Message "environments.json at `"$resolvedPath`" contains a `"$passwordLikeProperty`" field on environment `"$($environment.Name)`". This value will be ignored - VcfUpgradePrecheck never reads a password from disk."
+                $environment.PSObject.Properties.Remove($passwordLikeProperty)
+            }
+
+            $nestedPasswordLikeProperty = Find-VcfUpgradePrecheckPasswordLikePropertyName -InputObject $environment.Integrations
+            if ($nestedPasswordLikeProperty) {
+                Write-LogMessage -Type WARNING -Message "environments.json at `"$resolvedPath`" contains a `"$nestedPasswordLikeProperty`" field nested under Integrations on environment `"$($environment.Name)`". This value will be ignored - VcfUpgradePrecheck never reads a password from disk. Remove it by re-saving the environment via the UI."
             }
         }
 
-        if (-not $settings -or [String]::IsNullOrWhiteSpace($settings.SddcManagerFqdn) -or [String]::IsNullOrWhiteSpace($settings.SddcManagerUser)) {
-            return @()
-        }
-
-        $migratedAt = (Get-Date).ToUniversalTime().ToString('o')
-        $migrated = @([PSCustomObject]@{
-            Id                         = New-VcfUpgradePrecheckEnvironmentId
-            Name                       = $settings.SddcManagerFqdn
-            SddcManagerFqdn            = $settings.SddcManagerFqdn
-            SddcManagerUser            = $settings.SddcManagerUser
-            EnableRootCredentialChecks = $false
-            CreatedAt                  = $migratedAt
-            UpdatedAt                  = $migratedAt
-        })
-
-        Write-LogMessage -Type INFO -Message "Migrated settings.json's single SDDC Manager target into environments.json as `"$($migrated[0].Name)`"."
-        Save-VcfUpgradePrecheckEnvironment -Environments $migrated -Path $resolvedPath
-        return $migrated
+        return $raw
     }
-
-    try {
-        $raw = @(Get-Content -LiteralPath $resolvedPath -Raw -ErrorAction Stop | ConvertFrom-Json -Depth 10 -ErrorAction Stop)
-    } catch {
-        throw [System.InvalidOperationException]::new("Failed to parse environments file `"$resolvedPath`": $($_.Exception.Message)")
-    }
-
-    foreach ($environment in $raw) {
-        $passwordLikeProperties = @($environment.PSObject.Properties.Name | Where-Object { $_ -match '(?i)password' })
-        foreach ($passwordLikeProperty in $passwordLikeProperties) {
-            Write-LogMessage -Type WARNING -Message "environments.json at `"$resolvedPath`" contains a `"$passwordLikeProperty`" field on environment `"$($environment.Name)`". This value will be ignored - VcfUpgradePrecheck never reads a password from disk."
-            $environment.PSObject.Properties.Remove($passwordLikeProperty)
-        }
-
-        $nestedPasswordLikeProperty = Find-VcfUpgradePrecheckPasswordLikePropertyName -InputObject $environment.Integrations
-        if ($nestedPasswordLikeProperty) {
-            Write-LogMessage -Type WARNING -Message "environments.json at `"$resolvedPath`" contains a `"$nestedPasswordLikeProperty`" field nested under Integrations on environment `"$($environment.Name)`". This value will be ignored - VcfUpgradePrecheck never reads a password from disk. Remove it by re-saving the environment via the UI."
-        }
-    }
-
-    return $raw
 }
 function Save-VcfUpgradePrecheckEnvironment {
 
@@ -279,30 +338,28 @@ function Save-VcfUpgradePrecheckEnvironment {
     }
 
     $resolvedPath = Resolve-VcfUpgradePrecheckEnvironmentsPath -Path $Path
-    $parentDirectory = Split-Path -Path $resolvedPath -Parent
-    if (-not (Test-Path -LiteralPath $parentDirectory -PathType Container)) {
-        $null = New-VcfUpgradePrecheckOwnerOnlyDirectory -Path $parentDirectory -Force
-    }
-
-    $json = $null
-    foreach ($depth in @(5, 3, 2)) {
-        try {
-            $json = $Environments | ConvertTo-Json -Depth $depth -ErrorAction Stop
-            break
-        }
-        catch {
-            if ($depth -eq 2) {
-                throw $_
+    Invoke-VcfUpgradePrecheckWorkspaceFileTransaction -Path $resolvedPath -Action {
+        $parentDirectory = Split-Path -Path $resolvedPath -Parent
+        $json = $null
+        foreach ($depth in @(5, 3, 2)) {
+            try {
+                $json = ConvertTo-Json -InputObject $Environments -Depth $depth -ErrorAction Stop
+                break
+            }
+            catch {
+                if ($depth -eq 2) {
+                    throw [System.InvalidOperationException]::new($_.Exception.Message, $_.Exception)
+                }
             }
         }
-    }
-    $tempPath = Join-Path -Path $parentDirectory -ChildPath "environments.$([Guid]::NewGuid().ToString('N')).tmp"
-    try {
-        Set-Content -LiteralPath $tempPath -Value $json -ErrorAction Stop
-        Move-Item -LiteralPath $tempPath -Destination $resolvedPath -Force -ErrorAction Stop
-    } finally {
-        if (Test-Path -LiteralPath $tempPath) {
-            Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
+        $tempPath = Join-Path -Path $parentDirectory -ChildPath "environments.$([Guid]::NewGuid().ToString('N')).tmp"
+        try {
+            Set-Content -LiteralPath $tempPath -Value $json -ErrorAction Stop
+            Move-Item -LiteralPath $tempPath -Destination $resolvedPath -Force -ErrorAction Stop
+        } finally {
+            if (Test-Path -LiteralPath $tempPath) {
+                Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 }
@@ -690,40 +747,42 @@ function Add-VcfUpgradePrecheckEnvironment {
     )
 
     $resolvedPath = Resolve-VcfUpgradePrecheckEnvironmentsPath -Path $Path
-    $environments = [System.Collections.Generic.List[Object]]::new()
-    # @(...) wraps the call before assignment - Get-VcfUpgradePrecheckEnvironment returning an empty
-    # array is otherwise unrolled to $null by PowerShell's pipeline output semantics, which would
-    # make AddRange($null) throw ([Object[]]$null stays $null, it does not coerce to an empty
-    # array the way @($null-returning-call) does).
-    $environments.AddRange(@(Get-VcfUpgradePrecheckEnvironment -Path $resolvedPath -SettingsPath (Resolve-VcfUpgradePrecheckSettingsPathSibling -EnvironmentsPath $resolvedPath)))
+    Invoke-VcfUpgradePrecheckWorkspaceFileTransaction -Path $resolvedPath -Action {
+        $environments = [System.Collections.Generic.List[Object]]::new()
+        # @(...) wraps the call before assignment - Get-VcfUpgradePrecheckEnvironment returning an empty
+        # array is otherwise unrolled to $null by PowerShell's pipeline output semantics, which would
+        # make AddRange($null) throw ([Object[]]$null stays $null, it does not coerce to an empty
+        # array the way @($null-returning-call) does).
+        $environments.AddRange(@(Get-VcfUpgradePrecheckEnvironment -Path $resolvedPath -SettingsPath (Resolve-VcfUpgradePrecheckSettingsPathSibling -EnvironmentsPath $resolvedPath)))
 
-    $now = (Get-Date).ToUniversalTime().ToString('o')
-    $fields = [Ordered]@{
-        Id              = New-VcfUpgradePrecheckEnvironmentId
-        Name            = $Name
-        EnvironmentType = $EnvironmentType
-    }
-    if (-not [String]::IsNullOrWhiteSpace($SddcManagerFqdn) -or -not [String]::IsNullOrWhiteSpace($SddcManagerUser)) {
-        $fields['SddcManagerFqdn'] = $SddcManagerFqdn
-        $fields['SddcManagerUser'] = $SddcManagerUser
-    }
-    if ($Endpoints) {
-        $fields['Endpoints'] = if ($Endpoints -is [System.Collections.IDictionary]) { [PSCustomObject]$Endpoints } else { $Endpoints }
-    }
-    $fields['EnableRootCredentialChecks'] = $EnableRootCredentialChecks
-    $fields['Integrations'] = @($Integrations)
-    $fields['CreatedAt'] = $now
-    $fields['UpdatedAt'] = $now
-    $newEnvironment = [PSCustomObject]$fields
+        $now = (Get-Date).ToUniversalTime().ToString('o')
+        $fields = [Ordered]@{
+            Id              = New-VcfUpgradePrecheckEnvironmentId
+            Name            = $Name
+            EnvironmentType = $EnvironmentType
+        }
+        if (-not [String]::IsNullOrWhiteSpace($SddcManagerFqdn) -or -not [String]::IsNullOrWhiteSpace($SddcManagerUser)) {
+            $fields['SddcManagerFqdn'] = $SddcManagerFqdn
+            $fields['SddcManagerUser'] = $SddcManagerUser
+        }
+        if ($Endpoints) {
+            $fields['Endpoints'] = if ($Endpoints -is [System.Collections.IDictionary]) { [PSCustomObject]$Endpoints } else { $Endpoints }
+        }
+        $fields['EnableRootCredentialChecks'] = $EnableRootCredentialChecks
+        $fields['Integrations'] = @($Integrations)
+        $fields['CreatedAt'] = $now
+        $fields['UpdatedAt'] = $now
+        $newEnvironment = [PSCustomObject]$fields
 
-    $validation = Test-VcfUpgradePrecheckEnvironmentIsValid -Environment $newEnvironment
-    if (-not $validation.IsValid) {
-        throw [System.InvalidOperationException]::new("Cannot add environment: $($validation.Errors -join ' ')")
-    }
+        $validation = Test-VcfUpgradePrecheckEnvironmentIsValid -Environment $newEnvironment
+        if (-not $validation.IsValid) {
+            throw [System.InvalidOperationException]::new("Cannot add environment: $($validation.Errors -join ' ')")
+        }
 
-    $environments.Add($newEnvironment)
-    Save-VcfUpgradePrecheckEnvironment -Environments $environments.ToArray() -Path $resolvedPath
-    return $newEnvironment
+        $environments.Add($newEnvironment)
+        Save-VcfUpgradePrecheckEnvironment -Environments $environments.ToArray() -Path $resolvedPath
+        return $newEnvironment
+    }
 }
 function Set-VcfUpgradePrecheckEnvironment {
 
@@ -783,46 +842,49 @@ function Set-VcfUpgradePrecheckEnvironment {
     )
 
     $resolvedPath = Resolve-VcfUpgradePrecheckEnvironmentsPath -Path $Path
-    $environments = @(Get-VcfUpgradePrecheckEnvironment -Path $resolvedPath -SettingsPath (Resolve-VcfUpgradePrecheckSettingsPathSibling -EnvironmentsPath $resolvedPath))
-    $existing = $environments | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
-    if (-not $existing) {
-        throw [System.InvalidOperationException]::new("No environment found with id `"$Id`".")
-    }
-
-    if ($PSBoundParameters.ContainsKey('Name')) { $existing.Name = $Name }
-    if ($PSBoundParameters.ContainsKey('EnvironmentType')) {
-        if ($existing.PSObject.Properties.Name -contains 'EnvironmentType') {
-            $existing.EnvironmentType = $EnvironmentType
-        } else {
-            $existing | Add-Member -MemberType NoteProperty -Name EnvironmentType -Value $EnvironmentType
+    $updates = $PSBoundParameters
+    Invoke-VcfUpgradePrecheckWorkspaceFileTransaction -Path $resolvedPath -Action {
+        $environments = @(Get-VcfUpgradePrecheckEnvironment -Path $resolvedPath -SettingsPath (Resolve-VcfUpgradePrecheckSettingsPathSibling -EnvironmentsPath $resolvedPath))
+        $existing = $environments | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
+        if (-not $existing) {
+            throw [System.InvalidOperationException]::new("No environment found with id `"$Id`".")
         }
-    }
-    foreach ($flatField in @('SddcManagerFqdn', 'SddcManagerUser')) {
-        if ($PSBoundParameters.ContainsKey($flatField)) {
-            $existing | Add-Member -MemberType NoteProperty -Name $flatField -Value $PSBoundParameters[$flatField] -Force
-        }
-    }
-    if ($PSBoundParameters.ContainsKey('Endpoints')) {
-        $endpointsValue = if ($Endpoints -is [System.Collections.IDictionary]) { [PSCustomObject]$Endpoints } else { $Endpoints }
-        $existing | Add-Member -MemberType NoteProperty -Name Endpoints -Value $endpointsValue -Force
-    }
-    if ($PSBoundParameters.ContainsKey('EnableRootCredentialChecks')) { $existing.EnableRootCredentialChecks = $EnableRootCredentialChecks }
-    if ($PSBoundParameters.ContainsKey('Integrations')) {
-        if ($existing.PSObject.Properties.Name -contains 'Integrations') {
-            $existing.Integrations = @($Integrations)
-        } else {
-            $existing | Add-Member -MemberType NoteProperty -Name Integrations -Value @($Integrations)
-        }
-    }
-    $existing.UpdatedAt = (Get-Date).ToUniversalTime().ToString('o')
 
-    $validation = Test-VcfUpgradePrecheckEnvironmentIsValid -Environment $existing
-    if (-not $validation.IsValid) {
-        throw [System.InvalidOperationException]::new("Cannot update environment: $($validation.Errors -join ' ')")
-    }
+        if ($updates.ContainsKey('Name')) { $existing.Name = $Name }
+        if ($updates.ContainsKey('EnvironmentType')) {
+            if ($existing.PSObject.Properties.Name -contains 'EnvironmentType') {
+                $existing.EnvironmentType = $EnvironmentType
+            } else {
+                $existing | Add-Member -MemberType NoteProperty -Name EnvironmentType -Value $EnvironmentType
+            }
+        }
+        foreach ($flatField in @('SddcManagerFqdn', 'SddcManagerUser')) {
+            if ($updates.ContainsKey($flatField)) {
+                $existing | Add-Member -MemberType NoteProperty -Name $flatField -Value $updates[$flatField] -Force
+            }
+        }
+        if ($updates.ContainsKey('Endpoints')) {
+            $endpointsValue = if ($Endpoints -is [System.Collections.IDictionary]) { [PSCustomObject]$Endpoints } else { $Endpoints }
+            $existing | Add-Member -MemberType NoteProperty -Name Endpoints -Value $endpointsValue -Force
+        }
+        if ($updates.ContainsKey('EnableRootCredentialChecks')) { $existing.EnableRootCredentialChecks = $EnableRootCredentialChecks }
+        if ($updates.ContainsKey('Integrations')) {
+            if ($existing.PSObject.Properties.Name -contains 'Integrations') {
+                $existing.Integrations = @($Integrations)
+            } else {
+                $existing | Add-Member -MemberType NoteProperty -Name Integrations -Value @($Integrations)
+            }
+        }
+        $existing.UpdatedAt = (Get-Date).ToUniversalTime().ToString('o')
 
-    Save-VcfUpgradePrecheckEnvironment -Environments $environments -Path $resolvedPath
-    return $existing
+        $validation = Test-VcfUpgradePrecheckEnvironmentIsValid -Environment $existing
+        if (-not $validation.IsValid) {
+            throw [System.InvalidOperationException]::new("Cannot update environment: $($validation.Errors -join ' ')")
+        }
+
+        Save-VcfUpgradePrecheckEnvironment -Environments $environments -Path $resolvedPath
+        return $existing
+    }
 }
 function Remove-VcfUpgradePrecheckEnvironment {
 
@@ -851,13 +913,15 @@ function Remove-VcfUpgradePrecheckEnvironment {
     )
 
     $resolvedPath = Resolve-VcfUpgradePrecheckEnvironmentsPath -Path $Path
-    $environments = @(Get-VcfUpgradePrecheckEnvironment -Path $resolvedPath -SettingsPath (Resolve-VcfUpgradePrecheckSettingsPathSibling -EnvironmentsPath $resolvedPath))
-    $remaining = @($environments | Where-Object { $_.Id -ne $Id })
-    if ($remaining.Count -eq $environments.Count) {
-        throw [System.InvalidOperationException]::new("No environment found with id `"$Id`".")
-    }
+    Invoke-VcfUpgradePrecheckWorkspaceFileTransaction -Path $resolvedPath -Action {
+        $environments = @(Get-VcfUpgradePrecheckEnvironment -Path $resolvedPath -SettingsPath (Resolve-VcfUpgradePrecheckSettingsPathSibling -EnvironmentsPath $resolvedPath))
+        $remaining = @($environments | Where-Object { $_.Id -ne $Id })
+        if ($remaining.Count -eq $environments.Count) {
+            throw [System.InvalidOperationException]::new("No environment found with id `"$Id`".")
+        }
 
-    Save-VcfUpgradePrecheckEnvironment -Environments $remaining -Path $resolvedPath
+        Save-VcfUpgradePrecheckEnvironment -Environments $remaining -Path $resolvedPath
+    }
 }
 function Resolve-VcfUpgradePrecheckEnvironmentsPath {
 
@@ -885,15 +949,14 @@ function Resolve-VcfUpgradePrecheckEnvironmentsPath {
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$Path = ''
     )
 
-    if (-not [String]::IsNullOrWhiteSpace($Path)) {
-        return $Path
+    if ([String]::IsNullOrWhiteSpace($Path)) {
+        if ([String]::IsNullOrWhiteSpace($env:VcfUpgradePrecheckBaseDirectory)) {
+            throw [System.InvalidOperationException]::new('No environments.json path was provided and $env:VcfUpgradePrecheckBaseDirectory is not set.')
+        }
+        $Path = Join-Path -Path $env:VcfUpgradePrecheckBaseDirectory.Trim() -ChildPath (Join-Path -Path $Script:CHECK_CONFIG_DIR_NAME -ChildPath $Script:CHECK_ENVIRONMENTS_FILE_NAME)
     }
 
-    if ([String]::IsNullOrWhiteSpace($env:VcfUpgradePrecheckBaseDirectory)) {
-        throw [System.InvalidOperationException]::new('No environments.json path was provided and $env:VcfUpgradePrecheckBaseDirectory is not set.')
-    }
-
-    return Join-Path -Path $env:VcfUpgradePrecheckBaseDirectory.Trim() -ChildPath (Join-Path -Path $Script:CHECK_CONFIG_DIR_NAME -ChildPath $Script:CHECK_ENVIRONMENTS_FILE_NAME)
+    return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 }
 function Resolve-VcfUpgradePrecheckSettingsPathSibling {
 

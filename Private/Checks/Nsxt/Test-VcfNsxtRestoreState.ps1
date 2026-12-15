@@ -63,14 +63,17 @@ function Test-VcfNsxtRestoreState {
         $status = 'Fail'
         $detail = "NSX restore state is missing or unknown: '$state'."
         if ($state -in $activeStates) {
-            $status = 'Fail'
             $detail = "An NSX restore is active ($state). Complete or resolve it before upgrading."
         } elseif ($state -in $inactiveStates) {
             $status = 'Pass'
             $detail = "No active NSX restore is reported (state: $state). Backup recoverability is evaluated by NSX Manager Backup History."
         }
         $rows = @([PSCustomObject]@{ RestoreState = $state; Status = $status })
-        return [PSCustomObject]@{ Status = $status; Detail = $detail; Rows = $rows }
+        $outcome = [PSCustomObject]@{ Status = $status; Detail = $detail; Rows = $rows }
+        if ($state -notin ($activeStates + $inactiveStates)) {
+            $outcome | Add-Member -NotePropertyName Remediation -NotePropertyValue 'Verify restore status in NSX Manager. Restore API access to the restore status and rerun the check before upgrading.'
+        }
+        return $outcome
     }
 }
 #endregion

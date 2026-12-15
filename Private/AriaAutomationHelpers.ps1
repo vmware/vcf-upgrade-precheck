@@ -150,13 +150,16 @@ function Get-VcfUpgradePrecheckAriaAutomationRefreshToken {
     foreach ($domainCandidate in $domainCandidates) {
         $body = @{ username = $username; password = $password; domain = $domainCandidate } | ConvertTo-Json -Depth 2
         try {
-            $response = Invoke-RestMethod -Uri $uri -Method POST -Body $body -ContentType 'application/json' -SkipCertificateCheck:$CredentialInfo.AllowInsecureTls -ErrorAction Stop
+            $response = Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "Aria Automation login at $($CredentialInfo.Fqdn)" -Request {
+                Invoke-RestMethod -Uri $uri -Method POST -Body $body -ContentType 'application/json' -MaximumRedirection 0 -SkipCertificateCheck:$CredentialInfo.AllowInsecureTls -ErrorAction Stop
+            }
             if ($response.refresh_token) {
                 $refreshToken = $response.refresh_token
                 break
             }
         } catch {
             $lastError = $_
+            if ((Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_) -eq 'ServiceUnavailable') { break }
         }
     }
 
@@ -214,7 +217,9 @@ function Get-VcfUpgradePrecheckAriaAutomationBearerToken {
     $refreshToken = Get-VcfUpgradePrecheckAriaAutomationRefreshToken -CredentialInfo $CredentialInfo
     $body = @{ refreshToken = $refreshToken } | ConvertTo-Json
     try {
-        $response = Invoke-RestMethod -Uri "https://$($CredentialInfo.Fqdn)/iaas/api/login" -Method POST -Body $body -ContentType 'application/json' -SkipCertificateCheck:$CredentialInfo.AllowInsecureTls -ErrorAction Stop
+        $response = Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "Aria Automation bearer token request at $($CredentialInfo.Fqdn)" -Request {
+            Invoke-RestMethod -Uri "https://$($CredentialInfo.Fqdn)/iaas/api/login" -Method POST -Body $body -ContentType 'application/json' -MaximumRedirection 0 -SkipCertificateCheck:$CredentialInfo.AllowInsecureTls -ErrorAction Stop
+        }
     } catch {
         $rawMessage = $_.Exception.Message
         if ($_.ErrorDetails.Message) {
@@ -590,13 +595,18 @@ function Connect-VcfUpgradePrecheckAriaAutomationEndpoint {
         [void](Get-VcfUpgradePrecheckAriaAutomationBearerToken -CredentialInfo $credentialInfo)
         Write-LogMessage -Type INFO -Continuation -Message 'connected.'
     } catch {
-        Write-LogMessage -Type WARNING -Message "Failed to connect to Aria Automation `"$Fqdn`"."
-        $category = Get-VcfUpgradePrecheckAriaAutomationConnectionFailureCategory -ErrorMessage $_.Exception.Message
-        $reason = switch ($category) {
-            'AuthenticationFailed' { "Authentication failed for Aria Automation `"$Fqdn`". Verify the username and password entered for this endpoint are correct." }
-            default { "Failed to authenticate to Aria Automation `"$Fqdn`". Verify network connectivity and the credential entered for this endpoint." }
+        if ((Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_) -eq 'ServiceUnavailable') {
+            $reason = "The Aria Automation service at $Fqdn is unavailable. Check service health, then retry."
+            Write-LogMessage -Type WARNING -Message $reason
+        } else {
+            Write-LogMessage -Type WARNING -Message "Failed to connect to Aria Automation `"$Fqdn`"."
+            $category = Get-VcfUpgradePrecheckAriaAutomationConnectionFailureCategory -ErrorMessage $_.Exception.Message
+            $reason = switch ($category) {
+                'AuthenticationFailed' { "Authentication failed for Aria Automation `"$Fqdn`". Verify the username and password entered for this endpoint are correct." }
+                default { "Failed to connect to Aria Automation `"$Fqdn`". Verify network connectivity." }
+            }
+            $reason = "$reason $($_.Exception.Message)"
         }
-        $reason = "$reason $($_.Exception.Message)"
         $Context.UnreachableAriaAutomationEndpoints[$Fqdn] = $reason
         throw [System.InvalidOperationException]::new($reason)
     }

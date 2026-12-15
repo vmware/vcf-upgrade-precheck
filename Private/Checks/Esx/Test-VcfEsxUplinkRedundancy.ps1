@@ -138,9 +138,9 @@ function Get-VcfUpgradePrecheckUplinkRedundancyHostRow {
 
     $vmHost = $WorkItem.VMHost
     $rows = @()
-    if (-not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -VMHost $vmHost)) {
+    if (-not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $Server -VMHost $vmHost)) {
         $rows = @(New-VcfUpgradePrecheckDistributedNetworkRow -HostName $vmHost.Name -Kind 'Collection' -Traffic 'Inventory' -Verdict @{
-            Status = 'Skipped'; Detail = (Get-VcfUpgradePrecheckHostNotAssessedDetail -Context $Context -VMHost $vmHost)
+            Status = 'Skipped'; Detail = (Get-VcfUpgradePrecheckHostNotAssessedDetail -Context $Context -Server $Server -VMHost $vmHost)
         })
     } else {
         try {

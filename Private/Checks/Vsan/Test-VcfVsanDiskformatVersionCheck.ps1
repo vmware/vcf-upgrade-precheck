@@ -174,14 +174,16 @@ function Get-VcfUpgradePrecheckVsanFormatMovementEstimate {
 function Invoke-VcfUpgradePrecheckVsanFormatResourceCheck {
     <#
         .SYNOPSIS
-        Simulates one evacuation with bounded polling and no disk mutation.
+        Simulates one evacuation with bounded polling and no storage mutation.
         .DESCRIPTION
         Checks for an existing resource check before starting a full evacuation
         simulation. A failure or timeout throws so the caller stops further requests.
         .PARAMETER ClusterReference
         Cluster managed object reference.
         .PARAMETER Device
-        Native vSAN disk or disk-group UUID.
+        Native vSAN entity UUID.
+        .PARAMETER Operation
+        Disk or disk-group evacuation by default. Use EnterMaintenanceMode for a host.
         .PARAMETER View
         Owning resource-check view, reused serially across the cluster.
         .EXAMPLE
@@ -196,6 +198,7 @@ function Invoke-VcfUpgradePrecheckVsanFormatResourceCheck {
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$ClusterReference,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Device,
+        [Parameter()] [ValidateSet('DiskDataEvacuation', 'EnterMaintenanceMode')] [String]$Operation = 'DiskDataEvacuation',
         [Parameter(Mandatory = $true)] [PSObject]$View
     )
 
@@ -203,7 +206,7 @@ function Invoke-VcfUpgradePrecheckVsanFormatResourceCheck {
     if ($existing.Status -notin @('resourceCheckUninitialized','resourceCheckCompleted','resourceCheckNoRecentValue','resourceCheckFailed','resourceCheckCancelled','resourceCheckRunning')) { throw [InvalidOperationException]::new('Existing resource-check state is unknown or unsupported.') }
     if ($existing.Status -eq 'resourceCheckRunning') { throw [InvalidOperationException]::new('Another resource simulation is running; retry later.') }
     $spec = [VMware.Vsan.Views.VsanResourceCheckSpec]::new()
-    $spec.Operation = 'DiskDataEvacuation'
+    $spec.Operation = $Operation
     $spec.Entities = @($Device)
     $spec.MaintenanceSpec = [VMware.Vim.HostMaintenanceSpec]::new()
     $spec.MaintenanceSpec.VsanMode = [VMware.Vim.VsanHostDecommissionMode]::new()
@@ -621,6 +624,49 @@ function Get-VcfUpgradePrecheckVsanFormatHostRow {
     }
     return [PSCustomObject]@{Index=$WorkItem.Index;Rows=$rows.ToArray()}
 }
+function Get-VcfUpgradePrecheckVsanFormatNativeRow {
+    <#
+        .SYNOPSIS
+        Reports the cluster disk-format update status and issues returned by vCenter.
+        .PARAMETER Cluster
+        Cluster that owns the disk-format update status.
+        .PARAMETER Compatibility
+        Disk-format compatibility evidence returned by vCenter, when available.
+        .PARAMETER Target
+        Resolved ESX target for the report row.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Cluster,
+        [Parameter(Mandatory)] [AllowNull()] [PSObject]$Compatibility,
+        [Parameter(Mandatory)] [PSObject]$Target
+    )
+
+    $issues = @($Compatibility.IssuesInUpdate | Where-Object { $null -ne $_ -and -not [String]::IsNullOrWhiteSpace([String]$_) })
+    $updateSupported = $Compatibility.IsUpdateSupported
+    $nativeStatus = 'Fail'
+    if ($updateSupported -isnot [Bool]) {
+        $nativeDetail = 'vCenter did not return a valid disk-format update support status for this cluster.'
+    } elseif (-not $updateSupported) {
+        $nativeDetail = 'vCenter reports that this cluster does not support a disk-format update.'
+        if ($issues.Count -eq 0) { $nativeDetail += ' vCenter provided no reason.' }
+    } elseif ($issues.Count -gt 0) {
+        $nativeDetail = 'vCenter reports issues with the cluster disk-format update.'
+    } else {
+        $nativeStatus = 'Pass'
+        $nativeDetail = 'vCenter reports that this cluster supports a disk-format update.'
+    }
+    if ($issues.Count -gt 0) { $nativeDetail += " Reported issues ($($issues -join ', '))." }
+    $nativeRow = New-VcfUpgradePrecheckVsanFormatRow -Cluster $Cluster -Scope Native -Target $Target -Verdict @{
+        Status = $nativeStatus; Detail = $nativeDetail; CurrentMaximum = $Compatibility.SupportedVsanDiskFormatVersion; UpdateSupported = $updateSupported
+    }
+    if ($nativeStatus -eq 'Fail') {
+        $nativeRow.Recommendation = 'Review vSAN health and disk-format update status for this cluster in vCenter, then rerun this check.'
+    }
+    return $nativeRow
+}
 function Get-VcfUpgradePrecheckVsanFormatOutcome {
     <#
         .SYNOPSIS
@@ -694,12 +740,7 @@ function Get-VcfUpgradePrecheckVsanFormatOutcome {
                 $architecture = 'OSA'
                 if ($config.VsanEsaEnabled) { $architecture = 'ESA' }
                 $compatibility = $config.DiskFormatCompatibility
-                $issues = @($compatibility.IssuesInUpdate | Where-Object { $null -ne $_ -and -not [String]::IsNullOrWhiteSpace([String]$_) })
-                $nativeStatus = 'Fail'
-                $nativeDetail = 'Current disk format update support is missing or malformed.'
-                if ($compatibility.IsUpdateSupported -is [Bool]) { $nativeStatus='Pass';$nativeDetail='Current native disk-format update support has no reported issues.' }
-                if (($compatibility.IsUpdateSupported -is [Bool] -and -not $compatibility.IsUpdateSupported) -or $issues.Count) { $nativeStatus='Fail';$nativeDetail="Current disk format update not supported or has reported issues: $($issues -join '; ')" }
-                $rows.Add((New-VcfUpgradePrecheckVsanFormatRow -Cluster $cluster -Scope Native -Target $target -Verdict @{Status=$nativeStatus;Detail=$nativeDetail;CurrentMaximum=$compatibility.SupportedVsanDiskFormatVersion;UpdateSupported=$compatibility.IsUpdateSupported}))
+                $rows.Add((Get-VcfUpgradePrecheckVsanFormatNativeRow -Cluster $cluster -Compatibility $compatibility -Target $target))
                 if ($target.Status -ne 'Pass') { $rows.Add((New-VcfUpgradePrecheckVsanFormatRow -Cluster $cluster -Scope Target -Target $target -Verdict $target)) }
                 $members = @($hosts | Where-Object { $_.Parent.Id -ceq $cluster.Id })
                 foreach ($member in $members) {

@@ -61,7 +61,7 @@ function Get-VcfUpgradePrecheckVidmAccountPasswordEvaluation {
         [Parameter(Mandatory = $false)] [ValidateRange(1, 365)] [Int]$WarningThresholdDays = 30
     )
 
-    $remediation = 'Reset the account password in the vIDM administration console, unlock the account, or set the password to never expire.'
+    $remediation = ''
     $userName = [String]$Endpoint.Username
     $state = Get-VcfUpgradePrecheckVidmPasswordState -Session $Session -UserName $userName
     $subject = "Password of account `"$userName`""
@@ -71,12 +71,15 @@ function Get-VcfUpgradePrecheckVidmAccountPasswordEvaluation {
     if (-not $state.Found) {
         $status = 'Fail'
         $detail = "Account `"$userName`" was not found in vIDM."
+        $remediation = 'Verify the configured account name and directory in the vIDM administration console, then retest stored access.'
     } elseif ($state.Locked) {
         $status = 'Fail'
         $detail = "Account `"$userName`" is locked."
+        $remediation = 'Unlock the account in the vIDM administration console and retest stored access.'
     } elseif (-not $state.Active) {
         $status = 'Fail'
         $detail = "Account `"$userName`" is inactive."
+        $remediation = 'Reactivate the account in the vIDM administration console and retest stored access.'
     } elseif ($null -eq $state.ExpiresAt) {
         $status = 'Pass'
         $detail = "$subject has no expiry set."
@@ -86,6 +89,11 @@ function Get-VcfUpgradePrecheckVidmAccountPasswordEvaluation {
         $detail = $verdict.Detail
         $expirationDate = $verdict.ExpirationDate
         $daysRemaining = $verdict.DaysRemaining
+        if ($status -eq 'Warning') {
+            $remediation = 'Compare password expiry with the migration and rollback dates. If the password expires during that window, rotate it in the vIDM administration console, then update and verify stored access.'
+        } elseif ($status -eq 'Fail') {
+            $remediation = 'Reset the expired password in the vIDM administration console, then update and verify stored access.'
+        }
     }
 
     $row = [PSCustomObject]@{

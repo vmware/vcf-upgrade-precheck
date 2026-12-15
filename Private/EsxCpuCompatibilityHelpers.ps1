@@ -53,16 +53,15 @@ function Get-VcfUpgradePrecheckEsxCpuCompatibilityData {
 
     if ($null -eq $Script:VcfUpgradePrecheckEsxCpuCompatibilityDataCache) {
         $data = @()
-        $path = Resolve-VcfUpgradePrecheckInteropDataPath -Dataset 'EsxCpu' -FileName 'EsxCpuCompatibility.json'
-        if (Test-Path -LiteralPath $path -PathType Leaf) {
-            try {
-                $data = @(Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop)
-            } catch {
-                Write-LogMessage -Type WARNING -Message "Could not parse ESX CPU compatibility data file `"$path`": $($_.Exception.Message)"
-                $data = @()
+        try {
+            $snapshot = Get-VcfUpgradePrecheckInteropDataSnapshot -Dataset 'EsxCpu' -FileName 'EsxCpuCompatibility.json'
+            if ($null -ne $snapshot.Content) {
+                $data = @($snapshot.Content | ConvertFrom-Json -ErrorAction Stop)
+            } else {
+                Write-LogMessage -Type WARNING -Message "No shipped ESX CPU compatibility data file found: `"$($snapshot.Path)`" not found"
             }
-        } else {
-            Write-LogMessage -Type WARNING -Message "No shipped ESX CPU compatibility data file found: `"$path`" not found"
+        } catch {
+            Write-LogMessage -Type WARNING -Message "Could not parse ESX CPU compatibility data file `"EsxCpuCompatibility.json`": $($_.Exception.Message)"
         }
         $Script:VcfUpgradePrecheckEsxCpuCompatibilityDataCache = $data
     }
@@ -177,8 +176,6 @@ function Resolve-VcfUpgradePrecheckEsxCpuCompatibility {
     $data = @(Get-VcfUpgradePrecheckEsxCpuCompatibilityData)
     if ($data.Count -eq 0) { return $unknown }
 
-    $newestFamily = @($data | ForEach-Object { $_.SupportedEsx } | Where-Object { $_ } | ForEach-Object { [Version]$_ } | Sort-Object -Descending | Select-Object -First 1)
-    if ($newestFamily.Count -eq 1 -and [Version]$esxFamily -gt $newestFamily[0]) { $esxFamily = $newestFamily[0].ToString() }
     $applicableEntries = @($data | Where-Object { $_.SupportedEsx -contains $esxFamily })
     if ($applicableEntries.Count -eq 0) { return $unknown }
 
@@ -223,16 +220,15 @@ function Get-VcfUpgradePrecheckEsxCpuDeprecationData {
 
     if ($null -eq $Script:VcfUpgradePrecheckEsxCpuDeprecationDataCache) {
         $data = @()
-        $path = Resolve-VcfUpgradePrecheckInteropDataPath -Dataset 'EsxCpu' -FileName 'EsxCpuDeprecation.json'
-        if (Test-Path -LiteralPath $path -PathType Leaf) {
-            try {
-                $data = @(Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop)
-            } catch {
-                Write-LogMessage -Type WARNING -Message "Could not parse ESX CPU deprecation data file `"$path`": $($_.Exception.Message)"
-                $data = @()
+        try {
+            $snapshot = Get-VcfUpgradePrecheckInteropDataSnapshot -Dataset 'EsxCpu' -FileName 'EsxCpuDeprecation.json'
+            if ($null -ne $snapshot.Content) {
+                $data = @($snapshot.Content | ConvertFrom-Json -ErrorAction Stop)
+            } else {
+                Write-LogMessage -Type WARNING -Message "No shipped ESX CPU deprecation data file found: `"$($snapshot.Path)`" not found"
             }
-        } else {
-            Write-LogMessage -Type WARNING -Message "No shipped ESX CPU deprecation data file found: `"$path`" not found"
+        } catch {
+            Write-LogMessage -Type WARNING -Message "Could not parse ESX CPU deprecation data file `"EsxCpuDeprecation.json`": $($_.Exception.Message)"
         }
         $Script:VcfUpgradePrecheckEsxCpuDeprecationDataCache = $data
     }

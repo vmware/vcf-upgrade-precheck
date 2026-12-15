@@ -32,7 +32,8 @@ $Script:VcfUpgradePrecheckInvocationBindings = @(
         'aria_automation_import_sizing', 'aria_automation_database_health', 'aria_automation_export_capacity', 'aria_automation_stored_vidm_connectivity',
         'aria_automation_ssh_server_status', 'aria_automation_ssh_hardening', 'aria_automation_lifecycle_status', 'aria_automation_appliance_health', 'aria_vm_cluster_placement', 'aria_automation_disk_space',
         'esx_hardware_detail', 'esx_server_compatibility', 'esx_io_device_compatibility', 'esx_vlcm_depot_readiness', 'esx_boot_storage_readiness', 'esx_image_profile', 'vcenter_upgrade_placement_capacity',
-        'vcenter_operations_plugin_prerequisite', 'vcenter_supervisor_health', 'vcenter_vkr_compatibility', 'vcenter_update_readiness', 'vcenter_vum_db_consistency', 'vidm_lifecycle_status', 'sddc_manifest_target_release', 'sddc_operations_upgrade_sequence', 'nsxt_certificate_expiration', 'nsxt_distributed_load_balancer_compatibility',
+        'vcenter_operations_plugin_prerequisite', 'vcenter_license_upgrade_readiness', 'vcenter_supervisor_health', 'vcenter_vkr_compatibility', 'vcenter_update_readiness', 'vcenter_patch_timezone', 'vcenter_vum_db_consistency', 'vidm_lifecycle_status', 'sddc_manifest_target_release', 'sddc_manager_update_precheck_path', 'sddc_manager_tools_disk_reporting', 'sddc_operations_upgrade_sequence', 'nsxt_certificate_expiration', 'nsxt_distributed_load_balancer_compatibility',
+        'vcenter_vmware_tools_compatibility',
         'vsan_health_check', 'vsan_hcl_compliance', 'vsan_diskformat_version_check', 'ops_upgrade_path', 'sddc_component_upgrade_path', 'vsphere_component_upgrade_path',
         'aria_ops_lifecycle_status', 'aria_ops_appliance_readiness', 'aria_ops_legacy_collector', 'aria_ops_upgrade_health', 'ops_upgrade_health', 'aria_ops_for_networks_node_service_health', 'aria_ops_for_networks_certificate_expiration') }
     @{ Parameter = 'MaxConcurrentHosts'; Setting = 'VsanHclMaxConcurrentHosts'; Mode = 'Applicable'; CheckIds = @(
@@ -52,6 +53,8 @@ $Script:VcfUpgradePrecheckInvocationBindings = @(
     @{ Parameter = 'CountCritical'; Setting = 'SnapshotCountCritical'; Mode = 'Always'; CheckIds = @('vcenter_snapshot_size') }
     @{ Parameter = 'AgeWarningHours'; Setting = 'SnapshotAgeWarningHours'; Mode = 'Always'; CheckIds = @('vcenter_snapshot_size') }
     @{ Parameter = 'AgeCriticalHours'; Setting = 'SnapshotAgeCriticalHours'; Mode = 'Always'; CheckIds = @('vcenter_snapshot_size') }
+    @{ Parameter = 'MinimumVersion'; Setting = 'VmHardwareMinimumVersion'; Mode = 'Applicable'; CheckIds = @('vcenter_vm_hardware_compatibility') }
+    @{ Parameter = 'WarnOnE1000Adapters'; Setting = 'WarnOnE1000Adapters'; Mode = 'Always'; CheckIds = @('vcenter_deprecated_vm_network_adapters') }
     @{ Parameter = 'AlertLookbackDays'; Setting = 'AriaOpsAlertLookbackDays'; Mode = 'Applicable'; CheckIds = @('aria_ops_critical_alert', 'nsxt_alarm', 'ops_active_critical_alert') }
 )
 

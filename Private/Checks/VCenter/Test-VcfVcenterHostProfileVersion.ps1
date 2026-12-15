@@ -120,7 +120,8 @@ function Get-VcfUpgradePrecheckHostProfileOutcome {
         .DESCRIPTION
         A profile is in use when its Entity list holds at least one cluster or host; each
         profile and entity pair is one Warning row. Unattached profiles are counted in the
-        summary but never warn. The cached compliance status and last check time of each pair
+        summary. Incomplete profile views fail the check and preserve verified attachment rows.
+        The cached compliance status and last check time of each pair
         are reported as information and never change the result.
         .PARAMETER Inventory
         Authoritative references, collected Host Profile views, entity names and cached
@@ -138,7 +139,7 @@ function Get-VcfUpgradePrecheckHostProfileOutcome {
         [Parameter(Mandatory = $true)] [PSObject]$Inventory
     )
 
-    $deprecationDetail = 'Host Profiles are deprecated in VCF 9 and vSphere 9. Migrate this configuration to vSphere Configuration Profiles (VCP).'
+    $deprecationDetail = 'Host Profiles remain supported in VCF 9.0 and VCF 9.1. They are deprecated and will be removed in future versions. Migrate this configuration to vSphere Configuration Profiles (VCP).'
     $views = [Collections.Generic.Dictionary[String,Object]]::new([StringComparer]::Ordinal)
     foreach ($hostProfile in $Inventory.Profiles) {
         $id = [String]$hostProfile.MoRef.Value
@@ -151,8 +152,12 @@ function Get-VcfUpgradePrecheckHostProfileOutcome {
     $entityTypes = @{ ClusterComputeResource = 'Cluster'; HostSystem = 'Host' }
     $rows = [Collections.Generic.List[Object]]::new()
     $attachedProfileCount = 0
+    $missingProfileCount = 0
     foreach ($id in $Inventory.ExpectedIds) {
-        if (-not $views.ContainsKey($id)) { continue }
+        if (-not $views.ContainsKey($id) -or $null -eq $views[$id].PSObject.Properties['Entity']) {
+            $missingProfileCount++
+            continue
+        }
         $attached = @($views[$id].Entity | Where-Object { $null -ne $_ -and $entityTypes.ContainsKey([String]$_.Type) })
         if ($attached.Count -eq 0) { continue }
         $attachedProfileCount++
@@ -167,6 +172,13 @@ function Get-VcfUpgradePrecheckHostProfileOutcome {
             if ($null -ne $entry -and $entry.ComplianceStatus -is [String] -and -not [String]::IsNullOrWhiteSpace($entry.ComplianceStatus)) { $compliance = $entry.ComplianceStatus }
             if ($null -ne $entry -and $null -ne $entry.CheckTime) { $checked = ([DateTime]$entry.CheckTime).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
             $rows.Add([PSCustomObject]@{ Profile = $name; ProfileId = $id; EntityType = $entityTypes[[String]$entity.Type]; Entity = $entityName; EntityId = [String]$entity.Value; ComplianceStatus = $compliance; LastComplianceCheck = $checked; Status = 'Warning'; Detail = $deprecationDetail })
+        }
+    }
+    if ($missingProfileCount -gt 0) {
+        return [PSCustomObject]@{
+            Status = 'Fail'
+            Detail = "Could not verify attachment for $missingProfileCount Host Profile(s) listed by the owning vCenter. Verify inventory-read permissions and rerun."
+            Rows = @($rows.ToArray() | Sort-Object ProfileId, EntityType, EntityId)
         }
     }
     $unattached = @($Inventory.ExpectedIds).Count - $attachedProfileCount

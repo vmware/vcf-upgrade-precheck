@@ -84,6 +84,8 @@ function Get-VcfUpgradePrecheckInventorySnapshot {
         later caller retries. Refresh discards the old snapshot before attempting a new read.
         A connection change also invalidates SDK objects tied to the previous session.
         Primitive cluster image-mode values remain valid for the run across worker sessions.
+        .PARAMETER CanReuse
+        Optional predicate that determines whether a completed read can be retained.
         .PARAMETER Context
         Run context containing InventorySnapshotCache. Omit for a fresh read on every call.
         .PARAMETER Kind
@@ -107,8 +109,9 @@ function Get-VcfUpgradePrecheckInventorySnapshot {
     [CmdletBinding()]
     [OutputType([Object[]])]
     Param (
+        [Parameter()] [ScriptBlock]$CanReuse,
         [Parameter()] [PSObject]$Context,
-        [Parameter(Mandatory = $true)] [ValidateSet('Hosts', 'VMs', 'Extensions', 'ClusterImageMode', 'DistributedPortGroups')] [String]$Kind,
+        [Parameter(Mandatory = $true)] [ValidateSet('Hosts', 'VMs', 'Extensions', 'ClusterImageMode', 'DistributedPortGroups', 'NsxTopology')] [String]$Kind,
         [Parameter(Mandatory = $true)] [ScriptBlock]$Read,
         [Parameter()] [Switch]$Refresh,
         [Parameter()] [String]$Scope = '',
@@ -125,8 +128,10 @@ function Get-VcfUpgradePrecheckInventorySnapshot {
     if (-not $cache.TryGetValue($key, [Ref]$entry)) {
         $entry = $cache.GetOrAdd($key, [PSCustomObject]@{ SyncRoot = [Object]::new(); Ready = $false; Items = @(); Session = $null })
     }
-    $session = $global:DefaultVIServers | Where-Object { $_.Name -ieq $Server -and $_.IsConnected } | Select-Object -First 1
-    if ($Kind -eq 'ClusterImageMode') { $session = $null }
+    $session = $null
+    if ($Kind -notin 'ClusterImageMode', 'NsxTopology') {
+        $session = $Global:DefaultVIServers | Where-Object { $_.Name -ieq $Server -and $_.IsConnected } | Select-Object -First 1
+    }
     [System.Threading.Monitor]::Enter($entry.SyncRoot)
     try {
         if ($Refresh -or -not [Object]::ReferenceEquals($entry.Session, $session)) {
@@ -135,6 +140,7 @@ function Get-VcfUpgradePrecheckInventorySnapshot {
         }
         if (-not $entry.Ready) {
             $items = @(& $Read -Server $Server)
+            if ($null -ne $CanReuse -and -not (& $CanReuse -Item $items)) { return $items }
             $entry.Items = $items
             $entry.Session = $session
             $entry.Ready = $true
@@ -342,7 +348,7 @@ function Get-VcfUpgradePrecheckVMHostInventory {
         Get-VcfUpgradePrecheckFreshVMHostInventory -Server $Server -IncludeWitness:$includeWitnessHosts
     })
     if ($null -ne $Context) {
-        foreach ($vmHost in $hosts) { $null = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -VMHost $vmHost }
+        foreach ($vmHost in $hosts) { $null = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -Server $Server -VMHost $vmHost }
     }
     return $hosts
 }
@@ -499,6 +505,38 @@ function Invoke-VcfUpgradePrecheckVCenterRequestWithRetry {
         }
     }
 }
+function Get-VcfUpgradePrecheckHostInventoryKey {
+    <#
+        .SYNOPSIS
+        Identifies a host within the vCenter that owns its managed object.
+        .PARAMETER Server
+        Owning vCenter endpoint. Defaults to the endpoint in the PowerCLI host UID.
+        .PARAMETER VMHost
+        Host inventory object.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckHostInventoryKey -Server vc.example.com -VMHost $vmHost
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter()] [AllowEmptyString()] [String]$Server,
+        [Parameter(Mandatory)] [PSObject]$VMHost
+    )
+
+    $hostId = ''
+    try { $hostId = [String]$VMHost.Id } catch { $hostId = '' }
+    if (-not $hostId) {
+        try { $hostId = [String]$VMHost.ExtensionData.MoRef.Value } catch { $hostId = '' }
+    }
+    $id = $hostId -creplace '^HostSystem-', ''
+    if (-not $id) { return '' }
+    if (-not $Server -and $VMHost.PSObject.Properties['Uid']) {
+        $Server = Get-VcfUpgradePrecheckVMHostVCenterFqdn -VMHost $VMHost
+    }
+    if (-not $Server) { return '' }
+    return "$($Server.TrimEnd('.'))|$id"
+}
 function Get-VcfUpgradePrecheckHostUnavailableReason {
 
     <#
@@ -514,6 +552,8 @@ function Get-VcfUpgradePrecheckHostUnavailableReason {
         Also considers failures on the client's direct API route to the ESX host.
         .PARAMETER Failure
         Optional failed direct host request whose exception chain is inspected for socket failures.
+        .PARAMETER Server
+        Owning vCenter endpoint when available.
         .PARAMETER VMHost
         Host identity and vCenter connection state.
         .OUTPUTS
@@ -530,14 +570,18 @@ function Get-VcfUpgradePrecheckHostUnavailableReason {
         [Parameter()] [PSObject]$Context,
         [Parameter()] [Switch]$DirectHostRequest,
         [Parameter()] [System.Management.Automation.ErrorRecord]$Failure,
+        [Parameter()] [AllowEmptyString()] [String]$Server,
         [Parameter(Mandatory = $true)] [PSObject]$VMHost
     )
 
     $cache = $Context.UnavailableEsxHosts
-    $key = ([String]$VMHost.Name).TrimEnd('.')
-    if ($null -ne $cache -and $key -and $cache.ContainsKey($key)) { return $cache[$key] }
+    $key = ''
+    if ($null -ne $cache) { $key = Get-VcfUpgradePrecheckHostInventoryKey -Server $Server -VMHost $VMHost }
+    if ($key -and $cache.ContainsKey($key)) { return $cache[$key] }
     $directCache = $Context.UnavailableEsxDirectHosts
-    if ($DirectHostRequest -and $null -ne $directCache -and $key -and $directCache.ContainsKey($key)) { return $directCache[$key] }
+    $directKey = ''
+    if ($DirectHostRequest) { $directKey = ([String]$VMHost.Name).TrimEnd('.') }
+    if ($null -ne $directCache -and $directKey -and $directCache.ContainsKey($directKey)) { return $directCache[$directKey] }
     $reason = $null
     if ($VMHost.ConnectionState -in @('Disconnected', 'NotResponding')) {
         $reason = "Host is not connected ($($VMHost.ConnectionState)); not assessed. See ESX Host Connectivity."
@@ -546,7 +590,7 @@ function Get-VcfUpgradePrecheckHostUnavailableReason {
     while ($null -ne $exception -and -not $reason) {
         if ($DirectHostRequest -and $exception -is [System.Net.Sockets.SocketException]) {
             $directReason = 'Direct host API could not be reached; further direct requests were skipped for this run. Verify host API connectivity and rerun.'
-            if ($null -ne $directCache -and $key) { $null = $directCache.TryAdd($key, $directReason) }
+            if ($null -ne $directCache -and $directKey) { $null = $directCache.TryAdd($directKey, $directReason) }
             return $directReason
         }
         $exception = $exception.InnerException
@@ -570,6 +614,8 @@ function Test-VcfUpgradePrecheckVMHostIsResponding {
         validate argument on parameter 'Id'"). Connected and Maintenance are the only two states
         in which those calls are expected to succeed.
 
+        .PARAMETER Server
+        Owning vCenter endpoint when available.
         .PARAMETER VMHost
         A VMHost inventory object retrieved via Get-VcfUpgradePrecheckVMHostInventory.
 
@@ -584,9 +630,10 @@ function Test-VcfUpgradePrecheckVMHostIsResponding {
     [OutputType([Bool])]
     Param (
         [Parameter()] [PSObject]$Context,
+        [Parameter()] [AllowEmptyString()] [String]$Server,
         [Parameter(Mandatory = $true)] [PSObject]$VMHost
     )
-    if (Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -VMHost $VMHost) { return $false }
+    if (Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -Server $Server -VMHost $VMHost) { return $false }
     return $VMHost.ConnectionState -in @('Connected', 'Maintenance')
 }
 function Get-VcfUpgradePrecheckHostNotAssessedDetail {
@@ -598,6 +645,8 @@ function Get-VcfUpgradePrecheckHostNotAssessedDetail {
         assessed with this wording so the same cause is not repeated as a failure.
         .PARAMETER Context
         Optional run context containing an earlier reachability failure.
+        .PARAMETER Server
+        Owning vCenter endpoint when available.
         .PARAMETER VMHost
         A VMHost inventory object with a ConnectionState.
         .OUTPUTS
@@ -610,10 +659,11 @@ function Get-VcfUpgradePrecheckHostNotAssessedDetail {
     [OutputType([String])]
     Param (
         [Parameter()] [PSObject]$Context,
+        [Parameter()] [AllowEmptyString()] [String]$Server,
         [Parameter(Mandatory = $true)] [PSObject]$VMHost
     )
 
-    $reason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -VMHost $VMHost
+    $reason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -Server $Server -VMHost $VMHost
     if ($reason) { return $reason }
     return "Host is not connected ($($VMHost.ConnectionState)); not assessed. See ESX Host Connectivity."
 }
@@ -750,12 +800,20 @@ function Get-VcfUpgradePrecheckVsanClusterHealth {
         60-120+ seconds per cluster. Clusters are health-checked one at a time (rather than piped through in a
         single call) so Write-VcfUpgradePrecheckSubProgress can report which cluster is currently being scanned.
         VCF9 explicitly suppresses VM creation tests while retaining current health-summary queries.
+        Reads current vCenter host inventory once and skips live tests for clusters with disconnected
+        or nonresponding members.
 
         .PARAMETER Server
         The connected vCenter FQDN.
 
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object, passed through to Write-VcfUpgradePrecheckSubProgress.
+
+        .PARAMETER ExcludedClusterId
+        Cluster managed object IDs confirmed outside vSAN scope by native configuration.
+
+        .PARAMETER SkippedCluster
+        Optional list that receives connectivity skips as cluster report details.
 
         .EXAMPLE
         Get-VcfUpgradePrecheckVsanClusterHealth -Context $context -Server 'vc.example.com'
@@ -768,13 +826,28 @@ function Get-VcfUpgradePrecheckVsanClusterHealth {
     [OutputType([Object[]])]
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Context,
-        [Parameter(Mandatory = $true)] [String]$Server
+        [Parameter()] [String[]]$ExcludedClusterId = @(),
+        [Parameter(Mandatory = $true)] [String]$Server,
+        [Parameter()] [AllowEmptyCollection()] [Collections.Generic.List[Object]]$SkippedCluster
     )
 
     try { $clusters = @(Get-Cluster -Server $Server -ErrorAction Stop) }
     catch {
         Write-LogMessage -Type WARNING -Message "Cluster enumeration failed on ${Server} [$($_.Exception.GetType().FullName)]: $($_.Exception.Message)"
         throw
+    }
+    if ($ExcludedClusterId.Count -gt 0) {
+        $clusters = @($clusters | Where-Object { $_.ExtensionData.MoRef.Value -notin $ExcludedClusterId })
+    }
+    if ($clusters.Count -eq 0) { return }
+    $unavailableByCluster = @{}
+    foreach ($vmHost in @(Get-VcfUpgradePrecheckVMHostInventory -Server $Server -IncludeWitness)) {
+        $parentId = [String]$vmHost.ParentId
+        if (-not $parentId -or $vmHost.ConnectionState -notin @('NotResponding', 'Disconnected')) { continue }
+        if (-not $unavailableByCluster.ContainsKey($parentId)) {
+            $unavailableByCluster[$parentId] = [Collections.Generic.List[String]]::new()
+        }
+        $unavailableByCluster[$parentId].Add("$($vmHost.Name) ($($vmHost.ConnectionState))")
     }
     $clusterIndex = 0
     $healthParameters = @{ ErrorAction = 'Stop' }
@@ -785,6 +858,17 @@ function Get-VcfUpgradePrecheckVsanClusterHealth {
         $clusterIndex++
         $clusterName = $cluster.Name
         Write-VcfUpgradePrecheckSubProgress -Context $Context -Current $clusterIndex -Total $clusters.Count -Label $clusterName -Unit 'clusters'
+        $unavailableHosts = $unavailableByCluster[[String]$cluster.Id]
+        if ($unavailableHosts -and $cluster.VsanEnabled -ne $false) {
+            $description = "Live vSAN health was not assessed for $clusterName because vCenter reports unavailable hosts: $($unavailableHosts -join ', '). See ESX Host Connectivity."
+            if ($null -ne $SkippedCluster) {
+                $SkippedCluster.Add([PSCustomObject]@{
+                    HostName = $clusterName; Status = 'Skipped'; OverallHealthDescription = $description; SubTests = @()
+                })
+            }
+            Write-LogMessage -Type DEBUG -Message $description
+            continue
+        }
         Write-LogMessage -Type DEBUG -Message "Running vSAN health test on cluster ${clusterName} ($clusterIndex of $($clusters.Count)) on ${Server}"
         try {
             foreach ($health in @($cluster | Test-VsanClusterHealth @healthParameters)) { $completedHealth.Add($health) }
@@ -810,7 +894,7 @@ function Get-VcfUpgradePrecheckVsanDiskGroupInventory {
         Reads disk groups in bounded batches of available hosts.
         .DESCRIPTION
         A disconnected host is never sent to the storage cmdlet. Failed collection throws with
-        completed disk groups and an unassessed host count in exception Data for partial reporting.
+        completed disk groups and unassessed host details in exception Data for partial reporting.
         .PARAMETER Server
         Owning connected vCenter FQDN.
         .PARAMETER VMHost
@@ -832,8 +916,15 @@ function Get-VcfUpgradePrecheckVsanDiskGroupInventory {
 
     if (-not $PSBoundParameters.ContainsKey('VMHost')) { $VMHost = @(Get-VcfUpgradePrecheckVMHostInventory -Server $Server) }
     $hosts = @($VMHost | Sort-Object -Property Id, Name -Unique)
-    $available = @($hosts | Where-Object { $_.ConnectionState -notin @('Disconnected','NotResponding') })
-    $unassessed = $hosts.Count - $available.Count
+    $available = [Collections.Generic.List[Object]]::new()
+    $gaps = [Collections.Generic.List[Object]]::new()
+    foreach ($targetHost in $hosts) {
+        if ($targetHost.ConnectionState -in @('Disconnected', 'NotResponding')) {
+            $gaps.Add([PSCustomObject]@{ Target = $targetHost.Name; Inventory = 'Disk groups'; Detail = "vCenter reports this host as $($targetHost.ConnectionState). See ESX Host Connectivity." })
+        } else {
+            $available.Add($targetHost)
+        }
+    }
     $groups = [Collections.Generic.List[Object]]::new()
     $batchSize = 16
     $failure = $null
@@ -844,16 +935,20 @@ function Get-VcfUpgradePrecheckVsanDiskGroupInventory {
             foreach ($group in $batchGroups) { $groups.Add($group) }
         } catch {
             $failure = $_.Exception
-            $unassessed += $available.Count - $offset
+            for ($index = $offset; $index -lt $available.Count; $index++) {
+                $reason = if ($index -le $last) { 'The disk-group query failed for this host batch.' } else { 'Collection stopped before this host was queried because an earlier disk-group query failed.' }
+                $gaps.Add([PSCustomObject]@{ Target = $available[$index].Name; Inventory = 'Disk groups'; Detail = $reason })
+            }
             break
         }
     }
-    if ($unassessed -gt 0) {
-        $message = "vSAN disk-group inventory is incomplete for $unassessed host(s) on '$Server'. Restore host connectivity and API access, then rerun."
+    if ($gaps.Count -gt 0) {
+        $message = "vSAN disk-group inventory is incomplete for $($gaps.Count) host(s) on '$Server'. Restore host connectivity and API access, then rerun."
         if ($null -ne $failure) { $message = "$message $($failure.Message)" }
         $exception = [InvalidOperationException]::new($message, $failure)
         $exception.Data['VsanDiskGroups'] = $groups.ToArray()
-        $exception.Data['VsanUnassessedHostCount'] = $unassessed
+        $exception.Data['VsanUnassessedHostCount'] = $gaps.Count
+        $exception.Data['VsanInventoryGaps'] = $gaps.ToArray()
         throw $exception
     }
     return $groups.ToArray()
@@ -1360,8 +1455,8 @@ function Get-VcfUpgradePrecheckEsxPasswordQualityControl {
         Thin, mockable wrapper that reads an ESX host's Security.PasswordQualityControl advanced
         setting (see file header for why this wrapper exists).
 
-        .PARAMETER HostName
-        The ESX host name as registered in vCenter.
+        .PARAMETER HostId
+        The ESX host managed-object ID within the owning vCenter.
 
         .PARAMETER Server
         The connected vCenter FQDN that manages the host.
@@ -1369,10 +1464,14 @@ function Get-VcfUpgradePrecheckEsxPasswordQualityControl {
     [CmdletBinding()]
     [OutputType([String])]
     Param (
-        [Parameter(Mandatory = $true)] [String]$HostName,
+        [Parameter(Mandatory = $true)] [String]$HostId,
         [Parameter(Mandatory = $true)] [String]$Server
     )
-    $vmHost = Get-VMHost -Server $Server -Name $HostName -ErrorAction Stop
+    $hosts = @(Get-VMHost -Server $Server -Id $HostId -ErrorAction Stop)
+    if ($hosts.Count -ne 1 -or $hosts[0].Id -cne $HostId) {
+        throw [IO.InvalidDataException]::new('Could not verify the ESX host identity for its password policy.')
+    }
+    $vmHost = $hosts[0]
     $setting = Get-AdvancedSetting -Server $Server -Entity $vmHost -Name 'Security.PasswordQualityControl' -ErrorAction Stop
     return [String]@($setting)[0].Value
 }
@@ -1495,16 +1594,122 @@ function Get-VcfUpgradePrecheckVsanResyncInventory {
         [PSCustomObject]@{ ClusterName = [String]$_.Name; Summary = Get-VcfUpgradePrecheckVsanResyncSummary -Cluster $_ -Server $Server }
     })
 }
+function Get-VcfUpgradePrecheckVsanHeadroomFaultDomain {
+    <#
+        .SYNOPSIS
+        Reads fault domains from cluster-scoped host views when PowerCLI's lookup fails.
+        .PARAMETER ClusterReference
+        Managed object reference for the cluster on the owning vCenter.
+        .PARAMETER Server
+        The connected vCenter FQDN.
+        .OUTPUTS
+        [PSCustomObject] Named fault domain and its member hosts.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckVsanHeadroomFaultDomain -ClusterReference $reference -Server 'vc.example.com'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$ClusterReference,
+        [Parameter(Mandatory = $true)] [String]$Server
+    )
+
+    $hostViews = @(Get-View -ViewType HostSystem -SearchRoot $ClusterReference -Property Name,Config.VsanHostConfig -Server $Server -ErrorAction Stop)
+    if ($hostViews.Count -eq 0 -or @($hostViews | Where-Object { $null -eq $_.Config.VsanHostConfig }).Count -gt 0) {
+        throw [InvalidOperationException]::new('vCenter did not return vSAN configuration for every cluster host.')
+    }
+    $hostViews | Where-Object { $_.Config.VsanHostConfig.FaultDomainInfo.Name } |
+        Group-Object -Property { $_.Config.VsanHostConfig.FaultDomainInfo.Name } | ForEach-Object {
+            [PSCustomObject]@{ Name = $_.Name; VMHost = @($_.Group) }
+        }
+}
+function Get-VcfUpgradePrecheckVsanHeadroomResourcePlan {
+    <#
+        .SYNOPSIS
+        Projects a native full-migration host simulation into rebuild-headroom evidence.
+        .PARAMETER ClusterReference
+        Managed object reference for the owning cluster.
+        .PARAMETER View
+        Native resource-check view for the owning vCenter.
+        .PARAMETER VMHost
+        Host inventory object containing the native vSAN node UUID.
+        .OUTPUTS
+        [PSCustomObject] Predicted remaining cluster capacity and data movement.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckVsanHeadroomResourcePlan -ClusterReference $reference -View $view -VMHost $vmHost
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$ClusterReference,
+        [Parameter(Mandatory = $true)] [PSObject]$View,
+        [Parameter(Mandatory = $true)] [PSObject]$VMHost
+    )
+
+    $uuid = [String]$VMHost.ExtensionData.Config.VsanHostConfig.ClusterInfo.NodeUuid
+    if ([String]::IsNullOrWhiteSpace($uuid)) { throw [InvalidOperationException]::new('vCenter did not return a vSAN node UUID for the host.') }
+    $result = Invoke-VcfUpgradePrecheckVsanFormatResourceCheck -ClusterReference $ClusterReference -Device $uuid -Operation EnterMaintenanceMode -View $View
+    if ($result.Status -notin @('green', 'yellow', 'red')) { throw [InvalidOperationException]::new('Native evacuation simulation did not return a placement status.') }
+    $postFree = $null
+    if ($result.PostOperationCapacity -gt 0 -and $null -ne $result.PostOperationUsedCapacity -and $result.PostOperationUsedCapacity -ge 0) {
+        $postFree = ($result.PostOperationCapacity - $result.PostOperationUsedCapacity) / 1GB
+    }
+    return [PSCustomObject]@{
+        HostName = [String]$VMHost.Name
+        HostId = (Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $VMHost).HostId
+        EvacuationSuccess = ($result.Status -ne 'red' -and @($result.InaccessibleObjects | Where-Object { $_ }).Count -eq 0 -and @($result.NonCompliantObjects | Where-Object { $_ }).Count -eq 0)
+        DataToSyncGB = $(if ($null -ne $result.DataToMove) { $result.DataToMove / 1GB })
+        PostEvacuationFreeGB = $postFree
+        TotalCapacityGB = $(if ($null -ne $result.PostOperationCapacity) { $result.PostOperationCapacity / 1GB })
+        ExtraSpaceNeededGB = $(if ($null -ne $result.AdditionalRequiredCapacity) { $result.AdditionalRequiredCapacity / 1GB })
+    }
+}
+function Get-VcfUpgradePrecheckVsanFullMigrationPlanKey {
+
+    <#
+        .SYNOPSIS
+        Identifies a full-migration plan by vCenter, cluster, and host.
+        .DESCRIPTION
+        Only stable host and cluster managed object IDs are eligible for reuse.
+        .PARAMETER ClusterId
+        The raw cluster managed object ID.
+        .PARAMETER Server
+        Owning vCenter FQDN.
+        .PARAMETER VMHost
+        The vCenter host inventory object.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckVsanFullMigrationPlanKey -ClusterId 'domain-c9' -Server 'vc.example.com' -VMHost $vmHost
+        .NOTES
+        Host IDs are scoped to their owning vCenter.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory = $true)] [AllowEmptyString()] [String]$ClusterId,
+        [Parameter(Mandatory = $true)] [String]$Server,
+        [Parameter(Mandatory = $true)] [PSObject]$VMHost
+    )
+
+    $hostId = [String]$VMHost.Id -creplace '^HostSystem-', ''
+    if ($ClusterId -cmatch '^domain-c[0-9]+$' -and $hostId -cmatch '^host-[0-9]+$') {
+        return "$Server|$ClusterId|$hostId"
+    }
+}
 function Get-VcfUpgradePrecheckVsanHeadroomInventory {
     <#
         .SYNOPSIS
         Thin, mockable wrapper collecting rebuild-headroom evidence for each vSAN cluster.
         .DESCRIPTION
         For every vSAN-enabled cluster returns the native configuration, fault domains, one
-        full-migration evacuation plan per eligible host, and the resync summary. Hosts already
-        in maintenance mode carry their connection state without requesting a plan. A failed read leaves
-        that member $null or empty and records the reason in Errors, so callers can distinguish
-        unknown evidence from a measured zero.
+        full-migration evacuation plan per eligible host, and the resync summary. Falls back to
+        native inventory and resource simulations for known PowerCLI lookup errors. Hosts in
+        maintenance mode carry their connection state without requesting a plan. An unresolved
+        read failure records the reason in Errors.
+        .PARAMETER FullMigrationPlanCache
+        Optional scalar evidence from Maintenance Readiness in this scan.
         .PARAMETER Server
         The connected vCenter FQDN.
         .OUTPUTS
@@ -1516,24 +1721,73 @@ function Get-VcfUpgradePrecheckVsanHeadroomInventory {
     [CmdletBinding()]
     [OutputType([PSCustomObject[]])]
     Param (
+        [Parameter()] [AllowNull()] [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]$FullMigrationPlanCache,
         [Parameter(Mandatory = $true)] [String]$Server
     )
 
+    $reuseWindow = [TimeSpan]::FromMinutes(5)
     $records = foreach ($cluster in @(Get-Cluster -Server $Server -ErrorAction Stop)) {
         if ($cluster.VsanEnabled -isnot [Bool] -or -not $cluster.VsanEnabled) { continue }
         $record = [PSCustomObject]@{ ClusterName = [String]$cluster.Name; Config = $null; FaultDomains = @(); Plans = @(); Summary = $null; Errors = @() }
+        $reference = [VMware.Vim.ManagedObjectReference]::new()
+        $reference.Type = 'ClusterComputeResource'
+        $reference.Value = $cluster.Id -replace '^ClusterComputeResource-', ''
         try { $record.Config = Get-VsanClusterConfiguration -Cluster $cluster -Server $Server -ErrorAction Stop } catch { $record.Errors += "configuration: $($_.Exception.Message)" }
-        try { $record.FaultDomains = @(Get-VsanFaultDomain -Cluster $cluster -Server $Server -ErrorAction Stop) } catch { $record.Errors += "fault domains: $($_.Exception.Message)" }
+        try {
+            $record.FaultDomains = @(Get-VsanFaultDomain -Cluster $cluster -Server $Server -ErrorAction Stop)
+        } catch {
+            if ($reference.Value -and ($_.FullyQualifiedErrorId -like '*ClusterNotFound*' -or $_.Exception.Message -like '*does not exist or has already been removed*')) {
+                try {
+                    $record.FaultDomains = @(Get-VcfUpgradePrecheckVsanHeadroomFaultDomain -ClusterReference $reference -Server $Server)
+                } catch { $record.Errors += "fault domains: $($_.Exception.Message)" }
+            } else { $record.Errors += "fault domains: $($_.Exception.Message)" }
+        }
+        $resourceView = $null
+        $targetName = ''
         try {
             foreach ($vmHost in @(Get-VMHost -Location $cluster -Server $Server -ErrorAction Stop)) {
+                $targetName = [String]$vmHost.Name
                 if ([String]$vmHost.ConnectionState -eq 'Maintenance') {
-                    $record.Plans += [PSCustomObject]@{ HostName = [String]$vmHost.Name; ConnectionState = 'Maintenance' }
+                    $record.Plans += [PSCustomObject]@{ HostName = $targetName; HostId = (Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $vmHost).HostId; ConnectionState = 'Maintenance' }
                     continue
                 }
-                $record.Plans += @(Get-VsanEvacuationPlan -Entity $vmHost -EvacuationMode Full -Server $Server -ErrorAction Stop |
-                    Select-Object @{ n = 'HostName'; e = { [String]$vmHost.Name } }, EvacuationSuccess, DataToSyncGB, FreeCapacityGB, TotalCapacityGB, ExtraSpaceNeededGB)
+                if ([String]$vmHost.ConnectionState -in @('Disconnected', 'NotResponding')) {
+                    throw [InvalidOperationException]::new("vCenter reports the host as $($vmHost.ConnectionState).")
+                }
+                if ($null -eq $resourceView) {
+                    if ($null -ne $FullMigrationPlanCache) {
+                        $planKey = Get-VcfUpgradePrecheckVsanFullMigrationPlanKey -ClusterId $reference.Value -Server $Server -VMHost $vmHost
+                        $entry = $null
+                        if ($planKey -and $FullMigrationPlanCache.TryRemove($planKey, [Ref]$entry)) {
+                            $age = [DateTime]::UtcNow - $entry.CollectedAt
+                            if ($age -ge [TimeSpan]::Zero -and $age -le $reuseWindow) {
+                                $targetId = (Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $vmHost).HostId
+                                $entry.Plan.HostName = $targetName
+                                $entry.Plan.HostId = $targetId
+                                $record.Plans += $entry.Plan
+                                continue
+                            }
+                        }
+                    }
+                    try {
+                        $plans = @(Get-VsanEvacuationPlan -Entity $vmHost -EvacuationMode Full -Server $Server -ErrorAction Stop)
+                        if ($plans.Count -ne 1) { throw [InvalidOperationException]::new('PowerCLI did not return exactly one full-migration plan.') }
+                        $targetId = (Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $vmHost).HostId
+                        $record.Plans += $plans[0] | Select-Object @{ n = 'HostName'; e = { $targetName } }, @{ n = 'HostId'; e = { $targetId } }, EvacuationSuccess, DataToSyncGB, FreeCapacityGB, TotalCapacityGB, ExtraSpaceNeededGB
+                        continue
+                    } catch {
+                        if (-not $reference.Value -or ($_.Exception.GetBaseException() -isnot [NullReferenceException] -and $_.Exception.Message -notlike '*Object reference not set to an instance of an object*')) { throw }
+                        $views = @(Get-VsanView -Id 'VsanResourceCheckSystem-vsan-cluster-resource-check-system' -Server $Server -ErrorAction Stop)
+                        if ($views.Count -ne 1) { throw [InvalidOperationException]::new('Native resource-check view is missing or ambiguous.') }
+                        $resourceView = $views[0]
+                    }
+                }
+                $record.Plans += Get-VcfUpgradePrecheckVsanHeadroomResourcePlan -ClusterReference $reference -View $resourceView -VMHost $vmHost
             }
-        } catch { $record.Errors += "evacuation plans: $($_.Exception.Message)" }
+        } catch {
+            $scope = if ($targetName) { "host '$targetName': " } else { '' }
+            $record.Errors += "evacuation plans: $scope$($_.Exception.Message)"
+        }
         $record.Summary = Get-VcfUpgradePrecheckVsanResyncSummary -Cluster $cluster -Server $Server
         $record
     }

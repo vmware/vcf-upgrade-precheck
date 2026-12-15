@@ -33,8 +33,8 @@ function Get-VcfUpgradePrecheckVcf9CredentialFailureMessage {
         .SYNOPSIS
         Builds the user-facing message for a failed VCF 9 connection check.
         .DESCRIPTION
-        Classifies the failure detail as a missing SDK command, rejected credentials, an expired or untrusted
-        certificate, or an unreachable appliance. The detail itself is not returned.
+        Classifies SDK, service availability, credential, certificate, and network failures.
+        The detail itself is not returned.
         .PARAMETER Name
         Display name of the component, such as "SDDC Manager".
         .PARAMETER Fqdn
@@ -59,7 +59,13 @@ function Get-VcfUpgradePrecheckVcf9CredentialFailureMessage {
         $commandName = $Matches[1]
         $moduleName = 'VMware.Sdk.Vcf.Ops'
         if ($commandName -eq 'Connect-VcfSddcManagerServer') { $moduleName = 'VMware.Sdk.Vcf.SddcManager' }
-        return "Required PowerCLI command '$commandName' is unavailable. Repair the $moduleName module in the VCF.PowerCLI installation, then restart PreCheck. See the log for import and repair steps."
+        return "Required PowerCLI command '$commandName' is unavailable. Repair the $moduleName module in the VCF.PowerCLI installation, then restart VCF Upgrade PreCheck. See the log for import and repair steps."
+    }
+    if ((Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $Detail) -eq 'ServiceUnavailable') {
+        return "The $Name service at $Fqdn is unavailable. Check service health, then retry."
+    }
+    if ($Detail -match '^VCF Automation provider login failed \(HTTP (\d{3})\)\.$') {
+        return "$Name at $Fqdn returned HTTP $($Matches[1]) during provider login. See the engine log for details."
     }
     if (Test-VcfUpgradePrecheckCertificateExpiredText -Text $Detail) {
         return "The certificate for $Name at $Fqdn is expired or not yet valid. Renew or replace it and check that the clocks are in sync."
@@ -166,12 +172,51 @@ function Get-VcfUpgradePrecheckVcf9StoredCredentialPhase {
 
     $name = "$Kind Stored Credential ($Fqdn)"
     if ([String]::IsNullOrEmpty($Failure)) { return [PSCustomObject]@{ name = $name; status = 'pass'; error = $null } }
-    if ($Failure -match '(?i)authentication failed|login failed|rejected credential|40[13]\b') {
+    if ($Failure -match '^(?i:Authentication failed connecting to vCenter\b|Login failed \(HTTP 401/403\))') {
         return [PSCustomObject]@{ name = $name; status = 'fail'
             error = "The $Kind password that SDDC Manager $Manager has stored for $Fqdn was rejected. Update it in SDDC Manager so it matches the component, then rerun." }
     }
+    if ($Kind -eq 'vCenter SSO' -and (Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $Failure) -eq 'ServiceUnavailable') {
+        return [PSCustomObject]@{ name = $name; status = 'fail'
+            error = "The vCenter API at https://$Fqdn/sdk is unavailable, so the SSO credential stored in SDDC Manager $Manager remains unverified. Check vCenter service health and rerun when the API is responding." }
+    }
+    $guidance = 'Review the engine log for the cause, then rerun the credential check.'
+    if ($Failure -match '^Could not reach vCenter .+ on port 443\b|^Failed to connect to NSX Manager .+\. Verify network connectivity') {
+        $guidance = "Check network connectivity to $Fqdn on port 443, then rerun."
+    }
     return [PSCustomObject]@{ name = $name; status = 'fail'
-        error = "Could not verify the $Kind password that SDDC Manager $Manager has stored for $Fqdn. Check that $Fqdn is reachable." }
+        error = "Could not verify the $Kind credential stored in SDDC Manager $Manager for $Fqdn. $guidance" }
+}
+function Invoke-VcfUpgradePrecheckVCenterStoredCredentialProbe {
+
+    <#
+        .SYNOPSIS
+        Verifies the vCenter SSO credential stored in SDDC Manager.
+        .DESCRIPTION
+        Uses the shared vCenter connector and returns the credential validation phase
+        for this vCenter. The caller owns the connection context.
+        .PARAMETER Context
+        Context connected to the SDDC Manager that stores the credential.
+        .PARAMETER Fqdn
+        FQDN of the SDDC-managed vCenter to verify.
+        .EXAMPLE
+        Invoke-VcfUpgradePrecheckVCenterStoredCredentialProbe -Context $context -Fqdn 'vc01.example.com'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Fqdn
+    )
+
+    $failure = ''
+    try {
+        Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $Fqdn -Quiet
+    } catch {
+        $failure = $_.Exception.Message
+    }
+    return (Get-VcfUpgradePrecheckVcf9StoredCredentialPhase -Fqdn $Fqdn -Kind 'vCenter SSO' -Manager $Context.SddcManagerFqdn -Failure $failure)
 }
 function Invoke-VcfUpgradePrecheckVcf9StoredCredentialProbe {
 
@@ -180,9 +225,9 @@ function Invoke-VcfUpgradePrecheckVcf9StoredCredentialProbe {
         Verifies that the vCenter SSO and NSX Manager passwords stored in SDDC Manager still sign in.
         .DESCRIPTION
         Connects to one SDDC Manager with a private context, then signs in once to every vCenter and
-        NSX Manager cluster it manages using the credentials it has on file. Each component gets one
-        attempt; the connectors cache a failure, so a rejected password is never retried and cannot
-        accumulate lockout attempts. Disconnects when it owns the context.
+        NSX Manager cluster it manages using the credentials it has on file. The vCenter connector
+        can retry transient connection failures, while a rejected password is never retried.
+        Disconnects when it owns the context.
         .PARAMETER AllowInsecureTls
         Trusts untrusted component certificates.
         .PARAMETER Context
@@ -222,9 +267,7 @@ function Invoke-VcfUpgradePrecheckVcf9StoredCredentialProbe {
         $vcenterFqdns = @(Get-VcfUpgradePrecheckAllVCenterFqdn -Context $context | Where-Object { -not $context.AriaOnlyVCenterFqdns.ContainsKey($_) })
         $nsxFqdns = @(Get-VcfUpgradePrecheckDomain | ForEach-Object { $_.NsxtCluster.VipFqdn } | Where-Object { -not [String]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
         foreach ($vcenterFqdn in $vcenterFqdns) {
-            $failure = ''
-            try { Connect-VcfUpgradePrecheckVCenter -Context $context -Fqdn $vcenterFqdn -Quiet } catch { $failure = $_.Exception.Message }
-            $phases.Add((Get-VcfUpgradePrecheckVcf9StoredCredentialPhase -Fqdn $vcenterFqdn -Kind 'vCenter SSO' -Manager $Fqdn -Failure $failure))
+            $phases.Add((Invoke-VcfUpgradePrecheckVCenterStoredCredentialProbe -Context $Context -Fqdn $vcenterFqdn))
         }
         foreach ($nsxFqdn in $nsxFqdns) {
             $failure = ''
@@ -247,8 +290,8 @@ function Invoke-VcfUpgradePrecheckEndpointCredentialProbe {
         Checks TCP reachability and then credentials for one endpoint and returns a status.
         .DESCRIPTION
         Skips the login when TCP 443 does not answer within the timeout. Otherwise runs the supplied
-        connect scriptblock and classifies a failure as authentication failed, timed out, or
-        connection failed. Detail goes to the DEBUG log and the result; nothing is written at INFO.
+        connect scriptblock and classifies service availability, authentication, timeout, and other
+        connection failures. Detail goes to the DEBUG log and the result; nothing is written at INFO.
         .PARAMETER Name
         Display name of the component, such as "SDDC Manager".
         .PARAMETER Fqdn
@@ -274,6 +317,7 @@ function Invoke-VcfUpgradePrecheckEndpointCredentialProbe {
 
     $statusByCategory = @{
         NetworkUnreachable   = 'unreachable'
+        ServiceUnavailable   = 'service unavailable'
         AuthenticationFailed = 'authentication failed'
         TimedOut             = 'timed out'
         Unknown              = 'connection failed'
@@ -288,7 +332,9 @@ function Invoke-VcfUpgradePrecheckEndpointCredentialProbe {
     } catch {
         $detail = [String]$_.Exception.Message
         $category = 'Unknown'
-        if (-not [String]::IsNullOrWhiteSpace($detail)) {
+        if ((Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $detail) -eq 'ServiceUnavailable') {
+            $category = 'ServiceUnavailable'
+        } elseif (-not [String]::IsNullOrWhiteSpace($detail)) {
             $category = Get-VcfUpgradePrecheckSddcManagerConnectionFailureCategory -ErrorMessage $detail
         }
         Write-LogMessage -Type DEBUG -Message "${Name} at ${Fqdn}: $detail"
@@ -324,6 +370,7 @@ function Format-VcfUpgradePrecheckCredentialProbeMessage {
     switch ([String]$Result.Status) {
         'success' { return "Authentication successful: $target." }
         'authentication failed' { return "Authentication failed: $target." }
+        'service unavailable' { return "Service unavailable: $($Result.Name) `"$($Result.Fqdn)`"." }
         default { return "Could not connect to $target`: $($Result.Status)." }
     }
 }
@@ -349,7 +396,7 @@ function Get-VcfUpgradePrecheckCredentialProbeSummary {
     $verified = @($Result | Where-Object { $_.Status -eq 'success' }).Count
     $parts = [System.Collections.Generic.List[String]]::new()
     $parts.Add("$verified of $($Result.Count) endpoints verified")
-    foreach ($status in @('authentication failed', 'unreachable', 'timed out', 'connection failed')) {
+    foreach ($status in @('authentication failed', 'service unavailable', 'unreachable', 'timed out', 'connection failed')) {
         $count = @($Result | Where-Object { $_.Status -eq $status }).Count
         if ($count -gt 0) { $parts.Add("$count $status") }
     }
@@ -364,8 +411,10 @@ function Resolve-VcfUpgradePrecheckVcf9RunCheckGroup {
         Accepts enabled management-service checks and manager-scoped infrastructure checks with supported connections.
         .PARAMETER CheckId
         Explicit catalog IDs to run.
+        .PARAMETER EnvironmentType
+        Installed fleet release family.
         .OUTPUTS
-        [PSCustomObject] with Operations, Fleet, Automation, and manager-scoped check arrays.
+        [PSCustomObject] with Operations, Fleet, Automation, Networks, and manager-scoped check arrays.
         .EXAMPLE
         Resolve-VcfUpgradePrecheckVcf9RunCheckGroup -CheckId 'ops_health', 'fleet_manager_status', 'sddc_check_failed_task'
         .NOTES
@@ -375,27 +424,32 @@ function Resolve-VcfUpgradePrecheckVcf9RunCheckGroup {
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     Param (
-        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String[]]$CheckId
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String[]]$CheckId,
+        [Parameter()] [ValidateSet('VCF9', 'VCF9.1')] [String]$EnvironmentType = 'VCF9'
     )
 
     $operations = [System.Collections.Generic.List[Object]]::new()
     $fleet = [System.Collections.Generic.List[Object]]::new()
     $automation = [System.Collections.Generic.List[Object]]::new()
+    $networks = [System.Collections.Generic.List[Object]]::new()
     $sddc = [System.Collections.Generic.List[Object]]::new()
     foreach ($check in @(Resolve-VcfUpgradePrecheckCheckList -CheckId $CheckId)) {
-        if ('VCF9' -notin $check.SupportedEnvironmentTypes) {
+        if ($EnvironmentType -notin $check.SupportedEnvironmentTypes) {
             throw [System.ArgumentException]::new("Check '$($check.Id)' is not enabled for VCF 9 execution.")
         }
         if ($check.Area -in @('VCF Management Services', 'SDDC Manager') -and
             'VcfOperations' -in $check.RequiresConnections -and
             @($check.RequiresConnections | Where-Object { $_ -ne 'VcfOperations' }).Count -eq 0) {
             $operations.Add($check)
-        } elseif ($check.Area -eq 'VCF Management Services' -and
-            'FleetManager' -in $check.RequiresConnections -and
-            @($check.RequiresConnections | Where-Object { $_ -ne 'FleetManager' }).Count -eq 0) {
+        } elseif ($check.Area -eq 'VCF Management Services' -and (
+            ($check.RequiresConnections.Count -eq 1 -and $check.RequiresConnections[0] -in @('FleetManager', 'FleetLifecycle')) -or
+            ($check.RequiresConnections.Count -eq 3 -and 'FleetLifecycle' -in $check.RequiresConnections -and
+                'SddcManager' -in $check.RequiresConnections -and 'VCenter' -in $check.RequiresConnections))) {
             $fleet.Add($check)
         } elseif ($check.Area -eq 'VCF Management Services' -and $check.RequiresConnections.Count -eq 1 -and 'VcfAutomation' -in $check.RequiresConnections) {
             $automation.Add($check)
+        } elseif ($check.Area -eq 'VCF Management Services' -and $check.RequiresConnections.Count -eq 1 -and 'VcfOperationsForNetworks' -in $check.RequiresConnections) {
+            $networks.Add($check)
         } elseif ($check.Id -eq 'password_complexity' -and $check.Area -eq 'vCenter' -and $check.RequiresConnections.Count -eq 0) {
             $sddc.Add($check)
         } elseif ($check.Area -in @('SDDC Manager', 'ESX', 'vCenter', 'vSAN') -and
@@ -410,7 +464,7 @@ function Resolve-VcfUpgradePrecheckVcf9RunCheckGroup {
             throw [System.ArgumentException]::new("Check '$($check.Id)' is not enabled for VCF 9 execution.")
         }
     }
-    return [PSCustomObject]@{ Operations = $operations.ToArray(); Fleet = $fleet.ToArray(); Automation = $automation.ToArray(); Sddc = $sddc.ToArray() }
+    return [PSCustomObject]@{ Operations = $operations.ToArray(); Fleet = $fleet.ToArray(); Automation = $automation.ToArray(); Networks = $networks.ToArray(); Sddc = $sddc.ToArray() }
 }
 function New-VcfUpgradePrecheckVcf9OperationsCheckParameter {
 
@@ -460,7 +514,8 @@ function New-VcfUpgradePrecheckVcf9OperationsCheckParameter {
         return @{ Fqdn = $Fqdn; Credential = $Credential; AllowInsecureTls = $AllowInsecureTls }
     }
     $parameters = @{ Connection = $Connection; Fqdn = $Fqdn }
-    if ($CheckId -in @('ops_license_manager', 'ops_license_utilization', 'ops_active_critical_alert', 'ops_adapter_collection')) {
+    if ($CheckId -in @('ops_license_manager', 'ops_license_utilization', 'ops_active_critical_alert', 'ops_adapter_collection',
+        'ops_log_forwarder_configuration', 'ops_log_collection', 'fleet91_certificate_inventory', 'ops_identity_broker_health')) {
         $parameters.AllowInsecureTls = $AllowInsecureTls
     }
     if ($CheckId -in @('ops_health', 'ops_upgrade_health')) {
@@ -495,6 +550,8 @@ function Invoke-VcfUpgradePrecheckVcf9OperationsCheck {
         Certificate warning window; 0 keeps the default of 45 days.
         .PARAMETER Check
         Validated VCF Operations check descriptors.
+        .PARAMETER EnvironmentType
+        Installed VCF release family.
         .PARAMETER Operations
         Saved Operations identity and session-only SecureString password.
         .PARAMETER VcfDestinationRelease
@@ -507,6 +564,8 @@ function Invoke-VcfUpgradePrecheckVcf9OperationsCheck {
         License expiration warning window of 90 to 365 days; 0 keeps the check default.
         .PARAMETER LicenseWarningPercent
         Warning utilization threshold for VCF 9.0 license allocations.
+        .PARAMETER ManagementEndpoint
+        Saved endpoint identities for the VCF 9.1 Automation certificate probe.
         .OUTPUTS
         [Object[]] VCF Operations check results.
         .EXAMPLE
@@ -522,9 +581,11 @@ function Invoke-VcfUpgradePrecheckVcf9OperationsCheck {
         [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [Int]$AriaOpsAlertLookbackDays = 0,
         [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [ValidateScript({ $_ -eq 0 -or $_ -ge 31 })] [Int]$CertificateWarningThresholdDays = 0,
         [Parameter(Mandatory = $true)] [Object[]]$Check,
+        [Parameter()] [ValidateSet('VCF9', 'VCF9.1')] [String]$EnvironmentType = 'VCF9',
         [Parameter(Mandatory = $false)] [ValidateRange(2, 100)] [Int]$LicenseCriticalPercent = 95,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 99)] [Int]$LicenseWarningPercent = 85,
         [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [ValidateScript({ $_ -eq 0 -or $_ -ge 90 })] [Int]$LicenseWarningThresholdDays = 0,
+        [Parameter()] [AllowEmptyCollection()] [Object[]]$ManagementEndpoint = @(),
         [Parameter(Mandatory = $true)] [PSObject]$Operations,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [Object[]]$SddcManager,
         [Parameter(Mandatory = $false)] [ValidateNotNullOrEmpty()] [String]$VcfDestinationRelease = 'latest'
@@ -552,6 +613,8 @@ function Invoke-VcfUpgradePrecheckVcf9OperationsCheck {
                 $checkArgs = New-VcfUpgradePrecheckVcf9OperationsCheckParameter -CheckId $selectedCheck.Id -Connection $connection `
                     -Credential $credential -Fqdn $target -SddcManager $SddcManager -AllowInsecureTls:$AllowInsecureTls `
                     -LicenseCriticalPercent $LicenseCriticalPercent -LicenseWarningPercent $LicenseWarningPercent
+                if ($selectedCheck.Id -eq 'ops_active_critical_alert') { $checkArgs.EnvironmentType = $EnvironmentType }
+                if ($selectedCheck.Id -eq 'fleet91_certificate_inventory') { $checkArgs.Endpoint = $ManagementEndpoint }
                 $invocation = Resolve-VcfUpgradePrecheckInvocationArgument -CheckId $selectedCheck.Id -Setting @{
                     VcfDestinationRelease = $VcfDestinationRelease; LicenseWarningThresholdDays = $LicenseWarningThresholdDays
                     CertificateWarningThresholdDays = $CertificateWarningThresholdDays
@@ -573,16 +636,19 @@ function Invoke-VcfUpgradePrecheckVcf9OperationsCheck {
                 if ($publishingResult) { throw }
                 $publishingResult = $true
                 New-VcfUpgradePrecheckResult -CheckId $selectedCheck.Id -Status Error -TargetComponent $target `
-                    -TargetType 'VCF Operations' -Component 'VCF Operations' -EnvironmentType VCF9 `
+                    -TargetType 'VCF Operations' -Component 'VCF Operations' -EnvironmentType $EnvironmentType `
+                    -Remediation "Rerun $($selectedCheck.DisplayName) for $target. If the check still fails to complete, share the check name, target, and scan logs with Broadcom Support." `
                     -Exception 'The VCF Operations check could not be completed.'
                 $publishingResult = $false
             }
+            Write-VcfUpgradePrecheckCheckCompletion -CheckId $selectedCheck.Id
         }
     } catch {
         if ($publishingResult) { throw }
         foreach ($selectedCheck in $Check) {
             New-VcfUpgradePrecheckResult -CheckId $selectedCheck.Id -Status Error -TargetComponent $target `
-                -TargetType 'VCF Operations' -Component 'VCF Operations' -EnvironmentType VCF9 `
+                -TargetType 'VCF Operations' -Component 'VCF Operations' -EnvironmentType $EnvironmentType `
+                -Remediation "Verify network access and the configured VCF Operations credentials for $target, then rerun the check." `
                 -Exception 'Could not connect to VCF Operations. Check its network connection and credentials.'
         }
     } finally {
@@ -605,6 +671,8 @@ function Invoke-VcfUpgradePrecheckVcf9FleetCheck {
         without stopping the subsequent SDDC Manager scan.
         .PARAMETER Check
         Validated Fleet check descriptors.
+        .PARAMETER ImportCredentialByEndpoint
+        Optional session-only Networks and Logs credentials keyed by their import endpoint.
         .PARAMETER FleetManager
         Saved Fleet Manager identity and session-only SecureString password.
         .PARAMETER ManagementEndpoint
@@ -632,6 +700,7 @@ function Invoke-VcfUpgradePrecheckVcf9FleetCheck {
         [Parameter()] [ValidateRange(0, 365)] [ValidateScript({ $_ -eq 0 -or $_ -ge 31 })] [Int]$CertificateWarningThresholdDays = 0,
         [Parameter(Mandatory = $true)] [Object[]]$Check,
         [Parameter(Mandatory = $true)] [PSObject]$FleetManager,
+        [Parameter()] [Hashtable]$ImportCredentialByEndpoint = @{},
         [Parameter()] [AllowEmptyCollection()] [Object[]]$ManagementEndpoint = @(),
         [Parameter()] [AllowEmptyString()] [String]$OperationsFqdn = '',
         [Parameter()] [ValidatePattern('^(?:latest|\d+\.\d+\.\d+(?:\.\d+)?)$')] [String]$VcfDestinationRelease = 'latest'
@@ -646,14 +715,17 @@ function Invoke-VcfUpgradePrecheckVcf9FleetCheck {
         $connection = Connect-VcfUpgradePrecheckFleetManager -Fqdn $target -Password $FleetManager.Password -AllowInsecureTls:$AllowInsecureTls
         foreach ($selectedCheck in $Check) {
             Write-VcfUpgradePrecheckVcf9CheckProgress -Check $selectedCheck
+            $checkFailureAction = "Rerun $($selectedCheck.DisplayName) for $target. If the check still fails to complete, share the check name, target, and scan logs with Broadcom Support."
             try {
                 $checkArgs = @{ Connection = $connection }
                 if ($selectedCheck.Id -in @('vcf_management_appliance_upgrade_path', 'vcf_automation_cluster_health', 'fleet_manager_import_readiness')) { $checkArgs.VcfDestinationRelease = $VcfDestinationRelease }
+                if ($selectedCheck.Id -eq 'fleet_manager_import_readiness') { $checkArgs.ImportCredentialByEndpoint = $ImportCredentialByEndpoint }
                 if ($selectedCheck.Id -eq 'vcf_management_https_certificate') {
                     $endpoints = @($ManagementEndpoint)
                     $opsEndpoints = @($endpoints | Where-Object Type -ceq 'VCF Operations')
                     if ($OperationsFqdn -ne '' -and $opsEndpoints.Count -eq 0) { $endpoints += [PSCustomObject]@{ Type = 'VCF Operations'; Fqdn = $OperationsFqdn } }
                     elseif ($OperationsFqdn -ne '' -and $opsEndpoints.Count -eq 1 -and $opsEndpoints[0].Fqdn.TrimEnd('.') -ine $OperationsFqdn.TrimEnd('.')) {
+                        $checkFailureAction = 'Verify that the Operations FQDN in the scan setup matches the Operations endpoint in the Fleet Management inventory. Correct the conflicting endpoint, then rerun the check.'
                         throw [IO.InvalidDataException]::new('Configured Operations endpoint identities conflict.')
                     }
                     $checkArgs.Endpoint = $endpoints
@@ -674,15 +746,18 @@ function Invoke-VcfUpgradePrecheckVcf9FleetCheck {
                 $publishingResult = $true
                 New-VcfUpgradePrecheckResult -CheckId $selectedCheck.Id -Status Error -TargetComponent $target `
                     -TargetType 'VCF Fleet Manager' -Component 'VCF Fleet Manager' -EnvironmentType VCF9 `
+                    -Remediation $checkFailureAction `
                     -Exception 'The Fleet Manager check could not be completed.'
                 $publishingResult = $false
             }
+            Write-VcfUpgradePrecheckCheckCompletion -CheckId $selectedCheck.Id
         }
     } catch {
         if ($publishingResult) { throw }
         foreach ($selectedCheck in $Check) {
             New-VcfUpgradePrecheckResult -CheckId $selectedCheck.Id -Status Error -TargetComponent $target `
                 -TargetType 'VCF Fleet Manager' -Component 'VCF Fleet Manager' -EnvironmentType VCF9 `
+                -Remediation "Verify network access and the configured VCF Fleet Manager credentials for $target, then rerun the check." `
                 -Exception 'Could not connect to VCF Fleet Manager. Check its network connection and credentials.'
         }
     }
@@ -718,8 +793,9 @@ function Get-VcfUpgradePrecheckVcf9ScopeExclusion {
         .SYNOPSIS
         Lists the catalog areas that have no VCF 9 checks.
         .DESCRIPTION
-        The VCF 9 runner accepts only checks that list VCF9 (Resolve-VcfUpgradePrecheckVcf9RunCheckGroup),
-        so an area is out of scope when none of its checks does, including checks that list no types.
+        An area is out of scope when none of its checks lists the installed fleet release family.
+        .PARAMETER EnvironmentType
+        Installed fleet release family.
         .OUTPUTS
         [PSCustomObject[]] with area, reasonCode, reason, hint and checkCount.
         .EXAMPLE
@@ -728,13 +804,15 @@ function Get-VcfUpgradePrecheckVcf9ScopeExclusion {
 
     [CmdletBinding()]
     [OutputType([Object[]])]
-    Param ()
+    Param (
+        [Parameter()] [ValidateSet('VCF9', 'VCF9.1')] [String]$EnvironmentType = 'VCF9'
+    )
 
     $observations = foreach ($check in @(Resolve-VcfUpgradePrecheckCheckList)) {
-        $outcome = if ('VCF9' -in @($check.SupportedEnvironmentTypes)) { 'ran' } else { 'mode' }
+        $outcome = if ($EnvironmentType -in @($check.SupportedEnvironmentTypes)) { 'ran' } else { 'mode' }
         [PSCustomObject]@{ Area = $check.Area; Outcome = $outcome }
     }
-    return @(Get-VcfUpgradePrecheckScopeExclusion -Observation @($observations) -EnvironmentType 'VCF9')
+    return @(Get-VcfUpgradePrecheckScopeExclusion -Observation @($observations) -EnvironmentType $EnvironmentType)
 }
 function Publish-VcfUpgradePrecheckVcf9Result {
 
@@ -760,9 +838,11 @@ function Publish-VcfUpgradePrecheckVcf9Result {
 
     $State.Results.Add($Result)
     Write-VcfUpgradePrecheckCheckOutcome -Result $Result
+    $environmentType = 'VCF9'
+    if ($State.EnvironmentType) { $environmentType = $State.EnvironmentType }
     $null = Write-VcfUpgradePrecheckVcf9Report -RunId $State.RunId -CheckId $State.CheckId -Result $State.Results.ToArray() `
         -StartedAt $State.StartedAt -OutputPath $State.OutputPath -EnvironmentName $State.EnvironmentName `
-        -ScopeExclusion $State.ScopeExclusion -SerializedResultCache $State.Cache -PublicationState $State.PublicationState
+        -EnvironmentType $environmentType -ScopeExclusion $State.ScopeExclusion -SerializedResultCache $State.Cache -PublicationState $State.PublicationState
 }
 function Invoke-VcfUpgradePrecheckVcf9Check {
 
@@ -777,18 +857,26 @@ function Invoke-VcfUpgradePrecheckVcf9Check {
         Explicit VCF 9-compatible check IDs.
         .PARAMETER SddcManager
         One or more saved SDDC Manager identities with session-only SecureString passwords.
+        .PARAMETER EnvironmentType
+        Installed fleet release family.
+        .PARAMETER FleetPlanId
+        Optional saved Fleet Lifecycle patch plan for VCF 9.1.
         .PARAMETER FleetManager
-        Fleet Manager identity with a session-only SecureString password when Fleet checks are selected.
+        Fleet Manager or management VSP identity and session-only SecureString password for selected Fleet checks.
         .PARAMETER Operations
         Operations identity with a session-only SecureString password when Operations checks are selected.
         .PARAMETER AriaOpsAlertLookbackDays
         Alert start-time window of 1 to 365 days; 0 keeps the default of 30.
         .PARAMETER CertificateWarningThresholdDays
         Certificate expiration warning window of 31 to 365 days; 0 keeps the default of 45. The 31-day floor keeps warnings ahead of critical expiry at 30 whole days or fewer.
+        .PARAMETER ImportCredentialByEndpoint
+        Optional session-only Networks and Logs credentials keyed by their Fleet import endpoint.
         .PARAMETER LicenseCriticalPercent
         Critical utilization threshold for VCF 9.0 license allocations.
         .PARAMETER LicenseWarningThresholdDays
         License expiration warning window of 90 to 365 days; 0 keeps the check default.
+        .PARAMETER LicenseServerByVCenter
+        Optional License Server addresses keyed by vCenter FQDN for the licensing readiness check.
         .PARAMETER LicenseWarningPercent
         Warning utilization threshold for VCF 9.0 license allocations.
         .PARAMETER RunId
@@ -812,6 +900,12 @@ function Invoke-VcfUpgradePrecheckVcf9Check {
         Minimum non-vSAN datastore free percentage; default10.
         .PARAMETER VsanDatastoreFreeThresholdPercent
         Minimum vSAN datastore free percentage; default20.
+        .PARAMETER VmwareToolsMinimumVersions
+        Shared VMware Tools minimum versions keyed by major release family.
+        .PARAMETER VmHardwareMinimumVersion
+        Minimum virtual hardware version. Zero uses the bundled ESX 9.1 baseline.
+        .PARAMETER WarnOnE1000Adapters
+        Include E1000 and E1000e adapters in the VM network adapter performance review.
         .PARAMETER VsanHclMaxConcurrentHosts
         Host concurrency forwarded to selected host-based checks for each manager.
         .PARAMETER OutputPath
@@ -832,6 +926,8 @@ function Invoke-VcfUpgradePrecheckVcf9Check {
         Saved snapshot AgeCriticalHours threshold.
         .PARAMETER Automation
         Optional Automation provider identity and session-only SecureString password.
+        .PARAMETER Networks
+        Detected Networks platform identities with session-only SecureString passwords.
         .PARAMETER ManagementEndpoint
         Saved Fleet and Automation identities without credentials.
         .PARAMETER AllowInsecureTls
@@ -842,8 +938,8 @@ function Invoke-VcfUpgradePrecheckVcf9Check {
         Invoke-VcfUpgradePrecheckVcf9Check -CheckId 'ops_health', 'fleet_manager_status' -SddcManager $managers `
             -Operations $operations -FleetManager $fleet -RunId 'vcf9-run' -OutputPath './findings'
         .NOTES
-        At least one SDDC Manager belongs to a VCF 9 environment; Fleet-only check selection
-        still receives the saved manager list without connecting to it.
+        At least one SDDC Manager belongs to a VCF 9 environment. Fleet checks can use the
+        saved manager list to verify component ownership and read vCenter evidence.
     #>
 
     [CmdletBinding()]
@@ -857,14 +953,19 @@ function Invoke-VcfUpgradePrecheckVcf9Check {
         [Parameter(Mandatory = $false)] [ValidateRange(1, 100)] [Int]$DatastoreFreeThresholdPercent = 10,
         [Parameter(Mandatory = $false)] [Switch]$DisableGuestOsChecks,
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$EnvironmentName = '',
+        [Parameter()] [ValidateSet('VCF9', 'VCF9.1')] [String]$EnvironmentType = 'VCF9',
+        [Parameter()] [Guid]$FleetPlanId = [Guid]::Empty,
         [Parameter(Mandatory = $false)] [AllowNull()] [PSObject]$FleetManager = $null,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 60)] [Int]$HealthSummaryMaxPollAttempts = 24,
+        [Parameter()] [Hashtable]$ImportCredentialByEndpoint = @{},
         [Parameter(Mandatory = $false)] [ValidateRange(2, 100)] [Int]$LicenseCriticalPercent = 95,
+        [Parameter()] [Hashtable]$LicenseServerByVCenter = @{},
         [Parameter(Mandatory = $false)] [ValidateRange(1, 99)] [Int]$LicenseWarningPercent = 85,
         [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [ValidateScript({ $_ -eq 0 -or $_ -ge 90 })] [Int]$LicenseWarningThresholdDays = 0,
         [Parameter()] [AllowEmptyCollection()] [Object[]]$ManagementEndpoint = @(),
         [Parameter(Mandatory = $false)] [ValidateRange(0, 99)] [Int]$MemoryCriticalThresholdPercent = 0,
         [Parameter(Mandatory = $false)] [ValidateRange(0, 99)] [Int]$MemoryWarningThresholdPercent = 0,
+        [Parameter()] [AllowEmptyCollection()] [Object[]]$Networks = @(),
         [Parameter(Mandatory = $false)] [AllowNull()] [PSObject]$Operations = $null,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$OutputPath,
         [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [Int]$PasswordWarningThresholdDays = 0,
@@ -879,7 +980,10 @@ function Invoke-VcfUpgradePrecheckVcf9Check {
         [Parameter()] [ValidateRange(1, 999)] [Int]$SnapshotSizeWarningGb = 5,
         [Parameter(Mandatory = $false)] [ValidateNotNullOrEmpty()] [String]$VcfDestinationRelease = 'latest',
         [Parameter(Mandatory = $false)] [ValidateRange(1, 100)] [Int]$VsanDatastoreFreeThresholdPercent = 20,
-        [Parameter(Mandatory = $false)] [ValidateRange(1, 50)] [Int]$VsanHclMaxConcurrentHosts = 10
+        [Parameter(Mandatory = $false)] [ValidateRange(1, 50)] [Int]$VsanHclMaxConcurrentHosts = 10,
+        [Parameter()] [ValidateRange(0, [Int]::MaxValue)] [Int]$VmHardwareMinimumVersion = 0,
+        [Parameter()] [AllowNull()] [PSObject]$VmwareToolsMinimumVersions,
+        [Parameter()] [Switch]$WarnOnE1000Adapters
     )
 
     Start-VcfUpgradePrecheckRunLogging
@@ -887,11 +991,17 @@ function Invoke-VcfUpgradePrecheckVcf9Check {
     Assert-VcfUpgradePrecheckVcf9SddcManager -SddcManager $SddcManager
     $extensionIds = @($CheckId | Where-Object { $_ -clike 'custom.*' })
     $catalogIds = @($CheckId | Where-Object { $_ -cnotlike 'custom.*' })
-    $groups = [PSCustomObject]@{ Operations = @(); Fleet = @(); Automation = @(); Sddc = @() }
-    if ($catalogIds.Count -gt 0) { $groups = Resolve-VcfUpgradePrecheckVcf9RunCheckGroup -CheckId $catalogIds }
+    $groups = [PSCustomObject]@{ Operations = @(); Fleet = @(); Automation = @(); Networks = @(); Sddc = @() }
+    if ($catalogIds.Count -gt 0) { $groups = Resolve-VcfUpgradePrecheckVcf9RunCheckGroup -CheckId $catalogIds -EnvironmentType $EnvironmentType }
     $extensionGroups = [PSCustomObject]@{ Manager = @(); Management = @() }
+    if ($EnvironmentType -eq 'VCF9.1' -and $extensionIds.Count -gt 0) {
+        throw [ArgumentException]::new('Partner checks require explicit VCF 9.1 support.')
+    }
     if ($extensionIds.Count -gt 0) { $extensionGroups = Resolve-VcfUpgradePrecheckVcf9ExtensionGroup -ExtensionId $extensionIds }
     if ($groups.Fleet.Count -gt 0 -and $null -eq $FleetManager) {
+        if ($EnvironmentType -eq 'VCF9.1') {
+            throw [ArgumentException]::new('Enter the management VSP credentials to run the selected Fleet Lifecycle checks.')
+        }
         throw [System.ArgumentException]::new('VCF Fleet Manager credentials are required for selected checks.')
     }
     if ($groups.Operations.Count -gt 0 -and $null -eq $Operations) {
@@ -919,29 +1029,44 @@ function Invoke-VcfUpgradePrecheckVcf9Check {
     foreach ($manager in $SddcManager) { Set-VcfUpgradePrecheckVcf9RunIdentity -Product SddcManager -Fqdn ([String]$manager.Fqdn) }
     $runState = [PSCustomObject]@{
         Results = $results; RunId = $RunId; CheckId = $reportCheckIds; StartedAt = $reportStartedAt; OutputPath = $OutputPath
-        EnvironmentName = $EnvironmentName; Cache = [System.Collections.Generic.List[Object]]::new()
-        PublicationState = $publicationState; ScopeExclusion = @(Get-VcfUpgradePrecheckVcf9ScopeExclusion)
+        EnvironmentName = $EnvironmentName; EnvironmentType = $EnvironmentType; Cache = [System.Collections.Generic.List[Object]]::new()
+        PublicationState = $publicationState; ScopeExclusion = @(Get-VcfUpgradePrecheckVcf9ScopeExclusion -EnvironmentType $EnvironmentType)
     }
-    $Script:VcfUpgradePrecheckVcf9Progress = [PSCustomObject]@{ Index = 0; Total = $groups.Operations.Count + $groups.Fleet.Count + $groups.Automation.Count + $extensionGroups.Management.Count + ($groups.Sddc.Count + $extensionGroups.Manager.Count) * $SddcManager.Count }
+    $Script:VcfUpgradePrecheckVcf9Progress = [PSCustomObject]@{ Index = 0; Total = $groups.Operations.Count + $groups.Fleet.Count + $groups.Automation.Count + $groups.Networks.Count + $extensionGroups.Management.Count + ($groups.Sddc.Count + $extensionGroups.Manager.Count) * $SddcManager.Count }
     try {
         if ($groups.Operations.Count -gt 0) {
-            Invoke-VcfUpgradePrecheckVcf9OperationsCheck -Check $groups.Operations -Operations $Operations -SddcManager $SddcManager -VcfDestinationRelease $VcfDestinationRelease `
+            $operationsEndpoints = $ManagementEndpoint
+            if ($Automation.Fqdn -and 'VCF Automation' -cnotin $ManagementEndpoint.Type) {
+                $operationsEndpoints += [PSCustomObject]@{ Type = 'VCF Automation'; Fqdn = $Automation.Fqdn }
+            }
+            Invoke-VcfUpgradePrecheckVcf9OperationsCheck -Check $groups.Operations -EnvironmentType $EnvironmentType -Operations $Operations -SddcManager $SddcManager -VcfDestinationRelease $VcfDestinationRelease `
                 -AllowInsecureTls:$AllowInsecureTls -LicenseWarningPercent $LicenseWarningPercent `
                 -LicenseCriticalPercent $LicenseCriticalPercent -LicenseWarningThresholdDays $LicenseWarningThresholdDays `
                 -AriaOpsAlertLookbackDays $AriaOpsAlertLookbackDays `
-                -CertificateWarningThresholdDays $CertificateWarningThresholdDays | ForEach-Object {
+                -CertificateWarningThresholdDays $CertificateWarningThresholdDays -ManagementEndpoint $operationsEndpoints | ForEach-Object {
                 Publish-VcfUpgradePrecheckVcf9Result -State $runState -Result $_
             }
         }
-        if ($groups.Fleet.Count -gt 0) {
-            Invoke-VcfUpgradePrecheckVcf9FleetCheck -Check $groups.Fleet -FleetManager $FleetManager -VcfDestinationRelease $VcfDestinationRelease `
+        if ($groups.Fleet.Count -gt 0 -and $EnvironmentType -eq 'VCF9.1') {
+            Invoke-VcfUpgradePrecheckFleet91Scan -Check $groups.Fleet -ExpectedManagerFqdn @($SddcManager.Fqdn) -FleetManager $FleetManager -Operations $Operations `
+                -PlanId $FleetPlanId -SddcManager $SddcManager -AllowInsecureTls:$AllowInsecureTls | ForEach-Object {
+                Publish-VcfUpgradePrecheckVcf9Result -State $runState -Result $_
+            }
+        } elseif ($groups.Fleet.Count -gt 0) {
+            Invoke-VcfUpgradePrecheckVcf9FleetCheck -Check $groups.Fleet -FleetManager $FleetManager -ImportCredentialByEndpoint $ImportCredentialByEndpoint -VcfDestinationRelease $VcfDestinationRelease `
                 -AllowInsecureTls:$AllowInsecureTls -ManagementEndpoint $ManagementEndpoint -OperationsFqdn ([String]$Operations.Fqdn) `
                 -CertificateWarningThresholdDays $CertificateWarningThresholdDays | ForEach-Object {
                 Publish-VcfUpgradePrecheckVcf9Result -State $runState -Result $_
             }
         }
         if ($groups.Automation.Count -gt 0) {
-            Invoke-VcfUpgradePrecheckVcf9AutomationCheck -Check $groups.Automation -Automation $Automation -Endpoint $ManagementEndpoint `
+            Invoke-VcfUpgradePrecheckVcf9AutomationCheck -Check $groups.Automation -Automation $Automation -Endpoint $ManagementEndpoint -EnvironmentType $EnvironmentType `
+                -AllowInsecureTls:$AllowInsecureTls -CertificateWarningThresholdDays $CertificateWarningThresholdDays | ForEach-Object {
+                Publish-VcfUpgradePrecheckVcf9Result -State $runState -Result $_
+            }
+        }
+        if ($groups.Networks.Count -gt 0) {
+            Invoke-VcfUpgradePrecheckVcf9NetworksCheck -Check $groups.Networks -Endpoint $Networks -EnvironmentType $EnvironmentType `
                 -AllowInsecureTls:$AllowInsecureTls -CertificateWarningThresholdDays $CertificateWarningThresholdDays | ForEach-Object {
                 Publish-VcfUpgradePrecheckVcf9Result -State $runState -Result $_
             }
@@ -961,9 +1086,11 @@ function Invoke-VcfUpgradePrecheckVcf9Check {
         }
         if ($groups.Sddc.Count -gt 0) {
             foreach ($manager in $SddcManager) {
-                Invoke-VcfUpgradePrecheckVcf9SddcInstance -Manager $manager -Check $groups.Sddc -Operations $Operations -OutputPath $OutputPath -RunId $RunId -PasswordWarningThresholdDays $PasswordWarningThresholdDays `
+                Invoke-VcfUpgradePrecheckVcf9SddcInstance -Manager $manager -EnvironmentType $EnvironmentType -Check $groups.Sddc -Operations $Operations -OutputPath $OutputPath -RunId $RunId -PasswordWarningThresholdDays $PasswordWarningThresholdDays `
+                    -LicenseServerByVCenter $LicenseServerByVCenter `
                     -AllowInsecureTls:$AllowInsecureTls -HealthSummaryMaxPollAttempts $HealthSummaryMaxPollAttempts -PreUpgradeCheckSetMaxPollAttempts $PreUpgradeCheckSetMaxPollAttempts `
-                    -VsanHclMaxConcurrentHosts $VsanHclMaxConcurrentHosts -VcfDestinationRelease $VcfDestinationRelease `
+                    -VmHardwareMinimumVersion $VmHardwareMinimumVersion -WarnOnE1000Adapters:$WarnOnE1000Adapters -VsanHclMaxConcurrentHosts $VsanHclMaxConcurrentHosts -VcfDestinationRelease $VcfDestinationRelease `
+                    -VmwareToolsMinimumVersions $VmwareToolsMinimumVersions `
                     -MemoryWarningThresholdPercent $MemoryWarningThresholdPercent -MemoryCriticalThresholdPercent $MemoryCriticalThresholdPercent `
                     -DatastoreFreeThresholdPercent $DatastoreFreeThresholdPercent -VsanDatastoreFreeThresholdPercent $VsanDatastoreFreeThresholdPercent `
                     -SnapshotIdentityState $snapshotState -HardwareCheckId $reportCheckIds `

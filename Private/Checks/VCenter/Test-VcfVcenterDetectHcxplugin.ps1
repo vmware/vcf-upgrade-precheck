@@ -83,6 +83,7 @@ function Test-VcfVcenterDetectHcxplugin {
         $vcenterFqdns = Get-VcfUpgradePrecheckExecutionVCenterFqdn -Context $Context
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Area vCenter -Status Error `
+            -Remediation 'Review the target discovery error and verify the selected vCenter targets in the scan setup. Rerun the check.' `
             -Exception $_.Exception.Message -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
     }
 
@@ -111,11 +112,13 @@ function Test-VcfVcenterDetectHcxplugin {
                 } elseif ($versionParsed) {
                     [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Warning'; Detail = "HCX plugin detected: extension key `"$($hcxExtension.Key)`", version $($hcxExtension.Version) (below the HCX 9.1 minimum required for VCF 9.1)."; Blocking = $blocking; Rows = $rows; Remediation = $remediation }
                 } else {
-                    [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Warning'; Detail = "HCX extension `"$($hcxExtension.Key)`" reports unrecognized version `"$($hcxExtension.Version)`". Verify the HCX 9.1 minimum for VCF 9.1 manually."; Blocking = $blocking; Rows = $rows; Remediation = $remediation }
+                    $versionAction = 'In HCX Manager, verify the installed release against the HCX 9.1 minimum and check that its pairing supports the target vCenter release. Verify the registered extension version, then rerun the check.'
+                    [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Warning'; Detail = "HCX extension `"$($hcxExtension.Key)`" reports unrecognized version `"$($hcxExtension.Version)`"."; Blocking = $blocking; Rows = $rows; Remediation = $versionAction }
                 }
             }
         } catch {
-            [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Error'; Detail = $_.Exception.Message; Blocking = $blocking; Rows = @(); Remediation = $null }
+            $collectionAction = "Review the collection error for $vcenterFqdn. Verify the vCenter connection and read access to its extension inventory, then rerun the check."
+            [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Error'; Detail = $_.Exception.Message; Blocking = $blocking; Rows = @(); Remediation = $collectionAction }
         }
         $outcome | Add-Member -NotePropertyName StartedAt -NotePropertyValue $iterationStartedAt -Force
         $outcome | Add-Member -NotePropertyName CompletedAt -NotePropertyValue (Get-Date) -Force

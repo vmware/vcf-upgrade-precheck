@@ -363,6 +363,221 @@ function Get-VcfUpgradePrecheckAdoptionComputeManagerRow {
         Cluster = ''; Network = $network; Status = $status; Action = $action
     }
 }
+function Get-VcfUpgradePrecheckImportManagementNetwork {
+
+    <#
+        .SYNOPSIS
+        Verifies a connected vCenter VM adapter against the destination cluster's VCF port groups.
+        .DESCRIPTION
+        Matches the vSphere port group ID to SDDC Manager inventory for the hosting cluster.
+        .PARAMETER Cluster
+        The VM's hosting cluster in SDDC Manager.
+        .PARAMETER Connection
+        Scoped destination SDDC Manager connection.
+        .PARAMETER Device
+        The VM's hardware devices.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckImportManagementNetwork -Connection $manager -Cluster $cluster -Device $vm.Config.Hardware.Device
+        .NOTES
+        Ambiguous connected adapters or incomplete SDDC Manager inventory remain unverified.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Cluster,
+        [Parameter(Mandatory)] [PSObject]$Connection,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [Object[]]$Device
+    )
+
+    $outcome = [PSCustomObject]@{ Network = 'Unknown'; Status = 'Warning'; Action = 'The vCenter VM needs exactly one connected network adapter for this check. Review its network adapters.' }
+    $adapters = @($Device | Where-Object { $_.MacAddress -and $_.Connectable.Connected -eq $true })
+    if ($adapters.Count -ne 1) { return $outcome }
+
+    $backing = $adapters[0].Backing
+    if (-not $backing) {
+        $outcome.Action = 'Could not identify the network for the vCenter VM adapter. Verify the network in VCF import validation.'
+        return $outcome
+    }
+    $portGroupId = [String]$backing.Port.PortgroupKey
+    if (-not $portGroupId) {
+        $outcome.Network = [String]$adapters[0].DeviceInfo.Summary
+        if ($backing.Port.SwitchUuid) {
+            $outcome.Action = 'The vCenter VM adapter has a distributed switch but no port group ID. Verify its network in VCF import validation.'
+            return $outcome
+        }
+        $outcome.Status = 'Fail'
+        $outcome.Action = 'Connect the vCenter VM to a distributed port group with the VM_MANAGEMENT traffic type. See Broadcom KB 420920.'
+        return $outcome
+    }
+
+    $outcome.Network = $portGroupId
+    $outcome.Action = 'SDDC Manager inventory did not confirm a traffic type for this port group. Verify the network in VCF import validation.'
+    $switches = @(Invoke-VcfGetVdses -Server $Connection -ClusterId $Cluster.Id -ErrorAction Stop)
+    $portGroups = @($switches | ForEach-Object { $_.PortGroups } | Where-Object { $null -ne $_ })
+    $matchedGroups = @($portGroups | Where-Object Id -CEQ $portGroupId)
+    if ($matchedGroups.Count -eq 1 -and $matchedGroups[0].TransportType) {
+        $portGroup = $matchedGroups[0]
+        $outcome.Network = "$($portGroup.Name) ($portGroupId, $($portGroup.TransportType))"
+        if ($portGroup.TransportType -eq 'VM_MANAGEMENT') {
+            $outcome.Status = 'Pass'
+            $outcome.Action = 'SDDC Manager lists the connected port group as VM_MANAGEMENT.'
+        } elseif ($portGroup.TransportType -eq 'MANAGEMENT') {
+            $outcome.Action = 'SDDC Manager lists this port group as MANAGEMENT (host management). Run VCF import validation to check whether the VM can use it.'
+        } else {
+            $outcome.Status = 'Fail'
+            $outcome.Action = 'Connect the vCenter VM to a distributed port group with the VM_MANAGEMENT traffic type. See Broadcom KB 420920.'
+        }
+    } elseif ($matchedGroups.Count -eq 0 -and @($portGroups | Where-Object TransportType -EQ 'VM_MANAGEMENT').Count -gt 0 -and
+        @($portGroups | Where-Object { $_.Id -cnotmatch '^dvportgroup-\d+$' -or -not $_.TransportType }).Count -eq 0) {
+        $outcome.Status = 'Fail'
+        $outcome.Action = 'SDDC Manager does not list this port group for the destination cluster. Connect the vCenter VM to a distributed port group with the VM_MANAGEMENT traffic type. See Broadcom KB 420920.'
+    }
+    return $outcome
+}
+function Get-VcfUpgradePrecheckImportManagementPlacement {
+
+    <#
+        .SYNOPSIS
+        Checks a non-colocated vCenter VM in the selected VCF destination.
+        .DESCRIPTION
+        Uses isolated sessions to read the destination management domain and hosting cluster.
+        .PARAMETER Context
+        Source vSphere scan context with optional destination SDDC Manager credentials.
+        .PARAMETER Fqdn
+        Source vCenter FQDN used to locate the appliance VM by its guest hostname.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckImportManagementPlacement -Context $context -Fqdn 'source-vc.example.com'
+        .NOTES
+        A destination connection or inventory failure leaves placement unverified.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Context,
+        [Parameter(Mandatory)] [String]$Fqdn
+    )
+
+    $row = [PSCustomObject]@{
+        Component = 'vCenter'; VM = $Fqdn; VCenter = 'Not found in candidate vCenter'
+        Cluster = ''; Network = 'Unknown'; Status = 'Warning'
+        Action = 'Enter the destination SDDC Manager hostname and credentials to check placement in the management domain.'
+    }
+    if (-not $Context.ImportSddcManagerFqdn -or -not $Context.ImportSddcManagerCredential) { return $row }
+
+    $manager = $null
+    $vcenter = $null
+    $stage = 'connect to the destination SDDC Manager'
+    try {
+        $connectParams = @{
+            Server = $Context.ImportSddcManagerFqdn; Credential = $Context.ImportSddcManagerCredential
+            NotDefault = $true; IgnoreInvalidCertificate = ($Context.AllowInsecureTls -eq $true); ErrorAction = 'Stop'
+        }
+        $manager = Connect-VcfSddcManagerServer @connectParams
+        if (@($manager).Count -ne 1 -or -not $manager) {
+            throw [InvalidOperationException]::new('The destination SDDC Manager did not return one active session.')
+        }
+        $stage = 'identify the destination management domain and vCenter'
+        $domainPage = Invoke-VcfGetDomains -Server $manager -Type MANAGEMENT -ErrorAction Stop
+        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $domainPage -AllowEmpty
+        $domains = @($domainPage.Elements)
+        if ($domains.Count -ne 1 -or -not $domains[0].Id -or -not $domains[0].Name) {
+            $row.Action = "Could not $stage. Verify the destination SDDC Manager inventory."
+            return $row
+        }
+        $domain = $domains[0]
+        $servers = @($domain.VCenters | Where-Object Fqdn)
+        if ($servers.Count -ne 1 -or $servers[0].Fqdn -ieq $Fqdn) {
+            $row.Action = "Could not $stage. Verify the destination SDDC Manager inventory."
+            return $row
+        }
+        $row.VCenter = $servers[0].Fqdn
+        $stage = 'read the destination management vCenter credential'
+        $credentialPage = Invoke-VcfGetCredentials -Server $manager -ResourceType PSC -AccountType SYSTEM -DomainName $domain.Name -ErrorAction Stop
+        $credentials = @(Get-VcfUpgradePrecheckCredentialInventoryRecord -Page $credentialPage -MaximumRecords 1)
+        if ($credentials.Count -ne 1 -or -not $credentials[0].Password) {
+            $row.Action = "Could not $stage. Use an account that can read the Platform Services Controller (PSC) credential for the management domain."
+            return $row
+        }
+        $credential = [PSCredential]::new($credentials[0].Username, (ConvertTo-SecureStringForCredential -PlainText $credentials[0].Password))
+        $credentials = $null
+        $credentialPage = $null
+        $stage = 'connect to the destination management vCenter'
+        $vcenter = Connect-VIServer -Server $row.VCenter -Credential $credential -NotDefault -ErrorAction Stop
+        if (@($vcenter).Count -ne 1 -or -not $vcenter) {
+            throw [InvalidOperationException]::new('The destination management vCenter did not return one active session.')
+        }
+        $stage = 'locate the vCenter appliance VM in the destination management vCenter'
+        $normalizedFqdn = $Fqdn.TrimEnd('.')
+        $guestNames = @($normalizedFqdn, "$normalizedFqdn.")
+        $candidate = [PSCustomObject]@{ Count = 0; Reference = $null; Incomplete = $false }
+        $coverage = @{}
+        Get-VcfUpgradePrecheckSnapshotVmInventory -Server $vcenter -ForAppliancePlacement -Coverage $coverage -ErrorAction Stop |
+            Where-Object {
+                $guestMatches = $_.Guest.HostName -iin $guestNames
+                if ($_.Config.Template -ne $true -and ('guest.hostName' -in $_.MissingPaths -or ($guestMatches -and 'config.template' -in $_.MissingPaths))) {
+                    $candidate.Incomplete = $true
+                }
+                $_.Config.Template -eq $false -and $guestMatches
+            } |
+            Select-Object -First 2 | ForEach-Object {
+                $candidate.Count++
+                $candidate.Reference = $_.MoRef
+            }
+        if ($candidate.Count -lt 2 -and ($candidate.Incomplete -or $coverage.PageError)) {
+            $row.Action = 'Skipped destination port group verification because the VM inventory was incomplete and a unique match could not be verified. Check inventory permissions in the destination management vCenter.'
+            return $row
+        }
+        if ($candidate.Count -eq 0) {
+            $row.Action = 'Skipped destination port group verification because no VM matched the source vCenter guest hostname. Check the VM hostname and VMware Tools status.'
+            return $row
+        }
+        if ($candidate.Count -gt 1) {
+            $row.Action = 'Skipped destination port group verification because multiple VMs matched the source vCenter guest hostname. Resolve the duplicate matches.'
+            return $row
+        }
+        $vm = Get-View -Server $vcenter -Id $candidate.Reference -Property Name, Runtime.Host, Config.Hardware.Device -ErrorAction Stop
+        if ($null -eq $vm -or -not $vm.Runtime.Host) {
+            $row.Action = 'Skipped destination port group verification because the inventory did not identify the vCenter VM host. Check the VM host in the destination vCenter.'
+            return $row
+        }
+        $row.VM = $vm.Name
+        $stage = 'verify the VM hosting cluster in the destination management domain'
+        $vmHost = Get-View -Server $vcenter -Id $vm.Runtime.Host -Property Parent -ErrorAction Stop
+        $clusterRef = $vmHost.Parent
+        if ($clusterRef.Type -ne 'ClusterComputeResource' -or -not $clusterRef.Value) {
+            $row.Action = "Could not $stage. Verify that the VM runs in a management-domain cluster."
+            return $row
+        }
+        $clusterPage = Invoke-VcfGetClusters -Server $manager -DomainId $domain.Id -ManagedObjectReferenceId $clusterRef.Value -ErrorAction Stop
+        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $clusterPage -AllowEmpty
+        $clusters = @($clusterPage.Elements | Where-Object { $_.ManagedObjectReferenceId -ceq $clusterRef.Value -and $_.Id })
+        if ($clusters.Count -ne 1) {
+            $row.Action = "Could not $stage. Confirm that the destination SDDC Manager lists the cluster."
+            return $row
+        }
+        $row.Cluster = $clusters[0].Name
+        $stage = 'read the destination cluster port group inventory'
+        $devices = @($vm.Config.Hardware.Device | Where-Object { $_ })
+        $network = Get-VcfUpgradePrecheckImportManagementNetwork -Connection $manager -Cluster $clusters[0] -Device $devices
+        $row.Network = $network.Network
+        $row.Status = $network.Status
+        $row.Action = $network.Action
+    } catch {
+        $row.Action = "Could not $stage. Verify destination connectivity, credentials, and inventory access."
+    } finally {
+        if ($vcenter) {
+            try { Disconnect-VIServer -Server $vcenter -Confirm:$false -ErrorAction Stop }
+            catch { Write-LogMessage -Type DEBUG -Message 'Could not close the destination management vCenter session.' }
+        }
+        if ($manager) {
+            try { Disconnect-VcfSddcManagerServer -Server $manager -Force -ErrorAction Stop }
+            catch { Write-LogMessage -Type DEBUG -Message 'Could not close the destination SDDC Manager session.' }
+        }
+    }
+    return $row
+}
 function Test-VcfVcenterAdoptionAppliancePlacement {
 
     <#
@@ -371,8 +586,7 @@ function Test-VcfVcenterAdoptionAppliancePlacement {
         .DESCRIPTION
         Converge requires the candidate vCenter VM in its own inventory. Import permits the
         vCenter and NSX Manager VMs in either the candidate or VCF management vCenter.
-        Placement outside the candidate inventory is unverified when the management vCenter
-        is not connected to this vSphere environment.
+        For Import, use destination SDDC Manager credentials to verify the source vCenter VM port group in the destination management domain.
         .PARAMETER Context
         The current VcfUpgradePrecheck context.
         .PARAMETER DisplayName
@@ -401,19 +615,25 @@ function Test-VcfVcenterAdoptionAppliancePlacement {
         $vcenterFqdn = Get-VcfUpgradePrecheckPrimaryVCenterFqdn -Context $Context
         Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vcenterFqdn
         $inventory = @(Get-VcfUpgradePrecheckVMInventory -Server $vcenterFqdn)
-        $networkLookup = Get-VcfUpgradePrecheckAdoptionNetworkLookup -Server $vcenterFqdn
+        $networkLookup = $null
+        $rowsCaption = ''
         $rows = [System.Collections.Generic.List[Object]]::new()
         $vcenterMatches = @(Get-VcfUpgradePrecheckAdoptionVmMatch -Inventory $inventory -Fqdn $vcenterFqdn)
         if ($vcenterMatches.Count -eq 1) {
+            $networkLookup = Get-VcfUpgradePrecheckAdoptionNetworkLookup -Server $vcenterFqdn
             $rows.Add((New-VcfUpgradePrecheckAdoptionPlacementRow -VM $vcenterMatches[0] -Server $vcenterFqdn -Component 'vCenter' -NetworkLookup $networkLookup))
+            if ($path -eq 'Import') {
+                $rowsCaption = 'Skipped destination port group verification because the source vCenter manages its own appliance VM.'
+            }
+        } elseif ($vcenterMatches.Count -eq 0 -and $path -eq 'Import') {
+            $rows.Add((Get-VcfUpgradePrecheckImportManagementPlacement -Context $Context -Fqdn $vcenterFqdn))
         } else {
-            $status = if ($vcenterMatches.Count -gt 1) { 'Fail' } elseif ($path -eq 'Converge') { 'Fail' } else { 'Warning' }
-            $action = if ($vcenterMatches.Count -gt 1) { 'Resolve the ambiguous vCenter VM identity.' } elseif ($path -eq 'Converge') {
-                'The vCenter VM must be managed by the vCenter being converged.'
-            } else { 'Verify the vCenter VM is managed by the VCF management-domain vCenter.' }
+            $action = if ($vcenterMatches.Count -gt 1) { 'Resolve the ambiguous vCenter VM identity.' } else {
+                'Place the vCenter VM on a host that this vCenter manages before you converge.'
+            }
             $rows.Add([PSCustomObject]@{
                 Component = 'vCenter'; VM = $vcenterFqdn; VCenter = 'Not found in candidate vCenter'
-                Cluster = ''; Network = 'Unknown'; Status = $status; Action = $action
+                Cluster = ''; Network = 'Unknown'; Status = 'Fail'; Action = $action
             })
         }
 
@@ -430,6 +650,9 @@ function Test-VcfVcenterAdoptionAppliancePlacement {
                 $nodeFqdn = if ($node.Fqdn) { [String]$node.Fqdn } else { [String]$node.Name }
                 $vmMatches = @(Get-VcfUpgradePrecheckAdoptionNodeVmMatch -Context $Context -Server $Context.NsxManagerFqdn -Node $node -Inventory $inventory)
                 if ($vmMatches.Count -eq 1) {
+                    if ($null -eq $networkLookup) {
+                        $networkLookup = Get-VcfUpgradePrecheckAdoptionNetworkLookup -Server $vcenterFqdn
+                    }
                     $rows.Add((New-VcfUpgradePrecheckAdoptionPlacementRow -VM $vmMatches[0] -Server $vcenterFqdn -Component 'NSX Manager' -NetworkLookup $networkLookup))
                 } else {
                     $status = if ($vmMatches.Count -gt 1) { 'Fail' } else { 'Warning' }
@@ -459,7 +682,7 @@ function Test-VcfVcenterAdoptionAppliancePlacement {
         $workflow = $path
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status $status -DisplayName $DisplayName `
             -TargetComponent $vcenterFqdn -Detail "Checked $($rows.Count) appliance VM(s) for $workflow placement." `
-            -Rows $rows.ToArray() -StartedAt $startedAt -CompletedAt (Get-Date)
+            -Rows $rows.ToArray() -RowsCaption $rowsCaption -StartedAt $startedAt -CompletedAt (Get-Date)
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Error -DisplayName $DisplayName `
             -Detail 'Could not verify appliance placement.' -Exception $_.Exception.Message `

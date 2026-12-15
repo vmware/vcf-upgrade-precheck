@@ -401,8 +401,9 @@ function Get-VcfUpgradePrecheckEsxHostBootStorageDetail {
     $finding = Get-VcfUpgradePrecheckEsxBootStorageReadiness -Scope $Scope -VMHost $VMHost -Context $Context
     $clusterName = $null
     if ($VMHost.Parent -and $VMHost.Parent.Name) { $clusterName = $VMHost.Parent.Name }
+    $identity = Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $VMHost
     $result = [Ordered]@{
-        HostName = $VMHost.Name; ClusterName = $clusterName; Status = $finding.BootStorageStatus
+        HostName = $VMHost.Name; HostId = $identity.HostId; ClusterName = $clusterName; ClusterId = $identity.ClusterId; Status = $finding.BootStorageStatus
         BootDevice = $finding.BootDevice; BootDeviceSizeMiB = $finding.BootDeviceSizeMiB
         BootDeviceStatus = $finding.BootDeviceStatus; BootBankStatus = $finding.BootBankStatus
     }

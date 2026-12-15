@@ -46,6 +46,10 @@ MAX_JOB_BYTES = MAX_SCAN_MEMORY_MIB * 1024 ** 2
 JOB_LIMIT_FLAGS = 0x0200 | 0x2000  # Aggregate committed-memory limit and kill on last handle close.
 
 
+class InsufficientHostMemoryError(OSError):
+    """The execution host cannot provide the minimum scan startup budget."""
+
+
 class _BasicLimits(ctypes.Structure):
     _fields_ = [("process_time", ctypes.c_int64), ("job_time", ctypes.c_int64),
                 ("flags", ctypes.c_uint32), ("min_working_set", ctypes.c_size_t),
@@ -130,7 +134,7 @@ class WindowsScanMemoryJob:
             "LimitingFactors": [name for name, ceiling in ceilings.items() if ceiling == self.limit_bytes],
         }
         if self.limit_bytes < minimum_startup_bytes or not physical_startup_ok:
-            raise OSError("Not enough available execution-host memory to start a contained scan with operating-system headroom.")
+            raise InsufficientHostMemoryError("Not enough available execution-host memory to start a contained scan with operating-system headroom.")
         self.handle = self.api.CreateJobObjectW(None, None)
         if not self.handle:
             raise _windows_error("create the scan job")
@@ -208,7 +212,7 @@ def _start_credential_writer(process, credential_input):
     process.stdin = None
 
 
-def launch_scan_process(launcher_args, *, credential_input=None, env=None, **kwargs):
+def launch_scan_process(launcher_args, *, credential_input=None, env=None, on_admit=None, **kwargs):
     """Launch a PowerShell scan with named parameters passed in the environment."""
     _, _, _, _, script, *script_args = launcher_args
     parameters = {}
@@ -216,10 +220,11 @@ def launch_scan_process(launcher_args, *, credential_input=None, env=None, **kwa
     for name in tokens:
         parameters[name.removeprefix("-")] = True if name in {"-SkipAllChecks", "-DisableGuestOsChecks"} else next(tokens)
     environment = powershell_script_env(env or os.environ, script, parameters)
-    return _launch_scan_command(POWERSHELL_SCRIPT_COMMAND, credential_input=credential_input, env=environment, **kwargs)
+    return _launch_scan_command(POWERSHELL_SCRIPT_COMMAND, credential_input=credential_input, env=environment,
+                                on_admit=on_admit, **kwargs)
 
 
-def _launch_scan_command(command, *, credential_input=None, env, **kwargs):
+def _launch_scan_command(command, *, credential_input=None, env, on_admit=None, **kwargs):
     """Start the child and deliver the Windows admission line and credentials in order."""
     run_id = env.get("VCF_UPGRADE_PRECHECK_SUPERVISED_RUN")
     windows_job = sys.platform == "win32" and run_id
@@ -237,6 +242,8 @@ def _launch_scan_command(command, *, credential_input=None, env, **kwargs):
         if job is not None:
             job.assign(process.pid)
             process._vcf_memory_job = job
+            if on_admit is not None:
+                on_admit(process.pid)
             process.stdin.write(f"{run_id}\n".encode("utf-8"))
             logger.info("Run %s Windows memory budget: %s", run_id, job.limit_diagnostics)
         if credential_input is None:

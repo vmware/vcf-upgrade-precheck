@@ -1,0 +1,31 @@
+# Copyright (c) 2026 Broadcom. All Rights Reserved.
+# Broadcom Confidential. The term "Broadcom" refers to Broadcom Inc.
+# and/or its subsidiaries.
+services:
+  vcf-upgrade-precheck:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      no_cache: true
+    image: vcf-upgrade-precheck:local
+    command: ["--container-listener", "--port", "${VCF_UPGRADE_PRECHECK_DOCKER_PORT:-18766}"]
+    ports:
+      - "127.0.0.1:${VCF_UPGRADE_PRECHECK_DOCKER_PORT:-18766}:${VCF_UPGRADE_PRECHECK_DOCKER_PORT:-18766}"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /home/precheck:uid=10001,gid=10001,mode=0700,nosuid,nodev
+      - /tmp:mode=1777,nosuid,nodev
+    volumes:
+      - vcf-upgrade-precheck-data:/data
+    environment:
+      # Secure by default (PowerCLI's InvalidCertificateAction is set to Fail). Pulled from
+      # the calling shell's environment so no `docker compose -e` flag is needed - override
+      # with, e.g.: VCF_UPGRADE_PRECHECK_ALLOW_INSECURE_TLS=true docker compose up
+      - VCF_UPGRADE_PRECHECK_ALLOW_INSECURE_TLS=${VCF_UPGRADE_PRECHECK_ALLOW_INSECURE_TLS:-false}
+
+volumes:
+  vcf-upgrade-precheck-data:

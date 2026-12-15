@@ -17,14 +17,65 @@
     VcfUpgradePrecheckUI._sizing.sizingConcurrentVCenters = 1;
     VcfUpgradePrecheckUI._sizing.sizingEnvironmentId = "";
     VcfUpgradePrecheckUI._sizing.sizingEstimateDirty = false;
+    VcfUpgradePrecheckUI._sizing.sizingGeneration = 0;
+    VcfUpgradePrecheckUI._sizing.sizingVCenterTargets = new Map();
+
+    VcfUpgradePrecheckUI._sizing.sizingHasInvalidVCenterTarget = function () {
+        return Array.from(VcfUpgradePrecheckUI._sizing.sizingVCenterTargets.values()).some(function (target) {
+            return !target.storagePreset;
+        });
+    };
+
+    VcfUpgradePrecheckUI._sizing.updateSizingNextButton = function () {
+        var scanRequired = !VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated;
+        var invalidSize = VcfUpgradePrecheckUI._sizing.sizingStepIndex === 1 &&
+            VcfUpgradePrecheckUI._sizing.sizingHasInvalidVCenterTarget();
+        document.getElementById("sizingNextButton").disabled = scanRequired || invalidSize;
+        if (invalidSize) {
+            VcfUpgradePrecheckUI.setPrerequisiteNotice("sizing-not-evaluated", "Compatible vCenter storage required",
+                "Choose a vCenter size with a storage preset that fits the current disk to continue.",
+                "Go to vCenter size", function () {
+                    var target = document.querySelector('#sizing-vcenter-list select[aria-invalid="true"]');
+                    if (!target) return null;
+                    var group = target.closest(".sizing-vcenter-block.collapsed");
+                    if (group) group.querySelector(".card-header-toggle").click();
+                    var options = target.closest(".sizing-advanced-options");
+                    if (options) options.open = true;
+                    return target;
+                });
+        } else if (scanRequired) {
+            VcfUpgradePrecheckUI._sizing.showSizingScanPrerequisite();
+        } else {
+            VcfUpgradePrecheckUI.setPrerequisiteNotice("sizing-not-evaluated");
+        }
+    };
+
+    VcfUpgradePrecheckUI._sizing.buildSizingDisclosure = function (group, body, label, collapsed, onToggle) {
+        var header = VcfUpgradePrecheckUI.el("button", "chk-area-header card-header-toggle");
+        var chevron = VcfUpgradePrecheckUI.el("span", "chk-area-toggle", "▼");
+        chevron.setAttribute("aria-hidden", "true");
+        header.type = "button";
+        header.setAttribute("aria-controls", body.id);
+        header.setAttribute("aria-expanded", String(!collapsed));
+        header.append(chevron, VcfUpgradePrecheckUI.el("span", null, label));
+        group.classList.toggle("collapsed", collapsed);
+        header.addEventListener("click", function () {
+            var isCollapsed = group.classList.toggle("collapsed");
+            header.setAttribute("aria-expanded", String(!isCollapsed));
+            onToggle(isCollapsed);
+        });
+        group.append(header, body);
+    };
 
     VcfUpgradePrecheckUI._sizing.renderSizingStepper = function () {
         var stepperEl = document.getElementById("sizingStepper");
+        var invalidVCenterTarget = VcfUpgradePrecheckUI._sizing.sizingHasInvalidVCenterTarget();
         stepperEl.innerHTML = "";
         VcfUpgradePrecheckUI._sizing.SIZING_STEPS.forEach(function (step, i) {
             var done = i < VcfUpgradePrecheckUI._sizing.sizingStepIndex;
             var active = i === VcfUpgradePrecheckUI._sizing.sizingStepIndex;
-            var reachable = i <= VcfUpgradePrecheckUI._sizing.sizingMaxStepReached && (i === 0 || VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated);
+            var reachable = i <= VcfUpgradePrecheckUI._sizing.sizingMaxStepReached &&
+                (i === 0 || VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated) && (i <= 1 || !invalidVCenterTarget);
             var dotCls = done ? "s-dot done" : active ? "s-dot active" : "s-dot";
             if (reachable && !active) {
                 dotCls += " reachable";
@@ -70,7 +121,11 @@
     }
 
     VcfUpgradePrecheckUI._sizing.resetSizingWizard = function () {
+        VcfUpgradePrecheckUI._sizing.sizingGeneration++;
+        clearInterval(VcfUpgradePrecheckUI._sizing.sizingDetectTimer);
+        clearTimeout(VcfUpgradePrecheckUI._sizing.sizingComponentEstimateDebounce);
         VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated = false;
+        VcfUpgradePrecheckUI._sizing.sizingComponentsByKey = {};
         VcfUpgradePrecheckUI._sizing.sizingReferenceData = {};
         VcfUpgradePrecheckUI._sizing.sizingDetectedData = {};
         VcfUpgradePrecheckUI._sizing.sizingSelections = {};
@@ -81,11 +136,17 @@
         VcfUpgradePrecheckUI._sizing.sizingConcurrentVCenters = 1;
         VcfUpgradePrecheckUI._sizing.sizingEnvironmentId = "";
         VcfUpgradePrecheckUI._sizing.sizingEstimateDirty = false;
-        document.getElementById("sizing-detect-environment").selectedIndex = 0;
-        var passwordField = document.getElementById("sizing-detect-password");
-        if (passwordField) {
-            passwordField.value = "";
-        }
+        VcfUpgradePrecheckUI._sizing.sizingVCenterTargets.clear();
+        VcfUpgradePrecheckUI._sizing.sizingMorePlatformRows = {};
+        VcfUpgradePrecheckUI._sizing.sizingMoreGenericRows = {};
+        VcfUpgradePrecheckUI._sizing.collapsedSizingDomains = {};
+        VcfUpgradePrecheckUI._sizing.collapsedSizingPlatformDomains = {};
+        VcfUpgradePrecheckUI._sizing.sizingApplyRuntimeSelectionFn = null;
+        VcfUpgradePrecheckUI._sizing.sizingLogMgmtContribution = null;
+        VcfUpgradePrecheckUI._sizing.sizingRealtimeContribution = null;
+        VcfUpgradePrecheckUI._sizing.sizingMgmtLastDepotValue = "include";
+        VcfUpgradePrecheckUI._sizing.sizingMgmtLastIdBrokerValue = "include";
+        document.getElementById("sizing-detect-password").value = "";
         document.querySelectorAll(".sizing-step-panel select").forEach(function (select) {
             if (select.id === "sizing-detect-environment") {
                 return;
@@ -96,10 +157,15 @@
         document.querySelectorAll(".sizing-step-panel input[type=number]").forEach(function (input) {
             input.value = input.defaultValue;
         });
-        document.getElementById("sizing-detect-button").disabled = false;
+        document.getElementById("sizing-detect-button").classList.remove("is-busy");
         document.getElementById("sizing-detect-error").textContent = "";
+        document.getElementById("sizing-error").textContent = "";
+        document.getElementById("sizing-vcenter-list").replaceChildren();
+        document.getElementById("sizing-platform-list").replaceChildren();
         document.getElementById("sizing-detect-status").classList.add("hidden");
         VcfUpgradePrecheckUI._sizing.updateSizingGateState();
+        VcfUpgradePrecheckUI._sizing.updateSizingRunningTotal();
+        VcfUpgradePrecheckUI._sizing.renderSizingMoreBreakdown();
         VcfUpgradePrecheckUI._sizing.showSizingStep(0);
     }
 
@@ -108,6 +174,7 @@
             // Scanning an Environment is required before anything past Connect.
             index = 0;
         }
+        if (index > 1 && VcfUpgradePrecheckUI._sizing.sizingHasInvalidVCenterTarget()) index = 1;
         VcfUpgradePrecheckUI._sizing.sizingStepIndex = index;
         VcfUpgradePrecheckUI._sizing.sizingMaxStepReached = Math.max(VcfUpgradePrecheckUI._sizing.sizingMaxStepReached, index);
         document.querySelectorAll(".sizing-step-panel").forEach(function (panel, i) {
@@ -117,7 +184,7 @@
         document.getElementById("sizingSidebar").classList.toggle("hidden", index === 0);
         document.getElementById("sizingBackButton").classList.toggle("hidden", index === 0);
         document.getElementById("sizingNextButton").classList.toggle("hidden", index === VcfUpgradePrecheckUI._sizing.SIZING_STEPS.length - 1);
-        document.getElementById("sizingNextButton").disabled = !VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated;
+        VcfUpgradePrecheckUI._sizing.updateSizingNextButton();
         document.getElementById("sizingSaveButton").classList.toggle("hidden", index !== VcfUpgradePrecheckUI._sizing.SIZING_STEPS.length - 1);
         document.getElementById("sizingDownloadButton").classList.toggle("hidden", index !== VcfUpgradePrecheckUI._sizing.SIZING_STEPS.length - 1);
         if (index === 1) {
@@ -130,7 +197,6 @@
             VcfUpgradePrecheckUI._sizing.renderSizingFleetStep();
         } else if (index === 5) {
             VcfUpgradePrecheckUI._sizing.renderSizingPlatformServicesStep();
-            VcfUpgradePrecheckUI._sizing.loadSizingOptions();
         } else if (index === 6) {
             VcfUpgradePrecheckUI._sizing.renderSizingRefineStep();
         }
@@ -418,9 +484,7 @@
         });
     }
 
-    // Holds the most recently saved estimate's payload so exportZip() can bundle the same JSON
-    // that was written server-side into Findings/<slug>/, without a second round trip.
-    VcfUpgradePrecheckUI.lastSavedSizingEstimate = null;
+    VcfUpgradePrecheckUI.savedSizingEstimates = new Map();
 
     VcfUpgradePrecheckUI._sizing.buildSizingEstimatePayload = function () {
         var totals = VcfUpgradePrecheckUI._sizing.computeSizingTotals();
@@ -446,21 +510,24 @@
     }
 
     VcfUpgradePrecheckUI._sizing.saveSizingEstimate = function () {
+        if (!VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated || VcfUpgradePrecheckUI._sizing.sizingHasInvalidVCenterTarget()) return;
         var btn = document.getElementById("sizingSaveButton");
         var payload = VcfUpgradePrecheckUI._sizing.buildSizingEstimatePayload();
+        var generation = VcfUpgradePrecheckUI._sizing.sizingGeneration;
         btn.disabled = true;
-        var originalLabel = btn.textContent;
         btn.textContent = "Saving…";
-        VcfUpgradePrecheckUI.postJson("/api/sizing/save-estimate", { environmentId: VcfUpgradePrecheckUI._sizing.sizingEnvironmentId, estimate: payload }).then(function () {
-            VcfUpgradePrecheckUI.lastSavedSizingEstimate = payload;
+        VcfUpgradePrecheckUI.postJson("/api/sizing/save-estimate", { environmentId: payload.environmentId, estimate: payload }).then(function () {
+            VcfUpgradePrecheckUI.savedSizingEstimates.set(payload.environmentId, payload);
+            if (generation !== VcfUpgradePrecheckUI._sizing.sizingGeneration) return;
             VcfUpgradePrecheckUI._sizing.sizingEstimateDirty = false;
             document.getElementById("sizing-card").classList.add("collapsed");
         }).catch(function (err) {
-            VcfUpgradePrecheckUI.showErrorNotification(err.message || "Failed to save the resource estimate.");
-            btn.textContent = "✗ Failed";
+            if (generation === VcfUpgradePrecheckUI._sizing.sizingGeneration) {
+                VcfUpgradePrecheckUI.showErrorNotification(err.message || "Failed to save the resource estimate.");
+            }
         }).finally(function () {
             btn.disabled = false;
-            setTimeout(function () { btn.textContent = originalLabel; }, 3000);
+            btn.textContent = "Save";
         });
     }
 
@@ -478,6 +545,7 @@
     }
 
     VcfUpgradePrecheckUI._sizing.downloadSizingEstimateHtml = function () {
+        if (!VcfUpgradePrecheckUI._sizing.sizingEnvironmentEvaluated || VcfUpgradePrecheckUI._sizing.sizingHasInvalidVCenterTarget()) return;
         var blob = new Blob([VcfUpgradePrecheckUI._sizing.buildSizingEstimateHtmlDocument()], { type: "text/html" });
         var url = URL.createObjectURL(blob);
         var link = document.createElement("a");

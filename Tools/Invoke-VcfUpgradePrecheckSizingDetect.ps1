@@ -71,6 +71,7 @@ Param (
 )
 
 . (Join-Path -Path $PSScriptRoot -ChildPath 'Read-VcfUpgradePrecheckLauncherCredentialInput.ps1')
+$browserLaunch = $env:VCF_UPGRADE_PRECHECK_CREDENTIAL_STDIN -ceq '1'
 $launcherSecrets = Read-VcfUpgradePrecheckLauncherCredentialInput -Name @(
     'VCF_UPGRADE_PRECHECK_SDDC_PASSWORD'
 )
@@ -85,8 +86,9 @@ if (-not [String]::IsNullOrWhiteSpace($envModulePsd1) -and (Test-Path -LiteralPa
 }
 try {
     Import-Module -Name $modulePath -Force -ErrorAction Stop
+    Initialize-VcfUpgradePrecheckLauncherCertificatePolicy -BrowserLaunch:$browserLaunch
 } catch {
-    @{ error = "Could not load the VcfUpgradePrecheck module from `"$modulePath`": $($_.Exception.Message)" } | ConvertTo-Json -Compress
+    @{ error = "Could not initialize VcfUpgradePrecheck from `"$modulePath`": $($_.Exception.Message)" } | ConvertTo-Json -Compress
     exit 1
 }
 

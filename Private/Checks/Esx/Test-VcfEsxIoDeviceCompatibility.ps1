@@ -193,19 +193,20 @@ function Get-VcfUpgradePrecheckEsxIoDeviceHostDetail {
     if ($null -ne $ReferenceData) { Set-VcfUpgradePrecheckVsanHclReferenceData -ReferenceData $ReferenceData }
     $hostName = $VMHost.Name
     $clusterName = Get-VcfUpgradePrecheckVMHostClusterName -VMHost $VMHost
+    $identity = Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $VMHost
     $hardware = (Get-VcfUpgradePrecheckHostPlatformInventory -Context $Context -VMHost $VMHost).Hardware
     $server = Resolve-VcfUpgradePrecheckEsxServerCompatibility -Vendor $hardware.Vendor -Model $hardware.Model -EsxVersion $EsxDestinationVersion
     if ($server.Status -eq 'NotCertified') {
-        return [PSCustomObject]@{ HostName = $hostName; ClusterName = $clusterName; Status = 'Skipped'; DeviceCount = 0; Note = "Server model $($hardware.Vendor) $($hardware.Model) is not certified for ESX $EsxDestinationVersion."; Devices = @() }
+        return [PSCustomObject]@{ HostName = $hostName; HostId = $identity.HostId; ClusterName = $clusterName; ClusterId = $identity.ClusterId; Status = 'Skipped'; DeviceCount = 0; Note = "Server model $($hardware.Vendor) $($hardware.Model) is not certified for ESX $EsxDestinationVersion."; Devices = @() }
     }
 
     $cached = Get-VcfUpgradePrecheckCachedHostHardwareDetail -Context $Context -VMHost $VMHost -IoOnly
     if ($cached.CollectionError) {
-        return [PSCustomObject]@{ HostName=$hostName; ClusterName=$clusterName; Status='Error'; DeviceCount=0; Note=[String]$cached.CollectionError; Devices=@() }
+        return [PSCustomObject]@{ HostName=$hostName; HostId=$identity.HostId; ClusterName=$clusterName; ClusterId=$identity.ClusterId; Status='Error'; DeviceCount=0; Note=[String]$cached.CollectionError; Devices=@() }
     }
     $nestedLabReason = Get-VcfUpgradePrecheckNestedLabHostReason -HardwareDetail $cached
     if ($nestedLabReason) {
-        return [PSCustomObject]@{ HostName = $hostName; ClusterName = $clusterName; Status = 'Skipped'; DeviceCount = 0; Note = $nestedLabReason; Devices = @() }
+        return [PSCustomObject]@{ HostName = $hostName; HostId = $identity.HostId; ClusterName = $clusterName; ClusterId = $identity.ClusterId; Status = 'Skipped'; DeviceCount = 0; Note = $nestedLabReason; Devices = @() }
     }
     $candidates = @(
         @($cached.NetworkAdapters | Where-Object { $_ } | ForEach-Object { [PSCustomObject]@{ Category = 'Network'; Adapter = $_ } })
@@ -235,7 +236,7 @@ function Get-VcfUpgradePrecheckEsxIoDeviceHostDetail {
     $note = if ($sorted.Count -eq 0) { 'No physical NIC, HBA or memory-tiering device required assessment.' } else { '' }
     if ($excluded.Count -gt 0) { $note = "$note Outside PCI hardware certification: $(($excluded.Adapter.Name | Sort-Object) -join ', ') (software iSCSI or confirmed unattached USB NIC).".Trim() }
 
-    return [PSCustomObject]@{ HostName = $hostName; ClusterName = $clusterName; Status = $status; DeviceCount = $sorted.Count; Note = $note; Devices = $sorted }
+    return [PSCustomObject]@{ HostName = $hostName; HostId = $identity.HostId; ClusterName = $clusterName; ClusterId = $identity.ClusterId; Status = $status; DeviceCount = $sorted.Count; Note = $note; Devices = $sorted }
 }
 function Write-VcfUpgradePrecheckEsxIoDataGapLog {
 
@@ -336,6 +337,7 @@ function Resolve-VcfUpgradePrecheckEsxIoDeviceOutcome {
 
         .OUTPUTS
         [PSCustomObject] with Status ('Pass', 'Warning', 'Skipped' or 'Error'), Detail and HostDetails.
+        Includes SkipReasonTag when every host was skipped as a nested lab host.
 
         .EXAMPLE
         Resolve-VcfUpgradePrecheckEsxIoDeviceOutcome -HostDetail $hostDetails -EsxDestinationVersion '9.1'
@@ -369,7 +371,8 @@ function Resolve-VcfUpgradePrecheckEsxIoDeviceOutcome {
         if ($collectionErrors.Count -gt 0) {
             return [PSCustomObject]@{ Status='Error'; Detail="Hardware collection failed for $($collectionErrors.Count) host(s); no compatibility verdict was inferred from missing inventory.$skipNote"; HostDetails=@($HostDetail) }
         }
-        return [PSCustomObject]@{ Status = 'Skipped'; Detail = "No NIC, HBA or memory-tiering device was evaluated.$skipNote"; HostDetails = @($HostDetail) }
+        $skipReasonTag = if ($nestedHosts.Count -gt 0 -and $nestedHosts.Count -eq $HostDetail.Count) { 'lab system' } else { '' }
+        return [PSCustomObject]@{ Status = 'Skipped'; Detail = "No NIC, HBA or memory-tiering device was evaluated.$skipNote"; HostDetails = @($HostDetail); SkipReasonTag = $skipReasonTag }
     }
 
     $problemStatuses = @('NotCertifiedForRelease', 'FirmwareNotCertified')
@@ -381,7 +384,7 @@ function Resolve-VcfUpgradePrecheckEsxIoDeviceOutcome {
     $sorted = @($HostDetail | ForEach-Object {
         $hostStatus = $_.Status
         if (@($_.Devices | Where-Object { $_.Status -ne 'Certified' -or $_.Restricted }).Count -gt 0) { $hostStatus = 'Warning' }
-        [PSCustomObject]@{ HostName = $_.HostName; ClusterName = $_.ClusterName; Status = $hostStatus; DeviceCount = $_.DeviceCount; Note = $_.Note; Devices = @($_.Devices) }
+        [PSCustomObject]@{ HostName = $_.HostName; HostId = $_.HostId; ClusterName = $_.ClusterName; ClusterId = $_.ClusterId; Status = $hostStatus; DeviceCount = $_.DeviceCount; Note = $_.Note; Devices = @($_.Devices) }
     } | Sort-Object -Property @{ Expression = { $statusRank["$($_.Status)"] } }, ClusterName, HostName)
 
     $hostCount = @($HostDetail | Where-Object { $_.DeviceCount -gt 0 }).Count
@@ -407,7 +410,7 @@ function Resolve-VcfUpgradePrecheckEsxIoDeviceOutcome {
     if ($collectionErrors.Count -gt 0) { $status='Error'; $detail += " Hardware collection failed for $($collectionErrors.Count) host(s); those hosts were not assessed." }
 
     return [PSCustomObject]@{ Status = $status; Detail = $detail; HostDetails = @($sorted | ForEach-Object {
-        [PSCustomObject]@{ HostName = $_.HostName; ClusterName = $_.ClusterName; Status = $_.Status; DeviceCount = $_.DeviceCount; Note = $_.Note
+        [PSCustomObject]@{ HostName = $_.HostName; HostId = $_.HostId; ClusterName = $_.ClusterName; ClusterId = $_.ClusterId; Status = $_.Status; DeviceCount = $_.DeviceCount; Note = $_.Note
             Devices = @(ConvertTo-VcfUpgradePrecheckEsxIoDisplayRow -Device @($_.Devices) -EsxDestinationVersion $EsxDestinationVersion) }
     }) }
 }
@@ -516,11 +519,21 @@ function Get-VcfUpgradePrecheckEsxIoDisplayDetail {
     $action = $null
     $summary = 'Installed versions and certified combinations'
     if ($Device.Category -eq 'Controller') { $summary = 'Installed driver details (HBA firmware not checked)' }
-    if ($Device.Status -eq 'NotListed' -and -not $Device.Restricted) {
-        $summary = "Check for an online match for ESX $EsxDestinationVersion"
-        $lookup = 'Search the online I/O Devices Guide using the PCI IDs. Confirm the vendor and model.'
+    if ($Device.Status -in @('NotListed', 'Unknown') -and -not $Device.Restricted) {
+        $summary = "Compatibility unverified for ESX $EsxDestinationVersion"
+        $guide = 'https://compatibilityguide.broadcom.com/search?program=io&persona=live'
+        $lookup = 'If the warning remains, look up the exact device and target ESX release in the I/O Devices Guide. Use the PCI IDs and confirm the vendor and model.'
         if ($Device.Category -eq 'Memory tiering') {
-            $lookup = 'Search the online Memory Tiering Guide using the exact drive model.'
+            $guide = 'https://compatibilityguide.broadcom.com/search?program=memorytier&persona=live'
+            $lookup = 'If the warning remains, look up the exact drive model and target ESX release in the Memory Tiering Guide.'
+        }
+        $action = [PSCustomObject]@{
+            description = "VCF Upgrade PreCheck couldn’t verify this device’s compatibility using its local copy of the Broadcom Compatibility Guide."
+            nextStep = 'Open Data updates and check for newer compatibility data. If an update is available, apply it and rerun the check.'
+            reason = ''
+            url = $guide
+            comparison = $null
+            copyText = ''
         }
         $steps = @($lookup)
         $pciIds = @($Device.VendorId, $Device.DeviceId, $Device.SubVendorId, $Device.SubDeviceId)
@@ -530,9 +543,11 @@ function Get-VcfUpgradePrecheckEsxIoDisplayDetail {
             $steps += 'See KB 323110 in Remediation to find missing PCI IDs.'
         }
         $steps += "If listed for ESX $EsxDestinationVersion, verify the certified driver and any firmware requirements."
-        $steps += 'If you find no match, ask the hardware vendor to confirm target support.'
+        $steps += "If the live guide still doesn’t confirm compatibility, contact Broadcom Support. Include the device model, PCI IDs, target ESX release, and reported driver and firmware versions."
         $groups += [PSCustomObject]@{ label = 'Manual verification'; items = $steps }
-    } elseif ($Device.Category -eq 'Network') {
+    }
+    $plan = $Device.UpgradePlan
+    if ($Device.Category -eq 'Network' -and (-not $action -or ($plan.SelectedDriver -and $plan.SelectedFirmware))) {
         $summary = "Review compatibility for ESX $EsxDestinationVersion"
         $description = 'Confirm device support in the Compatibility Guide before planning the upgrade.'
         if ($Device.Status -eq 'FirmwareNotCertified') {
@@ -547,7 +562,6 @@ function Get-VcfUpgradePrecheckEsxIoDisplayDetail {
             }
         }
         $nextStep = 'Verify device certification and the vendor update procedure before finalizing the host upgrade plan.'
-        $plan = $Device.UpgradePlan
         $reason = [String]$plan.Recommendation
         $comparison = $null
         if ($plan.SelectedDriver -and $plan.SelectedFirmware) {
@@ -592,7 +606,12 @@ function Get-VcfUpgradePrecheckEsxIoDisplayDetail {
             $description = $Device.Restricted
             $nextStep = 'Resolve the vendor restrictions and verify the supported configuration before planning the upgrade.'
         }
-        $action = [PSCustomObject]@{ description = $description; nextStep = $nextStep; reason = $reason; url = [String]$Device.SourceLink; comparison = $comparison; copyText = '' }
+        if ($action) {
+            $action.comparison = $comparison
+            $action.reason = $reason
+        } else {
+            $action = [PSCustomObject]@{ description = $description; nextStep = $nextStep; reason = $reason; url = [String]$Device.SourceLink; comparison = $comparison; copyText = '' }
+        }
     }
     $groups += [PSCustomObject]@{ label = 'Installed versions'; items = $installed; collapsed = $true }
     if ($Device.UpgradePlan -and @($Device.UpgradePlan.Alternatives).Count -gt 0) {
@@ -603,7 +622,7 @@ function Get-VcfUpgradePrecheckEsxIoDisplayDetail {
     if ($Device.Source) {
         $groups += [PSCustomObject]@{ label = 'Certification evidence'; items = @('Evaluated offline using the local JSON export.', $Device.Source, $Device.SourceSnapshot) | Where-Object { $_ }; collapsed = $true }
     }
-    if ($Device.SourceLink -and -not $action) {
+    if ($Device.SourceLink -and $Device.SourceLink -ne $action.url) {
         $groups += [PSCustomObject]@{ label = 'Compatibility Guide reference (manual verification)'; items = @($Device.SourceLink) }
     }
     if ($Device.Restricted) { $groups += [PSCustomObject]@{ label = 'Vendor restriction'; items = @($Device.Restricted) } }
@@ -719,13 +738,19 @@ function Test-VcfEsxIoDeviceCompatibility {
         $vcenterFqdns = Get-VcfUpgradePrecheckExecutionVCenterFqdn -Context $Context
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Area ESX -Status Error `
+            -Remediation 'Review the target discovery error and verify the selected vCenter targets in the scan setup. Rerun the check.' `
             -Exception $_.Exception.Message -ValidationCriteria $catalogEntry.validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
     }
 
     $target = Resolve-VcfUpgradePrecheckEsxBootStorageTarget -Context $Context -Destination $VcfDestinationRelease -EsxVersion $EsxDestinationVersion
+    if ([String]::IsNullOrWhiteSpace($target)) {
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Warning -DisplayName $displayName `
+            -Detail "Could not resolve the ESX release for VCF $VcfDestinationRelease. Hardware compatibility is unverified." `
+            -StartedAt $startedAt -CompletedAt (Get-Date)
+    }
     if (-not [String]::IsNullOrWhiteSpace($target)) {
         $targetFamily = [Regex]::Match($target, '^\d+\.\d+').Value
-        $EsxDestinationVersion = if ($targetFamily) { $targetFamily } else { $target }
+        $EsxDestinationVersion = if ($targetFamily -and $targetFamily -notlike '8.*') { $targetFamily } else { $target }
     }
 
     $snapshotAvailable = (Get-VcfUpgradePrecheckEsxIoCompatibilityIndex).Count -gt 0 -or (Get-VcfUpgradePrecheckEsxMemoryTierCompatibilityIndex).Count -gt 0
@@ -744,7 +769,7 @@ function Test-VcfEsxIoDeviceCompatibility {
                 if ($null -ne $inventory[$vcenterFqdn].Error) { throw $inventory[$vcenterFqdn].Error }
                 $hosts = @($inventory[$vcenterFqdn].Hosts)
                 if ($hosts.Count -eq 0) {
-                    [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Fail'; Detail = 'No ESX hosts found.'; HostDetails = @(); HostDetailsLabel = 'Summary' }
+                    [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Fail'; Detail = 'No ESX hosts found.'; Remediation = "Verify that $vcenterFqdn manages the ESX hosts in scope and that the scan account can list them. Rerun the check."; HostDetails = @(); HostDetailsLabel = 'Summary' }
                 } else {
                     if ($null -eq $referenceData) { $referenceData = Get-VcfUpgradePrecheckVsanHclReferenceData -Refresh }
                     $hostDetails = @(Invoke-VcfUpgradePrecheckPerHostParallel -Context $Context -VCenterFqdn $vcenterFqdn -WorkItem $hosts `
@@ -752,11 +777,12 @@ function Test-VcfEsxIoDeviceCompatibility {
                         -CommandParameters @{ Context = $Context; EsxDestinationVersion = $EsxDestinationVersion; ReferenceData = $referenceData } -MaxConcurrentHosts $inventory[$vcenterFqdn].AssessmentConcurrency)
                     Write-VcfUpgradePrecheckEsxIoDataGapLog -HostDetail $hostDetails -EsxDestinationVersion $EsxDestinationVersion
                     $rollup = Resolve-VcfUpgradePrecheckEsxIoDeviceOutcome -HostDetail $hostDetails -EsxDestinationVersion $EsxDestinationVersion
-                    [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $rollup.Status; Detail = $rollup.Detail; HostDetails = $rollup.HostDetails; HostDetailsLabel = 'Summary' }
+                    [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $rollup.Status; Detail = $rollup.Detail; HostDetails = $rollup.HostDetails; HostDetailsLabel = 'Summary'; SkipReasonTag = $rollup.SkipReasonTag }
                 }
             }
         } catch {
-            [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Error'; Detail = $_.Exception.Message; HostDetails = @(); HostDetailsLabel = 'Summary' }
+            $failure = Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_ -Target $vcenterFqdn -Evidence 'ESX I/O hardware inventory'
+            [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $failure.Status; Detail = $failure.Detail; Remediation = $failure.Remediation; HostDetails = @(); HostDetailsLabel = 'Summary' }
         }
         $outcome | Add-Member -NotePropertyName StartedAt -NotePropertyValue $iterationStartedAt -Force
         $outcome | Add-Member -NotePropertyName CompletedAt -NotePropertyValue (Get-Date) -Force

@@ -68,6 +68,7 @@ function Test-VcfOpsHealth {
         CheckId = $checkId; TargetComponent = $Fqdn; TargetType = 'VCF Operations'
         Component = 'VCF Operations'; EnvironmentType = 'VCF9'; StartedAt = $startedAt
     }
+    $serviceEvidenceAction = "Verify that VCF Operations on $Fqdn returns a name and health state for each service. Restore read access to the service health data, then rerun the check."
     $services = @()
     if ($Credential) {
         try {
@@ -76,6 +77,7 @@ function Test-VcfOpsHealth {
             $nodes = @(Get-VcfUpgradePrecheckOperationsNodeIdentity -Inventory $inventory)
         } catch {
             return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
+                -Remediation "Verify the Operations node inventory on $Fqdn and restore read access to it, then rerun the check." `
                 -Exception 'Could not verify Operations node inventory for the service health check.'
         }
         $services = @(Get-VcfUpgradePrecheckOperationsNodeServiceEvidence -AllowInsecureTls:$AllowInsecureTls -Node $nodes)
@@ -85,11 +87,13 @@ function Test-VcfOpsHealth {
             $services = @($response.Service | Where-Object { $null -ne $_ })
         } catch {
             return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
+                -Remediation "Verify the connection and read access to service health on $Fqdn, then rerun the check." `
                 -Exception 'Could not read VCF Operations service health. Check its connection and credentials.'
         }
     }
     if ($services.Count -eq 0) {
         return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
+            -Remediation $serviceEvidenceAction `
             -Exception 'VCF Operations returned no service health data.'
     }
     $rows = [System.Collections.Generic.List[Object]]::new()
@@ -100,19 +104,29 @@ function Test-VcfOpsHealth {
         $health = [String]$service.Health
         $label = $name
         if ($service.Node) { $label = "$($service.Node) / $name" }
+        $action = ''
         if ([String]::IsNullOrWhiteSpace($name) -or [String]::IsNullOrWhiteSpace($health)) {
             $missing.Add($(if ([String]::IsNullOrWhiteSpace($name)) { 'Unnamed service' } else { $label }))
+            $action = 'Verify the service name and state in Operations self-monitoring. Restore access to the missing data, then rerun the check.'
         } elseif ($health -ne 'OK') {
             $unhealthy.Add($label)
+            $action = 'Check the alerts, service status, and node logs for this service in Operations self-monitoring. Resolve the reported fault, then rerun the check.'
         }
         if ($Credential) {
-            $rows.Add([PSCustomObject]@{ Node = $service.Node; Service = $name; Health = $health })
+            $rows.Add([PSCustomObject]@{ Node = $service.Node; Service = $name; Health = $health; Action = $action })
         } else {
-            $rows.Add([PSCustomObject]@{ Service = $name; Health = $health })
+            $rows.Add([PSCustomObject]@{ Service = $name; Health = $health; Action = $action })
         }
     }
     if ($missing.Count -gt 0) {
+        $remediation = $serviceEvidenceAction
+        if ($unhealthy.Count -gt 0) {
+            $catalogEntry = (Get-VcfUpgradePrecheckCatalog)[$checkId]
+            $serviceRemediation = Get-VcfUpgradePrecheckRemediation -CatalogEntry $catalogEntry -EnvironmentType 'VCF9'
+            $remediation = "$remediation For services with a reported fault, use the action in the affected row. $serviceRemediation"
+        }
         return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -Rows $rows.ToArray() -CompletedAt (Get-Date) `
+            -Remediation $remediation `
             -Exception "VCF Operations omitted service health for: $($missing -join ', ')."
     }
     if ($unhealthy.Count -gt 0) {

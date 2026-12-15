@@ -27,43 +27,22 @@
 """Domain-owned scanner processes and durable publication between scopes."""
 
 import copy
-import itertools
 import json
 import logging
 import re
 import shutil
 import stat
-import sys
 import threading
 from datetime import datetime, timezone
 
-from .json_utils import DOMAIN_REPORT_PUBLICATION, _domain_report_snapshot, _load_latest_findings_json, _report_file_version
-from .run_recovery import completed_ids, summarize, write_report
+from .json_utils import DOMAIN_REPORT_PUBLICATION, _domain_report_snapshot, _load_latest_findings_json, _report_file_version, _retained_json_size
+from .report_evidence import result_check_id, result_matches_plan, scope_exclusions
+from .run_recovery import completed_ids, has_conflicting_manager_evidence, scope_identity, summarize, write_report
 from .permissions import private_directories
 
 SHARED_CHECKS = frozenset({"password_complexity", "cross_component_time_skew", "vcenter_snapshot_size"})
 DOMAIN_AREAS = frozenset({"ESX", "vCenter", "vSAN"})
 logger = logging.getLogger("VcfUpgradePrecheck-Server")
-
-
-def _retained_json_size(value, limit):
-    """Conservatively count JSON objects, including repeated references, without copying them."""
-    size = 0
-    stack = [iter((value,))]
-    while stack:
-        try:
-            value = next(stack[-1])
-        except StopIteration:
-            stack.pop()
-            continue
-        size += sys.getsizeof(value)
-        if size > limit:
-            return size
-        if isinstance(value, dict):
-            stack.append(itertools.chain(value.keys(), value.values()))
-        elif isinstance(value, list):
-            stack.append(iter(value))
-    return size
 
 
 class DomainReportCache:
@@ -146,7 +125,7 @@ def read_domain_plan(directory, item):
     if type(plan.get("Version")) is not int or plan["Version"] != 1 or plan.get("RunId") != item["runId"] or not isinstance(plan.get("Domains"), list):
         raise ValueError("Domain discovery does not match the supervised run")
     managers = item.get("vcf9Run", {}).get("sddcManagers", [])
-    if item.get("environmentType") != "VCF9":
+    if item.get("environmentType") not in {"VCF9", "VCF9.1"}:
         managers = [{"fqdn": item["fqdn"], "domains": item.get("domains", [])}]
     owners = {m["fqdn"].casefold(): m for m in managers}
     seen = set()
@@ -217,7 +196,7 @@ def prepare_domain_launch(directory, item, catalog=None):
         launch["checkIds"] = stage.get("recoveryCheckIds", stage["checkIds"])
         launch["domains"] = stage["domains"] if stage["kind"] == "domain" else item.get("domains", [])
         launch["_executionVCenters"] = stage.get("vcenters", [])
-        if stage["kind"] == "domain" and item.get("environmentType") == "VCF9":
+        if stage["kind"] == "domain" and item.get("environmentType") in {"VCF9", "VCF9.1"}:
             payload = copy.deepcopy(item["vcf9Run"])
             payload["sddcManagers"] = [{**manager, "domains": stage["domains"]} for manager in payload["sddcManagers"]
                                        if manager["fqdn"].casefold() == stage["manager"].casefold()]
@@ -259,10 +238,14 @@ def domain_progress(item):
 
 def domain_completed_check_ids(item, stage, report):
     """Count durable evidence against this stage's manager scope, without completing the stage."""
-    if not isinstance(report, dict) or report.get("runId") != item["runId"]:
+    if not domain_stage_report_matches(item, stage, report):
         return set()
+    return _stage_completed_check_ids(item, stage, report)
+
+
+def _stage_completed_check_ids(item, stage, report):
     scoped = {**item, "checkIds": stage["checkIds"]}
-    if stage["kind"] == "domain" and item.get("environmentType") == "VCF9":
+    if stage["kind"] == "domain" and item.get("environmentType") in {"VCF9", "VCF9.1"}:
         scoped["vcf9Run"] = {"sddcManagers": [manager for manager in item["vcf9Run"]["sddcManagers"]
                                             if manager["fqdn"].casefold() == stage["manager"].casefold()]}
         scoped["environmentCheckIds"] = []
@@ -270,7 +253,7 @@ def domain_completed_check_ids(item, stage, report):
 
 
 def _record_stage_evidence(progress, stage, item, partial):
-    valid = _is_stage_report(partial, item["runId"])
+    valid = domain_stage_report_matches(item, stage, partial)
     if stage["status"] == "completed" or stage.get("evidenceUnavailable"):
         required = stage.get("requiredEvidenceCheckIds", [])
         excluded_checks = stage.get("excludedEvidenceCheckAreas", {})
@@ -279,9 +262,8 @@ def _record_stage_evidence(progress, stage, item, partial):
         elif stage.get("evidenceUnavailable"):
             missing = list(stage["unavailableEvidenceCheckIds"])
         elif required or excluded_checks:
-            finished = domain_completed_check_ids(item, stage, partial)
-            excluded = {row.get("area") for row in partial.get("scope", {}).get("excludedAreas", [])
-                        if isinstance(row, dict)}
+            finished = _stage_completed_check_ids(item, stage, partial)
+            excluded = {row["area"] for row in scope_exclusions(partial.get("scope", {}))}
             missing = [check for check in required if check not in finished]
             missing.extend(check for check, area in excluded_checks.items() if area not in excluded and check not in finished)
         else:
@@ -298,29 +280,112 @@ def _is_stage_report(report, run_id):
     scope = report.get("scope", {})
     results = report.get("results")
     return (isinstance(results, list) and all(isinstance(row, dict) for row in results)
-            and isinstance(scope, dict) and isinstance(scope.get("inventory", {}), dict)
-            and isinstance(scope.get("excludedAreas", []), list)
+            and scope_exclusions(scope) is not None and isinstance(scope.get("inventory", {}), dict)
             and isinstance(scope.get("checkOutcomes", []), list)
             and all(isinstance(row, dict) for row in scope.get("checkOutcomes", [])))
 
 
-def build_domain_report(directory, item, *, cancelled=False, stage_cache=None):
+def _stage_domains_match(stage, report):
+    expected = {name.strip().casefold() for name in (stage.get("domains") or [stage["name"]])}
+    selected = report.get("scope", {}).get("selectedDomains", [])
+    if not isinstance(selected, list) or any(
+        not isinstance(name, str) or name.strip().casefold() not in expected for name in selected
+    ):
+        return False
+    for row in report["results"]:
+        domain = row.get("Domain")
+        if domain is not None and (
+            not isinstance(domain, str) or (domain.strip() and domain.strip().casefold() not in expected)
+        ):
+            return False
+    return True
+
+
+def _stage_manager_matches(item, stage, report):
+    manager = scope_identity(stage["manager"])
+    reported_manager = report.get("sddcManagerFqdn")
+    if reported_manager and scope_identity(reported_manager) != manager:
+        return False
+    managers = item.get("vcf9Run", {}).get("sddcManagers", [])
+    aliases = {manager}
+    foreign_hosts = set()
+    foreign_aliases = set()
+    for owner in managers:
+        host = scope_identity(owner["fqdn"])
+        label = scope_identity(owner.get("instanceName"))
+        if host == manager:
+            if label:
+                aliases.add(label)
+        else:
+            foreign_hosts.add(host)
+            foreign_aliases.update((host, label))
+    foreign_labels = tuple(f" ({name})" for name in foreign_aliases - aliases - {""})
+    for row in report["results"]:
+        instance = row.get("InstanceName")
+        if instance and scope_identity(instance) not in aliases:
+            return False
+        if scope_identity(row.get("TargetComponent")) in foreign_hosts:
+            return False
+        component = scope_identity(row.get("Component"))
+        area = scope_identity(row.get("Area"))
+        prefix = f"{area} ("
+        if area and component.startswith(prefix) and component.endswith(")"):
+            if scope_identity(component[len(prefix):-1]) not in aliases:
+                return False
+        elif component.endswith(foreign_labels):
+            return False
+    return True
+
+
+def _stage_findings_match(stage, report):
+    planned = set(stage["checkIds"])
+    if any(result_check_id(observation) not in planned for observation in report.get("scope", {}).get("checkOutcomes", [])):
+        return False
+
+    findings = {}
+    for row in report["results"]:
+        if not result_matches_plan(row, planned):
+            return False
+        identity = (row["CheckId"], scope_identity(row.get("Domain")), scope_identity(row.get("TargetComponent")),
+                    scope_identity(row.get("Component")), scope_identity(row.get("InstanceName")))
+        matching = findings.setdefault(identity, [])
+        if row in matching:
+            return False
+        matching.append(row)
+    return True
+
+
+def domain_stage_report_matches(item, stage, report):
+    """Validate the stage's findings and reject contradictory scope evidence."""
+    if not _is_stage_report(report, item["runId"]) or not _stage_findings_match(stage, report):
+        return False
+    if stage["kind"] != "domain":
+        return not has_conflicting_manager_evidence(item, report["results"])
+    if not _stage_domains_match(stage, report):
+        return False
+    return item.get("environmentType") not in {"VCF9", "VCF9.1"} or _stage_manager_matches(item, stage, report)
+
+
+def build_domain_report(directory, item, *, cancelled=False, stage_cache=None, journal_cache=None):
     """Combine durable scope evidence without writing or changing the execution ledger."""
     report = {"runId": item["runId"], "startedAt": item["runStartedAt"], "checkIds": item["checkIds"], "results": [], "scope": {}}
     outcomes = []
     inventory = {}
     exclusions = []
+    identities = {key: {} for key in ("sddcManagerFqdn", "vcfVersion")} if item.get("environmentType") in {"VCF9", "VCF9.1"} else {}
     progress = domain_progress(item)
     for index, stage in enumerate(item.get("domainStages", [])):
         path = stage_directory(directory, {**item, "activeStage": index}) / "latest.json"
         if stage_cache is not None and stage["status"] in {"completed", "incomplete", "cancelled"}:
             partial = stage_cache.load(path, item["runId"])
+        elif journal_cache is not None and index == item.get("activeStage") and stage["status"] == "running":
+            partial = _load_latest_findings_json(path, journal_cache=journal_cache)
         else:
             partial = _load_latest_findings_json(path)
         if not _record_stage_evidence(progress[index], stage, item, partial):
             continue
         if stage["status"] in {"running", "cancelled"}:
-            finished = domain_completed_check_ids(item, stage, partial)
+            finished = _stage_completed_check_ids(item, stage, partial)
             if index == item.get("activeStage"):
                 finished.discard(item.get("activeCheckId"))
             progress[index]["completedChecks"] = len(finished)
@@ -328,7 +393,12 @@ def build_domain_report(directory, item, *, cancelled=False, stage_cache=None):
                 progress[index]["unassessedCheckIds"] = [check for check in stage["checkIds"]
                                                          if check not in finished or check in stage.get("crashedCheckIds", [])]
         for key, value in partial.items():
-            if key not in {"runId", "startedAt", "completedAt", "checkIds", "results", "scope", "summary", "execution"} and value:
+            if key in identities:
+                if isinstance(value, str):
+                    for identity in value.split(","):
+                        if normalized := scope_identity(identity):
+                            identities[key].setdefault(normalized, identity.strip())
+            elif key not in {"runId", "startedAt", "completedAt", "checkIds", "results", "scope", "summary", "execution"} and value:
                 report[key] = value
         report["results"].extend(partial.get("results", []))
         for observation in partial.get("scope", {}).get("checkOutcomes", []):
@@ -341,6 +411,10 @@ def build_domain_report(directory, item, *, cancelled=False, stage_cache=None):
                 if type(value) is int:
                     inventory[key] = inventory.get(key, 0) + value
         report["scope"].setdefault("environmentType", (partial.get("scope", {}).get("environmentType") or item.get("environmentType", "VCF5")))
+    report.update({key: ", ".join(values.values()) for key, values in identities.items() if values})
+    name = item.get("name")
+    if isinstance(name, str) and name.strip():
+        report["environmentName"] = name
     terminal = cancelled or all(stage["status"] in {"completed", "incomplete", "cancelled"} for stage in item.get("domainStages", []))
     incomplete = any(stage["status"] != "completed" for stage in progress)
     report["completedAt"] = datetime.now(timezone.utc).isoformat() if terminal else None

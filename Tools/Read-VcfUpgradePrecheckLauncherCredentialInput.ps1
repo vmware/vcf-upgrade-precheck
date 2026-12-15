@@ -71,3 +71,25 @@ function Read-VcfUpgradePrecheckLauncherCredentialInput {
     }
     return $credentials
 }
+function Initialize-VcfUpgradePrecheckLauncherCertificatePolicy {
+    <#
+        .SYNOPSIS
+        Applies the server's certificate policy inside its PowerShell child process.
+        .PARAMETER BrowserLaunch
+        Indicates that this process received a credential message from the local server.
+        .EXAMPLE
+        Initialize-VcfUpgradePrecheckLauncherCertificatePolicy -BrowserLaunch:$browserLaunch
+        .NOTES
+        Session scope is shared by PowerCLI runspaces in this process.
+    #>
+
+    [CmdletBinding()]
+    Param ([Parameter()] [Switch]$BrowserLaunch)
+
+    $policy = $env:VCF_UPGRADE_PRECHECK_ALLOW_INSECURE_TLS
+    if (-not $BrowserLaunch -or $policy -notin @('true', 'false')) { return }
+
+    $certificateAction = 'Fail'
+    if ($policy -eq 'true') { $certificateAction = 'Ignore' }
+    $null = Set-PowerCLIConfiguration -Scope Session -InvalidCertificateAction $certificateAction -Confirm:$false -ErrorAction Stop
+}

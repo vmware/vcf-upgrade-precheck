@@ -52,8 +52,8 @@ function Get-VcfUpgradePrecheckRebootNsxInventory {
 
     $inventory = [PSCustomObject]@{ Complete = $false; Managers = @(); Hosts = @() }
     try {
-        $managers = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $Fqdn -Path '/api/v1/fabric/compute-managers')
-        $nodes = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $Fqdn -Path '/api/v1/transport-nodes')
+        $managers = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $Fqdn -Path '/api/v1/fabric/compute-managers' -ReuseTopology)
+        $nodes = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $Fqdn -Path '/api/v1/transport-nodes' -ReuseTopology)
     } catch { return $inventory }
     $inventory.Complete = $true
     $managerRows = [Collections.Generic.List[Object]]::new()
@@ -123,10 +123,12 @@ function Get-VcfUpgradePrecheckEsxRebootScope {
         if ($null -eq $Context.SddcManagerConnection) { return $scope }
         try {
             $response = Invoke-VcfGetDomains -Server $Context.SddcManagerConnection -VcFqdn $Server -ErrorAction Stop
+            Assert-VcfUpgradePrecheckSddcInventoryPage -Page $response -AllowEmpty
             $domains = @($response.Elements | Where-Object { @($_.Vcenters | Where-Object { ([String]$_.Fqdn).TrimEnd('.') -ieq $Server.TrimEnd('.') }).Count -gt 0 })
             if ($domains.Count -ne 1) { return $scope }
+            if ($null -eq $domains[0].NsxtCluster) { $scope.State = 'Absent'; return $scope }
             $fqdn = [String]$domains[0].NsxtCluster.VipFqdn
-            if (-not $fqdn) { $scope.State = 'Absent'; return $scope }
+            if ([String]::IsNullOrWhiteSpace($fqdn)) { return $scope }
         } catch { return $scope }
     }
     $key = $fqdn.TrimEnd('.').ToLowerInvariant()

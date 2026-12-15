@@ -76,6 +76,7 @@ function Test-VcfNsxtBackupHistory {
         catch { $configError = $_.Exception.Message }
         $remote = $config.RemoteFileServer
         $destination = 'Not configured'
+        if ($null -eq $config) { $destination = 'Not verified' }
         if (-not [String]::IsNullOrWhiteSpace($remote.Server)) {
             $destination = "$($remote.Server):$($remote.Port)$($remote.DirectoryPath)"
         }
@@ -111,8 +112,14 @@ function Test-VcfNsxtBackupHistory {
         $remediation = Get-VcfUpgradePrecheckRemediation -CatalogEntry (Get-VcfUpgradePrecheckCatalog)['nsxt_backup_history'] -EnvironmentType $Context.Mode
         $outcome = [PSCustomObject]@{ Status = $status; Detail = $detail; Destination = $destination; Rows = $rows; Remediation = $remediation }
         $nonPassingReasons = @($findings | Where-Object { $_.Status -notin @('Pass', 'Skipped') } | ForEach-Object Reason)
-        if ($nonPassingReasons.Count -gt 0 -and -not ($nonPassingReasons | Where-Object { $_ -ne 'Stale' })) {
-            $outcome.Remediation = 'The backup schedule appears to be configured and has succeeded before, but the most recent successful run is overdue - check System > Lifecycle Management > Backup & Restore for schedule/frequency issues, or trigger a manual backup now.'
+        $confirmedReasons = @($nonPassingReasons | Where-Object { $_ -ne 'Collection' })
+        if ($confirmedReasons.Count -gt 0 -and -not ($confirmedReasons | Where-Object { $_ -ne 'Stale' })) {
+            $outcome.Remediation = 'The most recent successful backup is overdue. In System > Lifecycle Management > Backup & Restore, check the schedule and run a manual backup if needed. Verify that the next backup succeeds.'
+        }
+        if ('Collection' -in $nonPassingReasons) {
+            $verify = 'In NSX Manager, open System > Lifecycle Management > Backup & Restore. Verify the saved configuration and job history. Restore API access to that evidence and rerun before changing backup settings.'
+            if ($confirmedReasons.Count -eq 0) { $outcome.Remediation = $verify }
+            else { $outcome.Remediation = "$verify For confirmed backup issues, follow this guidance. $($outcome.Remediation)" }
         }
         return $outcome
     }
@@ -185,8 +192,9 @@ function Get-VcfUpgradePrecheckNsxBackupDestinationStatus {
     }
     $backupName = $Server.Trim().TrimEnd('.').Trim([Char[]]'[]').ToLowerInvariant()
     $managerName = $manager.Trim().TrimEnd('.').Trim([Char[]]'[]').ToLowerInvariant()
+    $recoveryRisk = 'If SDDC Manager goes offline, you may be unable to retrieve the backup from this destination for a restore.'
     if ($backupName -eq $managerName) {
-        return [PSCustomObject]@{ Status = 'Warning'; Detail = "Backup destination $Server is the current SDDC Manager." }
+        return [PSCustomObject]@{ Status = 'Warning'; Detail = "Backup destination $Server is the current SDDC Manager. $recoveryRisk" }
     }
     try {
         $backupAddresses = @(Get-VcfUpgradePrecheckNsxBackupHostAddress -HostName $backupName)
@@ -195,7 +203,7 @@ function Get-VcfUpgradePrecheckNsxBackupDestinationStatus {
             throw [System.InvalidOperationException]::new('Endpoint resolution returned no addresses.')
         }
         if (@($backupAddresses | Where-Object { $_ -in $managerAddresses }).Count -gt 0) {
-            return [PSCustomObject]@{ Status = 'Warning'; Detail = "Backup destination $Server resolves to the current SDDC Manager." }
+            return [PSCustomObject]@{ Status = 'Warning'; Detail = "Backup destination $Server resolves to the current SDDC Manager. $recoveryRisk" }
         }
     } catch {
         return [PSCustomObject]@{ Status = 'Fail'; Detail = "Could not establish backup destination isolation: $($_.Exception.Message)" }
@@ -231,15 +239,17 @@ function Get-VcfUpgradePrecheckNsxBackupConfigurationStatus {
     )
 
     if ($null -eq $Config) {
-        return @([PSCustomObject]@{ Name = 'Backup configuration'; 'Backup Target' = $Destination; Status = 'Fail'; Detail = 'No backup configuration response was returned.'; Reason = 'Configuration' })
+        return @([PSCustomObject]@{ Name = 'Backup configuration'; 'Backup Target' = $Destination; Status = 'Fail'; Detail = 'No backup configuration response was returned.'; Reason = 'Collection' })
     }
     $status = 'Fail'
     $detail = 'Automated backup enabled state was not reported as a boolean.'
+    $reason = 'Collection'
     if ($Config.BackupEnabled -is [Bool]) {
+        $reason = 'Configuration'
         $status = if ($Config.BackupEnabled) { 'Pass' } else { 'Fail' }
         $detail = if ($Config.BackupEnabled) { 'Automated backups are enabled.' } else { 'Automated backups are disabled.' }
     }
-    [PSCustomObject]@{ Name = 'Automated backups'; 'Backup Target' = $Destination; Status = $status; Detail = $detail; Reason = 'Configuration' }
+    [PSCustomObject]@{ Name = 'Automated backups'; 'Backup Target' = $Destination; Status = $status; Detail = $detail; Reason = $reason }
     $destinationResult = Get-VcfUpgradePrecheckNsxBackupDestinationStatus -Context $Context -Server $Config.RemoteFileServer.Server
     [PSCustomObject]@{ Name = 'Backup destination'; 'Backup Target' = $Destination; Status = $destinationResult.Status; Detail = $destinationResult.Detail; Reason = 'Destination' }
 }

@@ -70,10 +70,24 @@ function Test-VcfSddcCheckLicenseKey {
     $validationCriteria = $catalogEntry.validationCriteria
 
     try {
-        $licenseKeys = @((Invoke-VcfGetLicenseKeys -ErrorAction Stop).Elements)
+        $page = Invoke-VcfGetLicenseKeys -ErrorAction Stop
+        if ($page.Elements -isnot [Collections.IList]) { throw [IO.InvalidDataException]::new('SDDC Manager license inventory is unavailable.') }
+        $licenseKeys = @($page.Elements | Where-Object { $null -ne $_ })
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
             -TargetComponent $Context.SddcManagerFqdn -Exception $_.Exception.Message `
+            -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
+    }
+
+    $inventoryIssue = ''
+    try {
+        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $page -AllowEmpty
+    } catch {
+        $inventoryIssue = 'The SDDC Manager license inventory is incomplete.'
+    }
+    if ($licenseKeys.Count -eq 0 -and -not $inventoryIssue) {
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Skipped -TargetComponent $Context.SddcManagerFqdn `
+            -Detail 'SDDC Manager returned no license keys.' -SkipReasonTag 'No license keys' `
             -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
     }
 
@@ -91,6 +105,14 @@ function Test-VcfSddcCheckLicenseKey {
             "$($licenseKey.ProductType) ($($licenseKey.Description))"
         }
 
+        if (-not $expiryDate -and $licenseKey.LicenseKeyValidity.LicenseKeyStatus -ne 'NEVER_EXPIRES') {
+            $unparseable.Add($label)
+            $rows.Add([PSCustomObject]@{
+                ProductType = $licenseKey.ProductType; Description = $licenseKey.Description
+                Status = 'Unknown'; ExpiryDate = 'Unknown'; DaysRemaining = 'Unknown'
+            })
+            continue
+        }
         if (-not $expiryDate) {
             $rows.Add([PSCustomObject]@{
                     ProductType   = $licenseKey.ProductType
@@ -138,21 +160,31 @@ function Test-VcfSddcCheckLicenseKey {
     }
 
     $sortedRows = @($rows | Sort-Object -Property ProductType)
+    $remediationArgs = @{}
+    if ($unparseable.Count -gt 0) {
+        $verifyExpiry = 'Verify unreadable expiry dates in SDDC Manager before deciding whether to renew those keys. Rerun after verifying the dates.'
+        if ($expired.Count -gt 0 -or $expiringSoon.Count -gt 0) {
+            $verifyExpiry = "$($catalogEntry.remediation) $verifyExpiry"
+        }
+        $remediationArgs.Remediation = $verifyExpiry
+    }
 
-    if ($expired.Count -gt 0) {
-        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
-            -TargetComponent $Context.SddcManagerFqdn -Detail "Expired license key(s): $($expired -join '; ')" `
+    if ($expired.Count -gt 0 -or $inventoryIssue) {
+        $detail = $inventoryIssue
+        if ($expired.Count -gt 0) { $detail = "Expired license key(s): $($expired -join '; '). $inventoryIssue".Trim() }
+        return New-VcfUpgradePrecheckResult @remediationArgs -CheckId $checkId -Status Fail `
+            -TargetComponent $Context.SddcManagerFqdn -Detail $detail `
             -Rows $sortedRows -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
     }
 
     if ($expiringSoon.Count -gt 0) {
-        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Warning `
+        return New-VcfUpgradePrecheckResult @remediationArgs -CheckId $checkId -Status Warning `
             -TargetComponent $Context.SddcManagerFqdn -Detail "License key(s) expiring within $WarningThresholdDays day(s): $($expiringSoon -join '; ')" `
             -Rows $sortedRows -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
     }
 
     if ($unparseable.Count -gt 0) {
-        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Warning `
+        return New-VcfUpgradePrecheckResult @remediationArgs -CheckId $checkId -Status Warning `
             -TargetComponent $Context.SddcManagerFqdn -Detail "License key(s) with an unparseable expiry date: $($unparseable -join '; ')" `
             -Rows $sortedRows -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
     }

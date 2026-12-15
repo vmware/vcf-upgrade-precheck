@@ -33,7 +33,7 @@ function Get-VcfVcenterHostTimeInfo {
         Reads host time service information in one vCenter inventory request.
 
         .DESCRIPTION
-        Retrieves HostSystem names and HostDateTimeInfo for the connected vCenter.
+        Retrieves HostSystem views with managed-object identities and HostDateTimeInfo.
 
         .PARAMETER Server
         vCenter FQDN.
@@ -155,26 +155,33 @@ function Test-VcfVcenterHostTimeSynchronization {
             return [PSCustomObject]@{ Status = 'Fail'; Detail = 'No ESX hosts were found in vCenter.'; HostDetails = @() }
         }
 
-        $timeInfoByHost = @{}
-        Get-VcfVcenterHostTimeInfo -Server $VCenterFqdn | ForEach-Object {
-            $timeInfoByHost[$_.Name] = $_
+        $timeInfoById = @{}
+        foreach ($group in (Get-VcfVcenterHostTimeInfo -Server $VCenterFqdn | Group-Object -Property { [String]$_.MoRef.Value })) {
+            if ($group.Name -and $group.Count -eq 1) { $timeInfoById[$group.Name] = $group.Group[0] }
+        }
+        $hostEvidence = foreach ($vmhost in $hosts) {
+            $identity = Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $vmhost
+            $id = $identity.HostId -creplace '^HostSystem-', ''
+            [PSCustomObject]@{ HostObject = $vmhost; HostId = $id; ClusterId = $identity.ClusterId; View = $timeInfoById[$id]
+                UnavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -Server $VCenterFqdn -VMHost $vmhost }
         }
 
-        $references = @($hosts | ForEach-Object {
-            if (-not (Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -VMHost $_)) {
-                $view = $timeInfoByHost[$_.Name]
+        $references = @($hostEvidence | ForEach-Object {
+            if (-not $_.UnavailableReason) {
+                $view = $_.View
                 $sync = $view.Config.DateTimeInfo.ServiceSync
                 if (($sync -isnot [Bool] -or -not $sync) -and $null -ne $view.ConfigManager.DateTimeSystem) { $view.ConfigManager.DateTimeSystem }
             }
         })
         $verification = Get-VcfVcenterHostTimeVerification -Reference $references -Server $VCenterFqdn
-        $hostDetails = foreach ($vmhost in $hosts) {
-            $unavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -VMHost $vmhost
+        $hostDetails = foreach ($evidence in $hostEvidence) {
+            $vmhost = $evidence.HostObject
+            $unavailableReason = $evidence.UnavailableReason
             if ($unavailableReason) {
-                [PSCustomObject]@{ ClusterName = $vmhost.Parent.Name; HostName = $vmhost.Name; Synchronized = $null; TimeProtocol = $null; Status = 'Skipped'; Detail = $unavailableReason }
+                [PSCustomObject]@{ ClusterName = $vmhost.Parent.Name; ClusterId = $evidence.ClusterId; HostName = $vmhost.Name; HostId = $evidence.HostId; Synchronized = $null; TimeProtocol = $null; Status = 'Skipped'; Detail = $unavailableReason }
                 continue
             }
-            $view = $timeInfoByHost[$vmhost.Name]
+            $view = $evidence.View
             $timeInfo = $view.Config.DateTimeInfo
             $inventorySync = $timeInfo.ServiceSync
             $sync = $inventorySync
@@ -205,7 +212,9 @@ function Test-VcfVcenterHostTimeSynchronization {
             $status = if ($sync -isnot [Bool]) { 'Fail' } elseif ($sync -and $source -eq 'vCenter inventory') { 'Pass' } else { 'Warning' }
             [PSCustomObject]@{
                 ClusterName  = $vmhost.Parent.Name
+                ClusterId    = $evidence.ClusterId
                 HostName     = $vmhost.Name
+                HostId       = $evidence.HostId
                 Synchronized = $sync
                 InventorySynchronized = $inventorySync
                 MonitoringEnabled = $monitoringEnabled

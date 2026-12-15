@@ -179,10 +179,11 @@ function Test-ExtensionManifest {
             $issues.Add((New-ExtensionIssue -SourceFile 'manifest.json' -PropertyPath $name -Message "Unknown property '$name'. Valid properties: $($allowed -join ', ')."))
         }
     }
-    foreach ($name in @('schemaVersion', 'extensionApiVersion')) {
-        if ($Manifest.Contains($name) -and ($Manifest[$name] -isnot [Long] -or $Manifest[$name] -ne 1)) {
-            $issues.Add((New-ExtensionIssue -SourceFile 'manifest.json' -PropertyPath $name -Message "$name must be the JSON integer 1."))
-        }
+    if ($Manifest.Contains('schemaVersion') -and ($Manifest.schemaVersion -isnot [Long] -or $Manifest.schemaVersion -ne 1)) {
+        $issues.Add((New-ExtensionIssue -SourceFile 'manifest.json' -PropertyPath 'schemaVersion' -Message 'schemaVersion must be the JSON integer 1.'))
+    }
+    if ($Manifest.Contains('extensionApiVersion') -and ($Manifest.extensionApiVersion -isnot [Long] -or $Manifest.extensionApiVersion -notin @(1, 2))) {
+        $issues.Add((New-ExtensionIssue -SourceFile 'manifest.json' -PropertyPath 'extensionApiVersion' -Message 'extensionApiVersion must be the JSON integer 1 or 2.'))
     }
     $semver = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
     if ($Manifest.Contains('packageVersion') -and ($Manifest.packageVersion -isnot [String] -or $Manifest.packageVersion -cnotmatch $semver)) {

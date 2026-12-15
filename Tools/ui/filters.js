@@ -103,9 +103,8 @@
         var statusMatch = VcfUpgradePrecheckUI.STATUS_FILTER_TILES.some(function (tile) {
             return VcfUpgradePrecheckUI.statusFilters[tile[0]] && tile[3](result);
         });
-        var areaMatch = VcfUpgradePrecheckUI.AREA_FILTER_TILES.some(function (tile) {
-            return VcfUpgradePrecheckUI.areaFilters[tile[0]] && tile[2](result);
-        });
+        var areaFilters = VcfUpgradePrecheckUI.areaFilters;
+        var areaMatch = !Object.hasOwn(areaFilters, result.area) || areaFilters[result.area];
         var domainMatch = VcfUpgradePrecheckUI.domainFilterTiles.length === 0 || VcfUpgradePrecheckUI.domainFilterTiles.some(function (tile) {
             return VcfUpgradePrecheckUI.domainFilters[tile[0]] && tile[2](result);
         });

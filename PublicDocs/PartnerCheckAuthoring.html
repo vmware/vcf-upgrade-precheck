@@ -424,11 +424,10 @@ limits</a></li>
 </nav>
 <h1 id="partner-check-authoring-guide">Partner check authoring
 guide</h1>
-<p>Follow this guide to build, validate, and test a partner check with
-extension API version 1. It includes instructions for trying the bundled
-examples. Use the <a
-href="/docs/developer/schema">manifest schema</a> when
-you need the full field definitions.</p>
+<p>Follow this guide to build, validate, and test a partner check. The
+package builder creates extension API version 2 packages. The bundled
+examples use version 1. <a
+href="/docs/developer/schema">Manifest schema</a></p>
 <h2 id="what-you-can-build">What you can build</h2>
 <p>Each package contains one PowerShell check for one target type.
 Choose an SDK, REST, or GuestOS engine supported by that target. VCF
@@ -588,8 +587,9 @@ blocker.</td>
 </tr>
 <tr>
 <td>Add remediation link</td>
-<td>An optional link label and absolute HTTPS URL that appear with a
-failing result.</td>
+<td>An optional HTTPS reference shown with a Warning, Fail or Error
+result. In API version 2, give each finding its own
+<code>nextStep</code> in the result.</td>
 <td><code>Read the product guide</code>,
 <code>https://example.com/help</code></td>
 <td><code>remediation</code></td>
@@ -655,15 +655,15 @@ href="/docs/developer/examples">Partner extension
 examples</a> show how to choose, copy, test, and adapt one.</p>
 <h2 id="manifest">Manifest</h2>
 <p>The manifest uses <code>schemaVersion: 1</code> with JSON Schema
-Draft 2020-12, and <code>extensionApiVersion: 1</code>. Unknown fields
-are rejected. A validation message names the file and unknown property,
-then lists valid properties at that level. Keep the manifest focused on
-check identity, compatibility, and display metadata; check logic belongs
-in the PowerShell entry point.</p>
+Draft 2020-12. Set <code>extensionApiVersion</code> to <code>1</code> or
+<code>2</code> to select the script result contract. Validation messages
+identify unknown properties and list the accepted properties. Put check
+logic in the PowerShell entry point.</p>
 <p>Required properties:</p>
 <ul>
-<li><code>schemaVersion</code> and <code>extensionApiVersion</code>:
-JSON integers. Only <code>1</code> is supported in the MVP.</li>
+<li><code>schemaVersion</code> is the JSON integer <code>1</code>.
+<code>extensionApiVersion</code> is the JSON integer <code>1</code> or
+<code>2</code>.</li>
 <li><code>packageVersion</code>: strict SemVer 2.0, without a
 <code>v</code> prefix.</li>
 <li><code>id</code>:
@@ -1036,8 +1036,8 @@ class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb7-
 <span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>        summary <span class="op">=</span> <span class="st">&quot;Endpoint </span><span class="op">$(</span><span class="va">$Invocation</span><span class="op">.</span><span class="fu">target</span><span class="op">.</span><span class="fu">displayName</span><span class="op">)</span><span class="st"> passed.&quot;</span></span>
 <span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
 <span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<p><code>Invocation.extensionApiVersion</code> is the integer
-<code>1</code>; <code>environmentType</code> is <code>VCF5</code>,
+<p><code>Invocation.extensionApiVersion</code> is the integer declared
+in the manifest. <code>environmentType</code> is <code>VCF5</code>,
 <code>vSphere</code>, or <code>VCF9</code>. <code>target</code> contains
 <code>endpointId</code>, <code>targetType</code>,
 <code>displayName</code>, and <code>address</code>.
@@ -1058,8 +1058,23 @@ provided, <code>detail</code> must be a nonblank string. Keep
 <code>summary</code> and <code>detail</code> strings to 4 KiB each.
 Reports treat both fields as plain text, preserve line breaks, escape
 HTML, and do not parse Markdown or HTML.</p>
-<p>Do not return other top-level fields. The framework rejects unknown
-fields and lists the accepted fields in its diagnostic.</p>
+<p>For API version 2, return <code>nextStep</code> with each
+<code>Warning</code>, <code>Fail</code>, or <code>Error</code> your
+script reports. Use a nonblank, plain-text action of at most 1 KiB. For
+example,
+<code>nextStep = 'Restore service on node-2 and rerun this check.'</code>
+VCF Upgrade PreCheck displays the text in the finding, with the optional
+manifest link as a reference.</p>
+<p>Package tests report a missing or invalid <code>nextStep</code> as a
+result validation error. Live scans retain the finding and its severity,
+show an extension-owner fallback when action is required, and log the
+contract issue. VCF Upgrade PreCheck supplies guidance for framework
+errors, including GuestOS preflight errors. Existing API version 1
+packages continue to use the manifest link or the extension-owner
+fallback.</p>
+<p>Return only the top-level fields defined for the manifest’s extension
+API version. The framework rejects unknown fields and lists the accepted
+fields in its diagnostic.</p>
 <p>The table contains 1–20 ordered <code>columns</code>, each with a
 unique, nonblank string <code>key</code> up to 64 characters and a
 nonblank string <code>label</code> up to 120 characters, plus
@@ -1074,9 +1089,8 @@ endpoint result. Exceeding a limit produces Error; the framework does
 not silently truncate data.</p>
 <p>The tester reports the measured size and maximum when a result
 exceeds a limit.</p>
-<p>Set blocking and remediation in the manifest. The blocking flag
-indicates that a failing result is a confirmed readiness or upgrade
-blocker.</p>
+<p>Set the blocking flag in the manifest when a failing result is a
+confirmed readiness or upgrade blocker.</p>
 <h2 id="engine-examples">Engine examples</h2>
 <p>The examples below show check behavior and source data using the
 current helper signatures.</p>

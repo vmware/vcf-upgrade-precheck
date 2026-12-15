@@ -31,7 +31,7 @@ function Get-VcfUpgradePrecheckVsphereVCenterUpgradePathRecord {
         .SYNOPSIS
         Builds the vCenter component record for the upgrade-path check.
         .DESCRIPTION
-        Reads the installed release from the appliance system version. An unreadable release leaves Version empty so the row fails with that reason.
+        Reads the appliance system version and can use the connected vCenter 8 build for a matrix lookup. An unreadable release leaves Version empty.
         .PARAMETER Server
         Connected vCenter FQDN.
         .EXAMPLE
@@ -42,9 +42,7 @@ function Get-VcfUpgradePrecheckVsphereVCenterUpgradePathRecord {
     [OutputType([PSCustomObject])]
     Param ([Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Server)
 
-    $version = ''
-    try { $version = Get-VcfUpgradePrecheckObservedProductVersion -Component VCENTER -Product (Invoke-GetSystemVersion -Server $Server -ErrorAction Stop) }
-    catch { Write-LogMessage -Type DEBUG -Message "The vCenter release could not be read from '$Server'." }
+    $version = Get-VcfUpgradePrecheckObservedVCenterVersion -Server $Server -AllowBuildBasedRelease
     return [PSCustomObject]@{
         Component = 'VCENTER'; Id = $Server; Domain = $Server; Cluster = ''; Target = $Server
         Version = $version; Valid = $true; InvalidReason = ''

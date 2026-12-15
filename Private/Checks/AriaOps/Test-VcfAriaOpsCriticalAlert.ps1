@@ -48,7 +48,7 @@ function Test-VcfAriaOpsCriticalAlert {
         - Fail: Returns 'Fail' for a target if connecting or querying it fails.
 
         Builds a detailed breakdown table ('Rows') of every matching alert's definition name,
-        resource name/kind (resolved from the alert's ResourceId via Get-VcfUpgradePrecheckAriaOpsResource,
+        resource name (resolved from the alert's ResourceId via Get-VcfUpgradePrecheckAriaOpsResource,
         since the alert itself only carries the raw id), criticality, and start time. Status is not
         listed because every row is Active by the query filter.
 
@@ -85,12 +85,14 @@ function Test-VcfAriaOpsCriticalAlert {
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName -Component $component
     }
 
+    $collectionAction = 'Restore connectivity and read access to Aria Operations. Rerun the check to collect the alerts.'
+    $locateAlert = 'Find the alert in Aria Operations by ID or by its definition and resource. Review its symptoms and recommendations to resolve the cause.'
     $results = foreach ($target in $targets) {
         $resultDisplayName = if ($targets.Count -gt 1) { "$DisplayName ($($target.Name))" } else { $DisplayName }
 
         if ($target.ConnectError) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
-                -TargetComponent $target.Fqdn -Exception $target.ConnectError `
+                -TargetComponent $target.Fqdn -Exception $target.ConnectError -Remediation $collectionAction `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
@@ -100,7 +102,7 @@ function Test-VcfAriaOpsCriticalAlert {
         } catch {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
-                -Exception "Failed to query $component for active critical alerts: $($_.Exception.Message)" `
+                -Exception "Failed to query $component for active critical alerts: $($_.Exception.Message)" -Remediation $collectionAction `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
@@ -119,27 +121,50 @@ function Test-VcfAriaOpsCriticalAlert {
         foreach ($resourceId in @($alerts.ResourceId | Select-Object -Unique)) {
             $parsedResourceId = [Guid]::Empty
             if (-not [Guid]::TryParse($resourceId, [ref]$parsedResourceId)) {
-                $resourceNames[$resourceId] = $null
                 Write-LogMessage -Type DEBUG -Message "Skipping resource name resolution for $component resource id `"$resourceId`" - not a valid GUID (known VMware.Sdk.Vcf.Ops deserialization defect on Alert.ResourceId, see AriaOpsHelpers.ps1 file header)."
                 continue
             }
             try {
-                $resourceNames[$resourceId] = (Get-VcfUpgradePrecheckAriaOpsResource -CredentialInfo $target.CredentialInfo -ResourceId $parsedResourceId).ResourceKey.Name
+                $resource = Get-VcfUpgradePrecheckAriaOpsResource -CredentialInfo $target.CredentialInfo -ResourceId $parsedResourceId
+                $resourceName = [String]$resource.ResourceKey.Name
+                $nameResourceId = [Guid]::Empty
+                $lookupDetail = if ($null -eq $resource) { 'returned no resource object' }
+                elseif ([String]::IsNullOrWhiteSpace($resourceName)) { 'returned a missing or blank resourceKey.name' }
+                elseif ([Guid]::TryParse($resourceName, [ref]$nameResourceId) -and $nameResourceId -eq $parsedResourceId) { 'returned the resource ID as resourceKey.name' }
+                if ($lookupDetail) {
+                    Write-LogMessage -Type DEBUG -Message "$component resource lookup on `"$($target.Fqdn)`" for ID `"$resourceId`" $lookupDetail. Using the resource ID in the report."
+                    continue
+                }
+                $resourceNames[$resourceId] = $resourceName
             } catch {
                 $resourceNames[$resourceId] = $null
                 Write-LogMessage -Type WARNING -Message "Could not resolve $component resource id `"$resourceId`" to a name: $($_.Exception.Message)"
             }
         }
 
-        $rows = @($alerts | ForEach-Object {
-            $resourceName = $resourceNames[$_.ResourceId]
+        $rows = @(foreach ($alert in $alerts) {
+            $resourceId = [String]$alert.ResourceId
+            $resourceName = $resourceNames[$resourceId]
+            $start = 'Not reported'
+            $action = $locateAlert
+            if ($null -ne $alert.StartTimeUTC) {
+                try {
+                    $start = (ConvertTo-VcfUpgradePrecheckOperationsUtcTimestamp -Timestamp $alert.StartTimeUTC).Substring(0, 10)
+                    $action = ''
+                } catch { $start = 'Invalid timestamp' }
+            }
+            $alertId = [Guid]::Empty
+            $hasAlertId = [Guid]::TryParse([String]$alert.AlertId, [ref]$alertId) -and $alertId -ne [Guid]::Empty
             [PSCustomObject]@{
-                AlertDefinition = $_.AlertDefinitionName
-                Resource        = if ($resourceName) { $resourceName } else { $_.ResourceId }
-                Criticality     = $_.AlertLevel
-                StartTime       = [DateTimeOffset]::FromUnixTimeMilliseconds($_.StartTimeUTC).UtcDateTime.ToString('yyyy-MM-dd')
+                AlertDefinition = $alert.AlertDefinitionName
+                Resource        = if ($resourceName) { $resourceName } else { $resourceId }
+                Criticality     = $alert.AlertLevel
+                StartTime       = $start
+                'Alert ID'      = if ($hasAlertId) { $alertId.ToString() } else { 'Unavailable' }
+                Action          = $action
             }
         })
+        if ($rows.Action | Where-Object { $_ } | Select-Object -First 1) { $detail += ' Open Alerts to verify for alerts without a valid start time.' }
 
         New-VcfUpgradePrecheckResult -CheckId $checkId -Status $status `
             -TargetComponent $target.Fqdn -Detail $detail -Rows $rows `

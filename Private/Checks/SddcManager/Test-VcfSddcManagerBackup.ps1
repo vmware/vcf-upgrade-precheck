@@ -112,9 +112,12 @@ function Get-VcfSddcManagerBackupTask {
         .SYNOPSIS
         Lists recent SDDC Manager tasks whose name mentions a backup.
         .DESCRIPTION
-        Wraps Invoke-VcfGetTasks with the server-side name filter, then drops restore tasks.
+        Reads all matching pages with the server-side name filter, validates coverage, and drops restore tasks.
         .OUTPUTS
         [Object[]] Matching task objects.
+        .NOTES
+        SDDC Manager can leave all pagination values unset when an explicit task list is empty.
+        The tasks endpoint accepts zero as an alias for page one and uses one-based continuation.
         .EXAMPLE
         Get-VcfSddcManagerBackupTask
     #>
@@ -123,8 +126,50 @@ function Get-VcfSddcManagerBackupTask {
     [OutputType([Object[]])]
     Param ()
 
-    $response = Invoke-VcfGetTasks -TaskName 'backup' -PageSize 100 -ErrorAction Stop
-    return @($response.Elements | Where-Object { $_.Name -match '(?i)backup' -and $_.Name -notmatch '(?i)restore' })
+    $pageSize = 100
+    $maximumPages = 100
+    $totalPages = 1
+    $totalElements = $null
+    $fields = @('PageNumber', 'PageSize', 'TotalElements', 'TotalPages')
+    $seenIds = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+    $tasks = [Collections.Generic.List[Object]]::new()
+    for ($pageNumber = 1; $pageNumber -le $totalPages; $pageNumber++) {
+        $response = Get-VcfUpgradePrecheckSddcTaskPage -PageNumber $pageNumber -PageSize $pageSize -TaskName 'backup'
+        $items = $response.Elements
+        $metadata = $response.PageMetadata
+        if ($response -is [Array] -or $items -isnot [Collections.IList]) {
+            throw [IO.InvalidDataException]::new('SDDC Manager backup task history is missing or malformed.')
+        }
+        if ($pageNumber -eq 1 -and $items.Count -eq 0 -and $null -eq $metadata.PageNumber -and $null -eq $metadata.PageSize -and
+            $null -eq $metadata.TotalElements -and $null -eq $metadata.TotalPages) {
+            return @()
+        }
+        foreach ($field in $fields) {
+            if (($metadata.$field -isnot [Int] -and $metadata.$field -isnot [Int64]) -or $metadata.$field -lt 0) {
+                throw [IO.InvalidDataException]::new('SDDC Manager backup task pagination metadata is malformed.')
+            }
+        }
+        if ($pageNumber -eq 1) {
+            $totalPages = $metadata.TotalPages
+            $totalElements = $metadata.TotalElements
+        }
+        $expectedCount = [Math]::Min($pageSize, $totalElements - ($pageNumber - 1) * $pageSize)
+        if ($metadata.PageNumber -ne $pageNumber -or $metadata.TotalPages -ne $totalPages -or $metadata.TotalElements -ne $totalElements -or
+            $metadata.PageSize -lt $items.Count -or $metadata.PageSize -gt $pageSize -or $totalPages -gt $maximumPages -or
+            $items.Count -ne $expectedCount -or ($totalElements -gt 0 -and $totalPages -ne [Math]::Ceiling($totalElements / [Double]$pageSize)) -or
+            ($totalElements -eq 0 -and $totalPages -gt 1)) {
+            throw [IO.InvalidDataException]::new('SDDC Manager backup task history is incomplete or pagination is inconsistent.')
+        }
+        foreach ($task in $items) {
+            if ($task.Id -isnot [String] -or [String]::IsNullOrWhiteSpace($task.Id) -or -not $seenIds.Add($task.Id) -or
+                $task.Name -isnot [String] -or [String]::IsNullOrWhiteSpace($task.Name) -or
+                $task.Status -isnot [String] -or [String]::IsNullOrWhiteSpace($task.Status)) {
+                throw [IO.InvalidDataException]::new('SDDC Manager backup task history contains malformed or repeated records.')
+            }
+            if ($task.Name -match 'backup' -and $task.Name -notmatch 'restore') { $tasks.Add($task) }
+        }
+    }
+    return $tasks.ToArray()
 }
 function Get-VcfSddcManagerBackupConfigurationStatus {
     <#
@@ -201,9 +246,10 @@ function Get-VcfSddcManagerBackupFreshnessStatus {
 
     $completed = @(@($Tasks) | Where-Object { $_.Status -match '^(?i:successful|failed)$' } | ForEach-Object {
         $parsed = [DateTimeOffset]::MinValue
-        if ([DateTimeOffset]::TryParse([String]$_.CompletionTimestamp, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [Ref]$parsed)) {
-            [PSCustomObject]@{ Status = $_.Status; Time = $parsed.UtcDateTime }
+        if (-not [DateTimeOffset]::TryParse([String]$_.CompletionTimestamp, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [Ref]$parsed)) {
+            throw [IO.InvalidDataException]::new('A completed SDDC Manager backup task has an unreadable completion time.')
         }
+        [PSCustomObject]@{ Status = $_.Status; Time = $parsed.UtcDateTime }
     } | Sort-Object -Property Time -Descending)
     if ($completed.Count -eq 0) {
         $date = 'No backup on record.'; $status = 'Warning'; $detail = 'No completed backup task was found in SDDC Manager task history.'

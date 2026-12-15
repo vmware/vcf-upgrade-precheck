@@ -364,6 +364,36 @@ function Get-VcfUpgradePrecheckVsanHclLink {
 
     return "https://compatibilityguide.broadcom.com/detail?program=$program&productId=$Id&persona=live"
 }
+function Test-VcfUpgradePrecheckVsanHclTargetCoverage {
+
+    <#
+        .SYNOPSIS
+        Verifies that the local HCL data covers an ESX release family.
+        .DESCRIPTION
+        Uses the feed's declared releases after the loader's filter. Legacy feeds without release metadata
+        use the loader's release list.
+        .PARAMETER EsxVersion
+        Target ESX release, with optional patch and build components.
+        .PARAMETER Feed
+        The optional feed snapshot. Defaults to the feed already loaded in this module instance.
+        .EXAMPLE
+        Test-VcfUpgradePrecheckVsanHclTargetCoverage -EsxVersion '9.1.0.0300'
+        .NOTES
+        Does not load the feed or query the online guide.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Bool])]
+    Param (
+        [Parameter(Mandatory = $true)] [AllowEmptyString()] [String]$EsxVersion,
+        [Parameter()] [AllowNull()] [PSObject]$Feed = $Script:VcfUpgradePrecheckVsanHclFeedCache
+    )
+
+    $family = [Regex]::Match($EsxVersion, '^\d+\.\d+').Value
+    if ([String]::IsNullOrEmpty($family)) { return $false }
+    if ($null -ne $Feed.CoveredEsxFamilies) { return $family -in $Feed.CoveredEsxFamilies }
+    return "ESXi $family" -in $Script:VcfUpgradePrecheckVsanHclEsxReleases
+}
 function Resolve-VcfUpgradePrecheckVsanHclOlderFamily {
 
     <#
@@ -376,8 +406,7 @@ function Resolve-VcfUpgradePrecheckVsanHclOlderFamily {
         "on the HCL but only certified for an older release" (IncompatibleWithTargetRelease) apart from
         "no release data at all for this entry" (Unknown). Shipped release keys for a given major
         version can include update releases (e.g. '8.0', '8.0 U1', '8.0 U2', '8.0 U3'); the highest
-        key by ordinary string sort is returned with its update suffix stripped, since a component
-        certified for '8.0 U3' is also meaningfully described as an '8.0.x' device to an operator.
+        numeric major and minor version is returned with any update suffix stripped.
 
         .PARAMETER Rel
         The matched HCL entry's .rel property (PSCustomObject keyed by normalized release, e.g.
@@ -385,11 +414,11 @@ function Resolve-VcfUpgradePrecheckVsanHclOlderFamily {
 
         .PARAMETER TargetFamily
         The target ESX major.minor family being checked against, e.g. '9.1' - release keys
-        starting with this family's major version digit are excluded from consideration.
+        in this family's major version or a newer major version are excluded.
 
         .OUTPUTS
         [String] the newest older major.minor family found (e.g. '8.0'), or $null if Rel is $null,
-        has no properties, or has no release key outside TargetFamily's major version.
+        has no properties, or has no release key before TargetFamily's major version.
     #>
 
     [CmdletBinding()]
@@ -401,12 +430,14 @@ function Resolve-VcfUpgradePrecheckVsanHclOlderFamily {
 
     if ($null -eq $Rel) { return $null }
 
-    $targetMajor = ($TargetFamily -split '\.')[0]
-    $olderKeys = @($Rel.PSObject.Properties.Name | Where-Object { ($_ -split '\.')[0] -ne $targetMajor })
-    if ($olderKeys.Count -eq 0) { return $null }
-
-    $newestOlderKey = $olderKeys | Sort-Object -Descending | Select-Object -First 1
-    return ($newestOlderKey -split ' ')[0]
+    $target = [Version]$TargetFamily
+    $families = foreach ($key in $Rel.PSObject.Properties.Name) {
+        $family = $null
+        if ([Version]::TryParse(($key -split ' ')[0], [Ref]$family) -and $family.Major -lt $target.Major) { $family }
+    }
+    $newest = $families | Sort-Object -Descending | Select-Object -First 1
+    if ($newest) { return $newest.ToString(2) }
+    return $null
 }
 function ConvertTo-VcfUpgradePrecheckVsanHclControllerDriverVersion {
 
@@ -1086,6 +1117,9 @@ function Resolve-VcfUpgradePrecheckVsanHclEntryVerdict {
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$VsanMode
     )
 
+    if (-not (Test-VcfUpgradePrecheckVsanHclTargetCoverage -EsxVersion $EsxFamily)) {
+        return New-VcfUpgradePrecheckVsanHclVerdict -Status 'NotVerifiableOffline'
+    }
     $entryRelease = Get-VcfUpgradePrecheckVsanHclEntryRelease -Entry $Entry
     $release = $entryRelease.$EsxFamily
     if ($null -eq $release) {
@@ -1257,6 +1291,9 @@ function Resolve-VcfUpgradePrecheckVsanHclCompatibility {
 
     $hclIndex = Get-VcfUpgradePrecheckVsanHclDataIndex
     if ($Script:VcfUpgradePrecheckVsanHclDataIndexEntryCount -eq 0) { return $unknown }
+    if (-not (Test-VcfUpgradePrecheckVsanHclTargetCoverage -EsxVersion $esxFamily)) {
+        return New-VcfUpgradePrecheckVsanHclVerdict -Status 'NotVerifiableOffline'
+    }
     $candidates = $hclIndex["$VendorId|$DeviceId|$SubVendorId|$SubDeviceId"]
     if ($null -eq $candidates) { $candidates = $hclIndex["$VendorId|$DeviceId|0000|0000"] }
     if ($null -eq $candidates) {
@@ -1530,6 +1567,9 @@ function Resolve-VcfUpgradePrecheckVsanHclDriveEntryVerdict {
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$VsanMode
     )
 
+    if (-not (Test-VcfUpgradePrecheckVsanHclTargetCoverage -EsxVersion $EsxFamily)) {
+        return New-VcfUpgradePrecheckVsanHclVerdict -Status 'NotVerifiableOffline'
+    }
     $entryRelease = Get-VcfUpgradePrecheckVsanHclEntryRelease -Entry $Entry
     $release = $entryRelease.$EsxFamily
     if ($null -eq $release) {
@@ -1721,6 +1761,9 @@ function Resolve-VcfUpgradePrecheckVsanHclDriveCompatibility {
 
     $driveIndex = Get-VcfUpgradePrecheckVsanHclDriveDataIndex
     if ($Script:VcfUpgradePrecheckVsanHclDriveDataIndexEntryCount -eq 0) { return $unknown }
+    if (-not (Test-VcfUpgradePrecheckVsanHclTargetCoverage -EsxVersion $esxFamily)) {
+        return New-VcfUpgradePrecheckVsanHclVerdict -Status 'NotVerifiableOffline'
+    }
 
     $candidates = @(Get-VcfUpgradePrecheckVsanHclDriveCandidate -Index $driveIndex -Model $Model -Vendor $Vendor `
         -VendorId $VendorId -DeviceId $DeviceId -SubVendorId $SubVendorId -SubDeviceId $SubDeviceId -CapacityGB $CapacityGB)
@@ -1827,11 +1870,12 @@ function Get-VcfUpgradePrecheckVsanHclCachedValue {
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Context,
         [Parameter(Mandatory = $true)] [ValidateSet('VsanDiskGroupInventoryCache', 'VsanEsaMemberDiskNameCache', 'VsanInUseDeviceNameCache', 'VsanClusterArchitectureCache')] [String]$CacheName,
-        [Parameter(Mandatory = $true)] [String]$Key,
+        [Parameter(Mandatory = $true)] [AllowEmptyString()] [String]$Key,
         [Parameter(Mandatory = $true)] [ScriptBlock]$Read
     )
 
     $ErrorActionPreference = 'Stop'
+    if (-not $Key) { return & $Read }
     $cache = $Context.$CacheName
     if ($cache.ContainsKey($Key)) { return $cache[$Key] }
     $syncRoot = $cache
@@ -1911,7 +1955,7 @@ function Get-VcfUpgradePrecheckVsanHclHostMemberDiskCanonicalName {
 
         .DESCRIPTION
         Reads the host's vCenter's vSAN disk group inventory (Get-VcfUpgradePrecheckVsanDiskGroupInventory),
-        cached per vCenter FQDN and host on $Context.VsanDiskGroupInventoryCache, filters to
+        cached by scoped host ID on $Context.VsanDiskGroupInventoryCache, filters to
         the disk groups owned by VMHost, and
         collects the CanonicalName of each member disk (Get-VcfUpgradePrecheckVsanDiskInventory) - the same
         identity Get-VcfUpgradePrecheckVMHostScsiDevice reports as .Name, so Get-VcfUpgradePrecheckVsanHclHostDetail
@@ -1919,8 +1963,7 @@ function Get-VcfUpgradePrecheckVsanHclHostMemberDiskCanonicalName {
         a storage pool's drives are never reported by Get-VsanDiskGroup. Known ESA hosts skip
         that API and read storage-pool membership directly. When the architecture is unknown and VMHost has no
         disk groups, this falls back to esxcli's vsan.storagepool.list (Get-VcfUpgradePrecheckVsanStoragePoolListForHost),
-        keeping every drive esxcli reports as "Used by this host", cached per vCenter FQDN + host
-        name on $Context.VsanEsaMemberDiskNameCache since it is a per-host esxcli round-trip.
+        keeping every drive esxcli reports as "Used by this host", cached by scoped host ID on $Context.VsanEsaMemberDiskNameCache since it is a per-host esxcli round-trip.
         Per-key locks prevent duplicate concurrent cache fills. Lookup failures raise an error
         so the compliance check cannot pass without knowing which
         drives vSAN uses.
@@ -1950,11 +1993,12 @@ function Get-VcfUpgradePrecheckVsanHclHostMemberDiskCanonicalName {
     )
 
     $vcenterFqdn = Get-VcfUpgradePrecheckVMHostVCenterFqdn -VMHost $VMHost
+    $cacheKey = (Get-VcfUpgradePrecheckHostInventoryKey -Server $vcenterFqdn -VMHost $VMHost).ToLowerInvariant()
 
     $vsanMode = Get-VcfUpgradePrecheckVsanHclHostVsanMode -Context $Context -VMHost $VMHost
     $membership = $null
     if ($vsanMode -ne 'ESA') {
-        $membership = Get-VcfUpgradePrecheckVsanHclCachedValue -Context $Context -CacheName VsanDiskGroupInventoryCache -Key "$vcenterFqdn|$($VMHost.Name)" -Read {
+        $membership = Get-VcfUpgradePrecheckVsanHclCachedValue -Context $Context -CacheName VsanDiskGroupInventoryCache -Key $cacheKey -Read {
             try {
                 $diskGroups = @(Get-VcfUpgradePrecheckVsanDiskGroupInventory -Server $vcenterFqdn -VMHost @($VMHost))
             } catch {
@@ -1962,7 +2006,15 @@ function Get-VcfUpgradePrecheckVsanHclHostMemberDiskCanonicalName {
                 Write-LogMessage -Type ERROR -Message $message
                 throw [System.InvalidOperationException]::new($message, $_.Exception)
             }
-            $hostGroups = @($diskGroups | Where-Object { $_.VMHost.Name -eq $VMHost.Name })
+            $hostGroups = @(foreach ($group in $diskGroups) {
+                if ($group.VMHost -and [Object]::ReferenceEquals($group.VMHost, $VMHost)) { $group; continue }
+                $owner = ''
+                if ($group.VMHost) { $owner = Get-VcfUpgradePrecheckHostInventoryKey -Server $vcenterFqdn -VMHost $group.VMHost }
+                if (-not $owner -or -not $cacheKey) {
+                    throw [IO.InvalidDataException]::new("Could not verify vSAN disk group ownership for '$($VMHost.Name)'.")
+                }
+                if ($owner -ieq $cacheKey) { $group }
+            })
             $names = @(foreach ($group in $hostGroups) {
                 try { Get-VcfUpgradePrecheckVsanDiskInventory -VsanDiskGroup $group | ForEach-Object { [String]$_.CanonicalName } | Where-Object { $_ } }
                 catch { throw [System.InvalidOperationException]::new("Could not retrieve vSAN disks for host '$($VMHost.Name)'.", $_.Exception) }
@@ -1972,7 +2024,6 @@ function Get-VcfUpgradePrecheckVsanHclHostMemberDiskCanonicalName {
     }
     if ($membership -and $membership.HasGroups) { return @($membership.Names) }
 
-    $cacheKey = "$vcenterFqdn|$($VMHost.Name)"
     return Get-VcfUpgradePrecheckVsanHclCachedValue -Context $Context -CacheName VsanEsaMemberDiskNameCache -Key $cacheKey -Read {
         try {
             ,@(Get-VcfUpgradePrecheckVsanStoragePoolListForHost -VMHost $VMHost | Where-Object {
@@ -2005,7 +2056,7 @@ function Get-VcfUpgradePrecheckVsanHclHostInUseDeviceName {
         PowerCLI cmdlet reports a distributed port group's active uplinks directly.
 
         Both esxcli round trips and the network-to-uplink resolution are cached per vCenter FQDN +
-        host name on $Context.VsanInUseDeviceNameCache for the owning collector. Lookup failures raise an
+        host inventory ID on $Context.VsanInUseDeviceNameCache for the owning collector. Lookup failures raise an
         error so the compliance check cannot pass without knowing which devices vSAN uses.
 
         .PARAMETER Context
@@ -2029,8 +2080,7 @@ function Get-VcfUpgradePrecheckVsanHclHostInUseDeviceName {
         [Parameter(Mandatory = $true)] [PSObject]$VMHost
     )
 
-    $vcenterFqdn = Get-VcfUpgradePrecheckVMHostVCenterFqdn -VMHost $VMHost
-    $cacheKey = "$vcenterFqdn|$($VMHost.Name)"
+    $cacheKey = (Get-VcfUpgradePrecheckHostInventoryKey -VMHost $VMHost).ToLowerInvariant()
 
     return Get-VcfUpgradePrecheckVsanHclCachedValue -Context $Context -CacheName VsanInUseDeviceNameCache -Key $cacheKey -Read {
         $controllerNames = try {

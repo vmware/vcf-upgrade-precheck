@@ -40,12 +40,15 @@ function Get-VcfUpgradePrecheckVM {
         .SYNOPSIS
         Thin, mockable wrapper around Get-VM (see file header for why this wrapper exists).
     #>
+
     [CmdletBinding()]
+    [OutputType([Object[]])]
     Param (
-        [Parameter(Mandatory = $true)] [String]$VmName,
-        [Parameter(Mandatory = $true)] [String]$Server
+        [Parameter(Mandatory = $true)] [String]$Server,
+        [Parameter(Mandatory = $true)] [String]$VmName
     )
-    return Get-VM -Name $VmName -Server $Server -ErrorAction Stop
+
+    return Get-VM -Name ([WildcardPattern]::Escape($VmName)) -Server $Server -ErrorAction Stop
 }
 function Get-VcfUpgradePrecheckVMsByServer {
     <#
@@ -424,17 +427,24 @@ function Invoke-VcfUpgradePrecheckVMScript {
         $ProgressPreference to SilentlyContinue for the scope of this function only - a plain
         (non-$script:/$global:) variable assignment in PowerShell is function-scoped and reverts
         automatically on return, so this has no effect on the caller's session preference.
+        .PARAMETER ResolvedVm
+        VM object selected from the requested vCenter inventory.
     #>
+
     [CmdletBinding()]
+    [OutputType([Object])]
     Param (
-        [Parameter(Mandatory = $true)] [String]$VmName,
-        [Parameter(Mandatory = $true)] [String]$Server,
-        [Parameter(Mandatory = $true)] [String]$ScriptText,
         [Parameter(Mandatory = $true)] [PSCredential]$Credential,
-        [Parameter(Mandatory = $true)] [Int]$ToolsWaitSecs
+        [Parameter()] [Object]$ResolvedVm,
+        [Parameter(Mandatory = $true)] [String]$ScriptText,
+        [Parameter(Mandatory = $true)] [String]$Server,
+        [Parameter(Mandatory = $true)] [Int]$ToolsWaitSecs,
+        [Parameter(Mandatory = $true)] [String]$VmName
     )
+
     $ProgressPreference = 'SilentlyContinue'
-    return Invoke-VMScript -VM $VmName -Server $Server -ScriptText $ScriptText -GuestCredential $Credential -ToolsWaitSecs $ToolsWaitSecs -ErrorAction Stop
+    $targetVm = $ResolvedVm ?? $VmName
+    return Invoke-VMScript -VM $targetVm -Server $Server -ScriptText $ScriptText -GuestCredential $Credential -ToolsWaitSecs $ToolsWaitSecs -ErrorAction Stop
 }
 function Get-VcfApplianceErrorCategory {
     <#
@@ -494,7 +504,7 @@ function New-VcfUpgradePrecheckApplianceCommandResult {
         The captured output from the guest command (null if not applicable).
 
         .PARAMETER ErrorCategory
-        One of VmNotFound, GuestAuthenticationFailed, ToolsNotRunning, TlsConnectionFailed, NonZeroExitCode, or Unknown.
+        One of VmNotFound, VmAmbiguous, GuestAuthenticationFailed, ToolsNotRunning, TlsConnectionFailed, NonZeroExitCode, or Unknown.
 
         .PARAMETER ErrorMessage
         Human-readable error message (populated only on failure).
@@ -955,9 +965,7 @@ function Invoke-VcfApplianceCommand {
         Runs a guest-OS command inside an appliance VM via VMware Tools guest operations.
 
         .DESCRIPTION
-        Wraps Invoke-VMScript. The target VM is addressed by bare display name + -Server
-        (not a Get-VM object lookup) - this requires PowerCLI's DefaultVIServerMode to be
-        'Multiple' (set at module import) so more than one vCenter can stay connected at once.
+        Runs Invoke-VMScript against the VM object resolved from the requested vCenter inventory.
 
         Before invoking the script, proactively checks that VMware Tools is actually running on
         the target VM and returns a ToolsNotRunning result immediately rather than waiting on
@@ -1047,6 +1055,10 @@ function Invoke-VcfApplianceCommand {
     $resolution = Resolve-VcfUpgradePrecheckApplianceVm -VmName $VmName -Server $Server -Fqdn $Fqdn -Context $Context
     $vm = $resolution.Vm
     if (-not $vm) {
+        if ($resolution.Attempts -match ': ambiguous \(') {
+            return New-VcfUpgradePrecheckApplianceCommandResult -Success $false -ErrorCategory 'VmAmbiguous' `
+                -ErrorMessage "Multiple VMs match `"$VmName`" on vCenter `"$Server`". Configure a unique inventory name for the appliance."
+        }
         $errorMessage = "No VM named `"$VmName`" found on `"$Server`"."
         if ($resolution.Attempts.Count -gt 1) {
             $errorMessage += " Attempts: $($resolution.Attempts -join '; ')."
@@ -1085,7 +1097,7 @@ function Invoke-VcfApplianceCommand {
     for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
         $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
         try {
-            $result = Invoke-VcfUpgradePrecheckVMScript -VmName $VmName -Server $Server -ScriptText $ScriptText -Credential $Credential -ToolsWaitSecs $ToolsWaitSecs
+            $result = Invoke-VcfUpgradePrecheckVMScript -VmName $VmName -ResolvedVm $vm -Server $Server -ScriptText $ScriptText -Credential $Credential -ToolsWaitSecs $ToolsWaitSecs
             Write-LogMessage -Type DEBUG -Message "Invoke-VMScript succeeded. ExitCode=$($result.ExitCode)"
             Write-VcfUpgradePrecheckGuestOpsStep -VmName $VmName -Step "Guest operation attempt $attempt" -Status PASS -Detail "Exit code $($result.ExitCode) after $([Math]::Round($stopwatch.Elapsed.TotalSeconds, 1)) second(s)."
             break

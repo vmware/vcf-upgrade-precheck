@@ -77,12 +77,14 @@ brackets, JSON punctuation) - it only ever replaces the matched substring, never
 reformats the line, so downstream log/JSON parsing is unaffected.
 """
 
+import heapq
 import ipaddress
 import json
 import logging
 import os
 import re
 import uuid
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from vcf_upgrade_precheck_server.scale_io import ResourceLimitError
@@ -351,12 +353,16 @@ def _vm_placeholder_stem(type_tag: str) -> str:
     return f"{_ARIA_TYPE_SLUGS.get(type_tag, type_tag)}-vm"
 
 
+_IDENTIFIER_WORD = re.compile(r"\w+")
+
+
 class IdentifierMap(dict):
     """Keep export-local identifier ordering and placeholder numbering current."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._ordered_keys = None
+        self._word_index = None
         self._placeholder_maxima = {}
 
     def ordered_keys(self):
@@ -364,9 +370,34 @@ class IdentifierMap(dict):
             self._ordered_keys = tuple(sorted(self, key=len, reverse=True))
         return self._ordered_keys
 
+    def candidate_positions(self, text):
+        """Find ordered candidates using a whole word required by each boundary match."""
+        keys = self.ordered_keys()
+        if self._word_index is None:
+            words = [set(_IDENTIFIER_WORD.findall(key)) for key in keys]
+            frequency = Counter(word for terms in words for word in terms)
+            index = defaultdict(list)
+            fallback = []
+            for position, terms in enumerate(words):
+                if terms and isinstance(self[keys[position]], str) and "\\" not in self[keys[position]]:
+                    word = min(terms, key=lambda term: (frequency[term], term))
+                    index[word].append(position)
+                else:
+                    fallback.append(position)
+            self._word_index = (index, fallback)
+        index, fallback = self._word_index
+        buckets = [index[word] for word in set(_IDENTIFIER_WORD.findall(text)) if word in index]
+        if fallback:
+            buckets.append(fallback)
+        if len(buckets) <= 1:
+            return buckets[0] if buckets else []
+        return list(heapq.merge(*buckets))
+
     def __setitem__(self, key, value):
         present = key in self
         changed = not present or self[key] != value
+        if changed:
+            self._word_index = None
         if not present:
             self._ordered_keys = None
         elif changed:
@@ -382,6 +413,7 @@ class IdentifierMap(dict):
 
     def __delitem__(self, key):
         super().__delitem__(key)
+        self._word_index = None
         self._ordered_keys = None
         self._placeholder_maxima.clear()
 
@@ -410,11 +442,13 @@ class IdentifierMap(dict):
         value = super().pop(key, *default)
         if present:
             self._ordered_keys = None
+            self._word_index = None
             self._placeholder_maxima.clear()
         return value
 
     def popitem(self):
         item = super().popitem()
+        self._word_index = None
         self._ordered_keys = None
         self._placeholder_maxima.clear()
         return item
@@ -422,6 +456,7 @@ class IdentifierMap(dict):
     def clear(self):
         if self:
             super().clear()
+            self._word_index = None
             self._ordered_keys = None
             self._placeholder_maxima.clear()
 
@@ -725,8 +760,11 @@ def scrub_text(text: str, identifier_map: dict, domain_suffixes: set = None, dis
     unrelated word that merely contains it (e.g. the "vdcadmintool" binary name), corrupting
     the line instead of redacting anything real."""
     text = _redact_irreversible(text, irreversible_redactions)
+    indexed = isinstance(identifier_map, IdentifierMap) and len(identifier_map) >= 32 and len(text) <= 4096
     ordered_keys = identifier_map.ordered_keys() if isinstance(identifier_map, IdentifierMap) else sorted(identifier_map, key=len, reverse=True)
-    for real_value in ordered_keys:
+    positions = iter(identifier_map.candidate_positions(text) if indexed else range(len(ordered_keys)))
+    while (position := next(positions, None)) is not None:
+        real_value = ordered_keys[position]
         if real_value not in text:
             continue
         pattern = identifier_patterns.get(real_value) if identifier_patterns is not None else None
@@ -734,7 +772,11 @@ def scrub_text(text: str, identifier_map: dict, domain_suffixes: set = None, dis
             pattern = re.compile(r"\b" + re.escape(real_value) + r"\b")
             if identifier_patterns is not None:
                 identifier_patterns[real_value] = pattern
-        text = pattern.sub(identifier_map[real_value], text)
+        updated = pattern.sub(identifier_map[real_value], text)
+        if indexed and updated != text:
+            # Substitution can introduce a later match or move a word boundary.
+            positions = iter([candidate for candidate in identifier_map.candidate_positions(updated) if candidate > position])
+        text = updated
 
     if domain_suffixes:
         text = _scrub_domain_suffixes(text, identifier_map, domain_suffixes, discovered_types, check_target_types)

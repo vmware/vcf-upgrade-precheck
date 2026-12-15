@@ -37,9 +37,9 @@ function Test-VcfSddcManifestPollingCheck {
         using vCenter guest operations and the SDDC Manager root credential.
 
         Evaluates the configuration setting:
-        - Pass: `lcm.core.enableManifestPolling=true` is explicitly set in the properties file.
-        - Warning: Manifest polling is disabled or set to a non-true value.
-        - Error: Appliance command execution fails.
+        - Pass: Every active assignment to lcm.core.enableManifestPolling is true.
+        - Warning: The active setting is disabled, missing, invalid, or conflicting.
+        - Fail: The appliance command fails. Preparation errors report Error.
 
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object. Must already be connected to SDDC Manager.
@@ -60,6 +60,7 @@ function Test-VcfSddcManifestPollingCheck {
 
     $startedAt = Get-Date
     $checkId = 'sddc_manifest_polling_check'
+    $verifySetting = 'Restore access to read the LCM properties file on the affected SDDC Manager. Rerun the check before changing manifest polling.'
 
     try {
         $vcenterFqdn = Get-VcfUpgradePrecheckPrimaryVCenterFqdn -Context $Context
@@ -68,25 +69,28 @@ function Test-VcfSddcManifestPollingCheck {
         $vmName = ($Context.SddcManagerFqdn -split '\.')[0]
 
         $commandResult = Invoke-VcfApplianceCommand -VmName $vmName -Server $vcenterFqdn -Fqdn $Context.SddcManagerFqdn -Context $Context -Credential $rootCredential `
-            -ScriptText 'grep lcm.core.enableManifestPolling /opt/vmware/vcf/lcm/lcm-app/conf/application-prod.properties'
+            -ScriptText 'awk ''/^[[:space:]]*lcm[.]core[.]enableManifestPolling([[:space:]=:]|$)/'' /opt/vmware/vcf/lcm/lcm-app/conf/application-prod.properties'
 
         if (-not $commandResult.Success) {
             return New-VcfUpgradePrecheckApplianceCommandFailureResult -CommandResult $commandResult -CheckId $checkId `
-                -TargetComponent $vmName -StartedAt $startedAt
+                -TargetComponent $vmName -StartedAt $startedAt -Remediation $verifySetting
         }
 
-        if ($commandResult.ScriptOutput -match 'lcm\.core\.enableManifestPolling=true') {
+        $assignments = @([String]$commandResult.ScriptOutput -split '\r?\n' |
+            Where-Object { $_ -cmatch '^\s*lcm\.core\.enableManifestPolling(?:\s|[=:]|$)' })
+        $enabledPattern = '^\s*lcm\.core\.enableManifestPolling(?:\s*[=:]\s*|\s+)(?i:true)\s*$'
+        if ($assignments.Count -gt 0 -and -not ($assignments | Where-Object { $_ -cnotmatch $enabledPattern })) {
             return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Pass `
                 -TargetComponent $vmName -Detail 'LCM manifest polling is enabled.' `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName
         }
 
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Warning `
-            -TargetComponent $vmName -Detail "LCM manifest polling is not enabled (raw output: $($commandResult.ScriptOutput.Trim()))." `
+            -TargetComponent $vmName -Detail 'LCM manifest polling is not enabled or its active setting could not be verified.' `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Error `
-            -Exception $_.Exception.Message `
+            -Exception $_.Exception.Message -Remediation $verifySetting `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName
     }
 }

@@ -48,6 +48,8 @@ function Invoke-VcfUpgradePrecheckNsxManagerApi {
         clear, actionable error via Get-VcfUpgradePrecheckTlsTrustErrorMessage instead of being silently
         accepted.
 
+        Requests use a 30-second connection timeout.
+
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object with direct NSX credentials or an SDDC Manager connection.
 
@@ -73,7 +75,7 @@ function Invoke-VcfUpgradePrecheckNsxManagerApi {
 
     try {
         return Invoke-RestMethod -Uri "https://$Fqdn$Path" -Method Get -Credential $credential -Authentication Basic `
-            -ContentType 'application/json' -SkipCertificateCheck:$Context.AllowInsecureTls -ErrorAction Stop
+            -ContentType 'application/json' -ConnectionTimeoutSeconds 30 -SkipCertificateCheck:$Context.AllowInsecureTls -ErrorAction Stop
     } catch {
         $message = Get-VcfUpgradePrecheckTlsTrustErrorMessage -ComponentName 'NSX Manager' -Fqdn $Fqdn -ErrorMessage $_.Exception.Message -ExceptionDetail $_.Exception.ToString()
         if (-not $message) {
@@ -124,14 +126,20 @@ function Get-VcfUpgradePrecheckNsxManagerPagedResult {
         Rejects malformed pages, null records, repeated cursors, and incomplete bounded traversal.
         .PARAMETER Context
         Current manager-scoped credentials and TLS policy.
+        .PARAMETER ReuseTopology
+        Reuses complete standard topology lists within the current scan.
         .PARAMETER Server
         NSX Manager target FQDN.
         .PARAMETER Path
         Initial Manager API query path.
         .PARAMETER MaximumPages
         Maximum pages accepted before reporting incomplete evidence.
+        .PARAMETER IdentityProperty
+        Optional field that must identify each record uniquely across pages.
+        .PARAMETER Coverage
+        Optional state for callers that report evidence from validated pages.
         .OUTPUTS
-        [Object[]] Complete inventory records.
+        [Object[]] Complete inventory, or validated pages when Coverage is supplied.
         .EXAMPLE
         Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $context -Server 'nsx.example.com' -Path '/api/v1/alarms?status=OPEN'
     #>
@@ -140,10 +148,30 @@ function Get-VcfUpgradePrecheckNsxManagerPagedResult {
     [OutputType([Object[]])]
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Context,
-        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Server,
+        [Parameter()] [Hashtable]$Coverage,
+        [Parameter()] [String]$IdentityProperty,
+        [Parameter(Mandatory = $false)] [ValidateRange(1, 10000)] [Int]$MaximumPages = 1000,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Path,
-        [Parameter(Mandatory = $false)] [ValidateRange(1, 10000)] [Int]$MaximumPages = 1000
+        [Parameter()] [Switch]$ReuseTopology,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Server
     )
+
+    if ($ReuseTopology -and $null -eq $Coverage -and -not $IdentityProperty -and $MaximumPages -eq 1000 -and
+        $Path -cin '/api/v1/cluster/nodes', '/api/v1/transport-nodes', '/api/v1/fabric/compute-managers') {
+        return Get-VcfUpgradePrecheckInventorySnapshot -Context $Context -Kind NsxTopology -Scope $Path -Server $Server -Read {
+            Param ($Server)
+            Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Path $Path -Server $Server
+        } -CanReuse {
+            Param ($Item)
+            $maximumCachedNodes = 20000
+            if ($Item.Count -gt $maximumCachedNodes) { return $false }
+            $ids = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($node in $Item) {
+                if ($node.id -isnot [String] -or [String]::IsNullOrWhiteSpace($node.id) -or -not $ids.Add($node.id)) { return $false }
+            }
+            return $true
+        }
+    }
 
     $items = [System.Collections.Generic.List[Object]]::new()
     $seen = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
@@ -151,22 +179,56 @@ function Get-VcfUpgradePrecheckNsxManagerPagedResult {
     $cursorPrefix = "$Path${separator}cursor="
     $nextPath = $Path
     $page = 0
-    do {
-        $page++
-        if ($page -gt $MaximumPages) { throw [System.InvalidOperationException]::new('NSX inventory pagination exceeded its page limit; evidence is incomplete.') }
-        $response = Invoke-VcfUpgradePrecheckNsxManagerApi -Context $Context -Fqdn $Server -Path $nextPath -ErrorAction Stop
-        if ($null -eq $response.results -or $response.results -isnot [Array]) {
-            throw [System.InvalidOperationException]::new('NSX inventory response has no valid results array.')
-        }
-        foreach ($item in $response.results) {
-            if ($null -eq $item) { throw [System.InvalidOperationException]::new('NSX inventory contains a null record.') }
-            $items.Add($item)
-        }
-        $cursor = [String]$response.cursor
-        if ([String]::IsNullOrEmpty($cursor)) { break }
-        if (-not $seen.Add($cursor)) { throw [System.InvalidOperationException]::new('NSX inventory repeated a pagination cursor; evidence is incomplete.') }
-        $nextPath = $cursorPrefix + [Uri]::EscapeDataString($cursor)
-    } while ($true)
+    $expectedTotal = $null
+    $identities = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($null -ne $Coverage) { $Coverage.Complete = $false }
+    try {
+        do {
+            $page++
+            if ($page -gt $MaximumPages) { throw [System.InvalidOperationException]::new('NSX inventory pagination exceeded its page limit; evidence is incomplete.') }
+            $response = Invoke-VcfUpgradePrecheckNsxManagerApi -Context $Context -Fqdn $Server -Path $nextPath -ErrorAction Stop
+            if ($null -eq $response.results -or $response.results -isnot [Array]) {
+                throw [System.InvalidOperationException]::new('NSX inventory response has no valid results array.')
+            }
+            if ($page -eq 1 -and $null -ne $response.result_count) {
+                $expectedTotal = $response.result_count
+                if (($expectedTotal -isnot [Int] -and $expectedTotal -isnot [Int64]) -or $expectedTotal -lt 0) {
+                    throw [System.InvalidOperationException]::new('NSX inventory returned an invalid result count.')
+                }
+            }
+            foreach ($item in $response.results) {
+                if ($item -isnot [PSCustomObject] -and $item -isnot [Collections.IDictionary]) {
+                    throw [System.InvalidOperationException]::new('NSX inventory contains a malformed record.')
+                }
+                if ($IdentityProperty) {
+                    $identity = $item.$IdentityProperty
+                    if ($identity -isnot [String] -or [String]::IsNullOrWhiteSpace($identity) -or -not $identities.Add($identity)) {
+                        throw [System.InvalidOperationException]::new('NSX inventory contains a missing or repeated record identity.')
+                    }
+                }
+            }
+            $cursor = $response.cursor
+            if ($null -ne $cursor -and $cursor -isnot [String]) { throw [System.InvalidOperationException]::new('NSX inventory returned a malformed pagination cursor.') }
+            if ($cursor -and -not $seen.Add($cursor)) { throw [System.InvalidOperationException]::new('NSX inventory repeated a pagination cursor; evidence is incomplete.') }
+            if ($null -ne $expectedTotal -and ($items.Count + $response.results.Count) -gt $expectedTotal) {
+                throw [System.InvalidOperationException]::new('NSX inventory returned more records than its declared result count.')
+            }
+            $items.AddRange([Object[]]$response.results)
+            if ($cursor -and $null -ne $expectedTotal -and $items.Count -eq $expectedTotal) {
+                throw [System.InvalidOperationException]::new('NSX inventory returned a cursor after reaching its declared result count.')
+            }
+            if (-not $cursor) {
+                if ($null -ne $expectedTotal -and $items.Count -ne $expectedTotal) {
+                    throw [System.InvalidOperationException]::new('NSX inventory ended before reaching its declared result count.')
+                }
+                break
+            }
+            $nextPath = $cursorPrefix + [Uri]::EscapeDataString($cursor)
+        } while ($true)
+        if ($null -ne $Coverage) { $Coverage.Complete = $true }
+    } catch {
+        if ($null -eq $Coverage) { throw }
+    }
     return $items.ToArray()
 }
 function Get-VcfUpgradePrecheckNsxCoordinatorAddress {
@@ -225,6 +287,8 @@ function Get-VcfUpgradePrecheckNsxAlarm {
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object. Must already be connected to SDDC Manager.
 
+        .PARAMETER Coverage
+        Optional state for reporting validated pages when collection is incomplete.
         .PARAMETER IncludeAcknowledged
         Includes a separate paginated ACKNOWLEDGED query after OPEN collection succeeds.
 
@@ -240,6 +304,7 @@ function Get-VcfUpgradePrecheckNsxAlarm {
     [OutputType([Object[]])]
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter()] [Hashtable]$Coverage,
         [Parameter()] [Switch]$IncludeAcknowledged,
         [Parameter(Mandatory = $true)] [String]$Server
     )
@@ -247,10 +312,21 @@ function Get-VcfUpgradePrecheckNsxAlarm {
     $states = @('OPEN')
     if ($IncludeAcknowledged) { $states = @('OPEN', 'ACKNOWLEDGED') }
     $alarms = [System.Collections.Generic.List[Object]]::new()
+    $seenAlarms = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+    $stateCoverage = $null
+    if ($null -ne $Coverage) { $Coverage.Complete = $false; $stateCoverage = @{} }
     foreach ($state in $states) {
-        $pageResults = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $Server -Path "/api/v1/alarms?status=$state")
-        foreach ($alarm in $pageResults) { $alarms.Add($alarm) }
+        $pageResults = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $Server -Path "/api/v1/alarms?status=$state" -Coverage $stateCoverage -IdentityProperty id)
+        foreach ($alarm in $pageResults) {
+            if (-not $seenAlarms.Add($alarm.id)) {
+                if ($null -eq $Coverage) { throw [System.InvalidOperationException]::new('NSX alarm identity appeared in multiple state queries.') }
+                return $alarms.ToArray()
+            }
+        }
+        $alarms.AddRange($pageResults)
+        if ($null -ne $stateCoverage -and -not $stateCoverage.Complete) { return $alarms.ToArray() }
     }
+    if ($null -ne $Coverage) { $Coverage.Complete = $true }
     return $alarms.ToArray()
 }
 function Get-VcfUpgradePrecheckNsxCertificate {
@@ -384,6 +460,17 @@ function Get-VcfUpgradePrecheckNsxLocalUserPasswordExpiration {
     if ($response -is [Array] -or $response.results -isnot [Array]) {
         throw [System.IO.InvalidDataException]::new('NSX local-user inventory is missing or malformed; password expiry is unverified.')
     }
+    $total = $response.result_count
+    if (($null -ne $total -and (($total -isnot [Int] -and $total -isnot [Long]) -or $total -ne $response.results.Count)) -or
+        ($null -ne $response.cursor -and ($response.cursor -isnot [String] -or $response.cursor.Length -gt 0))) {
+        throw [IO.InvalidDataException]::new('NSX local-user inventory is incomplete; password expiry is unverified.')
+    }
+    $names = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+    foreach ($listedUser in $response.results) {
+        if ($listedUser.username -isnot [String] -or [String]::IsNullOrWhiteSpace($listedUser.username) -or -not $names.Add($listedUser.username)) {
+            throw [IO.InvalidDataException]::new('NSX local-user inventory contains a missing or duplicate username; password expiry is unverified.')
+        }
+    }
     $users = [System.Collections.Generic.List[PSCustomObject]]::new()
     $systemUserIds = @{ root = 0; admin = 10000; audit = 10002 }
     $attemptedIds = [System.Collections.Generic.HashSet[Int]]::new()
@@ -468,7 +555,7 @@ function Get-VcfUpgradePrecheckNsxNode {
     $nodes = [System.Collections.Generic.List[PSCustomObject]]::new()
 
     $seen = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
-    $managers = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $Server -Path '/api/v1/cluster/nodes')
+    $managers = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $Server -Path '/api/v1/cluster/nodes' -ReuseTopology)
     $fqdnByUuid = @{}
     if (@($managers | Where-Object { [String]::IsNullOrWhiteSpace([String]$_.fqdn) }).Count -gt 0) { try {
         $clusterConfig = Invoke-VcfUpgradePrecheckNsxManagerApi -Context $Context -Fqdn $Server -Path '/api/v1/cluster' -ErrorAction Stop
@@ -499,7 +586,7 @@ function Get-VcfUpgradePrecheckNsxNode {
 
     if ($nodes.Count -eq 0) { throw [System.FormatException]::new('NSX cluster inventory contains no verified manager roles.') }
     if ($ManagerOnly) { return $nodes.ToArray() }
-    $transportNodes = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $Server -Path '/api/v1/transport-nodes')
+    $transportNodes = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $Server -Path '/api/v1/transport-nodes' -ReuseTopology)
     foreach ($node in $transportNodes) {
         if ($node.node_deployment_info.resource_type -ne 'EdgeNode') { continue }
         if ($node.id -isnot [String] -or [String]::IsNullOrWhiteSpace($node.id) -or -not $seen.Add("Edge/$($node.id)")) {

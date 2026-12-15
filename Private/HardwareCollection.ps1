@@ -177,10 +177,8 @@ function Invoke-VcfUpgradePrecheckHardwareBatchWorker {
                 }
                 Write-VcfUpgradePrecheckHardwareWorkerRecord -Record $response
                 $response = $null
-                $hostEntry = $hostsById[[String]$requestedHost.Id]
-                $cacheKey = "$(Get-VcfUpgradePrecheckVMHostVCenterFqdn -VMHost $hostEntry)|$($hostEntry.Name)"
-                if ($section -eq 'IoDevices') { $cacheKey = "$cacheKey|IoDevices" }
-                $null = $context.EsxHostHardwareDetailCache.TryRemove($cacheKey, [Ref]$null)
+                $cacheKey = Get-VcfUpgradePrecheckHardwareCacheKey -Section $section -Server $Request.VCenterFqdn -VMHost $hostEntry
+                if ($cacheKey) { $null = $context.EsxHostHardwareDetailCache.TryRemove($cacheKey, [Ref]$null) }
                 $detail = $null
             } catch {
                 $baseException = $_.Exception.GetBaseException()
@@ -249,23 +247,20 @@ function Initialize-VcfUpgradePrecheckHostHardwareCache {
     $pending = [Collections.Generic.List[Object]]::new()
     $seen = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
     $reused = 0
+    $unidentified = 0
     foreach ($hostEntry in $VMHost) {
-        $fqdn = Get-VcfUpgradePrecheckVMHostVCenterFqdn -VMHost $hostEntry
-        $key = "$fqdn|$($hostEntry.Name)"
-        if ($Section -ne 'Devices') { $key = "$key|$Section" }
         $unavailableReason = $null
-        if ($Section -ne 'Platform') { $unavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -VMHost $hostEntry }
-        if ($unavailableReason) {
-            $Context.EsxHostHardwareDetailCache[$key] = New-VcfUpgradePrecheckHardwareCollectionError -Message $unavailableReason
-            continue
-        }
+        if ($Section -ne 'Platform') { $unavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -Server $VCenterFqdn -VMHost $hostEntry }
+        if ($unavailableReason) { continue }
+        $key = Get-VcfUpgradePrecheckHardwareCacheKey -Section $Section -Server $VCenterFqdn -VMHost $hostEntry
+        if (-not $key -or [String]::IsNullOrWhiteSpace([String]$hostEntry.Id)) { $unidentified++; continue }
         if ($Context.EsxHostHardwareDetailCache.ContainsKey($key)) {
             if ($Context.EsxHostHardwareDetailCache[$key].HardwareInventoryCommitted) { $reused++ }
             continue
         }
         if ($seen.Add($key)) {
             if ($Section -eq 'IoDevices') {
-                $fullKey = "$fqdn|$($hostEntry.Name)"
+                $fullKey = Get-VcfUpgradePrecheckHardwareCacheKey -Section Devices -Server $VCenterFqdn -VMHost $hostEntry
                 $fullInventory = Invoke-VcfUpgradePrecheckHardwareInventorySection -Context $Context -VMHost $hostEntry -Section Devices -ReadOnly
                 if ($null -ne $fullInventory) { $reused++; $fullInventory=$null; continue }
                 if ($Context.EsxHostHardwareDetailCache.ContainsKey($fullKey)) {
@@ -277,18 +272,20 @@ function Initialize-VcfUpgradePrecheckHostHardwareCache {
             if ($null -ne $inventory) { $reused++; $inventory=$null; continue }
             $pending.Add([PSCustomObject]@{
                 Id=[String]$hostEntry.Id; Name=[String]$hostEntry.Name; CacheKey=$key
-                Version=[String]$hostEntry.Version; Build=[String]$hostEntry.Build; Uid=[String]$hostEntry.Uid
+                Version=[String]$hostEntry.Version; Build=[String]$hostEntry.Build; Uid=[String]$hostEntry.Uid; VCenterFqdn=$VCenterFqdn
             })
         }
     }
     Write-LogMessage -Type INFO -Message "Hardware inventory [$VCenterFqdn/$Section]: reused=$reused; pending=$($pending.Count)."
-    if ($pending.Count -eq 0) { return }
+    $remainingCount = $pending.Count + $unidentified
+    if ($remainingCount -eq 0) { return }
     if ($supervised -and $setting.Mode -eq 'Automatic' -and $Section -eq 'Platform') {
-        if (@($pending | Where-Object { [String]::IsNullOrWhiteSpace($_.Id) }).Count -gt 0) { throw [IO.InvalidDataException]::new('Hardware collection requires a stable ID for every host.') }
+        if ($unidentified -gt 0) { throw [IO.InvalidDataException]::new('Hardware collection requires a stable ID for every host.') }
         Initialize-VcfUpgradePrecheckHostPlatformInventory -Context $Context -HostEntry $pending.ToArray() -VCenterFqdn $VCenterFqdn
         return
     }
-    if ($setting.Mode -eq 'Automatic' -and -not $supervised -and ($Context.EsxHostHardwareDetailCache.Count + $pending.Count) -lt 64) { return }
+    if ($setting.Mode -eq 'Automatic' -and -not $supervised -and ($Context.EsxHostHardwareDetailCache.Count + $remainingCount) -lt 64) { return }
+    if ($unidentified -gt 0) { throw [IO.InvalidDataException]::new('Isolated hardware collection requires a stable ID for every host.') }
     if ($IoEsxVersion) {
         $hostById = @{}
         foreach ($hostEntry in $VMHost) { $hostById[[String]$hostEntry.Id] = $hostEntry }
@@ -310,7 +307,6 @@ function Initialize-VcfUpgradePrecheckHostHardwareCache {
         return
     }
     if ('VcfUpgradePrecheck.Runtime.TimeoutCleanup' -as [Type]) { [VcfUpgradePrecheck.Runtime.TimeoutCleanup]::ThrowIfPending() }
-    if (@($pending | Where-Object { [String]::IsNullOrWhiteSpace($_.Id) }).Count -gt 0) { throw [IO.InvalidDataException]::new('Isolated hardware collection requires a stable ID for every host.') }
     $credential = Get-VcfUpgradePrecheckVCenterCollectionCredential -Context $Context -Fqdn $VCenterFqdn
     $request = [PSCustomObject]@{
         ModulePath = Get-VcfUpgradePrecheckModuleManifestPath; VCenterFqdn = $VCenterFqdn; Credential = $credential
@@ -384,8 +380,7 @@ function Get-VcfUpgradePrecheckHostHardwareSection {
         }
     }
     if ($IncludeVsanUsage) { $null = Get-VcfUpgradePrecheckHostVsanUsageInventory -Context $Context -VMHost $activeHost }
-    $key = "$VCenterFqdn|$($VMHost.Name)"
-    if ($Section -ne 'Devices') { $key = "$key|$Section" }
-    $Context.EsxHostHardwareDetailCache[$key] = [PSCustomObject]@{HardwareInventoryCommitted=$true}
+    $key = Get-VcfUpgradePrecheckHardwareCacheKey -Section $Section -Server $VCenterFqdn -VMHost $VMHost
+    if ($key) { $Context.EsxHostHardwareDetailCache[$key] = [PSCustomObject]@{HardwareInventoryCommitted=$true} }
     return [PSCustomObject]@{HostName=[String]$VMHost.Name;Section=$Section}
 }

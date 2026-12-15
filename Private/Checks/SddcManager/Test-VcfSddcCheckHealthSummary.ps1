@@ -239,24 +239,33 @@ function Get-VcfUpgradePrecheckHealthSummarySubTaskList {
         .PARAMETER Connection
         The connected SDDC Manager server, when available.
 
+        .PARAMETER Coverage
+        Optional state that records whether a nonempty list of readable categories was returned.
+
         .PARAMETER RequestTimeoutSeconds
         Maximum wall-clock time for the task request.
 
         .OUTPUTS
-        [PSObject[]] the task's SubTasks (each with Name/Status/Errors), or an empty array.
+        [PSObject[]] Readable sub-tasks, or an empty array.
     #>
 
     [CmdletBinding()]
     [OutputType([Object[]])]
     Param (
         [Parameter(Mandatory = $false)] [AllowNull()] [PSObject]$Connection = $null,
+        [Parameter()] [Hashtable]$Coverage,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Id,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 600)] [Int]$RequestTimeoutSeconds = 120
     )
 
+    if ($null -ne $Coverage) { $Coverage.Complete = $false }
     try {
         $task = Invoke-VcfUpgradePrecheckHealthSummaryRequest -Operation Task -Id $Id -Connection $Connection -TimeoutSeconds $RequestTimeoutSeconds
-        return @($task.SubTasks | Where-Object { $_ })
+        $items = $task.SubTasks
+        if ($items -isnot [Collections.IList] -or $items.Count -eq 0) { return @() }
+        $rows = @($items | Where-Object { $_.Name -is [String] -and -not [String]::IsNullOrWhiteSpace($_.Name) })
+        if ($null -ne $Coverage) { $Coverage.Complete = $rows.Count -eq $items.Count }
+        return $rows
     } catch {
         return @()
     }
@@ -280,8 +289,8 @@ function Get-VcfUpgradePrecheckHealthSummarySubTaskRowStatus {
         [Parameter(Mandatory = $false)] [AllowNull()] [AllowEmptyString()] [String]$Status
     )
 
-    if ($Status -match 'FAIL') { return 'Fail' }
-    if ($Status -match 'SUCCE|COMPLET') { return 'Pass' }
+    if ($Status -match '^\s*(FAIL(?:ED)?|COMPLETED[ _]WITH[ _]FAILURE)\s*$') { return 'Fail' }
+    if ($Status -match '^\s*(SUCCESS(?:FUL)?|SUCCEEDED|COMPLETED(?:[ _]WITH[ _]SUCCESS)?)\s*$') { return 'Pass' }
     return 'Warning'
 }
 function Get-VcfUpgradePrecheckHealthSummarySubTaskSignature {
@@ -559,7 +568,8 @@ function Wait-VcfUpgradePrecheckHealthSummaryTask {
     )
 
     $status = [String]$task.Status
-    $subTasks = Get-VcfUpgradePrecheckHealthSummarySubTaskList -Id $task.Id -Connection $Context.SddcManagerConnection -RequestTimeoutSeconds $RequestTimeoutSeconds
+    $categoryCoverage = @{ Complete = $false }
+    $subTasks = @(Get-VcfUpgradePrecheckHealthSummarySubTaskList -Id $task.Id -Connection $Context.SddcManagerConnection -Coverage $categoryCoverage -RequestTimeoutSeconds $RequestTimeoutSeconds)
     Write-VcfUpgradePrecheckHealthSummarySubTaskLog -SubTasks $subTasks
     Write-VcfUpgradePrecheckHealthSummaryProgress -Context $Context -Attempt 0 -MaxAttempts $MaxPollAttempts -Status $status -StartedAt $startedAt -SubTasks $subTasks
 
@@ -574,13 +584,14 @@ function Wait-VcfUpgradePrecheckHealthSummaryTask {
     while (([String]::IsNullOrWhiteSpace($status) -or $status -match 'IN[\s_]?PROGRESS|PENDING') -and $attempt -lt $MaxPollAttempts -and $stallCount -lt $StallPollThreshold -and ($attempt -eq 0 -or (Get-Date) -lt $Deadline)) {
         $task = Invoke-VcfUpgradePrecheckHealthSummaryRequest -Operation Status -Id $task.Id -Connection $Context.SddcManagerConnection -TimeoutSeconds $RequestTimeoutSeconds
         $status = [String]$task.Status
-        $subTasks = Get-VcfUpgradePrecheckHealthSummarySubTaskList -Id $task.Id -Connection $Context.SddcManagerConnection -RequestTimeoutSeconds $RequestTimeoutSeconds
+        $currentSubTasks = @(Get-VcfUpgradePrecheckHealthSummarySubTaskList -Id $task.Id -Connection $Context.SddcManagerConnection -Coverage $categoryCoverage -RequestTimeoutSeconds $RequestTimeoutSeconds)
+        if ($currentSubTasks.Count -gt 0) { $subTasks = $currentSubTasks }
         Write-VcfUpgradePrecheckHealthSummarySubTaskLog -SubTasks $subTasks
         $attempt++
         Write-VcfUpgradePrecheckHealthSummaryProgress -Context $Context -Attempt $attempt -MaxAttempts $MaxPollAttempts -Status $status -StartedAt $startedAt -SubTasks $subTasks
 
         $subTaskSignature = Get-VcfUpgradePrecheckHealthSummarySubTaskSignature -SubTasks $subTasks
-        $hasNonTerminalSubTask = @($subTasks | Where-Object { $_ -and $_.Status -notmatch 'SUCCE|COMPLET|FAIL' }).Count -gt 0
+        $hasNonTerminalSubTask = @($currentSubTasks | Where-Object { $_.Status -match '^\s*(IN[ _]?PROGRESS|PENDING|QUEUED)\s*$' }).Count -gt 0
         if ([String]::IsNullOrEmpty($subTaskSignature) -or -not $hasNonTerminalSubTask) {
             $stallCount = 0
         } elseif ($subTaskSignature -eq $previousSubTaskSignature) {
@@ -597,7 +608,8 @@ function Wait-VcfUpgradePrecheckHealthSummaryTask {
     }
 
     return [PSCustomObject]@{
-        Task = $task; SubTasks = @($subTasks); Attempt = $attempt; StallCount = $stallCount
+        Task = $task; SubTasks = $subTasks; CategoryCoverageComplete = $categoryCoverage.Complete
+        Attempt = $attempt; StallCount = $stallCount
         DeadlineReached = $Deadline -ne [DateTime]::MaxValue -and (Get-Date) -ge $Deadline
         MaxPollAttempts = $MaxPollAttempts; StallPollThreshold = $StallPollThreshold
     }
@@ -654,7 +666,7 @@ function New-VcfUpgradePrecheckHealthSummaryResult {
                 } else { $null }
             }
         })
-    $failedSubTaskNames = @($subTasks | Where-Object { $_ -and $_.Status -match 'FAIL' } | ForEach-Object { $_.Name })
+    $failedSubTaskNames = @($subTaskRows | Where-Object Status -eq 'Fail' | ForEach-Object { $_.SubTask })
     $elapsedSeconds = [Int][Math]::Round(((Get-Date) - $startedAt).TotalSeconds)
     Write-LogMessage -Type DEBUG -Message "Health-summary task `"$($task.Id)`" polling ended after $attempt/$MaxPollAttempts attempt(s) and $elapsedSeconds second(s) with status `"$status`"."
 
@@ -694,12 +706,13 @@ function New-VcfUpgradePrecheckHealthSummaryResult {
             -Rows $subTaskRows -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
     }
 
-    if ($status -match 'COMPLETED_WITH_SUCCESS|SUCCESS' -and $failedSubTaskNames.Count -eq 0) {
-        $incompleteNames = @($subTasks | Where-Object { $_ -and $_.Status -notmatch 'SUCCE|COMPLET|FAIL' } | ForEach-Object { $_.Name })
-        if ($incompleteNames.Count -gt 0) {
+    if ($status -in 'COMPLETED_WITH_SUCCESS', 'SUCCESS', 'SUCCESSFUL' -and $failedSubTaskNames.Count -eq 0) {
+        $incompleteNames = @($subTaskRows | Where-Object Status -eq 'Warning' | ForEach-Object { $_.SubTask })
+        if ($subTaskRows.Count -eq 0 -or $PollState.CategoryCoverageComplete -eq $false -or $incompleteNames.Count -gt 0) {
+            $detail = "Health-summary task $($task.Id) completed with status `"$status`", but sub-task status is incomplete."
+            if ($incompleteNames.Count -gt 0) { $detail = "Health-summary collection completed, but sub-task status is incomplete: $($incompleteNames -join ', ')." }
             return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Warning `
-                -TargetComponent $Context.SddcManagerFqdn `
-                -Detail "Health-summary collection completed, but sub-task status is incomplete: $($incompleteNames -join ', ')." `
+                -TargetComponent $Context.SddcManagerFqdn -Detail $detail `
                 -Remediation (Get-VcfUpgradePrecheckRemediation -CatalogEntry (Get-VcfUpgradePrecheckCatalog)[$checkId] -EnvironmentType ([String]$Context.Mode)) `
                 -Rows $subTaskRows -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
         }

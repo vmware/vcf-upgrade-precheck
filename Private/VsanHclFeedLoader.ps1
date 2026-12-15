@@ -595,7 +595,20 @@ function Read-VcfUpgradePrecheckVsanHclFeed {
                 Write-LogMessage -Type DEBUG -Message "vSAN HCL feed load ($category): kept $($targets[$kind].Count - $keptBefore) of $($categoryElement.GetArrayLength()) entries in $($categoryTimer.ElapsedMilliseconds) ms."
             }
             Write-VcfUpgradePrecheckVsanHclHeapDebug -Stage 'after entry extraction'
+            $declaredReleases = [System.Text.Json.JsonElement]::new()
+            $coveredFamilies = $null
+            if ($root.TryGetProperty('supportedReleases', [Ref]$declaredReleases)) {
+                $coveredFamilies = @(if ($declaredReleases.ValueKind -eq 'Array') {
+                    foreach ($release in $declaredReleases.EnumerateArray()) {
+                        if ($release.ValueKind -ne 'String') { continue }
+                        $name = $release.GetString()
+                        if ($releaseSet.Contains($name)) { ($name -split ' ')[1] }
+                    }
+                })
+                $coveredFamilies = @($coveredFamilies | Select-Object -Unique)
+            }
             $feed = [PSCustomObject]@{
+                CoveredEsxFamilies = $coveredFamilies
                 Controllers     = $targets['Controller'].ToArray()
                 Drives          = $targets['Drive'].ToArray()
                 Links           = [PSCustomObject]$links
@@ -786,7 +799,7 @@ function Get-VcfUpgradePrecheckVsanHclFeedData {
             }
         }
         if ($null -eq $feed) {
-            $feed = [PSCustomObject]@{ Controllers = @(); Drives = @(); Links = [PSCustomObject]@{}; JsonUpdatedTime = $null; TotalCount = 0; RetrievedAt = $null }
+            $feed = [PSCustomObject]@{ CoveredEsxFamilies = @(); Controllers = @(); Drives = @(); Links = [PSCustomObject]@{}; JsonUpdatedTime = $null; TotalCount = 0; RetrievedAt = $null }
         }
         $Script:VcfUpgradePrecheckVsanHclFeedCache = $feed
     }

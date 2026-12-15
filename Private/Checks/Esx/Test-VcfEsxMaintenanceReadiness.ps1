@@ -854,6 +854,45 @@ function Resolve-VcfUpgradePrecheckVsanEvacuationObjectContext {
         $rowItem.Detail.groups = $groups
     }
 }
+function Set-VcfUpgradePrecheckVsanFullMigrationPlan {
+
+    <#
+        .SYNOPSIS
+        Retains a successful full-migration plan with complete headroom evidence.
+        .DESCRIPTION
+        Stores only the capacity fields required by vSAN Resync Headroom.
+        .PARAMETER Cache
+        Run-scoped plan cache.
+        .PARAMETER Key
+        vCenter, cluster, and host identity.
+        .PARAMETER Plan
+        A PowerCLI Full evacuation plan whose maintenance verdict was verified.
+        .EXAMPLE
+        Set-VcfUpgradePrecheckVsanFullMigrationPlan -Cache $cache -Key 'vc.example.com|domain-c1|host-1' -Plan $plan
+        .NOTES
+        Optional extra space may be absent. The headroom reader still verifies current host state.
+    #>
+
+    [CmdletBinding()]
+    Param (
+        [Parameter(Mandatory = $true)] [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]$Cache,
+        [Parameter(Mandatory = $true)] [String]$Key,
+        [Parameter(Mandatory = $true)] [PSObject]$Plan
+    )
+
+    $capacity = @($Plan.DataToSyncGB, $Plan.FreeCapacityGB, $Plan.TotalCapacityGB)
+    foreach ($value in $capacity) {
+        if ($null -eq $value -or $value -isnot [ValueType] -or $value -is [Bool]) { return }
+        $number = 0.0
+        if (-not [Double]::TryParse([String]$value, [Ref]$number) -or -not [Double]::IsFinite($number) -or $number -lt 0) { return }
+    }
+    if ($Plan.TotalCapacityGB -le 0) { return }
+    $Cache[$Key] = @{
+        CollectedAt = [DateTime]::UtcNow
+        Plan = $Plan | Select-Object @{ n = 'HostName'; e = { '' } }, @{ n = 'HostId'; e = { '' } },
+            EvacuationSuccess, DataToSyncGB, FreeCapacityGB, TotalCapacityGB, ExtraSpaceNeededGB
+    }
+}
 function Get-VcfUpgradePrecheckVsanEvacuationHostFinding {
     <#
         .SYNOPSIS
@@ -864,6 +903,8 @@ function Get-VcfUpgradePrecheckVsanEvacuationHostFinding {
         report Fail. Proven capacity or accessibility failures fail; compliance loss warns.
         .PARAMETER ClusterStates
         Optional invocation-scoped map of cluster IDs to verified vSAN state.
+        .PARAMETER FullMigrationPlanCache
+        Optional store for verified scalar full-migration evidence used by vSAN Resync Headroom.
         .PARAMETER Server
         Owning vCenter endpoint.
         .PARAMETER VMHost
@@ -878,6 +919,7 @@ function Get-VcfUpgradePrecheckVsanEvacuationHostFinding {
     [OutputType([Object[]])]
     Param (
         [Parameter()] [Hashtable]$ClusterStates,
+        [Parameter()] [AllowNull()] [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]$FullMigrationPlanCache,
         [Parameter(Mandatory = $true)] [String]$Server,
         [Parameter(Mandatory = $true)] [PSObject]$VMHost
     )
@@ -928,6 +970,12 @@ function Get-VcfUpgradePrecheckVsanEvacuationHostFinding {
             $knownFailure = ($plan.EvacuationSuccess -is [Bool] -and -not $plan.EvacuationSuccess) -or
                 ($plan.FailedDueToInaccessibleObject -is [Bool] -and $plan.FailedDueToInaccessibleObject) -or $inaccessible.Count -gt 0 -or
                 ($spaceReported -and $validSpace -and $extraSpace -gt 0)
+            if ($null -ne $FullMigrationPlanCache -and $mode -ceq 'Full' -and $invalidFields.Count -eq 0 -and -not $knownFailure) {
+                $planKey = Get-VcfUpgradePrecheckVsanFullMigrationPlanKey -ClusterId ([String]$parent.Value) -Server $Server -VMHost $VMHost
+                if ($planKey) {
+                    Set-VcfUpgradePrecheckVsanFullMigrationPlan -Cache $FullMigrationPlanCache -Key $planKey -Plan $plan
+                }
+            }
             if ($knownFailure) {
                 $status = 'Fail'
                 $detail = "vSAN $modeLabel explicitly reports an evacuation capacity/accessibility failure."
@@ -1062,7 +1110,7 @@ function Get-VcfUpgradePrecheckEsxMaintenanceComputeFinding {
     $targets = @{}
     $findings = @{}
     foreach ($entry in $VMHost) {
-        if (-not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -VMHost $entry)) { continue }
+        if (-not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $Server -VMHost $entry)) { continue }
         if ($entry.ConnectionState -eq 'Maintenance' -or $entry.ExtensionData.Runtime.InMaintenanceMode -eq $true) { continue }
         $parent = $entry.ExtensionData.Parent
         if ($null -eq $parent) { $parent = $entry.Parent.ExtensionData.MoRef }
@@ -1143,8 +1191,8 @@ function Get-VcfUpgradePrecheckEsxMaintenanceHostFinding {
         [Parameter(Mandatory = $true)] [PSObject]$VMHost
     )
 
-    if (-not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -VMHost $VMHost)) {
-        return @([PSCustomObject]@{ Status = 'Skipped'; Object = $VMHost.Name; FaultType = ''; Detail = (Get-VcfUpgradePrecheckHostNotAssessedDetail -Context $Context -VMHost $VMHost) })
+    if (-not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $Server -VMHost $VMHost)) {
+        return @([PSCustomObject]@{ Status = 'Skipped'; Object = $VMHost.Name; FaultType = ''; Detail = (Get-VcfUpgradePrecheckHostNotAssessedDetail -Context $Context -Server $Server -VMHost $VMHost) })
     }
     if ($VMHost.ConnectionState -eq 'Maintenance' -or $VMHost.ExtensionData.Runtime.InMaintenanceMode -eq $true) {
         return @([PSCustomObject]@{ Status = 'Warning'; Object = $VMHost.Name; FaultType = ''; Detail = 'Host is already in maintenance mode; evacuation was not simulated.' })
@@ -1172,6 +1220,9 @@ function Get-VcfUpgradePrecheckEsxMaintenanceHostFinding {
     if ($null -ne $CollectionState) {
         $vsanLock = $CollectionState.VsanLock
         $vsanParameters.ClusterStates = $CollectionState.ClusterStates
+        if ($null -ne $CollectionState.FullMigrationPlanCache) {
+            $vsanParameters.FullMigrationPlanCache = $CollectionState.FullMigrationPlanCache
+        }
     }
     $timer.Restart()
     try {
@@ -1229,7 +1280,7 @@ function Get-VcfUpgradePrecheckEsxMaintenanceHostRow {
     } catch {
         $findings = @([PSCustomObject]@{ Status = 'Error'; Object = $vmHost.Name; FaultType = ''; Detail = $_.Exception.Message })
     }
-    if (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -VMHost $vmHost) {
+    if (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $Server -VMHost $vmHost) {
         $configurationParameters = @{}
         if ($null -ne $CollectionState -and $CollectionState.ContainsKey('HostConfiguration')) { $configurationParameters.Snapshot = $CollectionState.HostConfiguration }
         $findings += @(Get-VcfUpgradePrecheckEsxHostConfigurationFinding -IncludeHostnameSyntax:($Context.Mode -eq 'VCF9') -Server $Server -VMHost $vmHost @configurationParameters)
@@ -1330,6 +1381,9 @@ function Test-VcfEsxMaintenanceReadiness {
                 HostConfiguration = Get-VcfUpgradePrecheckEsxHostConfigurationSnapshot -Server $server -VMHost $hosts
                 VsanLock = [Object]::new()
             }
+            if ('vsan_resync_headroom' -in $Context.RunCheckIds) {
+                $collectionState.FullMigrationPlanCache = $Context.VsanFullMigrationPlanCache
+            }
             $collectionState.ComputeFindings = Get-VcfUpgradePrecheckEsxMaintenanceComputeFinding -Context $Context -Server $server -VMHost $hosts -MaxConcurrentHosts $MaxConcurrentHosts
             $workItems = @(for ($index = 0; $index -lt $hosts.Count; $index++) {
                 [PSCustomObject]@{ Index = $index; VMHost = $hosts[$index] }
@@ -1352,9 +1406,12 @@ function Test-VcfEsxMaintenanceReadiness {
             Resolve-VcfUpgradePrecheckEsxMaintenanceObjectName -Row @($rows) -Server $server
             Resolve-VcfUpgradePrecheckVsanEvacuationObjectContext -Row @($rows) -Server $server -VMHost $hosts
             $states = @($rows | ForEach-Object Status)
-            $status = if ('Fail' -in $states) { 'Fail' } elseif ('Warning' -in $states) { 'Warning' } elseif ($states.Count -gt 0 -and @($states | Where-Object { $_ -ne 'Skipped' }).Count -eq 0) { 'Skipped' } else { 'Pass' }
+            $status = Resolve-VcfUpgradePrecheckEvidenceStatus -Status $states
             $detail = "$($hosts.Count) $(if ($hosts.Count -eq 1) { 'host' } else { 'hosts' }) checked. Expand a cluster to review host readiness and evacuation findings."
-        } catch { $status = 'Error'; $detail = $_.Exception.Message }
+        } catch {
+            $status = Resolve-VcfUpgradePrecheckEvidenceStatus -Status (@($rows | ForEach-Object Status) + 'Error')
+            $detail = $_.Exception.Message
+        }
         [PSCustomObject]@{ VCenterFqdn = $server; Status = $status; Detail = $detail; Rows = @($rows | Sort-Object -Property Cluster, Object, Host -Stable); StartedAt = $iterationStartedAt; CompletedAt = Get-Date }
     }
     return New-VcfUpgradePrecheckPerDomainResult -Context $Context -PerVCenterOutcome @($outcomes) -CheckId $checkId -Area ESX `

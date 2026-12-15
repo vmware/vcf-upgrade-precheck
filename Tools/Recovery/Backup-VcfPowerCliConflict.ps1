@@ -31,7 +31,7 @@
     .SYNOPSIS
     Moves conflicting VMware PowerCLI 13.3 module folders out of the PowerShell module search path.
     .DESCRIPTION
-    Run in a fresh PowerShell 7 window after closing PreCheck and other PowerCLI sessions.
+    Run in a fresh PowerShell 7 window after closing VCF Upgrade PreCheck and other PowerCLI sessions.
     The script summarizes moves by module search directory and asks before moving folders.
     Each backup is placed beside its original module search directory on the same drive.
     Folders that contain multiple versions or use filesystem links require manual review.
@@ -133,7 +133,7 @@ $assertModulesUnloaded = {
     })
     if ($loadedConflicts.Count -gt 0) {
         $quotedScript = $PSCommandPath -replace "['\u2018\u2019\u201A\u201B]", '$0$0'
-        Write-Host 'Close PreCheck and all PowerCLI windows. In a new PowerShell 7 window, run the command below. On Windows, use Run as administrator for system-wide modules.'
+        Write-Host 'Close VCF Upgrade PreCheck and all PowerCLI windows. In a new PowerShell 7 window, run the command below. On Windows, use Run as administrator for system-wide modules.'
         Write-Host "pwsh -NoProfile -File '$quotedScript'"
         $message = @(
             'This PowerShell session has already loaded modules from folders that need to be backed up.'

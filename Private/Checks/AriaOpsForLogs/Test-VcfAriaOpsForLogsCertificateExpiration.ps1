@@ -91,11 +91,12 @@ function Test-VcfAriaOpsForLogsCertificateExpiration {
         -Evaluate {
             param($Target, $QueryResult, $ResultParameters)
             $certificate = $QueryResult
+            $verifyExpiry = "On $($Target.Fqdn), open Configuration > SSL and verify the installed certificate and its expiry. Restore access to the certificate details and rerun the check before replacing it."
 
             if (-not $certificate) {
                 New-VcfUpgradePrecheckResult @ResultParameters -Status Fail `
                     -Detail "No certificate information was returned by $component." `
-                    -CompletedAt (Get-Date)
+                    -Remediation $verifyExpiry -CompletedAt (Get-Date)
                 return
             }
 
@@ -103,10 +104,12 @@ function Test-VcfAriaOpsForLogsCertificateExpiration {
             $expiresRaw = $certificate.validityPeriod.until
 
             $expiryDate = ConvertTo-VcfUpgradePrecheckParsedExpiryDate -Value $expiresRaw
+            $remediationParams = @{}
 
             if ($null -eq $expiryDate) {
                 $row = [PSCustomObject]@{ CommonName = $commonName; ExpiryDate = $expiresRaw; DaysRemaining = 'Unknown'; Status = 'Fail' }
                 $status = 'Fail'
+                $remediationParams.Remediation = $verifyExpiry
                 $detail = "$commonName`: unparseable expiration date `"$expiresRaw`""
             } else {
                 $daysRemaining = [Math]::Floor(($expiryDate - $now).TotalDays)
@@ -123,7 +126,7 @@ function Test-VcfAriaOpsForLogsCertificateExpiration {
                 $row = [PSCustomObject]@{ CommonName = $commonName; ExpiryDate = $expiryDate; DaysRemaining = [Math]::Max(0, $daysRemaining); Status = $status }
             }
 
-            New-VcfUpgradePrecheckResult @ResultParameters -Status $status `
+            New-VcfUpgradePrecheckResult @ResultParameters @remediationParams -Status $status `
                 -Detail $detail -Rows @($row) `
                 -CompletedAt (Get-Date)
         }

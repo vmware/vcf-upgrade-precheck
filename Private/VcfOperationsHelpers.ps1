@@ -74,7 +74,9 @@ function Connect-VcfUpgradePrecheckVcfOperations {
         throw [System.ArgumentException]::new('VCF Operations username must contain a user and, when qualified, an auth source.')
     }
 
-    return Connect-VcfOpsServer -Server $Fqdn -User $bareUser -Password $Credential.Password -AuthSource $authSource -IgnoreInvalidCertificate:$AllowInsecureTls.IsPresent -ErrorAction Stop
+    return Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "VCF Operations login at $Fqdn" -Request {
+        Connect-VcfOpsServer -Server $Fqdn -User $bareUser -Password $Credential.Password -AuthSource $authSource -IgnoreInvalidCertificate:$AllowInsecureTls.IsPresent -ErrorAction Stop
+    }
 }
 function Get-VcfUpgradePrecheckVcfOperationsVersion {
     <#

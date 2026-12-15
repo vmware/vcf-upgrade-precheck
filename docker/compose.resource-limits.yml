@@ -1,0 +1,5 @@
+services:
+  vcf-upgrade-precheck:
+    cpus: ${VCF_UPGRADE_PRECHECK_CPUS:?Set the CPU allocation for your scan workload}
+    mem_limit: ${VCF_UPGRADE_PRECHECK_MEMORY:?Set the memory limit for your scan workload}
+    pids_limit: ${VCF_UPGRADE_PRECHECK_PIDS:?Set the process limit for your scan workload}

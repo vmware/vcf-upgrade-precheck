@@ -71,12 +71,15 @@ function Test-VcfSddcCertificateExpiration {
 
     try {
         $requestParameters = Get-VcfUpgradePrecheckSddcManagerRequestParameter -Context $Context
-        $domains = @((Invoke-VcfGetDomains -Type MANAGEMENT @requestParameters).Elements | Where-Object { $_ })
+        $domainPage = Invoke-VcfGetDomains -Type MANAGEMENT @requestParameters
+        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $domainPage -AllowEmpty
+        $domains = @($domainPage.Elements)
         if ($domains.Count -ne 1 -or [String]::IsNullOrWhiteSpace($domains[0].Id)) {
             throw [System.InvalidOperationException]::new('Expected one management domain with an ID.')
         }
-        $certificates = @((Invoke-VcfGetCertificatesByDomain -id $domains[0].Id @requestParameters).Elements |
-            Where-Object { $_ -and $_.ResourceType -eq 'SDDC_MANAGER' })
+        $certificatePage = Invoke-VcfGetCertificatesByDomain -id $domains[0].Id @requestParameters
+        if ($certificatePage.Elements -isnot [Collections.IList]) { throw [IO.InvalidDataException]::new('Certificate inventory is unavailable.') }
+        $certificates = @($certificatePage.Elements | Where-Object ResourceType -eq 'SDDC_MANAGER')
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail -TargetComponent $target `
             -Exception "Could not retrieve SDDC Manager certificates: $($_.Exception.Message)" `
@@ -93,6 +96,16 @@ function Test-VcfSddcCertificateExpiration {
     $rows = [System.Collections.Generic.List[PSCustomObject]]::new()
     $findings = [System.Collections.Generic.List[String]]::new()
     $status = 'Pass'
+    try {
+        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $certificatePage
+    } catch {
+        $status = 'Fail'
+        $findings.Add('The management domain certificate inventory is incomplete.')
+    }
+    if (@($certificatePage.Elements | Where-Object { $null -ne $_ -and [String]::IsNullOrWhiteSpace([String]$_.ResourceType) }).Count -gt 0) {
+        $status = 'Fail'
+        $findings.Add('One or more certificate records omit the resource type.')
+    }
 
     foreach ($certificate in $certificates) {
         $expiryDate = ConvertTo-VcfUpgradePrecheckParsedExpiryDate -Value ([String]$certificate.NotAfter)

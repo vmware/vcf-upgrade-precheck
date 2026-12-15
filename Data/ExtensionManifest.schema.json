@@ -20,7 +20,7 @@
     },
     "extensionApiVersion": {
       "type": "integer",
-      "const": 1
+      "enum": [1, 2]
     },
     "packageVersion": {
       "type": "string",

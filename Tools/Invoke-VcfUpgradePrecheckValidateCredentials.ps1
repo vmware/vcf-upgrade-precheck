@@ -31,6 +31,7 @@
 
     .DESCRIPTION
     Connects to SDDC Manager to validate provided API credentials and discover deployed workload domains.
+    Verifies the stored SSO credential for every discovered management and workload domain vCenter.
     Reads SDDC Manager and root passwords from stdin for server launches or from the direct-launch environment (`VCF_UPGRADE_PRECHECK_SDDC_PASSWORD`
     and `VCF_UPGRADE_PRECHECK_ROOT_PASSWORD`).
 
@@ -55,9 +56,9 @@
     Outputs a structured JSON payload to stdout detailing validation status, execution phases, and discovered domains:
     - `success`: Boolean indicating overall credential validation success.
     - `error`: Error message string if validation failed at the top level.
-    - `phases`: Array of validation phase results (Network Reachability, SDDC Manager Authentication,
-      Aria Suite Lifecycle Connectivity, Aria Operations/Aria Automation Network Reachability/
-      Authentication per endpoint, ESX Host Connectivity, VMware Tools Status, SDDC Manager Root Authentication).
+    - `phases`: Array of validation phase results (Network Reachability, SDDC Manager Authentication, vCenter SSO Stored Credential per vCenter,
+      Aria Suite Lifecycle Connectivity (with appliance FQDN), Aria Operations/Aria Automation Network Reachability/
+      Authentication per endpoint, ESX Host Reachability for SDDC Manager, VMware Tools Status, SDDC Manager Root Authentication).
     - `domains`: Array of discovered VCF domain names, domain types, vCenter FQDNs, and NSX Manager VIP FQDNs.
 
     Writes audit log entries using `Write-LogMessage` throughout the validation process.
@@ -86,6 +87,7 @@ Param (
 )
 
 . (Join-Path -Path $PSScriptRoot -ChildPath 'Read-VcfUpgradePrecheckLauncherCredentialInput.ps1')
+$browserLaunch = $env:VCF_UPGRADE_PRECHECK_CREDENTIAL_STDIN -ceq '1'
 $launcherSecrets = Read-VcfUpgradePrecheckLauncherCredentialInput -Name @(
     'VCF_UPGRADE_PRECHECK_ARIAAUTOMATION_CREDENTIALS_JSON',
     'VCF_UPGRADE_PRECHECK_ARIAOPSFORLOGS_CREDENTIALS_JSON',
@@ -107,13 +109,15 @@ if (-not [String]::IsNullOrWhiteSpace($envModulePsd1) -and (Test-Path -LiteralPa
 }
 try {
     Import-Module -Name $modulePath -Force -ErrorAction Stop
+    Initialize-VcfUpgradePrecheckLauncherCertificatePolicy -BrowserLaunch:$browserLaunch
 } catch {
-    @{ success = $false; error = "Could not load the VcfUpgradePrecheck module from `"$modulePath`": $($_.Exception.Message)" } | ConvertTo-Json -Compress
+    @{ success = $false; error = "Could not initialize VcfUpgradePrecheck from `"$modulePath`": $($_.Exception.Message)" } | ConvertTo-Json -Compress
     exit 1
 }
 
+$credentialOutputDirectory = ([String]$env:VCF_UPGRADE_PRECHECK_CREDENTIAL_OUTPUT_DIRECTORY).Trim()
 try {
-    Initialize-VcfUpgradePrecheckLogging | Out-Null
+    Initialize-VcfUpgradePrecheckLogging -LogDirectory $credentialOutputDirectory | Out-Null
 } catch {
     # Logging initialization is best-effort when base directory environment variables are unconfigured.
     Write-Verbose "Logging initialization skipped: $($_.Exception.Message)"
@@ -127,14 +131,32 @@ if ([String]::IsNullOrEmpty($sddcPasswordPlainText)) {
 }
 
 $credentialProgressPath = $null
-if (-not [String]::IsNullOrWhiteSpace($env:VcfUpgradePrecheckBaseDirectory)) {
+if ($credentialOutputDirectory) {
+    $credentialProgressPath = Join-Path -Path $credentialOutputDirectory -ChildPath 'validate-credentials-progress.json'
+} elseif (-not [String]::IsNullOrWhiteSpace($env:VcfUpgradePrecheckBaseDirectory)) {
     $credentialProgressPath = Join-Path -Path $env:VcfUpgradePrecheckBaseDirectory.Trim() -ChildPath 'validate-credentials-progress.json'
 }
 
 function Write-CredentialCheckProgress {
+
+    <#
+    .SYNOPSIS
+    Writes credential check progress for the browser.
+    .DESCRIPTION
+    Saves the current phases so the browser can poll for updates during validation.
+    .PARAMETER Phases
+    Current credential check phases.
+    .EXAMPLE
+    Write-CredentialCheckProgress -Phases @(@{ name = 'SDDC Manager Authentication'; status = 'pass' })
+    .NOTES
+    The final JSON response remains authoritative if a progress write fails.
+    #>
+
+    [CmdletBinding()]
     Param (
-        [Parameter(Mandatory = $true)] [Array]$Phases
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [ValidateNotNull()] [Object[]]$Phases
     )
+
     # Best-effort mid-run status for the browser UI to poll; the final stdout JSON stays authoritative.
     if (-not $credentialProgressPath) { return }
     try {
@@ -143,24 +165,51 @@ function Write-CredentialCheckProgress {
         Write-LogMessage -Type DEBUG -Message "Could not write credential check progress file: $($_.Exception.Message)"
     }
 }
-
 function Set-CredentialCheckPhase {
+
+    <#
+    .SYNOPSIS
+    Records a credential check phase and publishes progress.
+    .DESCRIPTION
+    Updates phases by name so a later result can replace an earlier one.
+    .PARAMETER Detail
+    Optional text describing the result.
+    .PARAMETER ErrorMessage
+    Optional explanation of a failed check.
+    .PARAMETER Name
+    Label identifying the phase.
+    .PARAMETER Status
+    Current status of the phase.
+    .EXAMPLE
+    Set-CredentialCheckPhase -Name 'SDDC Manager Authentication' -Status 'pass'
+    .NOTES
+    The phase list also supplies the final JSON response.
+    #>
+
+    [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Mutates an in-memory phase list local to this script''s own run, not external system state - no destructive action for -WhatIf/-Confirm to gate.')]
     Param (
-        [Parameter(Mandatory = $true)] [String]$Name,
-        [Parameter(Mandatory = $true)] [String]$Status,
-        [Parameter(Mandatory = $false)] [String]$ErrorMessage
+        [Parameter(Mandatory = $false)] [String]$Detail,
+        [Parameter(Mandatory = $false)] [String]$ErrorMessage,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Name,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Status
     )
+
     # Updates a phase already in $script:phases in place (e.g. a callback's early "pass" later
     # confirmed or overridden by the caller's own final determination) rather than appending a
     # second entry for the same name - keeps $script:phases the single source of truth so every
     # progress write and the final stdout JSON agree on one entry per phase name.
-    $existingPhase = $script:phases | Where-Object { $_.name -eq $Name } | Select-Object -First 1
-    if ($existingPhase) {
-        $existingPhase.status = $Status
-        $existingPhase.error = $ErrorMessage
+    $phase = $script:phases | Where-Object { $_.name -eq $Name } | Select-Object -First 1
+    if ($null -eq $phase) {
+        $phase = @{ name = $Name }
+        $script:phases += $phase
+    }
+    $phase.status = $Status
+    $phase.error = $ErrorMessage
+    if ($Detail) {
+        $phase.detail = $Detail
     } else {
-        $script:phases += @{ name = $Name; status = $Status; error = $ErrorMessage }
+        $phase.Remove('detail')
     }
     Write-CredentialCheckProgress -Phases $script:phases
 }
@@ -230,6 +279,15 @@ try {
             Write-LogMessage -Type WARNING -Message "Could not retrieve VCF domains for `"$SddcManagerFqdn`": $($_.Exception.Message)"
         }
 
+        $vcenterFqdns = @($domains | ForEach-Object { $_.vcenters } | Where-Object { -not [String]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
+        if ($vcenterFqdns.Count -eq 0) {
+            Set-CredentialCheckPhase -Name "Stored vCenter Credentials ($SddcManagerFqdn)" -Status 'fail' -ErrorMessage 'Could not discover vCenters for stored SSO credential verification. Check the SDDC Manager domain inventory, then rerun.'
+        }
+        foreach ($vcenterFqdn in $vcenterFqdns) {
+            $storedPhase = Invoke-VcfUpgradePrecheckVCenterStoredCredentialProbe -Context $Context -Fqdn $vcenterFqdn
+            Set-CredentialCheckPhase -Name $storedPhase.name -Status $storedPhase.status -ErrorMessage $storedPhase.error
+        }
+
         # Verify Aria Suite Lifecycle TCP connectivity if registered with SDDC Manager.
         try {
             $vrslcmConnection = Get-VcfUpgradePrecheckVrslcmConnection -Context $Context
@@ -238,14 +296,15 @@ try {
             $vrslcmConnection = $null
         }
         if ($vrslcmConnection) {
+            $vrslcmPhaseName = "Aria Suite Lifecycle Connectivity ($($vrslcmConnection.Fqdn))"
             Write-LogMessage -Type INFO -NoNewline -Message "Checking network reachability to Aria Suite Lifecycle `"$($vrslcmConnection.Fqdn)`":443 (up to $ConnectivityTimeoutSeconds second(s))..."
             if (Test-VcfUpgradePrecheckTcpConnectivity -ComputerName $vrslcmConnection.Fqdn -Port 443 -TimeoutSeconds $ConnectivityTimeoutSeconds) {
                 Write-LogMessage -Type INFO -Continuation -Message 'reachable.'
-                $phases += @{ name = 'Aria Suite Lifecycle Connectivity'; status = 'pass'; error = $null }
+                $phases += @{ name = $vrslcmPhaseName; status = 'pass'; error = $null }
             } else {
                 Write-LogMessage -Type WARNING -Continuation -Message 'not reachable.'
                 $phases += @{
-                    name   = 'Aria Suite Lifecycle Connectivity'
+                    name   = $vrslcmPhaseName
                     status = 'fail'
                     error  = "Aria Suite Lifecycle (`"$($vrslcmConnection.Fqdn)`") is not reachable on port 443. Check VPN/network connectivity, firewall rules, and DNS resolution. Aria Suite checks will fail or time out until this is resolved."
                 }
@@ -350,11 +409,18 @@ try {
                     $phases += @{ name = "Aria Automation Network Reachability ($ariaAutomationLabel)"; status = 'pass'; error = $null }
                     $phases += @{ name = "Aria Automation Authentication ($ariaAutomationLabel)"; status = 'pass'; error = $null }
                 } else {
-                    Write-LogMessage -Type WARNING -Message "Authentication failed: Aria Automation `"$ariaAutomationLabel`" - $($ariaAutomationResult.ErrorMessage)"
-
-                    if ($ariaAutomationResult.ErrorMessage -match 'Could not reach.*on port \d+') {
+                    if ((Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $ariaAutomationResult.ErrorMessage) -eq 'ServiceUnavailable') {
+                        Write-LogMessage -Type WARNING -Message $ariaAutomationResult.ErrorMessage
+                        $phases += @{ name = "Aria Automation Network Reachability ($ariaAutomationLabel)"; status = 'pass'; error = $null }
+                        $phases += @{ name = "Aria Automation Authentication ($ariaAutomationLabel)"; status = 'fail'; error = $ariaAutomationResult.ErrorMessage }
+                    } elseif ($ariaAutomationResult.ErrorMessage -match 'Could not reach.*on port \d+') {
                         $phases += @{ name = "Aria Automation Network Reachability ($ariaAutomationLabel)"; status = 'fail'; error = "Aria Automation (`"$ariaAutomationLabel`") is not reachable on port 443. Check VPN/network connectivity, firewall rules, and DNS resolution." }
+                    } elseif ($ariaAutomationResult.ErrorMessage -match '^Failed to connect to Aria Automation ') {
+                        Write-LogMessage -Type WARNING -Message $ariaAutomationResult.ErrorMessage
+                        $phases += @{ name = "Aria Automation Network Reachability ($ariaAutomationLabel)"; status = 'pass'; error = $null }
+                        $phases += @{ name = "Aria Automation Authentication ($ariaAutomationLabel)"; status = 'fail'; error = "Could not connect to Aria Automation at $ariaAutomationLabel. Check network connectivity and the engine log." }
                     } else {
+                        Write-LogMessage -Type WARNING -Message "Authentication failed: Aria Automation `"$ariaAutomationLabel`" - $($ariaAutomationResult.ErrorMessage)"
                         $phases += @{ name = "Aria Automation Network Reachability ($ariaAutomationLabel)"; status = 'pass'; error = $null }
                         $phases += @{ name = "Aria Automation Authentication ($ariaAutomationLabel)"; status = 'fail'; error = "Invalid username or password for Aria Automation (`"$ariaAutomationLabel`"). Verify the credential entered for this endpoint." }
                     }
@@ -534,12 +600,21 @@ try {
                 }
             }
 
-            $ariaComponentByVmName = Get-VcfUpgradePrecheckAriaComponentByVmName -GuestOsEndpointEntries $ariaGuestOsEndpointEntries
             $ariaVCenterFqdns = @($ariaGuestOsEndpointEntries | ForEach-Object { $_.VCenterFqdn } | Where-Object { $_ } | Select-Object -Unique)
             foreach ($ariaVCenterFqdn in $ariaVCenterFqdns) {
                 $ariaVCenterUserEntry = $ariaVCenterCredentialEntries | Where-Object { $_.Fqdn -eq $ariaVCenterFqdn -and $_.CredentialType -eq 'vCenterUser' } | Select-Object -First 1
                 $ariaVCenterRootEntries = @($ariaVCenterCredentialEntries | Where-Object { $_.Fqdn -eq $ariaVCenterFqdn -and $_.CredentialType -eq 'vCenterRoot' })
-                $ariaVmNames = @($ariaGuestOsEndpointEntries | Where-Object { $_.VCenterFqdn -eq $ariaVCenterFqdn } | ForEach-Object { $_.VmNames } | Where-Object { $_ } | Select-Object -Unique)
+                $ariaInventory = @($ariaGuestOsEndpointEntries | Where-Object { $_.VCenterFqdn -eq $ariaVCenterFqdn })
+                $ariaVmNames = @($ariaInventory | ForEach-Object { $_.VmNames } | Where-Object { $_ })
+                $ariaComponentByVmName = Get-VcfUpgradePrecheckAriaComponentByVmName -GuestOsEndpointEntries $ariaInventory
+                $explicitProxyInventory = $true -in $ariaInventory.ExplicitProxyInventory
+                if ($explicitProxyInventory -and ($ariaVmNames | Group-Object | Where-Object Count -gt 1)) {
+                    $phases += @{ name = "Aria Appliance Root Credential ($ariaVCenterFqdn)"; status = 'fail'
+                        error = "An appliance VM name is listed more than once on vCenter `"$ariaVCenterFqdn`" after resolving the management vCenter. Check its VM assignments." }
+                    Write-CredentialCheckProgress -Phases $phases
+                    continue
+                }
+                $ariaVmNames = @($ariaVmNames | Select-Object -Unique)
 
                 if ((-not $ariaVCenterUserEntry -and $ariaVCenterFqdn -ine $Context.ManagementVCenterFqdn) -or $ariaVCenterRootEntries.Count -eq 0 -or $ariaVmNames.Count -eq 0) {
                     Write-LogMessage -Type DEBUG -Message "Skipping upfront Aria appliance root credential validation for vCenter `"$ariaVCenterFqdn`" - vCenter login, root password, or VM name(s) not supplied."
@@ -552,10 +627,12 @@ try {
                         $ariaVCenterCredential = [PSCredential]::new($ariaVCenterUserEntry.Username, $ariaVCenterSecurePassword)
                         $Context.AriaVCenterEndpointCredentials[$ariaVCenterFqdn.ToLowerInvariant()] = $ariaVCenterCredential
                     }
-                    Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $ariaVCenterFqdn -ConnectivityTimeoutSeconds $ConnectivityTimeoutSeconds
+                    Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $ariaVCenterFqdn -ConnectivityTimeoutSeconds $ConnectivityTimeoutSeconds `
+                        -AriaVCenterUsername $ariaVCenterUserEntry.Username -ReauthenticateAriaVCenter:$explicitProxyInventory
                 } catch {
                     Write-LogMessage -Type WARNING -Message "Could not connect to Aria vCenter `"$ariaVCenterFqdn`" for root credential validation: $($_.Exception.Message)"
-                    $phases += @{ name = "Aria Appliance Root Credential ($ariaVCenterFqdn)"; status = 'fail'; error = "Could not connect to vCenter `"$ariaVCenterFqdn`". Verify the vCenter FQDN and login supplied for this Aria integration." }
+                    $phases += @{ name = "Aria Appliance Root Credential ($ariaVCenterFqdn)"; status = 'fail'
+                        error = "Could not connect to vCenter `"$ariaVCenterFqdn`" to check $($ariaVmNames -join ', '). $($_.Exception.Message)" }
                     Write-CredentialCheckProgress -Phases $phases
                     continue
                 }
@@ -580,7 +657,7 @@ try {
                             Param ($ProbeResult, $Completed, $Total)
                             $completedCount = $ariaRootCompletedBeforeBatch + $Completed
                             if ($ProbeResult.Success) {
-                                Write-LogMessage -Type INFO -Message "Authentication successful: $(Get-VcfUpgradePrecheckAriaApplianceLabel -VmName $ProbeResult.VmName -ComponentByVmName $ariaComponentByVmName) as `"root`" via vCenter `"$ariaVCenterFqdn`" ($completedCount/$ariaRootTotalCount complete)."
+                                Write-LogMessage -Type INFO -Message "Authentication successful: $(Get-VcfUpgradePrecheckAriaApplianceLabel -VmName $ProbeResult.VmName -ComponentByVmName $ariaComponentByVmName) as `"$($ProbeResult.UserName)`" via vCenter `"$ariaVCenterFqdn`" ($completedCount/$ariaRootTotalCount complete)."
                             } else {
                                 $probeErrorText = $ProbeResult.ErrorMessage
                                 if ($ProbeResult.ErrorCategory -eq 'TlsConnectionFailed') { $probeErrorText = Get-VcfUpgradePrecheckGuestOpsTlsFailureMessage -Detail $ProbeResult.ErrorMessage }
@@ -618,7 +695,10 @@ try {
         $errorMsg = $_.Exception.Message
         Write-LogMessage -Type ERROR -Message "SDDC Manager credential check failed for `"$SddcManagerFqdn`" as `"$SddcManagerUser`". $errorMsg"
 
-        if ($_.Exception.Data['VcfSddcManagerTlsFailure']) {
+        if ((Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $errorMsg) -eq 'ServiceUnavailable') {
+            Set-CredentialCheckPhase -Name 'Network Reachability' -Status 'pass'
+            Set-CredentialCheckPhase -Name 'SDDC Manager Authentication' -Status 'fail' -ErrorMessage $errorMsg
+        } elseif ($_.Exception.Data['VcfSddcManagerTlsFailure']) {
             Set-CredentialCheckPhase -Name 'SDDC Manager Authentication' -Status 'fail' -ErrorMessage $errorMsg
         } elseif ($errorMsg -match 'Could not reach.*on port \d+') {
             Set-CredentialCheckPhase -Name 'Network Reachability' -Status 'fail' -ErrorMessage 'SDDC Manager is not reachable on port 443. Check VPN/network connectivity, firewall rules, and DNS resolution.'
@@ -646,16 +726,26 @@ try {
         Write-LogMessage -Type INFO -Message "Validating SDDC Manager root account on `"$SddcManagerFqdn`" through VMware Tools..."
         Write-LogMessage -Type INFO -Message "Resolving management domain vCenter and connecting..."
 
+        $toolsError = $null
         try {
             $vcenterFqdn = Get-VcfUpgradePrecheckPrimaryVCenterFqdn -Context $Context
-            Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vcenterFqdn
-            Write-LogMessage -Type DEBUG -Message "Connected to management vCenter `"$vcenterFqdn`"."
+            $failedStoredPhase = $phases | Where-Object { $_.name -eq "vCenter SSO Stored Credential ($vcenterFqdn)" -and $_.status -eq 'fail' } | Select-Object -First 1
+            if ($failedStoredPhase) {
+                $toolsError = 'The management vCenter login could not be verified. Resolve its stored SSO credential check before retrying.'
+                Write-LogMessage -Type WARNING -Message $failedStoredPhase.error
+            } else {
+                Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vcenterFqdn
+                Write-LogMessage -Type DEBUG -Message "Connected to management vCenter `"$vcenterFqdn`"."
 
-            $vcenterVersion = ($global:DefaultVIServers | Where-Object { $_.Name -eq $vcenterFqdn } | Select-Object -First 1).Version
-            Write-LogMessage -Type INFO -Message "vCenter `"$vcenterFqdn`" version: $vcenterVersion."
+                $vcenterVersion = ($global:DefaultVIServers | Where-Object { $_.Name -eq $vcenterFqdn } | Select-Object -First 1).Version
+                Write-LogMessage -Type INFO -Message "vCenter `"$vcenterFqdn`" version: $vcenterVersion."
+            }
         } catch {
             Write-LogMessage -Type ERROR -Message "Failed to resolve/connect to management vCenter: $($_.Exception.Message)"
-            Set-CredentialCheckPhase -Name 'VMware Tools Status' -Status 'fail' -ErrorMessage 'Could not connect to the management vCenter. Verify SDDC Manager connection and management domain configuration.'
+            $toolsError = 'Could not connect to the management vCenter. Verify SDDC Manager connection and management domain configuration.'
+        }
+        if ($toolsError) {
+            Set-CredentialCheckPhase -Name 'VMware Tools Status' -Status 'fail' -ErrorMessage $toolsError
             @{
                 success = $false
                 error   = $null
@@ -668,11 +758,11 @@ try {
         $vmName = ($SddcManagerFqdn -split '\.')[0]
         $esxHostCheck = Test-VcfUpgradePrecheckEsxHostConnectivity -Context $Context -VcenterFqdn $vcenterFqdn -VmName $vmName -Fqdn $SddcManagerFqdn -TimeoutSeconds $ConnectivityTimeoutSeconds
 
-        # Evaluate ESX host reachability if host object resolution succeeded.
         if ($esxHostCheck.Hostname) {
+            $esxPhaseName = "ESX Host Reachability for SDDC Manager ($($esxHostCheck.Hostname))"
             if (-not $esxHostCheck.Success) {
                 Write-LogMessage -Type WARNING -Message "ESX host connectivity check failed: $($esxHostCheck.Error)"
-                Set-CredentialCheckPhase -Name 'ESX Host Connectivity' -Status 'fail' -ErrorMessage $esxHostCheck.Error
+                Set-CredentialCheckPhase -Name $esxPhaseName -Status 'fail' -ErrorMessage $esxHostCheck.Error
                 Set-CredentialCheckPhase -Name 'VMware Tools Status' -Status 'fail' -ErrorMessage 'Could not verify ESX host connectivity. Resolve ESX host issues before retrying.'
                 @{
                     success = $false
@@ -682,8 +772,9 @@ try {
                 } | ConvertTo-Json -Depth 5 -Compress
                 exit 1
             }
-            Write-LogMessage -Type INFO -Message "ESX host `"$($esxHostCheck.Hostname)`" is reachable on required ports."
-            Set-CredentialCheckPhase -Name 'ESX Host Connectivity' -Status 'pass'
+            Write-LogMessage -Type INFO -Message "ESX host `"$($esxHostCheck.Hostname)`" is reachable on TCP port 443."
+            $esxDetail = 'VCF Upgrade PreCheck connected on TCP port 443 for VMware Tools guest operations.'
+            Set-CredentialCheckPhase -Name $esxPhaseName -Status 'pass' -Detail $esxDetail
         }
 
         # OnToolsRunning fires as soon as VMware Tools is confirmed running on the appliance,

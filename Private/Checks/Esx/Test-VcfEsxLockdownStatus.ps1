@@ -51,8 +51,8 @@ function Get-VcfUpgradePrecheckEsxLockdownAccountName {
 
     try {
         $response = Invoke-VcfGetCredentials -ResourceName $Fqdn -AccountType SERVICE -ErrorAction Stop
-        $records = @($response.Elements | Where-Object { $null -ne $_ })
-        if ($records.Count -ne 1 -or [String]::IsNullOrWhiteSpace([String]$records[0].Username)) {
+        $records = @(Get-VcfUpgradePrecheckCredentialInventoryRecord -Page $response -MaximumRecords 1)
+        if ($records.Count -ne 1) {
             throw [System.InvalidOperationException]::new('Service-account identity is missing or ambiguous.')
         }
         return [String]$records[0].Username
@@ -86,15 +86,16 @@ function ConvertTo-VcfUpgradePrecheckLockdownClusterRow {
     foreach ($group in $ClusterGroup) {
         $hosts = @($group.Group)
         $states = @($hosts | ForEach-Object { "$($_.Status)|$($_.ServiceAccount)" } | Select-Object -Unique)
-        if ($states.Count -eq 1) {
+        if ($hosts.Count -gt 1 -and $states.Count -eq 1 -and 'Error' -notin $hosts.Result) {
             $count = $hosts.Count
             $rows.Add([PSCustomObject]@{
-                Cluster = $group.Name
+                Cluster = $hosts[0].Cluster
+                ClusterId = $hosts[0].ClusterId
                 Hostname = "All $count host$(if ($count -ne 1) { 's' }) in the cluster have an identical lockdown mode"
-                Status = $hosts[0].Status; ServiceAccount = $hosts[0].ServiceAccount; Result = $hosts[0].Result
+                HostId = $null; Status = $hosts[0].Status; ServiceAccount = $hosts[0].ServiceAccount; Result = $hosts[0].Result; Detail = ''
             })
         } else {
-            foreach ($hostFinding in @($hosts | Sort-Object Hostname)) { $rows.Add($hostFinding) }
+            foreach ($hostFinding in @($hosts | Sort-Object Hostname | Select-Object Cluster, ClusterId, Hostname, HostId, Status, ServiceAccount, Result, Detail)) { $rows.Add($hostFinding) }
         }
     }
     return @($rows | Sort-Object Cluster)
@@ -119,7 +120,7 @@ function Get-VcfUpgradePrecheckEsxLockdownExceptionEvidence {
         .EXAMPLE
         Get-VcfUpgradePrecheckEsxLockdownExceptionEvidence -Context $context -Hosts $hosts -MaxConcurrentHosts 10 -Server 'vc.example.com'
         .NOTES
-        Returns only account-name and exception-user maps; no account secrets.
+        Returns per-inventory-item account and exception-user evidence, including read errors.
     #>
 
     [CmdletBinding()]
@@ -132,21 +133,34 @@ function Get-VcfUpgradePrecheckEsxLockdownExceptionEvidence {
         [Parameter(Mandatory = $true)] [String]$Server
     )
 
-    $accountsByHost = @{}
-    $exceptionsByHost = @{}
+    $evidence = @{}
     $items = [System.Collections.Generic.List[Object]]::new()
-    foreach ($vmHost in $hosts) {
-        if (-not $IsVSphere -and $vmHost.ExtensionData.Config.LockdownMode -in @('lockdownNormal', 'lockdownStrict')) {
-            $accountsByHost[$vmHost.Name] = Get-VcfUpgradePrecheckEsxLockdownAccountName -Fqdn $vmHost.Name
-            $items.Add([PSCustomObject]@{ Index = $items.Count; VMHost = $vmHost })
+    for ($index = 0; $index -lt $Hosts.Count; $index++) {
+        $vmHost = $Hosts[$index]
+        $item = [PSCustomObject]@{ Mode = ''; Account = ''; Users = @(); Error = '' }
+        $evidence[$index] = $item
+        try { $item.Mode = [String]$vmHost.ExtensionData.Config.LockdownMode }
+        catch { $item.Error = 'Lockdown Mode is unavailable or unrecognized.' }
+        if ($IsVSphere -or $item.Mode -notin @('lockdownNormal', 'lockdownStrict')) { continue }
+        try {
+            $item.Account = Get-VcfUpgradePrecheckEsxLockdownAccountName -Fqdn $vmHost.Name
+            $item.Error = 'Lockdown exception-user inventory is unavailable.'
+            $items.Add([PSCustomObject]@{ Index = $index; VMHost = $vmHost })
+        } catch {
+            $item.Error = $_.Exception.Message
         }
     }
-    $reads = @(Invoke-VcfUpgradePrecheckEsxHostRead -Context $Context -MaxConcurrentHosts $MaxConcurrentHosts -Operation LockdownExceptions -Server $Server -WorkItem $items.ToArray())
-    foreach ($read in $reads) {
-        if ($read.Error) { throw [System.InvalidOperationException]::new($read.Error) }
-        $exceptionsByHost[$items[$read.Index].VMHost.Name] = @($read.Value)
+    try {
+        $reads = @(Invoke-VcfUpgradePrecheckEsxHostRead -Context $Context -MaxConcurrentHosts $MaxConcurrentHosts -Operation LockdownExceptions -Server $Server -WorkItem $items.ToArray())
+        foreach ($read in $reads) {
+            $item = $evidence[$read.Index]
+            $item.Users = @($read.Value)
+            $item.Error = [String]$read.Error
+        }
+    } catch {
+        Write-LogMessage -Type WARNING -Message "Could not collect Lockdown Mode exception users from $Server."
     }
-    return [PSCustomObject]@{ AccountsByHost = $accountsByHost; ExceptionsByHost = $exceptionsByHost }
+    return [PSCustomObject]@{ ByIndex = $evidence }
 }
 function Test-VcfEsxLockdownStatus {
 
@@ -183,8 +197,8 @@ function Test-VcfEsxLockdownStatus {
         service account authorized in the Exception Users list, since SDDC Manager cannot update that
         host - the Detail field then names every affected account/host pair directly, rather than
         requiring the reader to cross-reference the Rows table to find which host needs fixing.
-        Returns an 'Error' status for a domain only if an execution failure occurs (e.g., unable to
-        retrieve vCenter FQDNs, connect to a vCenter, or fetch inventory).
+        Host evidence errors retain other verified results. A confirmed missing account
+        remains a Fail even when another host could not be assessed.
 
         Iterates through all vCenters in the environment and delegates output generation to
         New-VcfUpgradePrecheckPerDomainResult to return results grouped per vCenter domain.
@@ -229,58 +243,68 @@ function Test-VcfEsxLockdownStatus {
         $outcome = try {
             Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vcenterFqdn
             $hosts = @(Get-VcfUpgradePrecheckVMHostInventory -Server $vcenterFqdn)
-            foreach ($skippedHost in @($hosts | Where-Object { -not (Test-VcfUpgradePrecheckVMHostIsResponding -VMHost $_) })) {
+            $inventoryCount = $hosts.Count
+            foreach ($skippedHost in @($hosts | Where-Object { -not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $vcenterFqdn -VMHost $_) })) {
                 Write-LogMessage -Type WARNING -Message "Skipping disconnected/not-responding ESX host `"$($skippedHost.Name)`" (ConnectionState: $($skippedHost.ConnectionState)) - $skipReason."
             }
-            $hosts = @($hosts | Where-Object { Test-VcfUpgradePrecheckVMHostIsResponding -VMHost $_ })
+            $hosts = @($hosts | Where-Object { Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $vcenterFqdn -VMHost $_ })
             $exceptionEvidence = Get-VcfUpgradePrecheckEsxLockdownExceptionEvidence -Context $Context -Hosts $hosts -IsVSphere:$isVSphere -MaxConcurrentHosts $MaxConcurrentHosts -Server $vcenterFqdn
-            $accountsByHost = $exceptionEvidence.AccountsByHost
-            $exceptionsByHost = $exceptionEvidence.ExceptionsByHost
-
             $missingAccounts = [System.Collections.Generic.List[String]]::new()
             $lockedHosts = [System.Collections.Generic.List[String]]::new()
-            $hostsByCluster = @($hosts | ForEach-Object {
-                $mode = [String]$_.ExtensionData.Config.LockdownMode
-                if ($mode -notin @('lockdownDisabled', 'lockdownNormal', 'lockdownStrict')) {
-                    throw [System.FormatException]::new("Lockdown Mode is unavailable or unrecognized on '$($_.Name)'.")
-                }
-                $lockdownEnabled = $mode -ne 'lockdownDisabled'
+            $errors = [System.Collections.Generic.List[String]]::new()
+            $hostRows = for ($index = 0; $index -lt $hosts.Count; $index++) {
+                $vmHost = $hosts[$index]
+                $evidence = $exceptionEvidence.ByIndex[$index]
+                $modeStatus = 'Unknown'
                 $serviceAccount = 'N/A'
-                if ($lockdownEnabled) {
-                    if ($isVSphere) {
-                        $lockedHosts.Add($_.Name)
-                    } else {
-                        $expectedAccount = $accountsByHost[$_.Name]
-                        $exceptionUsers = @($exceptionsByHost[$_.Name])
-                        $serviceAccount = if ($exceptionUsers -icontains $expectedAccount) { 'Present' } else { 'Missing' }
-                        if ($serviceAccount -eq 'Missing') {
-                            $missingAccounts.Add("`"$expectedAccount`" is missing from the Exception Users list on `"$($_.Name)`"")
+                $result = 'Pass'
+                $errorDetail = ''
+                switch ($evidence.Mode) {
+                    'lockdownDisabled' { $modeStatus = 'Disabled' }
+                    { $_ -in @('lockdownNormal', 'lockdownStrict') } {
+                        $modeStatus = 'Enabled'
+                        if ($isVSphere) {
+                            $lockedHosts.Add($vmHost.Name)
+                            $result = 'Warning'
+                        } elseif ($evidence.Error -or -not $evidence.Account) {
+                            $serviceAccount = 'Unknown'
+                            $result = 'Error'
+                            $errorDetail = [String]$evidence.Error
+                        } elseif ($evidence.Users -icontains $evidence.Account) {
+                            $serviceAccount = 'Present'
+                        } else {
+                            $serviceAccount = 'Missing'
+                            $result = 'Fail'
+                            $missingAccounts.Add("`"$($evidence.Account)`" is missing from the Exception Users list on `"$($vmHost.Name)`"")
                         }
                     }
+                    default {
+                        $result = 'Error'
+                        $errorDetail = 'Lockdown Mode is unavailable or unrecognized.'
+                    }
                 }
+                if ($result -eq 'Error') { $errors.Add("$($vmHost.Name): $errorDetail") }
+                $identity = Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $vmHost
+                $clusterId = $identity.ClusterId
+                $groupKey = if ($clusterId) { "id:$clusterId" } else { "host:$index" }
                 [PSCustomObject]@{
-                    Cluster        = $_.Parent.Name
-                    Hostname       = $_.Name
-                    Status         = if ($lockdownEnabled) { 'Enabled' } else { 'Disabled' }
-                    ServiceAccount = $serviceAccount
-                    Result         = if ($serviceAccount -eq 'Missing') { 'Fail' } elseif ($isVSphere -and $lockdownEnabled) { 'Warning' } else { 'Pass' }
+                    Cluster = $vmHost.Parent.Name; ClusterId = $clusterId; GroupKey = $groupKey
+                    Hostname = $vmHost.Name; HostId = $identity.HostId
+                    Status = $modeStatus; ServiceAccount = $serviceAccount; Result = $result; Detail = $errorDetail
                 }
-            } | Group-Object -Property Cluster)
-
-            $rows = @(ConvertTo-VcfUpgradePrecheckLockdownClusterRow -ClusterGroup $hostsByCluster)
-
-            $detail = $null
-            if ($missingAccounts.Count -gt 0) {
-                $detail = $missingAccounts -join '; '
-            } elseif ($lockedHosts.Count -gt 0) {
-                $detail = "Lockdown Mode is enabled on $($lockedHosts -join ', '). Disable it before VCF import so the workflow can create host service accounts."
             }
-
-            $status = 'Pass'
-            if ($missingAccounts.Count -gt 0) {
-                $status = 'Fail'
-            } elseif ($lockedHosts.Count -gt 0) {
-                $status = 'Warning'
+            $rows = @(ConvertTo-VcfUpgradePrecheckLockdownClusterRow -ClusterGroup @($hostRows | Group-Object -Property GroupKey))
+            $details = @($missingAccounts) + @($errors)
+            if ($lockedHosts.Count -gt 0) {
+                $details += "Lockdown Mode is enabled on $($lockedHosts -join ', '). Disable it before VCF import so the workflow can create host service accounts."
+            }
+            $detail = $details -join ' '
+            $status = Resolve-VcfUpgradePrecheckEvidenceStatus -Status @($hostRows | ForEach-Object Result)
+            if ($hosts.Count -eq 0 -and $inventoryCount -gt 0) {
+                $status = 'Skipped'
+                $detail = 'No hosts were assessed. See ESX Host Connectivity for unavailable hosts.'
+            } elseif ($inventoryCount -eq 0) {
+                $detail = 'No ESX host inventory was returned.'
             }
             [PSCustomObject]@{
                 VCenterFqdn = $vcenterFqdn

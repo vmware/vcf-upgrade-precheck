@@ -28,6 +28,7 @@
         --bg: #0f1115;
         --panel: #171a21;
         --border: #3a404c;
+        --panel-border: var(--border);
         --control-border: #7a8290;
         --text: #e6e8eb;
         --muted: #9aa1ac;
@@ -67,6 +68,7 @@
         --bg: #eef1f6;
         --panel: #ffffff;
         --border: #dfe3e8;
+        --panel-border: #aeb8c5;
         --control-border: #848d9b;
         --text: #14161a;
         --muted: #5b6270;
@@ -153,6 +155,7 @@
         background: var(--border);
     }
     #export-actions button {
+        inline-size: 4.5em;
         border: none;
         border-radius: 0;
         border-left: 1px solid var(--control-border);
@@ -171,6 +174,19 @@
     button:disabled, button[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
     button:not(:disabled):not([aria-disabled="true"]):active { filter: brightness(0.92); }
     button:not(:disabled):not([aria-disabled="true"], .result-summary):active { transform: scale(0.97); }
+    .busy-button { display: inline-grid; place-items: center; }
+    .busy-button > span { grid-area: 1 / 1; }
+    .busy-button.is-busy { opacity: 1; }
+    .busy-button.is-busy .idle-label { visibility: hidden; }
+    .busy-label {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-1);
+        visibility: hidden;
+    }
+    .busy-button.is-busy .busy-label { visibility: visible; }
+    .busy-label .spin { animation-play-state: paused; }
+    .busy-button.is-busy .spin { animation-play-state: running; }
     #hcl-feed-status { display: inline-flex; align-items: center; gap: var(--space-2); }
     #hcl-feed-status .hcl-feed-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
     #hcl-feed-status[data-state="online"] .hcl-feed-dot { background: var(--pass); }
@@ -184,7 +200,6 @@
     #magnification-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     main { padding: var(--space-6); max-width: 1400px; margin: 0 auto; }
-    .tiles-intro { margin: 0 0 var(--space-4); font-size: var(--fs-sm); font-weight: 500; color: var(--text); }
     .total-run-time {
         display: inline-block;
         margin: 0 0 var(--space-4);
@@ -225,6 +240,7 @@
         border: 1px solid var(--fail);
         border-radius: var(--radius-md);
     }
+    .run-incomplete-banner button { margin-inline-start: var(--space-2); }
     .update-banner {
         display: flex;
         align-items: center;
@@ -300,25 +316,33 @@
     #toggle-all-tiles-button.hidden ~ .result-sort-group, #toggle-all-tiles-button.hidden ~ .result-search-group { display: none; }
     .tiles-section-label { font-size: var(--fs-sm); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 0 0 var(--space-2); }
     .tiles-total-count { font-size: var(--fs-sm); font-weight: 400; text-transform: none; letter-spacing: normal; color: var(--muted); }
-    .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--space-3); }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(152px, 100%), 1fr)); gap: var(--space-3) var(--space-2); }
     .tile {
         background: var(--panel);
         border: 1px solid var(--border);
         border-radius: var(--radius-lg);
-        padding: var(--space-4);
-        text-align: center;
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-        min-height: 96px;
+        padding: var(--space-2);
+        text-align: left;
+        display: grid;
+        grid-template-columns: 16px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: var(--space-2);
+        min-block-size: 62px;
+        line-height: 1.4;
+        min-width: 0;
         box-sizing: border-box;
     }
     button.tile { width: 100%; color: var(--text); font-family: inherit; cursor: pointer; }
     button.tile:focus-visible, .card-header-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .tile .count { font-size: var(--fs-xl); font-weight: 700; line-height: 1.1; }
-    .tile .label { font-size: var(--fs-sm); font-weight: 600; color: var(--muted); margin-top: var(--space-1); overflow-wrap: anywhere; }
-    .tile.blocking .count { color: var(--fail); }
-    .tile-fail .count { color: var(--fail); }
+    .tile .count { grid-area: 1 / 3; font-size: var(--fs-md); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+    .tile .label {
+        grid-area: 1 / 2;
+        font-size: var(--fs-sm);
+        font-weight: 600;
+        color: var(--text);
+        overflow-wrap: anywhere;
+    }
+    .tile.blocking .count, .tile-fail .count { color: var(--fail); }
     .tile-warning .count { color: var(--warning-text); }
     .tile-error .count { color: var(--error); }
     .tile-skipped .count { color: var(--skipped-text); }
@@ -326,26 +350,30 @@
     .tile.filter-tile { cursor: pointer; user-select: none; position: relative; border-color: var(--control-border); transition: background-color .1s, border-color .1s, box-shadow .1s; }
     .tile.filter-tile:hover { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
     .tile.filter-tile.filter-off { background: var(--filter-off-bg); border-color: var(--control-border); }
-    .tile.filter-tile .filter-check { position: absolute; top: 6px; right: 8px; width: 20px; height: 20px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; border: 1.5px solid var(--control-border); border-radius: var(--radius-sm); font-size: var(--fs-sm); line-height: 1; color: var(--accent-foreground); }
-    button.tile.filter-tile:not(.filter-off) { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); border-color: var(--accent); }
-    button.tile.filter-tile:not(.filter-off) .filter-check { background: var(--accent); border-color: var(--accent); }
+    .tile .filter-check { grid-area: 1 / 1; width: 16px; height: 16px; box-sizing: border-box; display: grid; place-items: center; border: 1.5px solid var(--control-border); border-radius: var(--radius-sm); color: var(--accent-foreground); }
+    .tile .filter-check::after { content: ""; width: 5px; height: 8px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); visibility: hidden; }
+    button.tile[aria-pressed="true"], .export-filter-input:checked + .tile { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); border-color: var(--accent); }
+    button.tile[aria-pressed="true"] .filter-check, .export-filter-input:checked + .tile .filter-check { background: var(--accent); border-color: var(--accent); }
+    button.tile[aria-pressed="true"] .filter-check::after, .export-filter-input:checked + .tile .filter-check::after { visibility: visible; }
     .tile.filter-tile:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .tile-blockingFailures .label::before, .tile.blocking .label::before { content: "\2715\00a0"; }
-    .tile-fail:not(.blocking) .label::before { content: "\2715\00a0"; }
-    .tile-warning .label::before { content: "\26A0\00a0"; }
-    .tile-error .label::before { content: "!\00a0"; }
-    .tile-skipped .label::before { content: "\2013\00a0"; }
-    .tile-pass .label::before { content: "\2713\00a0"; }
-    .tile.blocking { border-left: 4px solid var(--fail); }
-    .area-tiles .tile .label { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
-    .tile.tile-out-of-scope { border-style: dotted; border-color: var(--muted); cursor: default; order: 1; gap: var(--space-1); padding: var(--space-4) var(--space-2); background-color: var(--panel); background-image: repeating-linear-gradient(to bottom, var(--border) 0, var(--border) 1px, transparent 1px, transparent 4px), repeating-linear-gradient(to bottom, var(--border) 0, var(--border) 1px, transparent 1px, transparent 4px); background-size: 100% 10px, 100% 10px; background-position: top, bottom; background-repeat: no-repeat; }
+    .tile.blocking { border-left-width: 4px; padding-inline-start: calc(var(--space-2) - 3px); }
+    .tile:not(.filter-tile) .label { grid-column: 1 / 3; }
+    .tile.tile-out-of-scope { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--space-1); position: relative; border-style: dotted; border-color: var(--muted); cursor: default; order: 1; background-image: repeating-linear-gradient(to bottom, var(--border) 0, var(--border) 1px, transparent 1px, transparent 4px), repeating-linear-gradient(to bottom, var(--border) 0, var(--border) 1px, transparent 1px, transparent 4px); background-size: 100% 4px; background-position: top, bottom; background-repeat: no-repeat; }
     .tile.tile-out-of-scope:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .tile.tile-zero .count { color: var(--muted); }
-    .tile.filter-tile::after { content: "Hidden"; visibility: hidden; color: var(--muted); font-size: var(--fs-sm); margin-top: var(--space-1); }
-    .tile.filter-tile.filter-off::after, .export-filter-input:not(:checked) + .tile.filter-tile::after { visibility: visible; }
-    .tile.filter-tile.blocking::after { content: "Subset of Fail"; visibility: visible; }
     .tiles-section-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-2); }
     .tiles-section-heading .tiles-section-label { margin: 0; }
+    .report-scope-filters { margin-bottom: var(--space-4); }
+    .report-scope-filters:not([open]) { margin-bottom: var(--space-5); }
+    .report-scope-filters:not([open]) ~ .results-toolbar { margin-top: 0; }
+    .report-scope-filters:not([open]) ~ :is(.export-sort-group, .export-search-group) { vertical-align: top; }
+    .report-scope-filters > summary { width: fit-content; cursor: pointer; }
+    .report-scope-filters > summary + .tiles-section { margin-top: var(--space-3); }
+    .report-scope-filter-state { display: none; margin-inline-start: var(--space-1); font-weight: 600; color: var(--accent); }
+    .report-scope-filters:has(.filter-off, .export-filter-input:not(:checked)) .report-scope-filter-state { display: inline; }
+    .report-empty-state { padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--panel); }
+    .report-empty-state p { margin: 0 0 var(--space-2); }
+    .report-empty-state p:last-child { margin-bottom: 0; }
     .status-filter-summary:empty { display: none; }
     .status-filter-summary { font-size: var(--fs-sm); color: var(--muted); margin: 0 0 var(--space-4); }
     .tile.tile-out-of-scope .label { margin-top: 0; color: var(--text); }
@@ -436,6 +464,7 @@
     }
     dt .result-info-icon, h3 .result-info-icon, label .result-info-icon { margin-left: var(--space-2); }
     .result-info-icon svg { display: block; }
+    .result-info-link { display: inline-flex; align-items: center; gap: var(--space-2); }
     .result-info-icon[data-tooltip]::after {
         content: attr(data-tooltip);
         position: absolute;
@@ -561,6 +590,7 @@
     .rows-table th, .rows-table td { text-align: left; padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--border); }
     .rows-table th { color: var(--muted); font-weight: 600; }
     .rows-table th.col-error { width: 55%; }
+    .rows-table:has(td[data-label="Backup configuration"]) th:nth-child(3) { width: 34%; }
     @media (min-width: 901px) {
         .result-detail dd > .rows-table:not(.rows-table-wide):has(td[data-label="Service evidence complete"]) { table-layout: auto; }
         .result-detail dd > .rows-table:not(.rows-table-wide):has(td[data-label="Service evidence complete"]) th { white-space: nowrap; }
@@ -742,13 +772,18 @@
     .summary-show-all { color: var(--accent); background: transparent; border: 1px solid var(--control-border); padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); cursor: pointer; }
     .summary-filter-status { font-size: var(--fs-sm); color: var(--text); margin-left: var(--space-2); }
     .summary-show-all[hidden], .summary-filter-status[hidden] { display: none; }
+    .host-summary-bar > :is(.vm-tools-filter, .vm-tools-release-filter, .vm-hardware-filter) { margin-left: var(--space-2); max-width: 100%; }
+    :is(.host-summary-bar, .vm-adapter-filters) > .vm-summary-search { width: 18rem; max-width: 100%; }
+    .host-summary-bar > .vm-summary-search { margin-left: var(--space-3); }
+    .vm-adapter-filters { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0; }
+    :is(.vm-summary-search, .vm-tools-filter, .vm-tools-release-filter, .vm-hardware-filter, .vm-adapter-filter):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .network-status-help, .network-shared-switch { color: var(--muted); font-size: var(--fs-sm); margin: var(--space-2) 0; }
     .network-status-help > summary { cursor: pointer; padding: var(--space-2) 0; }
     .network-passing { margin-top: var(--space-2); }
     .network-passing > summary { cursor: pointer; padding: var(--space-2) 0; }
     .host-summary-bar[data-chip-hint]::after { content: attr(data-chip-hint); margin-left: auto; padding-left: var(--space-3); font-size: var(--fs-sm); font-style: italic; color: var(--muted); }
     .host-summary-bar.summary-hint-active::after { display: none; }
-    .cluster-badge.neutral { background-color: var(--soft-neutral); color: var(--muted); border-color: var(--muted); }
+    .cluster-badge.neutral, .cluster-badge.informational { background-color: var(--soft-neutral); color: var(--muted); border-color: var(--muted); }
     .cluster-badge.compatible, .cpu-status-badge.compatible { background-color: var(--soft-pass); color: var(--pass-text); border-color: var(--pass); }
     .cluster-badge.deprecated, .cpu-status-badge.deprecated { background-color: var(--soft-warn); color: var(--warning-text); border-color: var(--warning); }
     .cluster-badge.error { background-color: var(--soft-error); color: var(--error); border-color: var(--error); }
@@ -840,7 +875,7 @@
 
     .launcher {
         background: var(--pane);
-        border: 1px solid var(--border);
+        border: 1px solid var(--panel-border);
         border-radius: var(--radius-lg);
         padding: var(--space-4);
         margin-bottom: var(--space-6);
@@ -877,7 +912,7 @@
     .rerun-issues-field { margin-bottom: var(--space-3); }
     .rerun-issues-field.rerun-unavailable { display: none; }
     .rerun-issues-hint { margin: var(--space-1) 0 0 22px; color: var(--muted); font-size: var(--fs-sm); }
-    #domain-field > label { font-size: var(--fs-md); font-weight: 700; color: var(--text); }
+    .domain-field-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-weight: 700; }
     .domain-discover-row { margin-top: var(--space-2); }
     .domain-discover-row button { font-weight: 600; cursor: pointer; }
     .field input, .field select {
@@ -889,18 +924,32 @@
         font-size: var(--fs-sm);
     }
     .field select option { background-color: var(--panel); color: var(--text); }
-    .advanced-settings-grid { display: flex; flex-direction: column; gap: var(--space-4); max-width: 1300px; margin-top: var(--space-3); }
+    .advanced-settings-grid { display: flex; flex-direction: column; gap: var(--space-4); max-width: 1300px; margin-top: var(--space-3); container-type: inline-size; overflow-wrap: anywhere; }
     .settings-group-title { font-size: var(--fs-sm); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: var(--space-2); }
     .settings-group-hint { font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: var(--space-2); }
     .settings-group-grid { display: grid; gap: var(--space-3) var(--space-6); align-items: start; }
+    .settings-subgroup { min-inline-size: 0; margin: var(--space-4) 0 0; padding: 0; border: 0; }
+    .settings-subgroup > legend { padding: 0; margin-bottom: var(--space-2); color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
     .settings-group-collapsible > summary { cursor: pointer; }
     .settings-group-collapsible:not([open]) > summary { margin-bottom: 0; }
     .advanced-settings { margin-top: var(--space-4); border-top: 1px solid var(--border); padding-top: var(--space-3); }
     .settings-group-state { color: var(--accent); }
     .advanced-settings label.is-customized::after { content: "Default: " attr(data-default); margin-left: var(--space-2); font-weight: 400; color: var(--accent); }
-    .env-upgrade-warning { margin: 0 0 var(--space-3) 22px; padding: var(--space-2) var(--space-3); border-left: 3px solid var(--warning-text); border-radius: 0 var(--radius-md) var(--radius-md) 0; background: var(--soft-warn); color: var(--warning-text); font-size: var(--fs-sm); line-height: 1.4; }
+    .env-upgrade-warning, #vm-hardware-upgrade-guidance { margin: 0 0 var(--space-3) 22px; padding: var(--space-2) var(--space-3); border-left: 3px solid var(--warning-text); border-radius: 0 var(--radius-md) var(--radius-md) 0; background: var(--soft-warn); color: var(--warning-text); font-size: var(--fs-sm); line-height: 1.4; }
     .advanced-settings-grid .field label { font-size: var(--fs-sm); }
+    .advanced-settings-grid .field { min-width: 0; }
     .advanced-settings-grid .field input, .advanced-settings-grid .field select { font-size: var(--fs-sm); }
+    .advanced-settings-grid .field input:disabled, .advanced-settings-grid .field select:disabled { opacity: 0.6; }
+    @container (max-width: 36rem) {
+        .settings-group-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+    #vm-hardware-upgrade-guidance { margin-left: 0; }
+    #vm-hardware-upgrade-guidance h3 { margin: 0 0 var(--space-1); font-size: inherit; }
+    #vm-hardware-upgrade-guidance p { margin: 0; }
+    #vm-hardware-comparison-scroll { max-height: 26rem; overflow: auto; }
+    #vm-hardware-comparison-table thead { position: sticky; top: 0; background: var(--panel); }
+    #vm-hardware-comparison-table th:first-child { width: 52%; }
+    #vm-hardware-comparison-table th, #vm-hardware-comparison-table td { vertical-align: top; }
     .advanced-settings-grid .checkbox-row label { font-size: var(--fs-sm); }
     .field input.field-input-invalid, .field input[aria-invalid="true"] { border-color: var(--fail); }
     #partner-trust-dialog .consent-actions button:not(.secondary) { background: var(--accent); color: var(--accent-foreground); border-color: var(--accent); }
@@ -925,12 +974,14 @@
         --pw-eye-size: 32px;
         --pw-eye-inset: 7px;
         --pw-eye-text-gap: 6px;
+        --pw-eye-control-gap: var(--space-1);
         --pw-eye-shift: 0px;
+        --pw-overlay-clearance: 0px;
         position: relative;
     }
     .pw-wrap input {
         width: 100%;
-        padding-right: max(64px, calc(var(--pw-eye-size) + var(--pw-eye-inset) + var(--pw-eye-text-gap) + var(--pw-eye-shift)));
+        padding-right: calc(max(var(--pw-eye-size) + var(--pw-eye-inset) + var(--pw-eye-shift), var(--pw-overlay-clearance)) + var(--pw-eye-text-gap));
     }
     .pw-wrap input.input-rejected { border-color: var(--fail); box-shadow: 0 0 0 1px var(--fail); }
     .pw-eye {
@@ -989,7 +1040,7 @@
     }
     .card {
         background: var(--panel);
-        border: 1px solid var(--border);
+        border: 1px solid var(--panel-border);
         box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
         border-radius: var(--radius-lg);
         padding: var(--space-3) var(--space-4);
@@ -1121,6 +1172,7 @@
     .chk-area-group.collapsed .chk-area-toggle { transform: rotate(-90deg); }
     .chk-area-group.collapsed .chk-area-items { display: none; }
     .chk-area-header-count { margin-left: auto; font-weight: 400; font-size: var(--fs-sm); color: var(--muted); }
+    button.chk-area-header { width: 100%; }
     .chk-area-items { display: flex; flex-direction: column; gap: var(--space-1); }
     .chk-subgroup-divider {
         font-size: var(--fs-sm);
@@ -1241,25 +1293,33 @@
     .scan-launch-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 300px)); gap: var(--space-6); margin: var(--space-4) 0 var(--space-6); }
     .launcher-scan-action { display: grid; align-content: start; gap: var(--space-2); min-width: 0; }
     .launcher-scan-action button { width: 100%; }
-    .launcher-scan-action button:disabled { color: var(--muted); opacity: 1; }
-    .launcher-scan-action button:disabled:not(.secondary) { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+    .launcher-scan-action button:disabled,
+    #sizingNextButton:disabled,
+    #extension-builder-create:disabled,
+    .env-row-actions .env-edit-btn:disabled {
+        color: var(--muted); opacity: 1;
+        background: color-mix(in srgb, var(--muted) 8%, var(--panel));
+        border: 1px solid var(--border);
+    }
     .scan-running > .chk-count { margin-bottom: 0; }
-    .scan-running .scan-launch-actions { display: flex; margin-top: var(--space-6); }
-    #health-check-button.running { width: auto; min-width: 100px; min-height: 44px; }
+    .scan-launch-actions.scan-cancellable { display: flex; margin-top: var(--space-6); }
+    .scan-cancellable #health-check-button { width: auto; min-width: 100px; min-height: 44px; }
     .scan-action-hint { margin: 0; font-size: var(--fs-sm); color: var(--muted); line-height: 1.5; }
-    #scan-environment-required:not(:empty) { margin: var(--space-4) 0 var(--space-6); }
+    .prerequisite-notice.prerequisite-active {
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+        gap: var(--space-2) var(--space-4); max-width: 624px;
+        margin: var(--space-3) 0; padding: var(--space-3) var(--space-4); box-sizing: border-box;
+        border-left: 3px solid var(--warning-text); border-radius: var(--radius-sm);
+        background: var(--soft-warn);
+    }
+    .prerequisite-notice strong { display: block; color: var(--warning-text); }
+    .prerequisite-notice p { margin: 0; color: var(--text); font-size: var(--fs-sm); line-height: 1.5; }
+    .prerequisite-notice button { cursor: pointer; font-weight: 600; }
     .settings-actions { margin-top: var(--space-1); padding-top: var(--space-1); border-top: 1px solid var(--border); }
     #advanced-settings-status { font-size: var(--fs-sm); color: var(--muted); }
     #advanced-settings-status.field-hint-success { color: var(--pass-text); }
     #launcher-status { font-size: var(--fs-sm); color: var(--muted); }
     #launcher-error, #env-form-error { font-size: var(--fs-sm); color: var(--fail); margin-top: var(--space-2); display: none; }
-    @keyframes pulse {
-        0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 70%, transparent); }
-        50% { box-shadow: 0 0 0 8px transparent; }
-    }
-    #discover-workload-domains-button.cancelling,
-    #sizing-detect-button.running,
-    #export-logbundle-button.collecting { animation: pulse 1.5s infinite; }
     #sizing-detect-button,
     .sizing-step-nav button {
         border: 1px solid transparent;
@@ -1272,7 +1332,6 @@
     #sizing-detect-button,
     .sizing-step-nav button:not(.secondary) { background: var(--accent); color: var(--accent-foreground); }
     .sizing-step-nav button.secondary { background: var(--panel); color: var(--text); border: 1px solid var(--control-border); }
-    #sizing-detect-button:disabled,
     .sizing-step-nav button:disabled { opacity: 0.5; cursor: not-allowed; }
     .status-box {
         display: flex;
@@ -1285,18 +1344,8 @@
         margin-top: var(--space-3);
         font-size: var(--fs-sm);
         color: var(--text);
-        animation: statusPulse 1.5s ease-in-out infinite;
     }
     .status-box.hidden { display: none; }
-    .status-indicator {
-        width: 10px;
-        height: 10px;
-        background: var(--accent);
-        border-radius: 50%;
-        flex-shrink: 0;
-        margin-top: var(--space-1);
-        animation: statusDot 1.5s ease-in-out infinite;
-    }
     #launcher-status-content {
         flex: 1;
         display: flex;
@@ -1352,7 +1401,7 @@
         max-width: calc(100vw - 40px);
     }
     #sticky-progress-bar.hidden { display: none; }
-    #sticky-progress-bar .status-indicator { margin-top: 0; }
+    #sticky-progress-bar .activity-spinner { color: var(--accent); }
     #sticky-progress-bar-text {
         overflow: hidden;
         text-overflow: ellipsis;
@@ -1364,21 +1413,13 @@
         border-left: 1px solid var(--border);
         padding-left: var(--space-3);
     }
-    @keyframes statusPulse {
-        0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 40%, transparent); }
-        50% { box-shadow: 0 0 0 8px transparent; }
-    }
-    @keyframes statusDot {
-        0%, 100% { opacity: 1; }
-        50% { opacity: 0.4; }
-    }
     /* ── Upgrade Resource Estimator stepper ─────────────────────────────────── */
-    .stepper { display: flex; align-items: flex-start; max-width: 100%; overflow-x: auto; margin-bottom: var(--space-5); padding-bottom: var(--space-2); user-select: none; }
-    .s-connector { display: flex; align-items: center; flex: 1; padding-bottom: var(--space-5); }
+    .stepper { --step-dot-size: 28px; display: flex; align-items: flex-start; max-width: 100%; overflow-x: auto; margin-bottom: var(--space-5); padding-bottom: var(--space-2); user-select: none; }
+    .s-connector { display: flex; align-items: center; flex: 1; min-width: var(--space-2); height: var(--step-dot-size); }
     .s-line { height: 2px; flex: 1; background: var(--border); transition: background .18s; }
     .s-line.done { background: var(--accent); }
     .s-step { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
-    .s-dot { width: 28px; height: 28px; padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: var(--fs-sm); font-weight: 700; border: 2px solid var(--border); color: var(--muted); background: transparent; transition: all .18s; cursor: default; }
+    .s-dot { width: var(--step-dot-size); height: var(--step-dot-size); padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: var(--fs-sm); font-weight: 700; border: 2px solid var(--border); color: var(--muted); background: transparent; transition: all .18s; cursor: default; }
     .s-dot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .s-dot:disabled { opacity: 1; }
     .s-dot.active { border-color: var(--accent); color: var(--accent); }
@@ -1387,6 +1428,7 @@
     .s-label { font-size: var(--fs-sm); color: var(--muted); margin-top: var(--space-1); text-align: center; max-width: 110px; line-height: 1.25; overflow-wrap: anywhere; }
     .s-label.active { color: var(--accent); font-weight: 600; }
     .sizing-layout { display: flex; flex-direction: column; gap: var(--space-4); }
+    .sizing-advanced-options > summary { cursor: pointer; }
     .sizing-main { min-width: 0; }
     .sizing-totals { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-4) var(--space-4); }
     .sizing-totals h4 { margin: 0 0 var(--space-3) 0; font-size: var(--fs-sm); }
@@ -1400,12 +1442,12 @@
     .sizing-step-panel { display: none; }
     .sizing-step-panel.active { display: block; }
     .sizing-step-nav { display: flex; justify-content: space-between; align-items: center; margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border); }
-    .env-row {
-        border: 1px solid var(--border);
+    .env-row, .run-scan-env-row {
+        border: 1px solid var(--control-border);
         border-radius: var(--radius-md);
         margin-bottom: var(--space-2);
     }
-    .env-row:last-child { margin-bottom: 0; }
+    .env-row:last-child, .run-scan-env-row:last-child { margin-bottom: 0; }
     #env-form-integrations-list .env-row { border-color: var(--muted); }
     .env-row-header { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); background: var(--pane); border-radius: var(--radius-md) var(--radius-md) 0 0; }
     .env-chevron {
@@ -1433,7 +1475,7 @@
     }
     .env-type-vcf5 { background: var(--env-type-vcf5); }
     .env-type-vsphere { background: var(--env-type-vsphere); }
-    .env-type-vcf9 { background: var(--env-type-vcf9); }
+    .env-type-vcf9, .env-type-vcf9-1 { background: var(--env-type-vcf9); }
     .env-badge {
         position: relative;
         font-size: var(--fs-sm);
@@ -1511,6 +1553,10 @@
     .aria-vcenter-settings input[type=radio] { flex-shrink: 0; margin-top: var(--space-1); }
     .aria-vcenter-settings .checkbox-row label { cursor: pointer; }
     .integration-vm-fields { width: 100%; margin-bottom: 0; }
+    .integration-proxy-vcenter-settings > .field-help { margin: 0 0 var(--space-3); }
+    .integration-proxy-vcenters { display: grid; gap: var(--space-4); }
+    .integration-proxy-vcenters:not(:empty) { margin-bottom: var(--space-3); }
+    .integration-proxy-vcenter + .integration-proxy-vcenter { border-top: 1px solid var(--border); padding-top: var(--space-4); }
     .env-row-detail {
         display: none;
         padding: 0 var(--space-3) var(--space-3) var(--space-3);
@@ -1541,10 +1587,11 @@
     .step-hint-compact { margin-bottom: var(--space-2); }
     .env-endpoints-hint { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
     .env-discovery-status { color: var(--text); font-weight: 600; }
-    .env-discovery-spinner {
-        flex: none; width: 1em; height: 1em; border: 2px solid var(--accent);
+    .activity-spinner {
+        flex: none; width: 1em; height: 1em; border: 2px solid currentColor;
         border-right-color: transparent; border-radius: 50%;
     }
+    #env-discovery-spinner { color: var(--accent); }
     .env-discovered-label { font-size: var(--fs-sm); color: var(--muted); }
     .env-discovered-fqdn { min-height: 32px; padding: var(--space-2) var(--space-1); font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
     .env-discovery-summary { padding: var(--space-3) var(--space-4); border: 1px solid rgba(38, 162, 105, 0.5); border-left: 4px solid var(--pass); border-radius: var(--radius-md); background: rgba(38, 162, 105, 0.08); font-size: var(--fs-sm); }
@@ -1572,13 +1619,7 @@
     .req-mark { color: var(--fail); }
     .step-nav { display: flex; gap: var(--space-2); align-items: center; margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border); }
     .step-nav button { min-width: 90px; }
-    .run-scan-env-row {
-        border: 1px solid var(--border);
-        border-radius: var(--radius-md);
-        margin-bottom: var(--space-2);
-        padding: var(--space-3) var(--space-4);
-    }
-    .run-scan-env-row:last-child { margin-bottom: 0; }
+    .run-scan-env-row { padding: var(--space-3) var(--space-4); }
     .run-scan-env-row-main { display: flex; align-items: center; gap: var(--space-3); }
     .env-scan-badges {
         display: grid; grid-template-columns: max-content max-content minmax(0, 1fr);
@@ -1698,7 +1739,9 @@
     .scan-report-header { justify-content: space-between; align-items: center; }
     #scan-report-count { margin-bottom: 0; }
     #scan-report-zip { align-items: center; }
-    #scan-report-zip-status:empty { position: absolute; }
+    .report-export-feedback:empty { position: absolute; }
+    .report-export-feedback[role="alert"] { color: var(--fail); }
+    #export-zip-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     #scan-report-zip-error { color: var(--fail); margin: 0; }
     #scan-report-zip-error:not(:empty) { margin-top: var(--space-2); }
     .launcher-actions.scan-report-actions {
@@ -1715,6 +1758,8 @@
         text-align: center;
     }
     .scan-report-download { position: relative; }
+    .scan-report-download-wrap { min-width: 0; overflow-wrap: anywhere; }
+    .scan-report-download > summary[aria-disabled="true"] { cursor: not-allowed; }
     .scan-report-download > summary {
         height: 100%;
         align-content: center;
@@ -1757,13 +1802,14 @@
     .check-coverage > summary { cursor: pointer; padding: var(--space-2) 0; width: fit-content; }
     .check-coverage > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .status-check-count-summary { margin: var(--space-2) 0; color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }
-    .progress-panel { margin-top: var(--space-3); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-3); }
+    .progress-panel { margin-top: var(--space-3); background: var(--bg); border: 1px solid var(--panel-border); border-radius: var(--radius-lg); padding: var(--space-3); }
     .progress-panel-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-2); }
     .progress-panel-header h4 { margin: 0; font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
     .progress-elapsed-badge { font-size: var(--fs-sm); color: var(--muted); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: var(--space-1) var(--space-2); flex-shrink: 0; }
     .progress-item { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; font-size: var(--fs-sm); border-top: 1px solid var(--border); }
     .progress-item:first-child { border-top: none; }
     .pi-icon { width: 16px; text-align: center; flex-shrink: 0; }
+    .pi-icon .activity-spinner { vertical-align: middle; }
     .pi-label { font-weight: 600; }
     .pi-status { color: var(--muted); }
     .progress-item.pi-success .pi-icon { color: var(--pass-text); }
@@ -1843,9 +1889,12 @@
     #report-selection-status:empty { margin: 0; }
     @media print {
         body { zoom: 100% !important; }
-        header, .launcher { display: none; }
-        .result-detail { display: block !important; padding-top: var(--space-3); }
+        header, .launcher, #environment-report-download { display: none; }
+        .report-scope-filters::details-content, .readiness-backup::details-content { content-visibility: visible; block-size: auto; }
+        .run-incomplete-banner button, .report-empty-state button { display: none; }
+        .result-detail, .skip-group-body { display: block !important; padding-top: var(--space-3); }
         .result-row { break-inside: avoid; margin-bottom: var(--space-2); }
+        .skip-group { break-inside: auto; }
     }
     /* Exported standalone HTML only (see buildHtmlExportContent) - the live app never renders
        .export-layout, but this stylesheet is captured verbatim into the export via
@@ -1854,16 +1903,13 @@
     .export-layout { display: flex; align-items: flex-start; gap: var(--space-4); }
     .export-layout main { flex: 1; min-width: 0; }
     .export-search-group { display: inline-flex; margin: 0 0 var(--space-3); }
-    .export-search-input { box-sizing: border-box; width: 240px; padding: var(--space-1) var(--space-2); font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--control-border); border-radius: var(--radius-sm); }
+    .export-search-input, .vm-summary-search { box-sizing: border-box; width: 240px; padding: var(--space-1) var(--space-2); font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--control-border); border-radius: var(--radius-sm); }
     .report-search-hidden { display: none !important; }
     .export-layout .result-summary { cursor: default; }
     .export-filter-input { position: absolute; opacity: 0; width: 0; height: 0; }
     .export-filter-input:focus-visible + .filter-tile { outline: 2px solid var(--accent); outline-offset: 2px; }
     label.tile.filter-tile { color: var(--text); }
     .export-filter-input:not(:checked) + .filter-tile { background: var(--filter-off-bg); border-color: var(--control-border); }
-    .export-filter-input:checked + .filter-tile { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); border-color: var(--accent); }
-    .export-filter-input:checked + .filter-tile .filter-check { background: var(--accent); border-color: var(--accent); }
-    .export-filter-input:checked + .filter-tile .filter-check::before { content: "\2713"; }
     .export-filter-input:focus-visible + .filter-tile { outline: 2px solid var(--accent); outline-offset: 2px; }
     .export-layout:has(#export-filter-warning:not(:checked)) #results > .result-row[data-status="Warning"],
     .export-layout:has(#export-filter-error:not(:checked)) #results > .result-row[data-status="Error"],
@@ -1879,10 +1925,13 @@
     .export-layout:has(#export-area-vcenter:not(:checked)) #results > .result-row[data-area="vCenter"],
     .export-layout:has(#export-area-vsan:not(:checked)) #results > .result-row[data-area="vSAN"],
     .export-layout:has(#export-area-custom:not(:checked)) #results > .result-row[data-area="Custom"] { display: none; }
-    .export-layout .tiles-intro { margin-top: var(--space-4); }
+    .export-layout > main > .tiles-section { margin-top: var(--space-4); }
     table.run-meta { border-collapse: collapse; }
     table.run-meta th, table.run-meta td { text-align: left; padding: var(--space-1) 0; vertical-align: top; }
     table.run-meta th { padding-right: var(--space-6); white-space: nowrap; }
+    .export-layout h1:has(+ .report-environment) { margin-bottom: var(--space-2); }
+    .report-environment { margin: 0 0 var(--space-4); font-size: var(--fs-md); font-weight: 600; overflow-wrap: anywhere; }
+    .report-run-id { margin: var(--space-1) 0 var(--space-4); font-size: var(--fs-sm); color: var(--muted); }
     .export-sort-group { display: inline-flex; margin: 0 var(--space-4) var(--space-3) 0; }
     .export-layout #results { counter-reset: visible-checks; }
     .export-layout #results > .result-row { counter-increment: visible-checks; }
@@ -1946,7 +1995,8 @@
         .checks-toolbar-group .filter-chip { max-width: 100%; white-space: normal; text-align: left; }
         .checkbox-group-item { min-height: 36px; }
         .env-row-header { flex-wrap: wrap; }
-        .env-row-header .env-chevron, .s-dot { min-width: 44px; width: 44px; height: 44px; }
+        .stepper { --step-dot-size: 44px; }
+        .env-row-header .env-chevron { min-width: 44px; width: 44px; height: 44px; }
         .result-info-icon[data-tooltip] { min-width: 44px; min-height: 44px; align-items: center; justify-content: center; }
         .result-info-icon[data-tooltip]::after, .hcl-status-badge[data-tooltip]::after,
         .chk-root-excluded-hint[data-tooltip]::after, .env-badge[data-tooltip]::after {
@@ -1965,7 +2015,6 @@
         .sizing-totals-table { display: block; overflow-x: auto; }
         .sizing-totals-table th, .sizing-totals-table td { overflow-wrap: anywhere; }
         .chk-item-row { min-height: 44px; }
-        .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
         .settings-group-grid { grid-template-columns: minmax(0, 1fr) !important; }
         .checkbox-row label { min-width: 0; }
     }
@@ -1973,11 +2022,7 @@
         .export-search-group { display: none; }
     }
     @media (prefers-reduced-motion: reduce) {
-        .spin, .status-box, .status-indicator, #health-check-button.running,
-        #discover-workload-domains-button.cancelling, #sizing-detect-button.running,
-        #export-logbundle-button.collecting { animation: none !important; }
-        #credential-check-items .spin { animation: spin 1s linear infinite !important; }
-        .s-dot, .s-line, .result-chevron, .env-chevron { transition: none !important; }
+        .s-dot, .s-line, .result-chevron, .env-chevron, .status-progress-fill { transition: none !important; }
     }
     .modal-overlay { display: none; position: fixed; inset: 0; padding: var(--space-4); background: rgba(0,0,0,.65); z-index: 9000; align-items: center; justify-content: center; }
     .modal-overlay.open { display: flex; }
@@ -2047,11 +2092,19 @@ input[aria-invalid="true"] { border-color: var(--fail); }
             <span class="export-label">Export</span>
             <button type="button" id="export-html-button" title="Download this run as a standalone HTML file" disabled>HTML</button>
             <button type="button" id="export-pdf-button" title="Print this run (choose &quot;Save as PDF&quot; as the destination)" disabled>PDF</button>
-            <button type="button" id="export-zip-button" title="Download this run's JSON, CSV, and HTML bundled into one ZIP file" disabled>ZIP</button>
+            <button type="button" id="export-zip-button" class="busy-button" aria-label="ZIP" title="Download this run's JSON, CSV, and HTML bundled into one ZIP file" disabled>
+                <span class="idle-label">ZIP</span>
+                <span class="busy-label" aria-hidden="true"><span class="activity-spinner spin"></span></span>
+            </button>
         </div>
+        <span id="export-zip-status" class="chk-count report-export-feedback" role="status"></span>
+        <span id="export-zip-error" class="chk-count report-export-feedback" role="alert"></span>
         <a id="scan-reports-link" class="hidden" href="#scan-report-heading">Scan reports <span aria-hidden="true">↓</span></a>
         <button type="button" id="documentation-button" title="Open the VCF Upgrade PreCheck documentation in a new tab">Documentation</button>
-        <button type="button" id="export-logbundle-button" title="Download server logs and findings for support">Collect Logs</button>
+        <button type="button" id="export-logbundle-button" class="busy-button" title="Download server logs and findings for support">
+            <span class="idle-label" id="logbundle-button-label">Collect Logs</span>
+            <span class="busy-label"><span class="activity-spinner spin" aria-hidden="true"></span>Collecting…</span>
+        </button>
         <button type="button" id="report-issue-button" title="Report a bug or suggest an improvement on GitHub.">Report Issue</button>
         <button type="button" id="hcl-feed-status" data-state="off" title="Online updates for vSAN HCL and interoperability data are off. Select to open the data update settings." data-freshness="unknown"><span class="hcl-feed-dot"></span><span id="hcl-feed-status-text">Online updates off</span></button>
         <select id="magnification-select" aria-label="Magnification" title="Magnification">
@@ -2138,19 +2191,23 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                     <h3 style="margin:0;flex:1;">Environments</h3>
                     <button type="button" id="add-environment-button">+ Add Environment</button>
                 </div>
-                <p class="chk-count" id="environments-definition">An environment is the VMware infrastructure to assess before upgrading to VCF 9.1: a name, a type, and the server addresses and credentials used to connect.</p>
+                <p class="chk-count" id="environments-definition">An environment defines which VMware infrastructure to scan and how to connect to it. Use it to assess upgrade readiness or check the health of an existing VCF 9.1 fleet.</p>
                 <div class="chk-search-row" id="environment-search-row">
                     <label class="search-label" for="environment-search-input">Search environments</label>
                     <input type="text" class="search-input" id="environment-search-input" placeholder="Name or FQDN">
                     <button type="button" id="clear-environment-search-button">Clear</button>
+                </div>
+                <div class="prerequisite-notice">
+                    <div><strong></strong><p id="environment-draft-prerequisite" role="status"></p></div>
+                    <button type="button" class="hidden"></button>
                 </div>
                 <div class="env-list" id="environment-list"></div>
                 <div id="environment-form-wrap" class="hidden">
                     <h3 id="environment-form-title">Add Environment</h3>
                     <input type="hidden" id="env-form-id">
                     <nav class="stepper" id="env-form-stepper" aria-label="Environment steps"></nav>
-                    <div class="env-step-panel" id="env-step-0">
-                        <div class="env-callout" role="note"><strong>Describe the environment you run today.</strong> Built-in checks assess upgrade readiness. Enabled partner checks run with the permissions granted to the tool.</div>
+                    <div class="env-step-panel" id="env-step-0" role="group" tabindex="-1">
+                        <div class="env-callout" role="note"><strong id="env-intro-heading">Describe the environment you run today.</strong> <span id="env-intro-description">Built-in checks assess upgrade readiness.</span> Enabled partner checks run with the permissions granted to the tool.</div>
                         <div class="launcher-row">
                             <div class="field">
                                 <label for="env-form-name">Display Name <span class="req-mark">*</span></label>
@@ -2178,10 +2235,10 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                             <span class="result-info-icon" id="env-form-root-checks-info-icon" tabindex="0" data-tooltip="These checks use VMware Tools and your credentials to collect system details unavailable through the vSphere API. They do not use SSH."></span>
                         </div>
                     </div>
-                    <div class="env-step-panel hidden" id="env-step-1">
+                    <div class="env-step-panel hidden" id="env-step-1" role="group" tabindex="-1">
                         <div class="step-hint env-endpoints-hint" id="env-endpoints-hint">
                             <span id="env-endpoints-instructions"></span>
-                            <span class="env-discovery-spinner spin hidden" id="env-discovery-spinner" aria-hidden="true"></span>
+                            <span class="activity-spinner spin hidden" id="env-discovery-spinner" aria-hidden="true"></span>
                             <span class="env-discovery-status" id="env-discovery-status" role="status"></span>
                             <button class="secondary hidden" id="env-discovery-cancel" type="button">Cancel discovery</button>
                         </div>
@@ -2197,7 +2254,7 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                         </div>
                         <div id="env-form-endpoints"></div>
                     </div>
-                    <div class="env-step-panel hidden" id="env-step-2">
+                    <div class="env-step-panel hidden" id="env-step-2" role="group" tabindex="-1">
                         <div class="step-hint step-hint-compact">Add the Aria components you want to check. Leave this step empty if you have none.</div>
                         <div id="env-form-aria-guestos-controls"></div>
                         <div id="env-form-integrations-list"></div>
@@ -2218,7 +2275,7 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                             <p>Checks connect directly to each component, not through Aria Suite Lifecycle (vRSLCM).</p>
                         </details>
                     </div>
-                    <div class="env-step-panel hidden" id="env-step-3">
+                    <div class="env-step-panel hidden" id="env-step-3" role="group" tabindex="-1">
                         <div class="step-hint">Review, then save.</div>
                         <div id="env-form-review"></div>
                     </div>
@@ -2302,6 +2359,71 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                         </div>
                         </div>
                     </details>
+                    <details class="settings-group settings-group-collapsible" id="vm-hardware-settings-group">
+                        <summary class="settings-group-title">Virtual hardware<span class="settings-group-hint">versions and network adapters</span><span class="settings-group-hint settings-group-state" id="vm-hardware-settings-state"></span></summary>
+                        <p class="chk-count mt-0" id="vm-hardware-purpose">The VM Virtual Hardware Compatibility check flags VMs below the scan minimum. Raise the minimum to find VMs that may lack a feature or security capability you need.</p>
+                        <details class="settings-group settings-group-collapsible mb-3" id="vm-hardware-comparison" hidden>
+                            <summary class="settings-group-title">Compare virtual hardware versions <span class="settings-group-hint">Review feature differences and ESX requirements before choosing a higher minimum</span></summary>
+                            <div class="settings-group-grid cols-2">
+                                <div class="field">
+                                    <label for="vm-hardware-compare-from">First version</label>
+                                    <select id="vm-hardware-compare-from"></select>
+                                </div>
+                                <div class="field">
+                                    <label for="vm-hardware-compare-to">Second version</label>
+                                    <select id="vm-hardware-compare-to"></select>
+                                </div>
+                            </div>
+                            <p class="chk-count" id="vm-hardware-comparison-status" role="status"></p>
+                            <div id="vm-hardware-comparison-scroll" role="region" aria-label="Feature comparison" tabindex="0" hidden>
+                                <table class="rows-table" id="vm-hardware-comparison-table" aria-label="Virtual hardware version differences"></table>
+                            </div>
+                            <details class="mt-3" id="vm-hardware-comparison-notes" hidden>
+                                <summary>Feature requirements and limits</summary>
+                                <ul class="chk-count"></ul>
+                            </details>
+                            <p class="chk-count"><a id="vm-hardware-source" target="_blank" rel="noopener noreferrer">Broadcom hardware features reference</a></p>
+                        </details>
+                        <div class="field">
+                            <label for="vm-hardware-minimum">Minimum virtual hardware version</label>
+                            <select id="vm-hardware-minimum" aria-describedby="vm-hardware-purpose vm-hardware-scan-hint" disabled></select>
+                            <p class="chk-count" id="vm-hardware-scan-hint"></p>
+                        </div>
+                        <div id="vm-hardware-upgrade-guidance" role="note" aria-labelledby="vm-hardware-upgrade-title" hidden>
+                            <h3 id="vm-hardware-upgrade-title">Before you upgrade VM hardware</h3>
+                            <p id="vm-hardware-upgrade-text"></p>
+                        </div>
+                        <fieldset class="settings-subgroup">
+                            <legend>Network adapters</legend>
+                            <div class="field">
+                                <div class="checkbox-row">
+                                    <input type="checkbox" id="warn-on-e1000-adapters-checkbox" aria-describedby="vm-network-adapter-hint">
+                                    <label for="warn-on-e1000-adapters-checkbox">Warn on E1000 and E1000e adapters</label>
+                                    <a class="result-info-icon" id="e1000-adapter-support-info-link" href="https://knowledge.broadcom.com/external/article/447191" target="_blank" rel="noopener noreferrer" aria-label="E1000 and E1000e support (KB 447191)" title="E1000 and E1000e support (KB 447191)"></a>
+                                </div>
+                                <div class="field-help" id="vm-network-adapter-hint">Enable this option to flag VMs using E1000 or E1000e in the scan report. Consider switching those VMs to VMXNET3 for better network performance if the guest OS supports it. These warnings are advisory.</div>
+                            </div>
+                        </fieldset>
+                    </details>
+                    <details class="settings-group settings-group-collapsible" id="vmware-tools-minimum">
+                        <summary class="settings-group-title">Minimum VMware Tools versions<span class="settings-group-hint settings-group-state" id="vmware-tools-settings-state"></span></summary>
+                        <p class="field-help" id="vmware-tools-minimum-help">Flag VMware-managed Tools versions below these minimums in scans of all environments. Choices come from the compatibility matrix for the VCF target release.</p>
+                        <div class="settings-group-grid cols-3">
+                            <div class="field">
+                                <label for="vmware-tools-minimum-11">VMware Tools 11.x</label>
+                                <select id="vmware-tools-minimum-11" aria-describedby="vmware-tools-minimum-help vmware-tools-minimum-status"><option value="">No minimum</option></select>
+                            </div>
+                            <div class="field">
+                                <label for="vmware-tools-minimum-12">VMware Tools 12.x</label>
+                                <select id="vmware-tools-minimum-12" aria-describedby="vmware-tools-minimum-help vmware-tools-minimum-status"><option value="">No minimum</option></select>
+                            </div>
+                            <div class="field">
+                                <label for="vmware-tools-minimum-13">VMware Tools 13.x</label>
+                                <select id="vmware-tools-minimum-13" aria-describedby="vmware-tools-minimum-help vmware-tools-minimum-status"><option value="">No minimum</option></select>
+                            </div>
+                        </div>
+                        <p class="field-help" id="vmware-tools-minimum-status" role="status"></p>
+                    </details>
                     <details class="settings-group settings-group-collapsible" id="snapshot-settings-group">
                         <summary class="settings-group-title">Management VM snapshots<span class="settings-group-hint">warning and failure limits for snapshot size, count, and age</span><span class="settings-group-hint settings-group-state" id="snapshot-settings-state"></span></summary>
                         <div class="settings-group-grid cols-2">
@@ -2331,68 +2453,84 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                         </div>
                         </div>
                     </details>
-                    <details class="settings-group settings-group-collapsible">
-                        <summary class="settings-group-title">Timeouts &amp; performance<span class="settings-group-hint">change only when needed</span><span class="settings-group-hint settings-group-state" id="timeouts-settings-state"></span></summary>
+                    <details class="settings-group settings-group-collapsible" id="scan-execution-settings-group">
+                        <summary class="settings-group-title">Scan timing and resources<span class="settings-group-hint settings-group-state" id="timeouts-settings-state"></span></summary>
                         <div class="settings-group-grid cols-3">
-                        <div class="field">
-                            <label for="tcp-timeout-input">TCP connection timeout (seconds)</label>
-                            <input type="number" id="tcp-timeout-input" min="1" max="300" step="1" value="30">
+                            <div class="field">
+                                <label for="tcp-timeout-input">TCP connection timeout (seconds)</label>
+                                <input type="number" id="tcp-timeout-input" min="1" max="300" step="1" value="30">
+                            </div>
+                            <div class="field">
+                                <label for="credential-check-timeout-input">Credential check timeout (seconds) <span class="result-info-icon" id="credential-check-timeout-info-icon" tabindex="0" data-tooltip="Caps how long the connectivity/credential check can run before it is killed and reported as failed, covering SDDC Manager, NSX Manager, every Aria endpoint, and any GuestOS root credential probes in that same run. Raise this if a run is failing with a timeout error despite the environment itself being reachable - a large number of Aria appliance nodes or a slow vCenter login can legitimately need more than the default."></span></label>
+                                <input type="number" id="credential-check-timeout-input" min="60" max="1800" step="1" value="300">
+                            </div>
+                            <div class="field">
+                                <label for="vsan-hcl-max-concurrent-hosts-input">Host scan parallelism <span class="result-info-icon" id="vsan-hcl-max-concurrent-hosts-info-icon" tabindex="0" data-tooltip="Host concurrency for all ESX checks and vSAN hardware checks (default 10, maximum 50). Higher values use more memory and may slow vCenter responses."></span></label>
+                                <input type="number" id="vsan-hcl-max-concurrent-hosts-input" min="1" max="50" step="1" value="10">
+                            </div>
                         </div>
-                        <div class="field">
-                            <label for="credential-check-timeout-input">Credential check timeout (seconds) <span class="result-info-icon" id="credential-check-timeout-info-icon" tabindex="0" data-tooltip="Caps how long the connectivity/credential check can run before it is killed and reported as failed, covering SDDC Manager, NSX Manager, every Aria endpoint, and any GuestOS root credential probes in that same run. Raise this if a run is failing with a timeout error despite the environment itself being reachable - a large number of Aria appliance nodes or a slow vCenter login can legitimately need more than the default."></span></label>
-                            <input type="number" id="credential-check-timeout-input" min="60" max="1800" step="1" value="300">
-                        </div>
-                        <div class="field">
-                            <label for="vsan-hcl-max-concurrent-hosts-input">Host scan parallelism <span class="result-info-icon" id="vsan-hcl-max-concurrent-hosts-info-icon" tabindex="0" data-tooltip="Host concurrency for all ESX checks and vSAN hardware checks (default 10, maximum 50). Higher values use more memory and may slow vCenter responses."></span></label>
-                            <input type="number" id="vsan-hcl-max-concurrent-hosts-input" min="1" max="50" step="1" value="10">
-                        </div>
-                        <div class="field">
-                            <label for="scan-memory-automatic-checkbox"><input type="checkbox" id="scan-memory-automatic-checkbox" checked> Automatically size scan memory</label>
-                            <div class="field-hint">Windows reserves memory for other apps. Turn off to set a manual limit.</div>
-                        </div>
-                        <div class="field">
-                            <label for="scan-memory-limit-mib-input">Scan memory limit (MiB)</label>
-                            <input type="number" id="scan-memory-limit-mib-input" min="1024" max="8192" step="1" value="3072">
-                            <div class="field-hint">Windows caps the scan and its collectors. macOS and Linux use process recycling.</div>
-                        </div>
-                        <details class="settings-group settings-group-collapsible" id="hardware-collector-troubleshooting">
+                        <fieldset class="settings-subgroup" aria-describedby="scan-memory-hint">
+                            <legend>Scan memory</legend>
+                            <div class="settings-group-grid cols-2">
+                                <div class="field">
+                                    <label for="scan-memory-automatic-checkbox"><input type="checkbox" id="scan-memory-automatic-checkbox" aria-describedby="scan-memory-automatic-hint" checked> Automatically size scan memory</label>
+                                    <div class="field-help" id="scan-memory-automatic-hint">Clear this checkbox to set a manual limit.</div>
+                                </div>
+                                <div class="field">
+                                    <label for="scan-memory-limit-mib-input">Scan memory limit (MiB)</label>
+                                    <input type="number" id="scan-memory-limit-mib-input" min="1024" max="8192" step="1" value="3072">
+                                </div>
+                            </div>
+                            <div class="field-help" id="scan-memory-hint">Windows reserves memory for other apps in automatic mode and caps memory for the scan and its collectors. macOS and Linux use process recycling.</div>
+                        </fieldset>
+                        <details class="settings-group settings-group-collapsible mt-3" id="hardware-collector-troubleshooting">
                             <summary class="settings-group-title">Hardware collection troubleshooting<span class="settings-group-hint">Automatic recommended</span></summary>
-                            <div class="settings-group-grid">
-                        <div class="field">
-                            <label for="hardware-collection-mode-input">Hardware collection mode</label>
-                            <select id="hardware-collection-mode-input">
-                                <option value="Automatic">Automatic (domain workers)</option>
-                                <option value="Isolated">Always isolate hardware collection</option>
-                                <option value="InProcess">In-process (shared failure risk)</option>
-                            </select>
-                            <div class="field-hint">Automatic uses domain workers. Always isolate uses separate collectors. In-process shares scan memory and failure risk.</div>
-                        </div>
+                            <div class="settings-group-grid cols-2">
+                                <div class="field">
+                                    <label for="hardware-collection-mode-input">Hardware collection mode</label>
+                                    <select id="hardware-collection-mode-input">
+                                        <option value="Automatic">Automatic (domain workers)</option>
+                                        <option value="Isolated">Always isolate hardware collection</option>
+                                        <option value="InProcess">In-process (shared failure risk)</option>
+                                    </select>
+                                    <div class="field-help">Automatic uses domain workers. Always isolate uses separate collectors. In-process shares scan memory and failure risk.</div>
+                                </div>
                             </div>
                         </details>
-                        <div class="field">
-                            <label for="aria-ops-alert-lookback-days-input">Alert and alarm window (days) <span class="result-info-icon" tabindex="0" data-tooltip="'Aria Operations Open Alerts' only evaluates active Critical and Immediate alerts that started within this many days, and 'NSX Manager Open Alarms' only evaluates open alarms last reported within this many days (default 30, maximum 365). Increase it to include older open alerts and alarms."></span></label>
-                            <input type="number" id="aria-ops-alert-lookback-days-input" min="1" max="365" step="1" value="30">
+                        <fieldset class="settings-subgroup" aria-describedby="sddc-assessment-poll-hint">
+                            <legend>SDDC Manager wait budgets</legend>
+                            <div class="settings-group-grid cols-2">
+                                <div class="field">
+                                    <label for="health-summary-max-poll-attempts-select">Health Summary wait budget <span class="result-info-icon" id="health-summary-poll-info-icon" tabindex="0" data-tooltip="The budget starts when Health Summary collection begins. Monitoring may stop early if sub-task status stays unchanged."></span></label>
+                                    <select id="health-summary-max-poll-attempts-select">
+                                        <option value="12">About 5.8 minutes (12 attempts)</option>
+                                        <option value="24">About 11.8 minutes (24 attempts, default)</option>
+                                        <option value="48">About 23.8 minutes (48 attempts)</option>
+                                        <option value="60">About 29.8 minutes (60 attempts)</option>
+                                    </select>
+                                </div>
+                                <div class="field">
+                                    <label for="pre-upgrade-check-set-max-poll-attempts-select">Pre-upgrade assessment wait budget <span class="result-info-icon" id="pre-upgrade-poll-info-icon" tabindex="0" data-tooltip="Each selected domain has its own wait budget. The budget starts when the scan submits that domain’s assessment."></span></label>
+                                    <select id="pre-upgrade-check-set-max-poll-attempts-select">
+                                        <option value="20">About 6.8 minutes (20 attempts)</option>
+                                        <option value="40">About 13.5 minutes (40 attempts, default)</option>
+                                        <option value="60">About 20.2 minutes (60 attempts)</option>
+                                        <option value="80">About 26.8 minutes (80 attempts)</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="field-help" id="sddc-assessment-poll-hint">The scan runs other checks while these tasks run. That time counts toward each wait budget. The scan can make a final status request after the budget expires.</div>
+                        </fieldset>
+                    </details>
+                    <details class="settings-group settings-group-collapsible" id="alert-alarm-settings-group" aria-describedby="alert-alarm-window-hint">
+                        <summary class="settings-group-title">Alert and alarm checks<span class="settings-group-hint settings-group-state" id="alert-alarm-settings-state"></span></summary>
+                        <div class="settings-group-grid cols-2">
+                            <div class="field">
+                                <label for="aria-ops-alert-lookback-days-input">Alert and alarm window (days)</label>
+                                <input type="number" id="aria-ops-alert-lookback-days-input" min="1" max="365" step="1" value="30">
+                            </div>
                         </div>
-                        <div class="field">
-                            <label for="health-summary-max-poll-attempts-select">SDDC Manager health poll budget <span class="result-info-icon" id="health-summary-poll-info-icon" tabindex="0" data-tooltip="Sets the wait budget for SDDC Manager Health Summary, starting when collection begins. Time spent running independent checks counts toward this budget. Monitoring may stop early if sub-task status stays unchanged. The final status is refreshed even after the budget expires."></span></label>
-                            <select id="health-summary-max-poll-attempts-select">
-                                <option value="12">12 attempts (~5.8 minutes)</option>
-                                <option value="24">24 attempts (~11.8 minutes, default)</option>
-                                <option value="48">48 attempts (~23.8 minutes)</option>
-                                <option value="60">60 attempts (~29.8 minutes)</option>
-                            </select>
-                        </div>
-                        <div class="field">
-                            <label for="pre-upgrade-check-set-max-poll-attempts-select">SDDC Manager pre-upgrade poll budget <span class="result-info-icon" id="pre-upgrade-poll-info-icon" tabindex="0" data-tooltip="Sets a separate wait budget for each selected domain's pre-upgrade assessment, starting when its task is submitted. Time spent running independent checks counts toward this budget. The final status is refreshed even after the budget expires."></span></label>
-                            <select id="pre-upgrade-check-set-max-poll-attempts-select">
-                                <option value="20">20 attempts (~6.8 minutes)</option>
-                                <option value="40">40 attempts (~13.5 minutes, default)</option>
-                                <option value="60">60 attempts (~20.2 minutes)</option>
-                                <option value="80">80 attempts (~26.8 minutes)</option>
-                            </select>
-                        </div>
-                        <div class="field-hint col-span-all" id="sddc-assessment-poll-hint">Both checks start before independent checks and collect results afterward. Time spent on other checks counts toward each task's wait budget. A final status request can run after the budget expires.</div>
-                        </div>
+                        <div class="field-help" id="alert-alarm-window-hint">The scan uses the start date for active Critical and Immediate alerts in Aria Operations. For open NSX Manager alarms, it uses the last reported date.</div>
                     </details>
                     <details class="settings-group settings-group-collapsible" id="data-settings-group">
                         <summary class="settings-group-title">Data updates<span class="settings-group-hint">optional, off by default</span><span class="settings-group-hint settings-group-state" id="data-settings-state"></span></summary>
@@ -2498,7 +2636,7 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                 <details id="extension-builder" class="card hidden">
                     <summary><span>Create partner package<span class="card-header-hint">Generate a starter check in the configured extension root</span></span></summary>
                     <div class="card-body">
-                        <p class="chk-count">Create a package in the configured extension root. The starter check returns Skipped until you add PowerShell logic. Fill in each field. <strong>Create package</strong> is enabled when no fields are missing. See <a href="/docs/developer#fill-in-the-form" target="_blank" rel="noopener">Fill in the form</a> for what each field means.</p>
+                        <p class="chk-count">Create a package in the configured extension root. The starter check returns Skipped until you add PowerShell logic. See <a href="/docs/developer#fill-in-the-form" target="_blank" rel="noopener">Fill in the form</a> for what each field means.</p>
                         <button type="button" id="developer-documentation-button" title="Open the partner extension guide in a new tab">Developer documentation</button>
                         <div class="extension-builder-grid">
                             <div class="field"><label for="extension-builder-publisher">Publisher namespace</label><input id="extension-builder-publisher" type="text" maxlength="63" placeholder="rainpole" autocomplete="off" aria-describedby="extension-builder-error-publisher"><small>Your company or team name as one lowercase word, such as rainpole. It's part of the stable ID and doesn't verify identity.</small><small id="extension-builder-error-publisher" class="extension-builder-error"></small></div>
@@ -2521,11 +2659,14 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                             <div class="field"><label for="extension-builder-remediation-label">Link label</label><input id="extension-builder-remediation-label" type="text" maxlength="120" placeholder="Read the product guide" autocomplete="off" aria-describedby="extension-builder-error-remediation-label"><small id="extension-builder-error-remediation-label" class="extension-builder-error"></small></div>
                             <div class="field"><label for="extension-builder-remediation-url">HTTPS URL</label><input id="extension-builder-remediation-url" type="url" placeholder="https://example.com/help" autocomplete="off" aria-describedby="extension-builder-error-remediation-url"><small>The label becomes the clickable text; Markdown is unsupported.</small><small id="extension-builder-error-remediation-url" class="extension-builder-error"></small></div>
                         </div>
-                        <div id="extension-builder-needed" role="status"></div>
                         <div id="extension-builder-summary" role="status"></div>
                         <div id="extension-builder-issues" role="status"></div>
                         <details><summary>Manifest preview</summary><pre id="extension-builder-preview"></pre></details>
-                        <button type="button" id="extension-builder-create" disabled>Create package</button>
+                        <div class="prerequisite-notice">
+                            <div><strong></strong><p id="extension-builder-needed" role="status"></p></div>
+                            <button type="button" class="hidden"></button>
+                        </div>
+                        <button type="button" id="extension-builder-create" aria-describedby="extension-builder-needed" disabled>Create package</button>
                         <div id="extension-builder-created" role="status"></div>
                     </div>
                 </details>
@@ -2547,6 +2688,10 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                             <button type="button" id="extension-refresh-button" class="secondary">Refresh packages</button>
                         </div>
                         <div id="extension-validation-result" role="status"></div>
+                        <div class="prerequisite-notice">
+                            <div><strong></strong><p id="extension-test-prerequisite" role="status"></p></div>
+                            <button type="button" class="hidden"></button>
+                        </div>
                         <div id="extension-run-stages" role="status"></div>
                         <pre id="extension-test-output" class="hidden" aria-label="Redacted engine output"></pre>
                     </div>
@@ -2565,8 +2710,8 @@ input[aria-invalid="true"] { border-color: var(--fail); }
     </section>
 
     <section class="launcher launcher-primary" id="run-scan-section">
-        <h2>Run Scan</h2>
-        <p class="chk-count mt-0">Scan selected environments for issues to resolve before upgrading to VCF 9.1.x</p>
+        <h2 id="run-scan-heading" tabindex="-1">Run Scan</h2>
+        <p class="chk-count mt-0">Scan selected environments to assess upgrade readiness or check the health of an existing VCF 9.1 fleet.</p>
         <p class="run-scan-first-run-hint hidden" id="run-scan-first-run-hint">Step 2 of 2: after you save your first environment, select it here, enter its password, and choose <b>Run Recommended Scan</b>.</p>
         <div class="chk-search-row mb-3" id="run-scan-select-row">
             <span class="chk-count run-scan-select-label">Select environments to scan</span>
@@ -2576,12 +2721,14 @@ input[aria-invalid="true"] { border-color: var(--fail); }
         <div class="mb-3" id="run-scan-environment-list"></div>
 
         <div class="field mb-3" id="domain-field">
-            <label>Domains <span id="domain-scope-label" class="chk-count">Scope: All domains</span>
+            <div class="domain-field-heading">
+                <span>Domains</span>
+                <span id="domain-scope-label" class="chk-count">Scope: All domains</span>
                 <div id="domain-actions" style="display:none;">
                     <button type="button" class="chk-mini-link" id="select-all-domains-button">Select all</button>
                     <button type="button" class="chk-mini-link" id="select-no-domains-button">Select none</button>
                 </div>
-            </label>
+            </div>
             <div class="checkbox-group" id="domain-checkboxes">
             </div>
             <div class="domain-discover-row">
@@ -2661,19 +2808,21 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                 <p id="rerun-skipped-hosts-hint">Use after restoring host connectivity. Each included check runs again for all hosts in its selected scope, even if it previously passed.</p>
             </div>
         </div>
-        <p class="scan-action-hint" id="scan-environment-required" role="status"></p>
+        <div class="prerequisite-notice">
+            <div><strong></strong><p id="scan-environment-required" role="status"></p></div>
+            <button type="button" class="hidden"></button>
+        </div>
         <div class="launcher-actions scan-launch-actions hidden" id="scan-launch-actions">
             <div class="launcher-scan-action" id="recommended-scan-action">
-                <button type="button" id="run-recommended-scan-button" aria-describedby="recommended-scan-hint" title="Select recommended health checks, verify credentials, then scan the selected environments.">Run Recommended Scan</button>
+                <button type="button" id="run-recommended-scan-button" disabled aria-describedby="recommended-scan-hint scan-environment-required" title="Select recommended health checks, verify credentials, then scan the selected environments.">Run Recommended Scan</button>
                 <p class="scan-action-hint" id="recommended-scan-hint">Replaces your selection with recommended checks.</p>
             </div>
             <div class="launcher-scan-action">
-                <button type="button" id="health-check-button" class="secondary" aria-describedby="selected-scan-hint" title="Verify credentials, then run only the health checks currently selected in Health checks.">Run Selected Checks (0)</button>
+                <button type="button" id="health-check-button" class="secondary" disabled aria-describedby="selected-scan-hint scan-environment-required" title="Verify credentials, then run only the health checks currently selected in Health checks.">Run Selected Checks (0)</button>
                 <p class="scan-action-hint" id="selected-scan-hint">Runs your current selection.</p>
             </div>
         </div>
         <div id="launcher-status-box" class="status-box hidden">
-            <div class="status-indicator"></div>
             <div id="launcher-status-content">
                 <div class="status-progress-row">
                     <span id="launcher-progress-text">Preparing environment...</span>
@@ -2696,7 +2845,7 @@ input[aria-invalid="true"] { border-color: var(--fail); }
             <p id="launcher-check-count-summary" class="status-check-count-summary hidden"></p>
         </details>
         <div id="sticky-progress-bar" class="hidden">
-            <div class="status-indicator"></div>
+            <span class="activity-spinner spin" aria-hidden="true"></span>
             <span id="sticky-progress-bar-text"></span>
             <span id="sticky-progress-bar-count"></span>
         </div>
@@ -2718,11 +2867,11 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                     <p class="chk-count mt-0" id="scan-report-count" role="status"></p>
                 </div>
                 <div class="launcher-actions hidden" id="scan-report-zip">
-                    <span class="chk-count" id="scan-report-zip-status" role="status"></span>
+                    <span class="chk-count report-export-feedback" id="scan-report-zip-status" role="status"></span>
                     <button type="button" id="export-all-zip-button" class="secondary">Download all reports (ZIP)</button>
                 </div>
             </div>
-            <p class="chk-count" id="scan-report-zip-error" role="alert"></p>
+            <p class="chk-count report-export-feedback" id="scan-report-zip-error" role="alert"></p>
             <ul id="scan-report-list" role="list"></ul>
         </section>
         <div class="card hidden" id="live-log-wrap">
@@ -2760,11 +2909,13 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                                     <select id="sizing-detect-environment" style="width:auto;padding:7px 32px 7px 12px;"></select>
                                 </div>
                                 <div id="sizing-detect-password-wrap"></div>
-                                <button type="button" id="sizing-detect-button">Scan</button>
+                                <button type="button" id="sizing-detect-button" class="busy-button">
+                                    <span class="idle-label">Scan</span>
+                                    <span class="busy-label"><span class="activity-spinner spin" aria-hidden="true"></span>Scanning…</span>
+                                </button>
                             </div>
-                            <div class="text-fail mt-2" id="sizing-detect-error"></div>
+                            <div class="text-fail mt-2" id="sizing-detect-error" role="alert"></div>
                             <div id="sizing-detect-status" class="chk-count hidden mt-2"></div>
-                            <div id="sizing-not-evaluated" class="chk-count mt-2"></div>
                         </div>
                         <div class="sizing-step-panel" id="sz-step-vcenter">
                             <p class="chk-count mt-0">Choose a target size for the Management Domain vCenter and each detected Workload Domain vCenter. Any size works if the target disk is at least as large as the current one. The notes below show what each vCenter is sized for today. See the <a href="https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/9-1/vcenter-installation-and-setup/deploying-the-vcenter-server-appliance/vcenter-server-appliance-requirements.html" target="_blank" rel="noopener">vCenter Server Appliance sizing guidance</a> before sizing down.</p>
@@ -2992,9 +3143,13 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                             </div>
                             <div id="sizing-refine-hint" class="chk-count mt-2"></div>
                         </div>
+                        <div class="prerequisite-notice">
+                            <div><strong></strong><p id="sizing-not-evaluated" role="status"></p></div>
+                            <button type="button" class="hidden"></button>
+                        </div>
                         <div class="sizing-step-nav">
                             <button type="button" id="sizingBackButton" class="secondary">Back</button>
-                            <button type="button" id="sizingNextButton">Next</button>
+                            <button type="button" id="sizingNextButton" aria-describedby="sizing-not-evaluated">Next</button>
                             <button type="button" id="sizingDownloadButton" class="secondary hidden" title="Download this estimate as a standalone HTML report">Download</button>
                             <button type="button" id="sizingSaveButton" class="hidden" title="Save this estimate to this Environment's findings directory, then close">Finish</button>
                         </div>
@@ -3040,6 +3195,7 @@ input[aria-invalid="true"] { border-color: var(--fail); }
         <div class="environment-report-title">
             <h2 id="environment-report-heading" tabindex="-1">Environment report</h2>
             <span id="environment-report-outcome" class="hidden"></span>
+            <div id="environment-report-download" class="hidden"></div>
         </div>
         <div id="environment-report-tabs" class="hidden" role="tablist" aria-labelledby="environment-report-heading"></div>
     </div>
@@ -3062,22 +3218,24 @@ input[aria-invalid="true"] { border-color: var(--fail); }
             </details>
             <div id="domain-scope-summary" class="hidden mb-4"></div>
             <div class="readiness-summary hidden" id="readiness-summary" role="status"></div>
-            <p class="tiles-intro hidden" id="tiles-hint">Select tiles to filter the results below.</p>
             <div class="tiles-section">
                 <div class="tiles-section-heading">
-                    <p class="tiles-section-label hidden" id="area-tiles-hint">By status <span class="tiles-total-count" id="tiles-total-count"></span></p>
+                    <p class="tiles-section-label hidden" id="area-tiles-hint">Filter by status <span class="tiles-total-count" id="tiles-total-count"></span></p>
                     <button type="button" class="result-sort-option hidden" id="show-all-statuses">Show all</button>
                 </div>
                 <div class="tiles" id="tiles"></div>
             </div>
-            <div class="tiles-section">
-                <p class="tiles-section-label hidden" id="area-tiles-label">By component <span class="tiles-total-count" id="area-tiles-count"></span></p>
-                <div class="tiles area-tiles" id="area-tiles"></div>
-            </div>
-            <div class="tiles-section hidden" id="domain-tiles-section">
-                <p class="tiles-section-label" id="domain-tiles-label">By domain</p>
-                <div class="tiles area-tiles" id="domain-tiles"></div>
-            </div>
+            <details class="report-scope-filters hidden" id="report-scope-filters" open>
+                <summary class="result-sort-option"><span id="report-scope-filter-label">Filter by component</span><span class="report-scope-filter-state">Active</span></summary>
+                <div class="tiles-section">
+                    <p class="tiles-section-label" id="area-tiles-label">By component</p>
+                    <div class="tiles area-tiles" id="area-tiles"></div>
+                </div>
+                <div class="tiles-section hidden" id="domain-tiles-section">
+                    <p class="tiles-section-label" id="domain-tiles-label">By domain</p>
+                    <div class="tiles area-tiles" id="domain-tiles"></div>
+                </div>
+            </details>
             <p id="status-filter-summary" class="status-filter-summary" role="status"></p>
             <div class="results-toolbar">
                 <button type="button" class="chk-toggle-all-button hidden" id="toggle-all-tiles-button" title="Expand or collapse every check result below">Expand all</button>
@@ -3095,6 +3253,10 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                 <summary id="filter-hidden-summary-text"></summary>
                 <ul id="filter-hidden-summary-list"></ul>
             </details>
+            <div class="report-empty-state" id="report-empty-state" hidden>
+                <p id="report-empty-message" role="status"></p>
+                <button type="button" class="result-sort-option" id="report-empty-action" hidden></button>
+            </div>
             <div id="results"></div>
         </div>
     </div>

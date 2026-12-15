@@ -52,7 +52,7 @@
     // TEST-EXTRACT-ARIAREUSE-START
     function ariaVCenterMatchesEnvironment(group, runTarget) {
         return runTarget.isVSphere &&
-            group.fqdn.trim().toLowerCase() === runTarget.fqdn.trim().toLowerCase() &&
+            group.fqdn.trim().replace(/\.$/, "").toLowerCase() === runTarget.fqdn.trim().replace(/\.$/, "").toLowerCase() &&
             group.username.trim().toLowerCase() === runTarget.username.trim().toLowerCase();
     }
     // TEST-EXTRACT-ARIAREUSE-END
@@ -61,7 +61,7 @@
         return Array.prototype.slice.call(document.querySelectorAll("#run-scan-environment-list input[type=checkbox]:checked"))
             .some(function (checkbox) {
                 var environment = VcfUpgradePrecheckUI.environments.filter(function (item) { return item.id === checkbox.value; })[0];
-                return environment && ["VCF5", "VCF9"].indexOf(environment.environmentType || "VCF5") !== -1;
+                return environment && ["VCF5", "VCF9", "VCF9.1"].indexOf(environment.environmentType || "VCF5") !== -1;
             });
     };
 
@@ -76,20 +76,22 @@
         var endpoints = environment.endpoints || {};
         return [
             { role: "vcf_ops", label: "VCF Operations", entry: endpoints.vcf_ops },
-            { role: "fleet_management", label: "VCF Fleet Manager", entry: endpoints.fleet_management }
+            { role: "fleet_management", label: environment.environmentType === "VCF9.1" ? "Management VSP" : "VCF Fleet Manager", entry: endpoints.fleet_management }
         ].concat([].concat(endpoints.sddc_manager || []).map(function (entry) {
             return { role: "sddc_manager", label: "SDDC Manager" + (entry.instanceName ? " (" + entry.instanceName + ")" : ""), entry: entry };
         })).concat([].concat(endpoints.vcf_automation || []).filter(function (entry) {
             return entry && entry.fqdn && entry.username;
         }).map(function (entry) {
             return { role: "vcf_automation", label: "VCF Automation", entry: entry };
+        })).concat((endpoints.vcf_ops_for_networks || []).map(function (entry) {
+            return { role: "vcf_ops_for_networks", label: "VCF Operations for Networks", entry: entry };
         }));
     }
 
     function appendVcf9CredentialFields(row, environment, saved) {
         var credentialsRow = VcfUpgradePrecheckUI.el("div", "run-scan-env-credentials hidden");
         credentialsRow.appendChild(VcfUpgradePrecheckUI.el("div", "run-scan-env-credentials-heading",
-            "Enter passwords for the configured VCF 9.0 connections"));
+            "Enter passwords for the configured fleet connections"));
         vcf9CredentialEndpoints(environment).forEach(function (connection, index) {
             var endpoint = connection.entry || {};
             var field = VcfUpgradePrecheckUI.buildComponentPasswordField(
@@ -143,6 +145,81 @@
             input.dataset.vCenterFqdn, input.dataset.vmName]);
     }
 
+    function addAriaVCenterReference(input, reference) {
+        var references = JSON.parse(input.dataset.ariaVCenterReferences || "[]");
+        references.push(reference);
+        input.dataset.ariaVCenterReferences = JSON.stringify(references);
+    }
+
+    function appendAriaProxyVCenterPasswords(container, environment, runTarget, credentialInputs, reused) {
+        (environment.integrations || []).forEach(function (integration, integrationIndex) {
+            if (!integration.enableGuestOsChecks) return;
+            (integration.endpoints || []).forEach(function (endpoint, endpointIndex) {
+                (endpoint.proxyVCenterGroups || []).forEach(function (group, groupIndex) {
+                    var key = ariaVCenterLoginKey(group.vCenterFqdn, group.vCenterUsername);
+                    var reference = { integrationIndex: integrationIndex, endpointIndex: endpointIndex, proxyVCenterGroupIndex: groupIndex,
+                        vCenterFqdn: group.vCenterFqdn, vCenterUsername: group.vCenterUsername };
+                    if (ariaVCenterMatchesEnvironment({ fqdn: group.vCenterFqdn, username: group.vCenterUsername }, runTarget)) {
+                        reused.push(reference);
+                        return;
+                    }
+                    var input = credentialInputs.get(key);
+                    if (!input) {
+                        var label = "Aria Components vCenter (" + group.vCenterFqdn + ")";
+                        var field = VcfUpgradePrecheckUI.buildComponentPasswordField(
+                            "rs-proxy-vcenter-" + environment.id + "-" + encodeURIComponent(key), label, group.vCenterUsername);
+                        input = field.querySelector("input");
+                        input.classList.add("rs-aria-vcenter-user-password");
+                        input.dataset.label = label;
+                        credentialInputs.set(key, input);
+                        VcfUpgradePrecheckUI.appendComponentPasswordField(container, field);
+                    }
+                    addAriaVCenterReference(input, reference);
+                });
+            });
+        });
+    }
+
+    function ariaVCenterLoginKey(fqdn, username) {
+        return JSON.stringify([(fqdn || "").trim().replace(/\.$/, "").toLowerCase(), (username || "").trim().toLowerCase()]);
+    }
+
+    function appendImportDestinationPassword(container, environment, previous) {
+        var destination = environment.importDestination;
+        var field = VcfUpgradePrecheckUI.buildComponentPasswordField("rs-import-sddc-password-" + environment.id,
+            "Destination SDDC Manager (" + destination.fqdn + ")", destination.username);
+        field.querySelector("label").append(" · optional");
+        var input = field.querySelector("input");
+        input.classList.add("rs-import-sddc-password");
+        input.dataset.fqdn = destination.fqdn;
+        input.dataset.username = destination.username;
+        if (previous && previous.importDestination.fqdn === destination.fqdn &&
+            previous.importDestination.username === destination.username) {
+            input.value = previous.importSddcManagerPassword;
+        }
+        VcfUpgradePrecheckUI.appendComponentPasswordField(container, field);
+        field.closest(".component-group").classList.add("run-scan-import-destination", "hidden");
+    }
+
+    function importDestinationCredentials(row) {
+        var input = row && row.querySelector(".rs-import-sddc-password");
+        return input && input.value ? {
+            importDestination: { fqdn: input.dataset.fqdn, username: input.dataset.username },
+            importSddcManagerPassword: input.value
+        } : null;
+    }
+
+    VcfUpgradePrecheckUI.withImportDestination = function (items, checkIds) {
+        if (checkIds.indexOf("vcenter_adoption_appliance_placement") === -1) return items;
+        var rows = new Map(Array.from(document.querySelectorAll("#run-scan-environment-list .run-scan-env-row"), function (row) {
+            return [row.dataset.environmentId, row];
+        }));
+        return items.map(function (item) {
+            var credentials = importDestinationCredentials(rows.get(item.environmentId));
+            return credentials ? Object.assign({}, item, credentials) : item;
+        });
+    };
+
     VcfUpgradePrecheckUI.renderRunScanEnvironmentList = function () {
         var container = document.getElementById("run-scan-environment-list");
         // Preserve whatever is currently checked/typed across a re-render (e.g. after adding a
@@ -172,6 +249,7 @@
                 password: row.querySelector(".rs-password") ? row.querySelector(".rs-password").value : "",
                 rootPassword: row.querySelector(".rs-root-password") ? row.querySelector(".rs-root-password").value : "",
                 nsxPassword: row.querySelector(".rs-nsx-password") ? row.querySelector(".rs-nsx-password").value : "",
+                importDestinationCredentials: importDestinationCredentials(row),
                 integrationPasswords: integrationPasswords,
                 ariaVCenterPasswords: ariaVCenterPasswords,
                 vcf9Passwords: vcf9Passwords,
@@ -180,15 +258,12 @@
         });
 
         var hasEnvironments = VcfUpgradePrecheckUI.environments.length > 0;
-        document.getElementById("health-check-button").disabled = !hasEnvironments && !VcfUpgradePrecheckUI.isRunning;
-        document.getElementById("run-recommended-scan-button").disabled = !hasEnvironments;
         document.getElementById("select-all-envs-button").disabled = !hasEnvironments;
         document.getElementById("clear-envs-button").disabled = !hasEnvironments;
-        VcfUpgradePrecheckUI.refreshDiscoverButtonState();
-
         container.innerHTML = "";
         if (VcfUpgradePrecheckUI.environments.length === 0) {
             container.appendChild(VcfUpgradePrecheckUI.el("div", "checkbox-group-empty", "No environments configured yet. Add one above."));
+            VcfUpgradePrecheckUI.refreshDiscoverButtonState();
             return;
         }
 
@@ -209,7 +284,7 @@
             if (scanBadges) row.appendChild(scanBadges);
 
             var saved = previousState[environment.id];
-            if (environment.environmentType === "VCF9") {
+            if (["VCF9", "VCF9.1"].indexOf(environment.environmentType) !== -1) {
                 appendVcf9CredentialFields(row, environment, saved);
                 container.appendChild(row);
                 return;
@@ -234,6 +309,9 @@
                 sddcRow.appendChild(nsxField);
             }
             credentialsRow.appendChild(sddcRow);
+            if (runTarget.isVSphere && environment.migrationPath === "Import" && environment.importDestination) {
+                appendImportDestinationPassword(credentialsRow, environment, saved && saved.importDestinationCredentials);
+            }
 
             if ((environment.integrations || []).length > 0) {
                 credentialsRow.appendChild(VcfUpgradePrecheckUI.el("div", "run-scan-aria-heading", "Enter the password for configured Aria Components"));
@@ -245,6 +323,13 @@
             // root password stays a sibling of its service-account field below, since - unlike the
             // vCenter connection - the appliance being targeted differs per component.
             var sharedAriaVCenterGroups = {};
+            var ariaVCenterLoginInputs = new Map();
+            var reusedAriaVCenterReferences = [];
+            var hasSplitDeployments = (environment.integrations || []).some(function (integration) {
+                return integration.enableGuestOsChecks && (integration.endpoints || []).some(function (endpoint) {
+                    return (endpoint.proxyVCenterGroups || []).length > 0;
+                });
+            });
             var unconfiguredAriaVCenterTypes = [];
             var managementSummaryShown = false;
             (environment.integrations || []).forEach(function (integration, integrationIndex) {
@@ -300,6 +385,7 @@
                 vCenterUserInput.classList.add("rs-aria-vcenter-user-password");
                 vCenterUserInput.dataset.integrationIndices = group.integrationIndices.join(",");
                 vCenterUserInput.dataset.label = "Aria Components vCenter (" + group.fqdn + ") user";
+                ariaVCenterLoginInputs.set(ariaVCenterLoginKey(group.fqdn, group.username), vCenterUserInput);
                 VcfUpgradePrecheckUI.appendComponentPasswordField(credentialsRow, vCenterUserRow);
             });
 
@@ -309,7 +395,9 @@
                 var guestUsername = integration.type === "AriaOpsForNetworks" ? "support" : "root";
 
                 var shellVmCount = (integration.endpoints || []).reduce(function (count, endpoint) {
-                    return count + (endpoint.vmNames || []).length;
+                    return count + (endpoint.vmNames || []).length + (endpoint.proxyVCenterGroups || []).reduce(function (total, group) {
+                        return total + group.vmNames.length;
+                    }, 0);
                 }, 0);
                 var perApplianceShell = integration.perApplianceShellCredentials === true && shellVmCount > 1;
 
@@ -361,26 +449,43 @@
 
                 if (integration.enableGuestOsChecks && perApplianceShell) {
                     (integration.endpoints || []).forEach(function (endpoint, endpointIndex) {
-                        (endpoint.vmNames || []).forEach(function (vmName, vmIndex) {
-                            var field = VcfUpgradePrecheckUI.buildComponentPasswordField(
-                                "rs-shell-" + environment.id + "-" + integrationIndex + "-" + endpointIndex + "-" + vmIndex,
-                                typeLabel + " (" + (endpoint.name || endpoint.fqdn) + ") / " + vmName, guestUsername);
-                            var input = field.querySelector("input");
-                            input.classList.add("rs-aria-vcenter-root-password");
-                            input.dataset.integrationIndices = String(integrationIndex);
-                            input.dataset.endpointIndex = endpointIndex;
-                            input.dataset.vmName = vmName;
-                            input.dataset.endpointFqdn = endpoint.fqdn;
-                            input.dataset.vCenterFqdn = integration.ariaVCenterSharedAcrossEndpoints !== false ? integration.ariaVCenterFqdn : endpoint.vCenterFqdn;
-                            input.dataset.integrationType = integration.type;
-                            input.dataset.label = typeLabel + " / " + vmName + " / " + guestUsername;
-                            VcfUpgradePrecheckUI.appendComponentPasswordField(credentialsRow, field);
+                        var defaultVcenter = integration.ariaVCenterSharedAcrossEndpoints !== false ? integration.ariaVCenterFqdn : endpoint.vCenterFqdn;
+                        var groups = [{ vCenterFqdn: defaultVcenter, vmNames: endpoint.vmNames || [] }].concat(endpoint.proxyVCenterGroups || []);
+                        groups.forEach(function (group, groupIndex) {
+                            group.vmNames.forEach(function (vmName, vmIndex) {
+                                var hostingLabel = group.vCenterFqdn === "@management-vcenter" ? "management vCenter" : group.vCenterFqdn;
+                                var targetLabel = vmName + (groups.length > 1 ? " (" + hostingLabel + ")" : "");
+                                var field = VcfUpgradePrecheckUI.buildComponentPasswordField(
+                                    "rs-shell-" + environment.id + "-" + integrationIndex + "-" + endpointIndex + "-" + (groupIndex ? groupIndex + "-" : "") + vmIndex,
+                                    typeLabel + " (" + (endpoint.name || endpoint.fqdn) + ") / " + targetLabel, guestUsername);
+                                var input = field.querySelector("input");
+                                input.classList.add("rs-aria-vcenter-root-password");
+                                input.dataset.integrationIndices = String(integrationIndex);
+                                input.dataset.endpointIndex = endpointIndex;
+                                input.dataset.vmName = vmName;
+                                input.dataset.endpointFqdn = endpoint.fqdn;
+                                input.dataset.vCenterFqdn = group.vCenterFqdn;
+                                input.dataset.integrationType = integration.type;
+                                input.dataset.label = typeLabel + " / " + targetLabel + " / " + guestUsername;
+                                VcfUpgradePrecheckUI.appendComponentPasswordField(credentialsRow, field);
+                            });
                         });
                     });
                 }
 
                 if (integration.enableGuestOsChecks && !integration.ariaVCenterSharedAcrossEndpoints) {
                     (integration.endpoints || []).forEach(function (endpoint, endpointIndex) {
+                        var key = ariaVCenterLoginKey(endpoint.vCenterFqdn, endpoint.vCenterUsername);
+                        var reference = { integrationIndex: integrationIndex, endpointIndex: endpointIndex };
+                        if (hasSplitDeployments && ariaVCenterMatchesEnvironment({fqdn: endpoint.vCenterFqdn || "",
+                            username: endpoint.vCenterUsername || ""}, runTarget)) {
+                            reusedAriaVCenterReferences.push(reference);
+                            return;
+                        }
+                        if (hasSplitDeployments && ariaVCenterLoginInputs.has(key)) {
+                            addAriaVCenterReference(ariaVCenterLoginInputs.get(key), reference);
+                            return;
+                        }
                         var endpointVCenterLabel = (endpoint.name || endpoint.fqdn) + " vCenter (" + (endpoint.vCenterFqdn || "") + ")";
                         var endpointVCenterUserRow = VcfUpgradePrecheckUI.buildComponentPasswordField(
                             "rs-integration-aria-vcenter-" + environment.id + "-" + integrationIndex + "-" + endpointIndex + "-user",
@@ -392,10 +497,13 @@
                         endpointVCenterUserInput.dataset.integrationIndices = String(integrationIndex);
                         endpointVCenterUserInput.dataset.endpointIndex = endpointIndex;
                         endpointVCenterUserInput.dataset.label = endpointVCenterLabel + " user";
+                        ariaVCenterLoginInputs.set(key, endpointVCenterUserInput);
                         VcfUpgradePrecheckUI.appendComponentPasswordField(credentialsRow, endpointVCenterUserRow);
                     });
                 }
             });
+            appendAriaProxyVCenterPasswords(credentialsRow, environment, runTarget, ariaVCenterLoginInputs, reusedAriaVCenterReferences);
+            credentialsRow.dataset.reusedAriaVCenterReferences = JSON.stringify(reusedAriaVCenterReferences);
             credentialsRow.dataset.reusedAriaVCenterIndices = reusedAriaVCenterIndices.join(",");
             row.appendChild(credentialsRow);
 
@@ -518,77 +626,104 @@
         else input.removeAttribute("aria-describedby");
     }
 
-    function missingScanPassword(input, label) {
-        if (!input) return label;
-        clearScanPasswordError(input);
+    function markMissingScanPassword(input) {
+        if (!input) return;
         var error = VcfUpgradePrecheckUI.el("div", "scan-password-error", "Enter this password before continuing.");
         error.id = input.id + "-error";
         input.closest(".pw-wrap").insertAdjacentElement("afterend", error);
         input.setAttribute("aria-invalid", "true");
         input.setAttribute("aria-describedby", ((input.getAttribute("aria-describedby") || "") + " " + error.id).trim());
-        return label;
     }
     document.getElementById("run-scan-environment-list").addEventListener("input", function (event) {
         if (event.target.getAttribute("aria-invalid") === "true") clearScanPasswordError(event.target);
     });
 
-    VcfUpgradePrecheckUI.getSelectedEnvironmentItems = function () {
-        Array.prototype.slice.call(document.querySelectorAll("#run-scan-environment-list input[aria-invalid='true']")).forEach(clearScanPasswordError);
-        var rows = Array.prototype.slice.call(document.querySelectorAll("#run-scan-environment-list .run-scan-env-row"));
-        var items = [];
-        var missingPassword = null;
-        var selectedChecks = VcfUpgradePrecheckUI.checkedValues("check-checkboxes", ".chk-area-items ");
+    function selectedEnvironmentRows() {
+        return Array.from(document.querySelectorAll("#run-scan-environment-list .run-scan-env-row"))
+            .filter(function (row) { return row.querySelector("input[type=checkbox]").checked; });
+    }
 
+    function needsManagerRoot(environment, checkIds) {
+        return environment.enableRootCredentialChecks === true && checkIds.some(function (id) {
+            return (VcfUpgradePrecheckUI.sddcManagerRootCredentialCheckIds || []).indexOf(id) !== -1;
+        });
+    }
+
+    function missingScanPasswords(rows, checkIds) {
+        var missing = [];
         rows.forEach(function (row) {
-            var checkbox = row.querySelector("input[type=checkbox]");
-            if (!checkbox.checked) return;
+            var environment = VcfUpgradePrecheckUI.environments.find(function (env) { return env.id === row.dataset.environmentId; });
+            var name = environment ? environment.name : row.dataset.environmentId;
+            var fleetInputs = row.querySelectorAll(".rs-vcf9-password");
+            if (environment && ["VCF9", "VCF9.1"].indexOf(environment.environmentType) !== -1) {
+                if (!fleetInputs.length) missing.push({ label: name });
+                fleetInputs.forEach(function (input) {
+                    if (!input.value) missing.push({ input: input, label: name + " - " + input.dataset.fqdn });
+                });
+                if (needsManagerRoot(environment, checkIds)) {
+                    row.querySelectorAll(".rs-vcf9-root-password").forEach(function (input) {
+                        if (!input.value) missing.push({ input: input, label: name + " - SDDC Manager root (" + input.dataset.fqdn + ")" });
+                    });
+                }
+                return;
+            }
+
+            var password = row.querySelector(".rs-password");
+            if (!password || !password.value) missing.push({ input: password, label: name });
+            if (environment && environment.environmentType === "vSphere") {
+                var root = row.querySelector(".rs-root-password");
+                if (!root || !root.value) missing.push({ input: root, label: name + " - vCenter root" });
+            }
+            row.querySelectorAll(".rs-nsx-password, .rs-integration-password, .rs-aria-vcenter-user-password, .rs-aria-vcenter-root-password").forEach(function (input) {
+                if (!input.value) missing.push({ input: input, label: name + " - " + (input.dataset.label || "NSX Manager") });
+            });
+        });
+        return missing;
+    }
+
+    VcfUpgradePrecheckUI.missingScanPasswords = function (checkIds) {
+        return missingScanPasswords(selectedEnvironmentRows(), checkIds);
+    };
+
+    VcfUpgradePrecheckUI.getSelectedEnvironmentItems = function () {
+        document.querySelectorAll("#run-scan-environment-list input[aria-invalid='true']").forEach(clearScanPasswordError);
+        var rows = selectedEnvironmentRows();
+        var selectedChecks = VcfUpgradePrecheckUI.checkedValues("check-checkboxes", ".chk-area-items ");
+        var missing = missingScanPasswords(rows, selectedChecks);
+        if (missing.length) {
+            missing.forEach(function (entry) { markMissingScanPassword(entry.input); });
+            var firstField = document.querySelector("#run-scan-environment-list .scan-password-error");
+            if (firstField) firstField.previousElementSibling.querySelector("input").focus();
+            throw new Error("Enter a password for \"" + missing[0].label + "\" before continuing.");
+        }
+
+        return rows.map(function (row) {
             var environmentId = row.dataset.environmentId;
             var environment = VcfUpgradePrecheckUI.environments.filter(function (env) { return env.id === environmentId; })[0];
-            if (environment && environment.environmentType === "VCF9") {
-                var vcf9Credentials = [];
-                var needsManagerRoot = environment.enableRootCredentialChecks === true && selectedChecks.some(function (id) {
-                    return (VcfUpgradePrecheckUI.sddcManagerRootCredentialCheckIds || []).indexOf(id) !== -1;
-                });
-                Array.prototype.slice.call(row.querySelectorAll(".rs-vcf9-password")).forEach(function (input) {
-                    if (!input.value) missingPassword = missingScanPassword(input, environment.name + " - " + input.dataset.fqdn);
+            if (environment && ["VCF9", "VCF9.1"].indexOf(environment.environmentType) !== -1) {
+                var rootsByFqdn = new Map();
+                if (needsManagerRoot(environment, selectedChecks)) {
+                    row.querySelectorAll(".rs-vcf9-root-password").forEach(function (input) {
+                        rootsByFqdn.set(input.dataset.fqdn.toLowerCase(), input.value);
+                    });
+                }
+                var vcf9Credentials = Array.from(row.querySelectorAll(".rs-vcf9-password"), function (input) {
                     var credential = { role: input.dataset.role, fqdn: input.dataset.fqdn, password: input.value };
-                    if (needsManagerRoot && input.dataset.role === "sddc_manager") {
-                        var roots = Array.prototype.slice.call(row.querySelectorAll(".rs-vcf9-root-password"));
-                        var root = roots.filter(function (field) { return field.dataset.fqdn.toLowerCase() === input.dataset.fqdn.toLowerCase(); })[0];
-                        if (!root || !root.value) missingPassword = missingScanPassword(root, environment.name + " - SDDC Manager root (" + input.dataset.fqdn + ")");
-                        else credential.rootPassword = root.value;
-                    }
-                    vcf9Credentials.push(credential);
+                    var rootPassword = rootsByFqdn.get(input.dataset.fqdn.toLowerCase());
+                    if (input.dataset.role === "sddc_manager" && rootPassword) credential.rootPassword = rootPassword;
+                    return credential;
                 });
-                if (!vcf9Credentials.length) missingPassword = environment.name;
-                items.push({ environmentId: environmentId, credentials: vcf9Credentials });
-                return;
+                return { environmentId: environmentId, credentials: vcf9Credentials };
             }
             var passwordInput = row.querySelector(".rs-password");
             var rootInput = row.querySelector(".rs-root-password");
             var nsxInput = row.querySelector(".rs-nsx-password");
-            var password = passwordInput ? passwordInput.value : "";
-            if (!password) {
-                missingPassword = missingScanPassword(passwordInput, environment ? environment.name : environmentId);
-                return;
-            }
-            if (environment && environment.environmentType === "vSphere" && !(rootInput && rootInput.value)) {
-                missingPassword = missingScanPassword(rootInput, environment.name + " - vCenter root");
-                return;
-            }
-            if (nsxInput && !nsxInput.value) {
-                missingPassword = missingScanPassword(nsxInput, environment.name + " - NSX Manager");
-                return;
-            }
+            var password = passwordInput.value;
 
             var integrationCredentials = [];
             var integrationInputs = Array.prototype.slice.call(row.querySelectorAll(".rs-integration-password"));
             for (var i = 0; i < integrationInputs.length; i++) {
                 var integrationInput = integrationInputs[i];
-                if (!integrationInput.value) {
-                    missingPassword = missingScanPassword(integrationInput, (environment ? environment.name : environmentId) + " - " + integrationInput.dataset.label);
-                    return;
-                }
                 integrationCredentials.push({
                     integrationIndex: Number(integrationInput.dataset.integrationIndex),
                     endpointIndex: integrationInput.dataset.endpointIndex !== undefined ? Number(integrationInput.dataset.endpointIndex) : null,
@@ -606,14 +741,14 @@
                     password: password
                 });
             });
+            var reusedReferences = JSON.parse(row.querySelector(".run-scan-env-credentials").dataset.reusedAriaVCenterReferences || "[]");
+            reusedReferences.forEach(function (reference) {
+                ariaVCenterCredentials.push(Object.assign({ credentialType: "vCenterUser", password: password }, reference));
+            });
             var ariaUserInputs = Array.prototype.slice.call(row.querySelectorAll(".rs-aria-vcenter-user-password"));
             for (var u = 0; u < ariaUserInputs.length; u++) {
                 var ariaUserInput = ariaUserInputs[u];
-                if (!ariaUserInput.value) {
-                    missingPassword = missingScanPassword(ariaUserInput, (environment ? environment.name : environmentId) + " - " + ariaUserInput.dataset.label);
-                    return;
-                }
-                ariaUserInput.dataset.integrationIndices.split(",").forEach(function (integrationIndex) {
+                (ariaUserInput.dataset.integrationIndices || "").split(",").filter(Boolean).forEach(function (integrationIndex) {
                     ariaVCenterCredentials.push({
                         integrationIndex: Number(integrationIndex),
                         endpointIndex: ariaUserInput.dataset.endpointIndex !== undefined ? Number(ariaUserInput.dataset.endpointIndex) : null,
@@ -621,14 +756,13 @@
                         password: ariaUserInput.value
                     });
                 });
+                JSON.parse(ariaUserInput.dataset.ariaVCenterReferences || "[]").forEach(function (reference) {
+                    ariaVCenterCredentials.push(Object.assign({ credentialType: "vCenterUser", password: ariaUserInput.value }, reference));
+                });
             }
             var ariaRootInputs = Array.prototype.slice.call(row.querySelectorAll(".rs-aria-vcenter-root-password"));
             for (var r = 0; r < ariaRootInputs.length; r++) {
                 var ariaRootInput = ariaRootInputs[r];
-                if (!ariaRootInput.value) {
-                    missingPassword = missingScanPassword(ariaRootInput, (environment ? environment.name : environmentId) + " - " + ariaRootInput.dataset.label);
-                    return;
-                }
                 ariaRootInput.dataset.integrationIndices.split(",").forEach(function (integrationIndex) {
                     ariaVCenterCredentials.push({
                         integrationIndex: Number(integrationIndex),
@@ -645,22 +779,15 @@
                 });
             }
 
-            items.push({
+            return {
                 environmentId: environmentId,
                 password: password,
                 rootPassword: rootInput ? rootInput.value : "",
                 nsxPassword: nsxInput ? nsxInput.value : "",
                 integrationCredentials: integrationCredentials,
                 ariaVCenterCredentials: ariaVCenterCredentials
-            });
+            };
         });
-
-        if (missingPassword) {
-            var firstError = document.querySelector("#run-scan-environment-list .scan-password-error");
-            if (firstError) firstError.previousElementSibling.querySelector("input").focus();
-            throw new Error("Enter a password for \"" + missingPassword + "\" before continuing.");
-        }
-        return items;
     }
 
 

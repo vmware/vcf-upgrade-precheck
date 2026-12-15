@@ -89,6 +89,7 @@ import logging
 import os
 import platform
 import re
+import shutil
 import signal
 import subprocess
 from subprocess import run as _run_powershell
@@ -104,10 +105,13 @@ try:
 except ImportError:  # Windows has no fcntl - see _acquire_active_run_lock's docstring.
     fcntl = None
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from vcf_upgrade_precheck_server.http_security import BoundedHTTPServer as ThreadingHTTPServer
+from vcf_upgrade_precheck_server.workspace_lock import exclusive_file_lock, server_workspace_lock
+from vcf_upgrade_precheck_server.server_process import identity_path, publish_server_pid
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -138,20 +142,23 @@ from vcf_upgrade_precheck_server.extension_builder import (
     list_extension_export_files,
 )
 from vcf_upgrade_precheck_server.environments import (
-    ENVIRONMENTS_LOCK,
+    environments_transaction,
     _findings_directory_lookup,
+    _aria_guest_vm_groups,
     _aria_vm_names_for_endpoint,
     _environment_fields_from_body,
     _findings_slug_for_environment_id,
     _load_environment_types,
     _last_scan_summary,
     _issue_check_ids,
+    _is_valid_host_or_ip,
     _skipped_host_check_ids,
     _compute_run_delta,
     _previous_report_path,
     _domains_for_run_item,
     _enrich_discovered_domains,
     _load_discovered_domains,
+    _next_discovery_sequence,
     _store_discovered_domains,
     _vcf9_manager_domains,
     _load_environments,
@@ -162,12 +169,18 @@ from vcf_upgrade_precheck_server.environments import (
     _validate_environment_body,
     reject_unsafe_cli_value,
 )
-from vcf_upgrade_precheck_server.memory_limits import DEFAULT_SCAN_MEMORY_MIB, MIN_SCAN_MEMORY_MIB, MAX_SCAN_MEMORY_MIB, launch_scan_process as _launch_process, release_scan_process, sample_scan_memory
-from vcf_upgrade_precheck_server.powershell import POWERSHELL_SCRIPT_COMMAND, powershell_script_env
-from vcf_upgrade_precheck_server.json_utils import _extract_json_object, _finalize_report_journal, _load_json_file, _load_latest_findings_json, _report_file_version
+from vcf_upgrade_precheck_server.memory_limits import (
+    DEFAULT_SCAN_MEMORY_MIB, MIN_SCAN_MEMORY_MIB, MAX_SCAN_MEMORY_MIB, InsufficientHostMemoryError,
+    launch_scan_process as _launch_process, release_scan_process, sample_scan_memory,
+)
+from vcf_upgrade_precheck_server.powershell import (
+    CREDENTIAL_ATTEMPT_ID, CredentialAttempts, CredentialCheckCancelled, POWERSHELL_SCRIPT_COMMAND, powershell_script_env,
+)
+from vcf_upgrade_precheck_server.json_utils import ReportJournalCache, _extract_json_object, _finalize_report_journal, _load_json_file, _load_latest_findings_json, _report_file_version
+from vcf_upgrade_precheck_server.report_evidence import is_valid_result, scope_exclusions
 from vcf_upgrade_precheck_server.run_recovery import (
     CHECK_END_PREFIX, CHECK_START_PREFIX, launch_completion_failure, record_process_cancellation, active_recovery_status, annotate_recovered_report, completed_ids, crash_recovery_plan, discard_host_checkpoints, persist_reports,
-    RESUMABLE_HARDWARE_CHECK_IDS, memory_backoff_update, native_memory_pressure_event, read_memory_pressure_event, process_check_batch, process_failure_reason, record_process_failure, summarize, write_report,
+    RESUMABLE_HARDWARE_CHECK_IDS, memory_backoff_update, native_memory_pressure_event, read_memory_pressure_event, process_check_batch, process_failure_reason, record_process_failure, retry_report_seed, scope_completed_check_ids, write_report,
 )
 from vcf_upgrade_precheck_server.domain_execution import (
     DomainReportCache,
@@ -177,6 +190,7 @@ from vcf_upgrade_precheck_server.domain_execution import (
     domain_check_counts,
     domain_completed_check_ids,
     domain_progress,
+    domain_stage_report_matches,
     finalize_domain_report_files,
     prepare_domain_launch,
     publish_domain_export_outcome,
@@ -228,10 +242,12 @@ from vcf_upgrade_precheck_server.sizing import (
     _sizing_estimator_enabled,
 )
 from vcf_upgrade_precheck_server.interop_update import (
+    BundleChangedError,
     INTEROP_MAX_ZIP_BYTES,
     check_and_update_interop_data as _check_and_update_interop_data,
     get_interop_update_state as _get_interop_update_state,
     installed_version as _installed_interop_version,
+    interop_status_snapshot,
     repair_installed_bundle as _repair_installed_interop_bundle,
     revert_to_previous as _revert_interop_bundle,
     _set_update_state as _set_interop_update_state,
@@ -252,6 +268,7 @@ from vcf_upgrade_precheck_server.vcf_release import (
     _get_vcf_destination_release,
     _INTEROP_MATRIX_SDDC_MANAGER_DATA_FILE,  # noqa: F401 - re-exported; vcf_release resolves it via getattr
     _parse_dotted_version,
+    _vmware_tools_floor_options,
 )
 
 _disclosure_approvals = DisclosureApprovals()
@@ -259,6 +276,8 @@ _disclosure_approvals = DisclosureApprovals()
 MODULE_DIR = Path(__file__).resolve().parent
 UI_FILE = MODULE_DIR / "vcf-upgrade-precheck-ui.html"
 UI_DIR = MODULE_DIR / "ui"
+_VM_HARDWARE_CATALOG_PATH = MODULE_DIR.parent / "Data" / "VirtualHardwareCompatibility.json"
+_VM_HARDWARE_CHECK_ID = "vcenter_vm_hardware_compatibility"
 
 # Explicit allowlist of the SPA's per-feature script modules - deliberately not a generic
 # "serve anything under ui/" static route, so adding a file there never becomes a servable
@@ -444,6 +463,7 @@ class RunQueue:
         self._completion_thread = None
         self._unreleased_process = None
         self._domain_report_cache = DomainReportCache()
+        self._report_journal_cache = ReportJournalCache()
         self.state = {
             "process": None,
             "reader_thread": None,
@@ -460,6 +480,7 @@ class RunQueue:
             "current_index": None,
             "findings_dir": None,
             "test_output": {},
+            "batch_id": None,
         }
 
     def enable_completion_watcher(self, base_directory: Path) -> None:
@@ -527,7 +548,7 @@ class RunQueue:
                 return {"started": False, "runId": self.state["run_id"], "startedAt": self.state["started_at"],
                         "blockReasons": ["The server is shutting down."]}
             if self.state["process"] is not None or any(item["status"] in ("pending", "running") for item in self.state["queue"]):
-                return {"started": False, "conflict": True, "runId": self.state["run_id"],
+                return {"started": False, "conflict": True, "runId": self.state["run_id"], "batchId": self.state["batch_id"],
                         "startedAt": self.state["started_at"], "blockReasons": ["A run is already in progress"]}
             try:
                 settings = _load_settings(base_directory)
@@ -541,7 +562,9 @@ class RunQueue:
             for item in queue_items:
                 item["_launchSettings"] = settings
             self._domain_report_cache.clear()
+            self._report_journal_cache = ReportJournalCache()
             self.state["queue"] = queue_items
+            self.state["batch_id"] = uuid.uuid4().hex
             self.state["scan_started_monotonic"] = time.monotonic()
             self.state["scan_elapsed_ms"] = None
             self.state["test_output"] = {}
@@ -549,11 +572,14 @@ class RunQueue:
             self._completion_event.set()
             started = self._start_next_locked(base_directory)
             block_reasons = [
-                f"{item['name']}: {item['blockReason']}" for item in queue_items if item.get("blockReason")
+                f"{item['name']}: {item['blockReason']}" for item in queue_items
+                if item.get("blockReason") and not item.get("_insufficientHostMemory")
             ]
             return {
-                "started": started, "runId": self.state["run_id"], "startedAt": self.state["started_at"],
+                "started": started, "runId": self.state["run_id"], "batchId": self.state["batch_id"],
+                "startedAt": self.state["started_at"],
                 "blockReasons": block_reasons,
+                "insufficientHostMemory": any(item.get("_insufficientHostMemory") for item in queue_items),
             }
 
     def is_active(self, base_directory: Path) -> bool:
@@ -585,16 +611,17 @@ class RunQueue:
             process = self.state["process"]
             running = process is not None and not self._completion_stop.is_set()
             current_process_pid = process.pid if process else None
+            journal_cache = self._report_journal_cache if running else None
             queue = self.state["queue"]
             captured = [(item, self._capture_item(item)) for item in queue]
             current_index = self.state["current_index"]
-            header = {key: self.state[key] for key in ("run_id", "total_checks", "started_at")}
+            header = {key: self.state[key] for key in ("run_id", "batch_id", "total_checks", "started_at")}
             scan_finished = not running and all(item["status"] not in {"pending", "running"} for item in queue)
             elapsed_ms = self.state["scan_elapsed_ms"] if scan_finished else None
         queue_view = []
         updates = []
         for original, item in captured:
-            row, cache = self._snapshot_item(base_directory, item, current_process_pid)
+            row, cache = self._snapshot_item(base_directory, item, current_process_pid, journal_cache=journal_cache)
             queue_view.append(row)
             updates.append((original, item, cache))
         with self.lock:
@@ -606,7 +633,8 @@ class RunQueue:
                         original.update(cache)
         return {
             "running": running,
-            "runId": header["run_id"], "totalChecks": header["total_checks"], "startedAt": header["started_at"],
+            "runId": header["run_id"], "batchId": header["batch_id"],
+            "totalChecks": header["total_checks"], "startedAt": header["started_at"],
             "elapsedMs": elapsed_ms, "queue": queue_view,
             "currentEnvironmentId": queue_view[current_index]["environmentId"] if current_index is not None else None,
         }
@@ -623,17 +651,19 @@ class RunQueue:
 
     @staticmethod
     def _snapshot_identity(item: dict, current_process_pid):
+        active_check = item.get("activeCheckId") if item["status"] == "running" else None
         return tuple(item.get(key) for key in (
             "environmentId", "name", "status", "runId", "totalChecks", "findingsSlug", "environmentType", "runStartedAt", "activeStage"
-        )) + (current_process_pid,)
+        )) + (current_process_pid, active_check)
 
-    def _snapshot_item(self, base_directory: Path, item: dict, current_process_pid):
+    def _snapshot_item(self, base_directory: Path, item: dict, current_process_pid, *, journal_cache=None):
         """Read one captured item; retry changing files and return only validated cache updates."""
         findings_path = _findings_dir_for_item(base_directory, item) / "latest.json"
         live_scope = item["status"] == "running" and item.get("domainStages") is not None and type(item.get("activeStage")) is int
         if live_scope:
             findings_path = stage_directory(findings_path.parent, item) / "latest.json"
         identity = self._snapshot_identity(item, current_process_pid)
+        read_options = {"journal_cache": journal_cache} if journal_cache is not None and item["status"] == "running" else {}
         cache = None
         for _ in range(2):
             report_version = _report_file_version(findings_path) if item.get("runId") else None
@@ -645,13 +675,15 @@ class RunQueue:
             else:
                 if item["status"] != "pending" and item.get("runId"):
                     try:
-                        payload = _load_latest_findings_json(findings_path)
+                        payload = _load_latest_findings_json(findings_path, **read_options)
                     except ResourceLimitError:
                         pass
                 if live_scope:
                     stage = item["domainStages"][item["activeStage"]]
                     total_checks = len(stage["checkIds"])
-                    completed_checks = len(domain_completed_check_ids(item, stage, payload))
+                    completed = domain_completed_check_ids(item, stage, payload)
+                    completed.discard(item.get("activeCheckId"))
+                    completed_checks = len(completed)
                 else:
                     total_checks = _scoped_total_check_count(base_directory, item, payload)
                     completed_checks = _completed_check_count(base_directory, item, current_process_pid, payload)
@@ -673,6 +705,8 @@ class RunQueue:
             completed_checks = sum(len(stage.get("completedCheckIds", [])) for index, stage in enumerate(item["domainStages"]) if not live_scope or index != item["activeStage"]) + active_completed
             if live_scope:
                 domains[item["activeStage"]]["completedChecks"] = active_completed
+                if report_version is not None:
+                    report_version = f"{report_version}:scope-{item['activeStage']}-{active_completed}"
             if type(item.get("activeStage")) is int:
                 stage = item["domainStages"][item["activeStage"]]
                 recovery_item = {**item, "crashRetryCounts": stage.get("crashRetryCounts", {}), "retryingCheckId": stage.get("retryingCheckId")}
@@ -690,18 +724,22 @@ class RunQueue:
         with self.lock:
             process = self.state["process"]
             item = next((entry for entry in self.state["queue"] if entry["status"] == "running"
-                         and entry.get("domainStages") is not None and type(entry.get("activeStage")) is int
                          and _findings_dir_for_item(base_directory, entry) == directory), None)
-            captured = None if item is None else self._capture_item(item)
+            scoped = item is not None and item.get("domainStages") is not None and type(item.get("activeStage")) is int
+            captured = self._capture_item(item) if scoped else None
+            journal_cache = self._report_journal_cache if item is not None and process is not None else None
         if captured is None:
-            return _load_latest_findings_json(directory / "latest.json")
-        report = build_domain_report(directory, captured, stage_cache=self._domain_report_cache)
+            options = {"journal_cache": journal_cache} if journal_cache is not None else {}
+            return _load_latest_findings_json(directory / "latest.json", **options)
+        report = build_domain_report(directory, captured, stage_cache=self._domain_report_cache, journal_cache=journal_cache)
         with self.lock:
             unchanged = self.state["process"] is process and item["status"] == "running" and item.get("activeStage") == captured["activeStage"]
         return report if unchanged else _load_latest_findings_json(directory / "latest.json")
 
-    def current_run_id(self):
+    def current_run_id(self, *, active_only=False):
         with self.lock:
+            if active_only and self.state["findings_dir"] is None:
+                return None
             return self.state["run_id"]
 
     def record_test_output(self, run_id: str, record: dict) -> None:
@@ -736,12 +774,21 @@ class RunQueue:
         if scan_started is not None:
             self.state["scan_elapsed_ms"] = round((now - scan_started) * 1000)
 
-    def cancel(self, current_only: bool = False) -> None:
+    def cancel(self, current_only: bool = False, *, target_id=None, require_target=False) -> bool:
         """Terminates the active subprocess and, unless current_only, drops the rest of the
         queue - a browser-side cancel actually stops the server-side run instead of only
         resetting the tab's own isRunning flag. With current_only, the completion watcher
         advances remaining pending items."""
         with self.lock:
+            if require_target:
+                active = any(item["status"] in ("pending", "running") for item in self.state["queue"])
+                if not active:
+                    return False
+                current_key = "run_id" if current_only else "batch_id"
+                if not target_id or target_id != self.state[current_key]:
+                    return False
+                if current_only and (self.state["process"] is None or self.state["process"].poll() is not None):
+                    return False
             report = self._terminate_locked()
             self._domain_report_cache.clear()
             for item in self.state["queue"]:
@@ -752,17 +799,23 @@ class RunQueue:
                         _telemetry_scan_completed(report, item)
                     _clear_run_credentials(item)
             self.state["process"] = None
+            self._report_journal_cache = ReportJournalCache()
             self.state["reader_thread"] = None
             self.state["current_index"] = None
             self._completion_event.set()
+            return True
 
-    def force_clear(self, base_directory: Path) -> None:
+    def force_clear(self, base_directory: Path, *, expected_batch_id=None, require_target=False) -> bool:
         """Stop owned and orphaned launchers, retaining queue state if release is unconfirmed.
 
         POSIX orphan ownership is established by the held file lock, so a stale PID alone
         never authorizes a signal. Windows falls back to bounded PID liveness checks.
         """
         with self.lock:
+            if require_target and expected_batch_id != self.state["batch_id"]:
+                return False
+            if require_target and expected_batch_id is None and (self.state["process"] is not None or self._unreleased_process is not None):
+                return False
             process = self.state["process"] or self._unreleased_process
             if process is not None:
                 self._unreleased_process = process
@@ -790,9 +843,10 @@ class RunQueue:
             self._domain_report_cache.clear()
             self.state.update({
                 "process": None, "reader_thread": None, "current_index": None, "queue": [],
-                "run_id": None, "total_checks": None, "started_at": None, "findings_dir": None,
+                "run_id": None, "batch_id": None, "total_checks": None, "started_at": None, "findings_dir": None,
                 "scan_started_monotonic": None, "scan_elapsed_ms": None, "test_output": {},
             })
+            return True
 
     def terminate(self) -> None:
         """Stop unattended advancement before terminating the active child and joining its watcher."""
@@ -905,6 +959,7 @@ class RunQueue:
             if not completed:
                 item["failureReason"] = incomplete or item.get("attemptFailureReason") or process_failure_reason(process.returncode)
         self.state["process"] = None
+        self._report_journal_cache = ReportJournalCache()
         self.state["reader_thread"] = None
         if findings_dir is not None:
             if current_index is not None and current_index < len(queue) and queue[current_index]["status"] != "cancelled":
@@ -914,8 +969,9 @@ class RunQueue:
                         report, active, crashes, reason = record_process_failure(
                             findings_dir, item, process.returncode,
                             _load_check_catalog(base_directory) if base_directory is not None else {},
-                            reason=item["failureReason"],
+                            reason=item["failureReason"], persist=False,
                         )
+                        snapshots = persist_reports(findings_dir, report)
                         if cleanup_ok and base_directory is not None:
                             if pressure is not None:
                                 if self._recover_locked(base_directory, item, report, active, crashes, allow_retry=pressure["Workers"] > 1):
@@ -924,6 +980,7 @@ class RunQueue:
                                 if self._recover_locked(base_directory, item, report, active, crashes):
                                     return
                         item["crashedCheckIds"] = crashes
+                        _refresh_final_report_html(base_directory or findings_dir.parent, snapshots, item["runId"])
                     except (OSError, ValueError, TypeError, KeyError):
                         logger.exception("Could not preserve crash evidence; existing findings retained")
                 elif completed and (item.get("crashedCheckIds") or item.get("crashRetryCounts")):
@@ -931,7 +988,8 @@ class RunQueue:
                         report = _load_latest_findings_json(findings_dir / "latest.json")
                         if isinstance(report, dict) and report.get("runId") == item["runId"]:
                             annotate_recovered_report(report, item)
-                            persist_reports(findings_dir, report)
+                            snapshots = persist_reports(findings_dir, report)
+                            _refresh_final_report_html(base_directory or findings_dir.parent, snapshots, item["runId"])
                             if not item.get("crashedCheckIds"):
                                 item.pop("failureReason", None)
                     except (OSError, ValueError):
@@ -955,6 +1013,7 @@ class RunQueue:
         """Release one scope before publishing its findings and admitting the next scope."""
         directory = self.state["findings_dir"]
         self.state["process"] = None
+        self._report_journal_cache = ReportJournalCache()
         self.state["reader_thread"] = None
         reports_finalized = False
         report = None
@@ -1030,9 +1089,13 @@ class RunQueue:
         pressure = read_memory_pressure_event(self.state["findings_dir"], item, process.pid) or native_memory_pressure_event(scoped, process.returncode)
         report = _load_latest_findings_json(directory / "latest.json")
         valid = isinstance(report, dict) and report.get("runId") == item["runId"]
+        if valid and not domain_stage_report_matches(item, stage, report):
+            stage.update(status="incomplete", completedCheckIds=[], evidenceUnavailable=True,
+                         unavailableEvidenceCheckIds=list(stage["checkIds"]))
+            item["failureReason"] = f"Domain {stage['name']}: The report does not match the execution scope."
+            return
         finished = completed_ids(scoped, report) if valid else set()
-        excluded = {entry["area"] for entry in report.get("scope", {}).get("excludedAreas", [])
-                    if isinstance(entry, dict) and isinstance(entry.get("area"), str) and entry["area"]} if valid else set()
+        excluded = {entry["area"] for entry in scope_exclusions(report.get("scope", {}))} if valid else set()
         catalog = _load_check_catalog(base_directory)
         missing = [check for check in launched["checkIds"] if check not in finished and catalog.get(check, {}).get("area") not in excluded]
         if not pressure and process.returncode in _LAUNCHER_COMPLETED_EXIT_CODES and not missing and not item.get("activeCheckId"):
@@ -1051,8 +1114,7 @@ class RunQueue:
         recoverable = bool(pressure) or process.returncode not in (*_LAUNCHER_COMPLETED_EXIT_CODES, 2)
         plan = crash_recovery_plan(scoped, report, active, crashes, allow_retry=bool(recoverable and (not pressure or pressure["Workers"] > 1)))
         if plan:
-            seed = {**report, "results": [row for row in report["results"] if row.get("CheckId") not in plan["recoveryCheckIds"]]}
-            summarize(seed)
+            seed = retry_report_seed(report, plan["recoveryCheckIds"])
             write_report(directory / f".recovery-{item['runId']}.json", seed)
             stage.update(plan)
             stage["status"] = "pending"
@@ -1075,7 +1137,10 @@ class RunQueue:
         item["completedBatchCheckIds"] = [check_id for check_id in item["checkIds"] if check_id in finished]
         if item.get("retryingCheckId") in finished:
             item.pop("retryingCheckId", None)
-        excluded = {row.get("area") for row in report.get("scope", {}).get("excludedAreas", []) if isinstance(row, dict)}
+        exclusions = scope_exclusions(report.get("scope", {}))
+        if exclusions is None:
+            raise ValueError("A completed batch reported malformed scope exclusions.")
+        excluded = {row["area"] for row in exclusions}
         catalog = _load_check_catalog(base_directory)
         outstanding = [check_id for check_id in item["checkIds"] if check_id not in finished
                        and catalog.get(check_id, {}).get("area") not in excluded]
@@ -1090,6 +1155,7 @@ class RunQueue:
         item["status"] = "pending"
         item["processBatchesCompleted"] = item.get("processBatchesCompleted", 0) + 1
         self.state["process"] = None
+        self._report_journal_cache = ReportJournalCache()
         self.state["reader_thread"] = None
         _clear_active_run_lock(directory)
         self.state["findings_dir"] = None
@@ -1106,11 +1172,9 @@ class RunQueue:
         directory = self.state["findings_dir"]
         event = item.get("crashRecoveryEvents", 0) + 1
         write_report(directory / f".interrupted-{event}-{item['runId']}.json", report)
-        seed = dict(report)
+        seed = retry_report_seed(report, remaining)
         seed["checkIds"] = item["checkIds"]
-        seed["results"] = [row for row in report["results"] if row.get("CheckId") not in remaining]
         seed["execution"] = {**report["execution"], "crashRetryCounts": plan["crashRetryCounts"]}
-        summarize(seed)
         write_report(directory / f".recovery-{item['runId']}.json", seed)
         item.update(plan)
         item["crashRecoveryEvents"] = event
@@ -1174,7 +1238,7 @@ class RunQueue:
         if domain_launch:
             item["_domainLaunch"] = domain_launch
         env = _build_launcher_env(base_directory)
-        if item.get("environmentType") == "VCF9":
+        if item.get("environmentType") in {"VCF9", "VCF9.1"}:
             credentials = {"VCF_UPGRADE_PRECHECK_VCF9_RUN_JSON": json.dumps((domain_launch or item)["vcf9Run"])}
         else:
             credentials = _build_launcher_credentials(
@@ -1185,6 +1249,8 @@ class RunQueue:
                 aria_ops_for_networks_credentials=item.get("ariaOpsForNetworksCredentials"),
                 vidm_credentials=item.get("vidmCredentials")
             )
+            if item.get("importSddcManagerPassword"):
+                credentials["VCF_UPGRADE_PRECHECK_SDDC_PASSWORD"] = item["importSddcManagerPassword"]
         if item.get("extensionTestTarget"):
             env["VCF_UPGRADE_PRECHECK_EXTENSION_TEST_ENDPOINT_ID"] = item["extensionTestTarget"]
             if item.get("showExtensionTestOutput"):
@@ -1293,17 +1359,18 @@ class RunQueue:
             if "_scanStarted" not in item:
                 item["_scanStarted"] = time.monotonic()
             args, env, credentials, launch_item, recovering = self._prepare_launch_locked(base_directory, item, findings_dir)
+            run_id = item["runId"]
+            lock_options = {"pass_fds": (lock_fd,)} if fcntl is not None else {
+                "on_admit": lambda pid: _write_active_run_lock(findings_dir, pid, run_id),
+            }
             process = _launch_process(
                 args, env=env, credential_input=_credential_input(credentials).encode("ascii"),
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, pass_fds=(lock_fd,) if lock_fd != _NO_LOCK_FD else (), **_NO_WINDOW_KWARGS,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **lock_options, **_NO_WINDOW_KWARGS,
             )
-            run_id = item["runId"]
             self.state.update(process=process, reader_thread=None, run_id=run_id,
                               total_checks=item["totalChecks"], started_at=item["runStartedAt"], findings_dir=findings_dir)
-            if lock_fd != _NO_LOCK_FD:
+            if fcntl is not None:
                 _write_active_run_lock_fd(lock_fd, process.pid, run_id)
-            else:
-                _write_active_run_lock(findings_dir, process.pid, run_id)
             item["attemptFailureReason"] = None
 
             def record_failure_reason(reason, queue_item=item):
@@ -1338,6 +1405,7 @@ class RunQueue:
         except Exception as exc:
             item["status"] = "failed"
             _clear_run_credentials(item)
+            item["_insufficientHostMemory"] = isinstance(exc, InsufficientHostMemoryError)
             item["blockReason"] = f"failed to launch PowerShell (pwsh): {exc}"
             logger.error("Could not start VcfUpgradePrecheck run for %r: %s", item["name"], exc)
             self._rollback_launch_locked(process, findings_dir, lock_fd)
@@ -1345,8 +1413,11 @@ class RunQueue:
             _telemetry_scan_completed(None, item, outcome="failed" if item.get("_telemetryLaunched") else "launch_failed")
             return False
         finally:
-            if lock_fd is not None and lock_fd != _NO_LOCK_FD:
-                os.close(lock_fd)
+            if lock_fd is not None:
+                if fcntl is None:
+                    lock_fd.__exit__(None, None, None)
+                else:
+                    os.close(lock_fd)
 
     def _rollback_launch_locked(self, process, findings_dir, lock_fd):
         """Stop a partially started child before releasing its environment lock."""
@@ -1372,9 +1443,11 @@ class RunQueue:
 
 
 _run_queue = RunQueue()
+_credential_attempts = CredentialAttempts()
 _extension_vcenter_target_cache = {}
 _extension_nsx_target_cache = {}
-_extension_vcenter_target_lock = threading.Lock()
+_extension_target_sequences = {}
+_extension_vcenter_target_lock = threading.RLock()
 
 # Compatibility aliases during the transition off direct _run_state/_run_lock access (still used
 # by a handful of call sites below and by the existing Python test suite) - these are the exact
@@ -1384,9 +1457,6 @@ _run_lock = _run_queue.lock
 _run_state = _run_queue.state
 
 
-# Sentinel returned by _acquire_active_run_lock in place of a real fd on the Windows fallback
-# path (no fcntl there), so callers can tell "acquired, nothing to hold open" apart from "blocked".
-_NO_LOCK_FD = -1
 _ACTIVE_RUN_LOCK_FILENAME = ".active-run.json"
 
 # The launchers use 0 for a completed run without blocking findings, 1 for a completed
@@ -1396,6 +1466,10 @@ _LAUNCHER_COMPLETED_EXIT_CODES = (0, 1)
 
 def _active_run_lock_path(findings_dir: Path) -> Path:
     return findings_dir / _ACTIVE_RUN_LOCK_FILENAME
+
+
+def _windows_run_claim(findings_dir: Path):
+    return exclusive_file_lock(findings_dir / ".active-run.claim")
 
 
 def _read_active_run_lock_payload(findings_dir: Path) -> dict | None:
@@ -1412,7 +1486,15 @@ def _write_active_run_lock(findings_dir: Path, pid: int, run_id: str) -> None:
     payload = {"pid": pid, "runId": run_id}
     if os.name == "nt":
         payload["processCreatedAt"] = _windows_run_creation_time(pid)
-    lock_path.write_text(json.dumps(payload), encoding="utf-8")
+        if payload["processCreatedAt"] is None:
+            raise OSError("The Windows launcher exited before publishing scan ownership.")
+    temporary = lock_path.with_suffix(f".{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary.open("x", encoding="utf-8") as output:
+            json.dump(payload, output)
+        os.replace(temporary, lock_path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _write_active_run_lock_fd(fd: int, pid: int, run_id: str) -> None:
@@ -1426,7 +1508,9 @@ def _clear_active_run_lock(findings_dir: Path) -> None:
     path = _active_run_lock_path(findings_dir)
     try:
         if fcntl is None:
-            path.unlink()
+            with _windows_run_claim(findings_dir):
+                if _active_run_lock_holder_pid(findings_dir) is None:
+                    path.unlink(missing_ok=True)
             return
         descriptor = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
         try:
@@ -1444,7 +1528,8 @@ def _stop_active_run_lock_owner(findings_dir: Path, owned_pid=None) -> None:
     """Keep orphan ownership intact until its held lock or Windows process is gone."""
     lock_path = _active_run_lock_path(findings_dir)
     if fcntl is None:
-        _stop_windows_run_lock_owner(findings_dir)
+        with _windows_run_claim(findings_dir):
+            _stop_windows_run_lock_owner(findings_dir)
         return
     try:
         descriptor = os.open(lock_path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
@@ -1553,7 +1638,7 @@ def _stop_windows_run_lock_owner(findings_dir: Path) -> None:
                     raise OSError("Could not terminate the run lock owner; replacement scans remain blocked.")
                 if kernel.WaitForSingleObject(handle, 5000) != 0:
                     raise OSError("The run lock owner has not released ownership; replacement scans remain blocked.")
-    _clear_active_run_lock(findings_dir)
+    _active_run_lock_path(findings_dir).unlink(missing_ok=True)
 
 
 def _pid_is_alive(pid: int) -> bool:
@@ -1602,13 +1687,7 @@ def _pid_is_alive(pid: int) -> bool:
 
 
 def _active_run_lock_holder_pid(findings_dir: Path) -> int | None:
-    """Windows-fallback-only liveness check: returns the PID recorded in this environment's lock
-    file if that PID is still alive, or None if there is no lock or its process has already
-    exited (stale lock files are removed here so they don't block runs forever). Racy by
-    construction - a check and a subsequent write are two separate, non-atomic filesystem
-    operations, so two nearly-simultaneous /api/run/start calls (even within the same process,
-    let alone two independent server processes) could both observe None here before either writes
-    - see _acquire_active_run_lock, which uses fcntl.flock instead wherever it's available."""
+    """Return the live Windows launcher recorded in the ownership file, if any."""
     holder_pid = _read_active_run_lock_payload(findings_dir)
     if holder_pid is None:
         return None
@@ -1625,39 +1704,31 @@ def _active_run_lock_holder_pid(findings_dir: Path) -> int | None:
                 return pid
         except OSError:
             return pid
-    _clear_active_run_lock(findings_dir)
     return None
 
 
 def _acquire_active_run_lock(findings_dir: Path) -> tuple:
-    """Attempts to atomically claim the exclusive right to start a run against this environment
-    right now. Returns (fd, blocking_pid):
+    """Claim launch admission and return the lock plus any known blocking PID.
 
-    - On success, `fd` is either an open file descriptor the caller MUST pass to the launcher
-      subprocess via Popen's pass_fds and then close its own copy of once the subprocess exists
-      (POSIX), or the _NO_LOCK_FD sentinel meaning "acquired, nothing to hold open" (Windows
-      fallback). `blocking_pid` is None.
-    - On failure, `fd` is None and `blocking_pid` names the pid already recorded for this
-      environment, if any (read separately from the flock failure itself - the two are not
-      atomic with each other - so this is best-effort and only ever used for a log message, never
-      for a decision).
-
-    On POSIX this uses fcntl.flock(LOCK_EX | LOCK_NB) on the lock file, which locks an "open file
-    description" rather than a pid: once the caller passes this fd to the launcher subprocess and
-    closes its own copy, the lock is held for exactly as long as the launcher is actually alive -
-    inherited across fork/exec, and released automatically by the kernel the instant every process
-    holding it exits, even if this server crashes, is killed, or is restarted in between. That
-    closes the race a pid-liveness check cannot: a check and a write are two separate, non-atomic
-    filesystem operations, so two independent server processes (or two /api/run/start requests
-    racing a slow subprocess spawn) could both pass a liveness check before either had written its
-    pid. Falls back to the racy pid-liveness check (_active_run_lock_holder_pid) when fcntl isn't
-    available (Windows) - see that function's docstring for why it's weaker.
+    POSIX transfers the descriptor to the launcher. Windows holds a file lock through
+    publication of the launcher's identity before opening its job admission gate.
     """
     if fcntl is None:
-        holder_pid = _active_run_lock_holder_pid(findings_dir)
-        if holder_pid is not None:
-            return None, holder_pid
-        return _NO_LOCK_FD, None
+        claim = _windows_run_claim(findings_dir)
+        try:
+            claim.__enter__()
+        except BlockingIOError:
+            return None, None
+        try:
+            holder_pid = _active_run_lock_holder_pid(findings_dir)
+            if holder_pid is None:
+                _active_run_lock_path(findings_dir).unlink(missing_ok=True)
+                return claim, None
+        except BaseException:
+            claim.__exit__(None, None, None)
+            raise
+        claim.__exit__(None, None, None)
+        return None, holder_pid
 
     lock_path = _active_run_lock_path(findings_dir)
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -1683,7 +1754,9 @@ def _release_active_run_lock(findings_dir: Path, fd) -> None:
     subprocess (the Popen call itself failed) - as opposed to the normal path, where the fd is
     closed in RunQueue._start_item_locked right after a successful Popen and release happens later,
     automatically, when the subprocess exits."""
-    if fd is not None and fd != _NO_LOCK_FD:
+    if fd is not None and fcntl is None:
+        fd.__exit__(None, None, None)
+    elif fd is not None:
         try:
             fcntl.flock(fd, fcntl.LOCK_UN)
         except OSError:
@@ -1710,6 +1783,52 @@ def _load_settings(base_directory: Path, settings: dict | None = None) -> dict:
     if settings is not None:
         return settings
     return _load_json_file(_config_dir(base_directory) / "settings.json") or {}
+
+
+def _settings_revision(settings: dict) -> str:
+    return sha256(json.dumps(settings, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _vmware_tools_minimum_versions(floors) -> dict:
+    if not isinstance(floors, dict):
+        return {}
+    return {
+        family: version for family, version in floors.items()
+        if family in ("11", "12", "13") and isinstance(version, str)
+        and re.fullmatch(rf"{family}\.[0-9]{{1,2}}\.[0-9]{{1,2}}", version)
+    }
+
+
+def _vm_hardware_catalog() -> dict | None:
+    try:
+        with _VM_HARDWARE_CATALOG_PATH.open(encoding="utf-8") as stream:
+            catalog = json.load(stream)
+        levels = catalog["versions"]
+        features = catalog["features"]
+        guidance = catalog["upgradeGuidance"]
+        if (not isinstance(levels, list) or not levels
+                or any(type(level["version"]) is not int or not isinstance(level["minimumEsx"], str) for level in levels)
+                or catalog["defaultVersion"] not in {level["version"] for level in levels}
+                or not isinstance(features, list) or not features or not isinstance(catalog["notes"], dict)
+                or any(not isinstance(feature["name"], str) or not isinstance(feature["values"], dict)
+                       or not isinstance(feature.get("notes", []), list) for feature in features)
+                or not isinstance(catalog["source"], str) or not isinstance(catalog["minimumScanEsx"], str)
+                or not isinstance(catalog["maximumVerifiedEsxFamily"], str)
+                or not isinstance(guidance["text"], str) or not isinstance(guidance["links"], list)
+                or any(not isinstance(link["label"], str) or not isinstance(link["url"], str)
+                       for link in guidance["links"])):
+            raise ValueError("Missing or invalid virtual hardware compatibility fields")
+        return catalog
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        logger.warning("Could not load the virtual hardware compatibility catalog: %s", exc)
+        return None
+
+
+def _vm_hardware_minimum(settings: dict, catalog: dict) -> int:
+    selected = settings.get("VmHardwareMinimumVersion")
+    if type(selected) is int and any(level["version"] == selected for level in catalog["versions"]):
+        return selected
+    return catalog["defaultVersion"]
 
 
 def _get_tcp_timeout_seconds(base_directory: Path, *, settings: dict | None = None) -> int:
@@ -2101,17 +2220,21 @@ def _stream_pipe_to_logger(pipe, run_id: str, on_failure_reason=None, on_test_ou
 
     A line starting with _FAILURE_REASON_PREFIX is the launcher's own account of why it aborted;
     it is handed to on_failure_reason (when given) so the run status can show it."""
+    active_check = None
     try:
         for line in iter(pipe.readline, b''):
             if line:
                 try:
                     text = line.decode('utf-8', errors='replace').rstrip('\n\r')
                     if text.startswith(CHECK_END_PREFIX):
-                        if on_check_start is not None:
-                            on_check_start(None)
+                        if active_check == text[len(CHECK_END_PREFIX):].strip():
+                            active_check = None
+                            if on_check_start is not None:
+                                on_check_start(None)
                     elif text.startswith(CHECK_START_PREFIX):
+                        active_check = text[len(CHECK_START_PREFIX):].strip()
                         if on_check_start is not None:
-                            on_check_start(text[len(CHECK_START_PREFIX):].strip())
+                            on_check_start(active_check)
                     elif text.startswith(VCENTER_UUID_PREFIX):
                         instance_uuid = normalize_vcenter_uuid(text[len(VCENTER_UUID_PREFIX):])
                         if instance_uuid is not None and on_vcenter_uuid is not None:
@@ -2346,7 +2469,7 @@ def _completed_check_count(base_directory: Path, item: dict, current_process_pid
     findings_dir = _findings_dir_for_item(base_directory, item)
     if payload is _REPORT_NOT_LOADED:
         payload = _load_latest_findings_json(findings_dir / "latest.json")
-    if not payload:
+    if not isinstance(payload, dict):
         return 0
     payload_run_id = payload.get("runId")
     if payload_run_id != item["runId"]:
@@ -2381,14 +2504,26 @@ def _completed_check_count(base_directory: Path, item: dict, current_process_pid
     results = payload.get("results")
     if not isinstance(results, list):
         return 0
-    if item.get("environmentType") == "VCF9":
-        environment_check_ids = set(item.get("environmentCheckIds", []))
-        return len({
-            (row.get("CheckId"), None if row.get("CheckId") in environment_check_ids else
-             row.get("Component") or row.get("TargetComponent"))
-            for row in results if isinstance(row, dict)
-        })
-    return len({row.get("CheckId") for row in results if isinstance(row, dict)})
+    planned = set(item["checkIds"]) if "checkIds" in item else None
+    active_check = item.get("activeCheckId") if item["status"] == "running" else None
+    verified = (row for row in results if is_valid_result(row) and row["CheckId"] != active_check
+                and (planned is None or row["CheckId"] in planned))
+    if item.get("environmentType") not in {"VCF9", "VCF9.1"}:
+        completed = {row["CheckId"] for row in verified}
+        if planned is not None:
+            excluded = {entry["area"] for entry in scope_exclusions(payload.get("scope", {})) or ()}
+            completed.update(scope_completed_check_ids(payload, planned, excluded))
+            completed.discard(active_check)
+        return len(completed)
+    environment_check_ids = set(item.get("environmentCheckIds", []))
+    completed = set()
+    for row in verified:
+        component, target = row.get("Component"), row.get("TargetComponent")
+        if any(value is not None and not isinstance(value, str) for value in (component, target)):
+            continue
+        check_id = row["CheckId"]
+        completed.add((check_id, None if check_id in environment_check_ids else component or target))
+    return len(completed)
 
 
 def _scoped_total_check_count(base_directory: Path, item: dict, payload=_REPORT_NOT_LOADED) -> int:
@@ -2397,15 +2532,21 @@ def _scoped_total_check_count(base_directory: Path, item: dict, payload=_REPORT_
     numbering. Falls back to the selected count until this run's first report is flushed.
     VCF 9 items select explicit check IDs, so catalog-wide excluded areas never apply."""
     selected = item["totalChecks"]
-    if item.get("environmentType") == "VCF9" or item["status"] == "pending" or not item.get("runId"):
+    if item.get("environmentType") in {"VCF9", "VCF9.1"} or item["status"] == "pending" or not item.get("runId"):
         return selected
     if payload is _REPORT_NOT_LOADED:
         payload = _load_latest_findings_json(_findings_dir_for_item(base_directory, item) / "latest.json")
-    if not payload or payload.get("runId") != item["runId"]:
+    if not isinstance(payload, dict) or payload.get("runId") != item["runId"]:
         return selected
-    excluded_areas = (payload.get("scope") or {}).get("excludedAreas") or []
-    excluded = sum(area.get("checkCount", 0) for area in excluded_areas if isinstance(area, dict))
-    return max(selected - excluded, 0)
+    excluded_areas = scope_exclusions(payload.get("scope", {}))
+    if excluded_areas is None:
+        return selected
+    counts_by_area = {}
+    for exclusion in excluded_areas:
+        area, count = exclusion["area"], exclusion.get("checkCount", 0)
+        if counts_by_area.setdefault(area, count) != count:
+            return selected
+    return max(selected - sum(counts_by_area.values()), 0)
 
 
 def _active_server_log_path(base_directory: Path) -> Path:
@@ -2441,6 +2582,8 @@ def _launcher_target_args(item: dict) -> list:
         args.extend(["-SsoDomain", ",".join(item["ssoDomains"])])
     if item.get("nsxManagerFqdn"):
         args.extend(["-NsxManagerFqdn", item["nsxManagerFqdn"], "-NsxManagerUser", item["nsxManagerUser"]])
+    if item.get("importSddcManagerFqdn"):
+        args.extend(["-SddcManagerFqdn", item["importSddcManagerFqdn"], "-SddcManagerUser", item["importSddcManagerUser"]])
     return args
 
 
@@ -2448,7 +2591,18 @@ def _build_run_launcher_args(base_directory: Path, item: dict, run_id: str, *, s
     """Build the scan launch specification using the launcher scripts' comma-separated parameters."""
     if settings is None:
         settings = _load_settings(base_directory)
-    if item.get("environmentType") == "VCF9":
+    adapter_warning_args = ["-WarnOnE1000Adapters"] if settings.get("WarnOnE1000Adapters") is True else []
+    vm_hardware_args = []
+    if _VM_HARDWARE_CHECK_ID in item["checkIds"]:
+        catalog = _vm_hardware_catalog()
+        if catalog is not None:
+            vm_hardware_args = ["-VmHardwareMinimumVersion", str(_vm_hardware_minimum(settings, catalog))]
+    vmware_tools_args = []
+    if "vcenter_vmware_tools_compatibility" in item["checkIds"]:
+        floors = _vmware_tools_minimum_versions(settings.get("VmwareToolsMinimumVersions"))
+        if floors:
+            vmware_tools_args = ["-VmwareToolsMinimumVersionsJson", json.dumps(floors)]
+    if item.get("environmentType") in {"VCF9", "VCF9.1"}:
         license_warning, license_critical = _get_license_utilization_thresholds(base_directory, settings=settings)
         memory_warning, memory_critical = _get_memory_threshold_percents(base_directory, settings=settings)
         destination_release = _get_vcf_destination_release(base_directory, settings=settings) or "latest"
@@ -2458,6 +2612,7 @@ def _build_run_launcher_args(base_directory: Path, item: dict, run_id: str, *, s
             "-CheckId", ",".join(item["checkIds"]), "-RunId", run_id,
             "-OutputPath", str(item.get("_stageOutputPath") or (_findings_dir(base_directory) / item["findingsSlug"])),
             "-EnvironmentName", item["name"],
+            *adapter_warning_args, *vm_hardware_args, *vmware_tools_args,
             "-VcfDestinationRelease", destination_release,
             "-AriaOpsAlertLookbackDays", str(_get_aria_ops_alert_lookback_days(base_directory, settings=settings)),
             "-DatastoreFreeThresholdPercent", str(datastore_free["datastoreFreeThresholdPercent"]),
@@ -2481,6 +2636,7 @@ def _build_run_launcher_args(base_directory: Path, item: dict, run_id: str, *, s
     args = [
         "pwsh", "-NoProfile", "-NonInteractive", "-File", str(LAUNCHER_SCRIPT),
         *_launcher_target_args(item),
+        *adapter_warning_args, *vm_hardware_args, *vmware_tools_args,
         "-CheckId", ",".join(item["checkIds"]),
         "-RunId", run_id,
         "-ConnectivityTimeoutSeconds", str(_get_tcp_timeout_seconds(base_directory, settings=settings)),
@@ -2535,6 +2691,35 @@ def _environment_run_target(environment: dict, raw_item: dict) -> dict:
     return target
 
 
+def _import_sddc_manager_target(environment: dict, raw_item: dict) -> dict:
+    is_import = (environment.get("environmentType"), environment.get("migrationPath")) == ("vSphere", "Import")
+    destination = environment.get("importDestination") if is_import else None
+    if "importDestination" in raw_item and (not destination or raw_item["importDestination"] != destination):
+        raise ValueError("The destination SDDC Manager has changed. Reload the page and enter its password again.")
+    if not is_import:
+        return {}
+    values = {key: raw_item.get(key, "") for key in (
+        "importSddcManagerFqdn", "importSddcManagerUser", "importSddcManagerPassword",
+    )}
+    if "importDestination" in raw_item:
+        values.update(importSddcManagerFqdn=destination["fqdn"], importSddcManagerUser=destination["username"])
+    if not all(isinstance(value, str) and "\x00" not in value for value in values.values()):
+        raise ValueError("Invalid destination SDDC Manager credentials.")
+    fqdn = values["importSddcManagerFqdn"].strip()
+    username = values["importSddcManagerUser"].strip()
+    password = values["importSddcManagerPassword"]
+    if not (fqdn or username or password):
+        return {}
+    if not (_is_valid_host_or_ip(fqdn) and username and password):
+        raise ValueError("Enter the destination SDDC Manager FQDN, username, and password together.")
+    unsafe_user = reject_unsafe_cli_value(username, "Destination SDDC Manager username")
+    if unsafe_user:
+        raise ValueError(unsafe_user)
+    if destination and (fqdn, username) != (destination.get("fqdn"), destination.get("username")):
+        raise ValueError("The destination SDDC Manager has changed. Reload the page and enter its password again.")
+    return {**values, "importSddcManagerFqdn": fqdn, "importSddcManagerUser": username}
+
+
 def _selection_for_environment_type(selection: dict, catalog: dict, environment_type: str) -> dict:
     """Return the selection narrowed to checks that support environment_type; entries without supportedEnvironmentTypes stay in."""
     packages = {package["id"]: package for package in (selection.get("extensions") or {}).get("validPackages", [])}
@@ -2569,8 +2754,7 @@ def _telemetry_scan_intent(item, selection):
 
 def _build_vcf9_queue_item(base_directory: Path, environment: dict, raw_item: dict, selection: dict) -> dict:
     """Build one saved-environment run for the currently validated VCF 9 checks."""
-    run_payload = build_vcf9_run_payload(environment, raw_item, include_fleet=True, include_operations=True,
-                                        include_automation="vcf_automation_certificate_expiration" in selection["candidate_ids"])
+    environment_type = environment.get("environmentType", "VCF9")
     partner_ids = set(selection["partner_ids"])
     packages = {package["id"]: package for package in (selection.get("extensions") or {}).get("validPackages", [])}
     partner_scopes = {}
@@ -2589,25 +2773,28 @@ def _build_vcf9_queue_item(base_directory: Path, environment: dict, raw_item: di
     sddc_check_count = 0
     fleet_check_count = 0
     automation_check_count = 0
+    networks_check_count = 0
     operations_check_count = 0
     environment_check_ids = []
     for check_id in check_ids:
         scope = partner_scopes.get(check_id)
         if scope is None:
-            scope = vcf9_check_group(check_id, catalog[check_id])
+            scope = vcf9_check_group(check_id, catalog[check_id], environment_type)
         if scope == "manager":
             sddc_check_count += 1
             continue
         operations_check_count += scope == "operations"
         fleet_check_count += scope == "fleet"
         automation_check_count += scope == "automation" and check_id not in partner_ids
+        networks_check_count += scope == "networks"
         environment_check_ids.append(check_id)
-    if environment.get("enableRootCredentialChecks") is True and any(
+    include_manager_root = environment.get("enableRootCredentialChecks") is True and any(
         catalog[check_id].get("requiresSddcManagerRootCredential") is True for check_id in check_ids if check_id not in partner_ids
-    ):
-        run_payload = build_vcf9_run_payload(environment, raw_item, include_fleet=True, include_operations=True,
-                                            include_manager_root=True,
-                                            include_automation=automation_check_count > 0)
+    )
+    run_payload = build_vcf9_run_payload(
+        environment, raw_item, include_fleet=True, include_operations=True, include_manager_root=include_manager_root,
+        include_automation=automation_check_count > 0, include_networks=networks_check_count > 0,
+    )
     if sddc_check_count > 0:
         scoped_managers = []
         manager_domains = _vcf9_manager_domains(selection, environment["id"])
@@ -2620,20 +2807,19 @@ def _build_vcf9_queue_item(base_directory: Path, environment: dict, raw_item: di
         if not scoped_managers:
             raise ValueError("None of the selected domains belong to this environment's SDDC Managers.")
         run_payload["sddcManagers"] = scoped_managers
-    if automation_check_count == 0:
-        run_payload.pop("automation", None)
     if fleet_check_count == 0 and "vcenter_snapshot_size" not in check_ids:
         run_payload.pop("fleetManager")
     renewal_context_checks = {"sddc_certificate_expiration", "vcenter_verify_certificate_expirationdate", "nsxt_certificate_expiration"}
-    if operations_check_count == 0 and "vcenter_snapshot_size" not in check_ids and not renewal_context_checks.intersection(check_ids):
+    if operations_check_count == 0 and not {"vcenter_snapshot_size", "fleet91_runtime_health"}.intersection(check_ids) and not renewal_context_checks.intersection(check_ids):
         run_payload.pop("operations")
     return {
         "environmentId": environment["id"], "name": environment["name"],
-        "environmentType": "VCF9", "findingsSlug": _findings_slug_for_name(base_directory, environment["name"]),
+        "environmentType": environment_type, "findingsSlug": _findings_slug_for_name(base_directory, environment["name"]),
         "vcf9Run": run_payload, "checkIds": check_ids, "environmentCheckIds": environment_check_ids, "domains": [],
         "domainExecution": True, "guestOsEnabled": environment.get("enableRootCredentialChecks") is True,
         "status": "pending", "runId": None,
-        "totalChecks": sddc_check_count * len(run_payload["sddcManagers"]) + fleet_check_count + automation_check_count + operations_check_count + int("vcenter_snapshot_size" in check_ids),
+        "totalChecks": (sddc_check_count * len(run_payload["sddcManagers"]) + fleet_check_count + automation_check_count
+                        + networks_check_count + operations_check_count + int("vcenter_snapshot_size" in check_ids)),
     }
 
 
@@ -2659,7 +2845,7 @@ def _extension_vcenter_cache_key(base_directory: Path, environment: dict) -> tup
 
 def _prune_extension_target_caches_locked() -> None:
     now = time.monotonic()
-    for cache in (_extension_vcenter_target_cache, _extension_nsx_target_cache):
+    for cache in (_extension_vcenter_target_cache, _extension_nsx_target_cache, _extension_target_sequences):
         for key, (expires_at, _) in list(cache.items()):
             if expires_at <= now:
                 del cache[key]
@@ -2668,7 +2854,7 @@ def _prune_extension_target_caches_locked() -> None:
 def _clear_extension_target_caches(base_directory: Path, environment_id: str) -> None:
     prefix = (str(base_directory.resolve()), environment_id)
     with _extension_vcenter_target_lock:
-        for cache in (_extension_vcenter_target_cache, _extension_nsx_target_cache):
+        for cache in (_extension_vcenter_target_cache, _extension_nsx_target_cache, _extension_target_sequences):
             for key in list(cache):
                 if key[:2] == prefix:
                     del cache[key]
@@ -2778,6 +2964,59 @@ def _build_launcher_env(base_directory: Path, *, aria_guestos_endpoints=None) ->
     if aria_guestos_endpoints:
         env["VCF_UPGRADE_PRECHECK_ARIA_GUESTOS_ENDPOINTS_JSON"] = json.dumps(aria_guestos_endpoints)
     return env
+
+
+def _refresh_final_report_html(base_directory, snapshots, run_id):
+    """Replace autosaved HTML after the supervisor changes the terminal findings."""
+    pairs = {}
+    for snapshot in snapshots:
+        if snapshot.name.endswith("-findings.json"):
+            html = snapshot.with_name(snapshot.name.removesuffix("-findings.json") + "-report.html")
+        elif snapshot.name.startswith("run-"):
+            html = snapshot.with_name("report-" + snapshot.stem.removeprefix("run-") + ".html")
+        else:
+            continue
+        if html.is_file():
+            pairs[html] = snapshot
+    if not pairs:
+        return
+
+    snapshot = next(iter(pairs.values()))
+    pending = list(pairs)
+    try:
+        with tempfile.TemporaryDirectory(prefix=".report-refresh-", dir=snapshot.parent) as directory:
+            rendered = Path(directory) / "report.html"
+            env = _build_launcher_env(base_directory)
+            env.update(VCF_UPGRADE_PRECHECK_REPORT_JSON=str(snapshot),
+                       VCF_UPGRADE_PRECHECK_REPORT_HTML=str(rendered),
+                       VCF_UPGRADE_PRECHECK_SUPERVISED_RUN=run_id)
+            _run_powershell(
+                ["pwsh", "-NoProfile", "-NonInteractive", "-Command", """
+                    $ErrorActionPreference = 'Stop'
+                    Import-Module -Name $env:VCF_UPGRADE_PRECHECK_MODULE_PSD1
+                    $report = Get-Content -LiteralPath $env:VCF_UPGRADE_PRECHECK_REPORT_JSON -Raw | ConvertFrom-Json -Depth 100
+                    if ($report.runId -cne $env:VCF_UPGRADE_PRECHECK_SUPERVISED_RUN) {
+                        throw [IO.InvalidDataException]::new('Findings do not match the supervised run.')
+                    }
+                    Export-VcfUpgradePrecheckReportHtml -Report $report -Path $env:VCF_UPGRADE_PRECHECK_REPORT_HTML | Out-Null
+                """], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                check=True, timeout=60, **_NO_WINDOW_KWARGS,
+            )
+            while len(pending) > 1:
+                path = pending[-1]
+                copy = rendered.with_name("copy.html")
+                shutil.copyfile(rendered, copy)
+                copy.replace(path)
+                pending.pop()
+            rendered.replace(pending[0])
+            pending.pop()
+    except (OSError, subprocess.SubprocessError):
+        logger.warning("Could not regenerate autosaved HTML for run %s; finalized JSON retained.", run_id, exc_info=True)
+        for path in pending:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove stale autosaved HTML for run %s.", run_id, exc_info=True)
 
 
 def _credential_input(credentials: dict) -> str:
@@ -2895,26 +3134,32 @@ def _validate_aria_shell_overrides(environment: dict, entries) -> None:
     integrations = environment.get("integrations") or []
     expected = set()
     overridden = set()
+    split = set()
     targets = {}
     for index, integration in enumerate(integrations):
         endpoints = integration.get("endpoints") or []
-        names = [_aria_vm_names_for_endpoint(integration.get("type"), endpoint) for endpoint in endpoints]
-        override = integration.get("enableGuestOsChecks") and integration.get("perApplianceShellCredentials") is True and sum(map(len, names)) > 1
+        groups = [_aria_guest_vm_groups(integration, endpoint) for endpoint in endpoints]
+        vm_count = sum(len(group["vmNames"]) for endpoint_groups in groups for group in endpoint_groups)
+        override = integration.get("enableGuestOsChecks") and integration.get("perApplianceShellCredentials") is True and vm_count > 1
         if override:
             overridden.add(index)
         if not integration.get("enableGuestOsChecks"):
             continue
+        if any(len(endpoint_groups) > 1 for endpoint_groups in groups):
+            split.add(index)
         for endpoint_index, endpoint in enumerate(endpoints):
-            vcenter = integration.get("ariaVCenterFqdn") if integration.get("ariaVCenterSharedAcrossEndpoints", True) else endpoint.get("vCenterFqdn")
-            for name in names[endpoint_index]:
-                physical = (str(vcenter or "").lower(), name.lower())
-                targets.setdefault(physical, []).append(index)
-                if override:
-                    if not vcenter:
-                        raise ValueError("Configure a vCenter for every appliance using separate shell passwords.")
-                    expected.add((index, endpoint_index, integration.get("type"), endpoint.get("fqdn"), vcenter, name))
-    if overridden and any(len(owners) > 1 and any(owner in overridden for owner in owners) for owners in targets.values()):
-        raise ValueError("Appliance VM names must be unique on each vCenter when using separate shell passwords.")
+            for group in groups[endpoint_index]:
+                vcenter = group["vCenterFqdn"]
+                for name in group["vmNames"]:
+                    physical = (str(vcenter or "").rstrip(".").casefold(), name.casefold())
+                    targets.setdefault(physical, []).append(index)
+                    if override:
+                        if not vcenter:
+                            raise ValueError("Configure a vCenter for every appliance using separate shell passwords.")
+                        expected.add((index, endpoint_index, integration.get("type"), endpoint.get("fqdn"), vcenter, name))
+    for physical, owners in targets.items():
+        if len(owners) > 1 and any(owner in overridden or owner in split for owner in owners):
+            raise ValueError(f"Appliance VM names must be unique on each vCenter. {physical[1]} is listed more than once on {physical[0]}.")
     supplied = set()
     for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict):
@@ -2940,19 +3185,11 @@ def _validate_aria_shell_overrides(environment: dict, entries) -> None:
 
 
 def _resolve_aria_vcenter_credentials(environment: dict, aria_vcenter_credentials) -> list:
-    """Resolves the browser-supplied Aria-component-vCenter SSO/root passwords
-    (ariaVCenterCredentials entries, keyed by integrationIndex/endpointIndex/credentialType) into
-    the {Fqdn, Username, Password, CredentialType} list Invoke-VcfUpgradePrecheckLauncher.ps1 forwards on
-    VCF_UPGRADE_PRECHECK_ARIAVCENTER_CREDENTIALS_JSON. Fqdn/Username are read from AriaVCenterFqdn/
-    AriaVCenterUsername when the integration shares one vCenter across its endpoints, else from
-    the specific endpoint's own VCenterFqdn/VCenterUsername - mirroring
-    Get-VcfUpgradePrecheckEnvironmentAriaAutomationEndpoint' resolution rule."""
+    """Scope browser-supplied passwords to vCenter logins and guest VMs in the saved environment."""
     _validate_aria_shell_overrides(environment, aria_vcenter_credentials)
     resolved = []
-    if not isinstance(aria_vcenter_credentials, list):
-        return resolved
     integrations = environment.get("integrations") or []
-    for entry in aria_vcenter_credentials:
+    for entry in aria_vcenter_credentials if isinstance(aria_vcenter_credentials, list) else []:
         if not isinstance(entry, dict):
             continue
         password = str(entry.get("password", "") or "")
@@ -2968,6 +3205,32 @@ def _resolve_aria_vcenter_credentials(environment: dict, aria_vcenter_credential
             continue
         endpoints = integration.get("endpoints") or []
         endpoint_in_range = isinstance(endpoint_index, int) and 0 <= endpoint_index < len(endpoints)
+        if credential_type == "vCenterRoot" and any(endpoint.get("proxyVCenterGroups") for endpoint in endpoints):
+            scoped_endpoints = [endpoints[endpoint_index]] if endpoint_in_range else endpoints
+            guest_username = "support" if integration.get("type") == "AriaOpsForNetworks" else "root"
+            for endpoint in scoped_endpoints:
+                for group in _aria_guest_vm_groups(integration, endpoint):
+                    names = group["vmNames"]
+                    if "vmName" in entry:
+                        if entry["vCenterFqdn"] != group["vCenterFqdn"] or entry["vmName"] not in names:
+                            continue
+                        names = [entry["vmName"]]
+                    if group["vCenterFqdn"] and names:
+                        resolved.append({"Fqdn": group["vCenterFqdn"], "Username": guest_username, "Password": password,
+                                         "CredentialType": credential_type, "VmNames": names,
+                                         **({"PerApplianceShell": True} if "vmName" in entry else {})})
+            continue
+        if credential_type == "vCenterUser" and "proxyVCenterGroupIndex" in entry:
+            group_index = entry["proxyVCenterGroupIndex"]
+            groups = (endpoints[endpoint_index].get("proxyVCenterGroups") or []) if endpoint_in_range else []
+            if type(group_index) is not int or not 0 <= group_index < len(groups):
+                raise ValueError("The proxy or collector vCenter assignment changed. Re-enter the vCenter password.")
+            group = groups[group_index]
+            if (entry.get("vCenterFqdn"), entry.get("vCenterUsername")) != (group["vCenterFqdn"], group["vCenterUsername"]):
+                raise ValueError("The proxy or collector vCenter assignment changed. Re-enter the vCenter password.")
+            resolved.append({"Fqdn": group["vCenterFqdn"], "Username": group["vCenterUsername"],
+                             "Password": password, "CredentialType": credential_type})
+            continue
         if integration.get("ariaVCenterSharedAcrossEndpoints", True):
             fqdn = integration.get("ariaVCenterFqdn")
             vcenter_username = integration.get("ariaVCenterUsername")
@@ -2990,7 +3253,47 @@ def _resolve_aria_vcenter_credentials(environment: dict, aria_vcenter_credential
             if "vmName" in entry:
                 credential["PerApplianceShell"] = True
         resolved.append(credential)
-    return resolved
+    return _validate_aria_proxy_credentials(environment, resolved)
+
+
+def _validate_aria_proxy_credentials(environment: dict, credentials: list) -> list:
+    """Check coverage for split deployments and reuse a single login per vCenter."""
+    integrations = [item for item in environment.get("integrations") or [] if item.get("enableGuestOsChecks")]
+    endpoints = [(integration, endpoint) for integration in integrations for endpoint in integration.get("endpoints") or []]
+    if not any(endpoint.get("proxyVCenterGroups") for _, endpoint in endpoints):
+        return credentials
+    source = (environment.get("endpoints") or {}).get("vcenter") or []
+    if isinstance(source, list):
+        source = source[0] if source else {}
+    logins, guests, result = {}, set(), []
+    for entry in credentials:
+        server = entry["Fqdn"].rstrip(".").casefold()
+        if entry["CredentialType"] == "vCenterUser":
+            if (server == str(source.get("fqdn") or "").rstrip(".").casefold()
+                    and entry["Username"].casefold() != str(source.get("username") or "").casefold()):
+                raise ValueError(f"Use the configured source vCenter login for {server}.")
+            if server in logins:
+                previous = logins[server]
+                if (entry["Username"].casefold(), entry["Password"]) != (previous["Username"].casefold(), previous["Password"]):
+                    raise ValueError(f"Conflicting vCenter credentials for {server}. Use one vCenter login for its Aria VMs.")
+                continue
+            logins[server] = entry
+        else:
+            guests.update((server, name.casefold(), entry["Username"]) for name in entry.get("VmNames", []))
+        result.append(entry)
+    for integration, endpoint in endpoints:
+        if not endpoint.get("proxyVCenterGroups"):
+            continue
+        account = "support" if integration.get("type") == "AriaOpsForNetworks" else "root"
+        for group in _aria_guest_vm_groups(integration, endpoint):
+            server = (group["vCenterFqdn"] or "").rstrip(".").casefold()
+            if server != "@management-vcenter" and (server not in logins or
+                    logins[server]["Username"].casefold() != str(group["vCenterUsername"] or "").casefold()):
+                raise ValueError(f"Enter the configured vCenter login for {server or 'the default vCenter'}.")
+            missing = [name for name in group["vmNames"] if (server, name.casefold(), account) not in guests]
+            if missing:
+                raise ValueError(f"Enter the {account} password for {', '.join(missing)} on {server}.")
+    return result
 
 
 _ARIA_COMPONENT_LABELS = {
@@ -3003,31 +3306,30 @@ _ARIA_COMPONENT_LABELS = {
 
 
 def _resolve_aria_guestos_endpoints(environment: dict) -> list:
-    """Resolves every guestOS-enabled Aria integration's {VCenterFqdn, VmNames} pairs, so
-    Invoke-VcfUpgradePrecheckValidateCredentials.ps1 knows which appliance VM names to probe an upfront
-    root credential against for each Aria vCenter FQDN resolved by
-    _resolve_aria_vcenter_credentials above. Mirrors the vCenterFqdn resolution rule in
-    Get-VcfUpgradePrecheckEnvironmentAriaOpsEndpoint (Private/AriaOpsHelpers.ps1) and its Aria
-    Automation/Operations for Logs counterparts: the integration-level ariaVCenterFqdn when
-    ariaVCenterSharedAcrossEndpoints is set, else each endpoint's own vCenterFqdn."""
+    """Build the per-vCenter VM lists used to verify guest access before a scan."""
     resolved = []
     integrations = environment.get("integrations") or []
     for integration in integrations:
         if not isinstance(integration, dict) or not integration.get("enableGuestOsChecks"):
             continue
-        shared_vcenter = integration.get("ariaVCenterSharedAcrossEndpoints", True)
-        shared_fqdn = integration.get("ariaVCenterFqdn")
         for endpoint in integration.get("endpoints") or []:
-            endpoint = endpoint or {}
-            vm_names = _aria_vm_names_for_endpoint(integration.get("type"), endpoint)
-            if not vm_names:
-                continue
-            fqdn = shared_fqdn if shared_vcenter else endpoint.get("vCenterFqdn")
-            if not fqdn:
-                continue
-            resolved.append({"VCenterFqdn": fqdn, "VmNames": vm_names,
-                             "Component": _ARIA_COMPONENT_LABELS.get(integration.get("type"), "")})
+            for group_index, group in enumerate(_aria_guest_vm_groups(integration, endpoint or {})):
+                if group["vCenterFqdn"] and group["vmNames"]:
+                    resolved.append({"VCenterFqdn": group["vCenterFqdn"], "VmNames": group["vmNames"],
+                                     "Component": _ARIA_COMPONENT_LABELS.get(integration.get("type"), ""),
+                                     **({"ExplicitProxyInventory": True} if group_index else {})})
     return resolved
+
+
+def _execute_credential_check(base_directory, command, env, credential_input, attempt_id):
+    env["VCF_UPGRADE_PRECHECK_CREDENTIAL_ATTEMPT_ID"] = attempt_id
+    timeout = _get_credential_check_timeout_seconds(base_directory)
+    if attempt_id:
+        return _credential_attempts.run(base_directory, attempt_id, command, env=env, input=credential_input,
+                                        timeout=timeout, **_NO_WINDOW_KWARGS)
+    _reset_credential_progress(base_directory)
+    return _run_powershell(command, env=env, input=credential_input, capture_output=True, text=True,
+                           timeout=timeout, **_NO_WINDOW_KWARGS)
 
 
 class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
@@ -3035,6 +3337,7 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
     base_directory: Path = Path.home() / "VcfUpgradePrecheck"
     port: int = 8766
     auth_token: "str | None" = None
+    container_listener: bool = False
 
     def log_message(self, format_str, *args):  # noqa: A002 - stdlib signature
         logger.debug("%s %s", self.command, urlparse(self.path).path)
@@ -3159,7 +3462,7 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         return session_auth.tokens_match(self.auth_token, candidate), candidate, from_cookie
 
     def _send_unauthorized(self, candidate, from_cookie: bool) -> None:
-        code, message = session_auth.rejection(candidate, from_cookie)
+        code, message = session_auth.rejection(candidate, from_cookie, container=self.container_listener)
         if not (self.command == "GET" and urlparse(self.path).path == "/"):
             _telemetry_server_error("auth_failure")
         allowed, previous_count = self.server.rejection_budget.reject()
@@ -3172,7 +3475,7 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
                 logger.error("Authentication rejection summary could not be persisted")
         status = HTTPStatus.UNAUTHORIZED if allowed else HTTPStatus.TOO_MANY_REQUESTS
         if self.command == "GET" and "text/html" in self.headers.get("Accept", ""):
-            self._send_html(status, session_auth.rejection_page(message))
+            self._send_html(status, session_auth.rejection_page(message, container=self.container_listener))
             return
         self._send_json(status, {"error": message, "code": code})
 
@@ -3297,6 +3600,7 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         "/api/discovered-domains": "_get_discovered_domains",
         "/api/environment-types": "_get_environment_types",
         "/api/vcf-destination-releases": "_get_vcf_destination_releases",
+        "/api/vmware-tools-floor-options": "_get_vmware_tools_floor_options",
         "/api/powercli-tls-status": "_get_powercli_tls_status",
         "/api/vsan-hcl-update": "_get_vsan_hcl_update",
         "/api/interop-update": "_get_interop_update",
@@ -3465,6 +3769,7 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
 
     def _get_settings(self, parsed) -> None:
         payload = _load_settings(self.base_directory)
+        vm_hardware_catalog = _vm_hardware_catalog()
         default_check_ids = _current_check_ids(payload.get("DefaultCheckIds"))
         if default_check_ids is not None:
             logger.info("Loading UI with a customized default health check selection (%d checks saved).", len(default_check_ids))
@@ -3475,6 +3780,7 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         self._send_json(
             HTTPStatus.OK,
             {
+                "settingsRevision": _settings_revision(payload),
                 "fqdn": payload.get("SddcManagerFqdn"),
                 "username": payload.get("SddcManagerUser"),
                 "baseDirectory": str(self.base_directory),
@@ -3485,6 +3791,10 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
                 "healthSummaryMaxPollAttempts": _get_health_summary_max_poll_attempts(self.base_directory, settings=payload),
                 "preUpgradeCheckSetMaxPollAttempts": _get_pre_upgrade_check_set_max_poll_attempts(self.base_directory, settings=payload),
                 "vsanHclMaxConcurrentHosts": _get_vsan_hcl_max_concurrent_hosts(self.base_directory, settings=payload),
+                "vmHardwareCompatibility": vm_hardware_catalog,
+                "vmHardwareMinimumVersion": _vm_hardware_minimum(payload, vm_hardware_catalog) if vm_hardware_catalog else None,
+                "vmwareToolsMinimumVersions": _vmware_tools_minimum_versions(payload.get("VmwareToolsMinimumVersions")),
+                "warnOnE1000Adapters": payload.get("WarnOnE1000Adapters") is True,
                 **_get_hardware_collection_settings(self.base_directory, settings=payload),
                 "scanMemoryLimitMiB": _get_scan_memory_limit_mib(self.base_directory, settings=payload),
                 "scanMemoryAutomatic": _get_scan_memory_automatic(self.base_directory, settings=payload),
@@ -3520,6 +3830,31 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             {"available": versions is not None, "versions": ["latest"] + families},
         )
 
+    def _vmware_tools_floor_options(self, destination: str) -> dict:
+        return _vmware_tools_floor_options(
+            self.base_directory, destination, _module_version(), _shipped_interop_version(),
+        )
+
+    def _get_vmware_tools_floor_options(self, parsed) -> None:
+        destination = parse_qs(parsed.query).get("destination", [None])[0]
+        if destination is None:
+            destination = _get_vcf_destination_release(self.base_directory)
+        elif destination != "latest" and not re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,4}){2,3}", destination):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Choose a valid VCF target release."})
+            return
+        self._send_json(HTTPStatus.OK, self._vmware_tools_floor_options(destination))
+
+    def _validate_vmware_tools_floors(self, floors, existing: dict, destination: str) -> str:
+        if not isinstance(floors, dict) or floors != _vmware_tools_minimum_versions(floors):
+            return "Choose a VMware Tools minimum from its own release family."
+        saved = _vmware_tools_minimum_versions(existing.get("VmwareToolsMinimumVersions"))
+        changed = {version for family, version in floors.items() if version != saved.get(family)}
+        if changed:
+            options = {entry["version"] for entry in self._vmware_tools_floor_options(destination)["versions"]}
+            if changed - options:
+                return "Choose VMware Tools minimum versions that are compatible with both destinations."
+        return ""
+
     def _get_vsan_hcl_update(self, parsed) -> None:
         self._send_json(
             HTTPStatus.OK,
@@ -3532,10 +3867,9 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
     def _interop_update_payload(self) -> dict:
         return {
             "enabled": _get_vsan_hcl_auto_check_for_updates(self.base_directory),
-            "installedVersion": _installed_interop_version(self.base_directory),
             "shippedVersion": _shipped_interop_version(),
             "updatesPageUrl": _interop_updates_page_url(None, _get_interop_update_base_url_setting(self.base_directory)),
-            **{key: value for key, value in _get_interop_update_state().items() if key != "installedVersion"},
+            **interop_status_snapshot(self.base_directory),
         }
 
     def _get_interop_update(self, parsed) -> None:
@@ -3547,13 +3881,32 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             return
         state = _run_interop_probe(self.base_directory, apply)
         failed = apply and state.get("status") == "error"
-        self._send_json(HTTPStatus.BAD_GATEWAY if failed else HTTPStatus.OK, {**self._interop_update_payload(), **state})
+        payload = self._interop_update_payload()
+        if failed:
+            payload["detail"] = state.get("detail")
+        self._send_json(HTTPStatus.BAD_GATEWAY if failed else HTTPStatus.OK, payload)
 
-    def _handle_interop_update_revert(self) -> None:
-        if _installed_interop_version(self.base_directory) is None:
+    def _handle_interop_update_revert(self, body: dict) -> None:
+        if not isinstance(body, dict):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "The revert request must be a JSON object."})
+            return
+        expected = body.get("expectedInstalledVersion")
+        revision = body.get("expectedInstalledRevision")
+        if "expectedInstalledVersion" in body and (not isinstance(expected, str) or not expected):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid installed interoperability data version."})
+            return
+        if "expectedInstalledRevision" in body and (not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{32}", revision)):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid installed interoperability data revision."})
+            return
+        expected = expected or _installed_interop_version(self.base_directory)
+        if expected is None:
             self._send_json(HTTPStatus.CONFLICT, {"error": "No downloaded interoperability data is installed."})
             return
-        _revert_interop_bundle(self.base_directory)
+        try:
+            _revert_interop_bundle(self.base_directory, expected_version=expected, expected_revision=revision)
+        except BundleChangedError as exc:
+            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+            return
         self._send_json(HTTPStatus.OK, {"reverted": True, **self._interop_update_payload()})
 
     def _handle_data_side_load(self, interop_only: bool = False) -> None:
@@ -3592,7 +3945,8 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         status = HTTPStatus.OK if succeeded else HTTPStatus.BAD_REQUEST
         self._send_json(status, {
             "updated": succeeded, "kind": kind, "message": message,
-            "interop": self._interop_update_payload(), "vsanHcl": _get_vsan_hcl_update_state(),
+            "interop": self._interop_update_payload(),
+            "vsanHcl": {"enabled": _get_vsan_hcl_auto_check_for_updates(self.base_directory), **_get_vsan_hcl_update_state()},
         })
 
     def _handle_vsan_hcl_update_check(self) -> None:
@@ -3600,15 +3954,18 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.CONFLICT, {"error": "Automatic vSAN HCL update checks are turned off."})
             return
         state = _check_vsan_hcl_feed_for_update(self.base_directory, _MODULE_PSD1.parent)
-        self._send_json(HTTPStatus.OK, {"enabled": True, **state})
+        self._send_json(HTTPStatus.OK, {"enabled": _get_vsan_hcl_auto_check_for_updates(self.base_directory), **state})
 
     def _handle_vsan_hcl_update_apply(self) -> None:
         if not _get_vsan_hcl_auto_check_for_updates(self.base_directory):
             self._send_json(HTTPStatus.CONFLICT, {"error": "Automatic vSAN HCL update checks are turned off."})
             return
-        succeeded, message = _download_vsan_hcl_feed(self.base_directory, _MODULE_PSD1.parent)
-        status = HTTPStatus.OK if succeeded else HTTPStatus.BAD_GATEWAY
-        self._send_json(status, {"updated": succeeded, "message": message, "enabled": True, **_get_vsan_hcl_update_state()})
+        updated, message = _download_vsan_hcl_feed(self.base_directory, _MODULE_PSD1.parent)
+        status = HTTPStatus.BAD_GATEWAY if updated is False else HTTPStatus.OK
+        self._send_json(status, {
+            "updated": updated is True, "message": message,
+            "enabled": _get_vsan_hcl_auto_check_for_updates(self.base_directory), **_get_vsan_hcl_update_state(),
+        })
 
     def _handle_vsan_hcl_side_load(self) -> None:
         try:
@@ -3779,10 +4136,32 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             since = int(query.get("since", ["0"])[0])
         except ValueError:
             since = 0
-        self._send_json(HTTPStatus.OK, _tail_credential_log(self.base_directory, since))
+        attempt_id = query.get("attemptId", [None])[0]
+        if attempt_id is None:
+            self._send_json(HTTPStatus.OK, _tail_credential_log(self.base_directory, since))
+            return
+        if not CREDENTIAL_ATTEMPT_ID.fullmatch(attempt_id):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Credential Check attempt ID."})
+            return
+        directory = _credential_attempts.output_directory(self.base_directory, attempt_id)
+        log = next(directory.glob("VcfUpgradePrecheckEngine-*.log"), None) if directory is not None else None
+        try:
+            payload = _tail_log_file(log, since) if log is not None else {"text": "", "offset": 0}
+        except FileNotFoundError:
+            payload = {"text": "", "offset": 0}
+        self._send_json(HTTPStatus.OK, payload)
 
     def _get_validate_credentials_progress(self, parsed) -> None:
-        self._send_json(HTTPStatus.OK, _read_credential_progress(self.base_directory))
+        attempt_id = parse_qs(parsed.query).get("attemptId", [None])[0]
+        if attempt_id is None:
+            self._send_json(HTTPStatus.OK, _read_credential_progress(self.base_directory))
+            return
+        if not CREDENTIAL_ATTEMPT_ID.fullmatch(attempt_id):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Credential Check attempt ID."})
+            return
+        directory = _credential_attempts.output_directory(self.base_directory, attempt_id)
+        payload = _read_credential_progress(directory) if directory is not None else {"phases": []}
+        self._send_json(HTTPStatus.OK, {**payload, "attemptId": attempt_id})
 
     def _get_logbundle_export(self, parsed) -> None:
         # Format-only validation, not _resolve_findings_dir_for_request: an unknown (but
@@ -3894,8 +4273,10 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"environments": saved_environments})
             return
         directory_lookup = _findings_directory_lookup(self.base_directory) if saved_environments else None
+        active_run_id = _run_queue.current_run_id(active_only=True) if saved_environments else None
         environments = [
-            {**environment, "lastScan": _last_scan_summary(self.base_directory, environment, directory_lookup)}
+            {**environment, "lastScan": _last_scan_summary(
+                self.base_directory, environment, directory_lookup, active_run_id=active_run_id)}
             for environment in saved_environments
         ]
         self._send_json(HTTPStatus.OK, {"environments": environments})
@@ -3904,11 +4285,39 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         discovered = _load_discovered_domains(self.base_directory, _load_environments(self.base_directory))
         self._send_json(HTTPStatus.OK, {"environments": discovered})
 
-    def _remember_discovered_domains(self, environment: dict, domains: list) -> None:
+    def _remember_discovered_domains(self, environment: dict, domains: list, discovery_sequence: int) -> bool:
         try:
-            _store_discovered_domains(self.base_directory, environment, domains)
+            return _store_discovered_domains(self.base_directory, environment, domains, discovery_sequence)
         except OSError as exc:
             logger.warning("Could not cache discovered domains for %s: %s", environment.get("name"), exc)
+        return True
+
+    def _publish_vcf5_discovery(self, environment: dict, outcome: dict, discovery_sequence: int) -> None:
+        if outcome.get("cancelled"):
+            return
+        with environments_transaction(self.base_directory):
+            key = _extension_vcenter_cache_key(self.base_directory, environment)
+            if outcome.get("success") and outcome["domains"]:
+                if not self._remember_discovered_domains(environment, outcome["domains"], discovery_sequence):
+                    outcome.update(
+                        success=False, phases=[], domains=[],
+                        error="The environment changed or a newer discovery finished during Credential Check. Run Credential Check again.",
+                    )
+                    return
+            else:
+                current = next((entry for entry in _load_environments(self.base_directory) if entry["id"] == environment["id"]), None)
+                if current is None or current.get("updatedAt") != environment.get("updatedAt") or _extension_vcenter_cache_key(
+                    self.base_directory, current,
+                ) != key:
+                    return
+            with _extension_vcenter_target_lock:
+                _prune_extension_target_caches_locked()
+                _, previous_sequence = _extension_target_sequences.get(key, (0, -1))
+                if previous_sequence > discovery_sequence:
+                    return
+                _extension_target_sequences[key] = (time.monotonic() + 900, discovery_sequence)
+                _cache_extension_vcenter_targets(self.base_directory, environment, outcome)
+                _cache_extension_nsx_target(self.base_directory, environment, outcome)
 
     def _get_environment_types(self, parsed) -> None:
         environment_types = self._load_environment_types_or_error()
@@ -3969,6 +4378,7 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             "/api/run/cancel",
             "/api/run/force-clear",
             "/api/validate-credentials",
+            "/api/validate-credentials/cancel",
             "/api/settings",
             "/api/vsan-hcl-update/check",
             "/api/vsan-hcl-update/apply",
@@ -3999,15 +4409,14 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         if self._reject_unauthorized():
             return
 
-        if parsed.path == "/api/run/cancel":
+        if parsed.path in ("/api/run/cancel", "/api/run/force-clear"):
             body, already_sent = self._read_json_body()
             if already_sent:
                 return
-            self._handle_run_cancel(body)
-            return
-
-        if parsed.path == "/api/run/force-clear":
-            self._handle_run_force_clear()
+            if parsed.path == "/api/run/cancel":
+                self._handle_run_cancel(body)
+            else:
+                self._handle_run_force_clear(body)
             return
 
         if parsed.path == "/api/vsan-hcl-update/check":
@@ -4027,7 +4436,9 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/interop-update/revert":
-            self._handle_interop_update_revert()
+            body, already_sent = self._read_json_body()
+            if not already_sent:
+                self._handle_interop_update_revert(body)
             return
 
         if parsed.path in ("/api/data-update/side-load", "/api/interop-update/side-load"):
@@ -4040,6 +4451,13 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/validate-credentials":
             self._handle_validate_credentials(body)
+        elif parsed.path == "/api/validate-credentials/cancel":
+            attempt_id = body.get("attemptId")
+            if not isinstance(attempt_id, str) or not CREDENTIAL_ATTEMPT_ID.fullmatch(attempt_id):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Credential Check attempt ID."})
+            else:
+                _credential_attempts.cancel(self.base_directory, attempt_id)
+                self._send_json(HTTPStatus.OK, {"cancelled": True})
         elif parsed.path in ("/api/vcf9/discover/operations", "/api/vcf9/discover/fleet"):
             self._handle_vcf9_discovery(body, "Operations" if parsed.path.endswith("operations") else "Fleet")
         elif parsed.path == "/api/vcf9/discover/cancel":
@@ -4085,7 +4503,7 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
                                                         _ALLOW_INSECURE_TLS.lower() in ("true", "1"), self.base_directory)
         except (OSError, ValueError) as exc:
             logger.warning("VCF 9 %s discovery could not start: %s", stage, type(exc).__name__)
-            self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Could not start VCF 9.0 discovery."})
+            self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Could not start VCF discovery."})
             return
         self._send_json(HTTPStatus.OK if result["success"] else HTTPStatus.BAD_GATEWAY, result)
 
@@ -4343,20 +4761,38 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "'estimate' must be an object"})
             return
 
-        findings_dir, already_sent = self._resolve_findings_dir_for_request(environment_id)
-        if already_sent:
-            return
-        findings_dir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        json_file_name = f"resource-estimation-{stamp}.json"
-        html_file_name = f"resource-estimation-{stamp}.html"
-        (findings_dir / json_file_name).write_text(json.dumps(estimate, indent=2), encoding="utf-8")
-        (findings_dir / html_file_name).write_text(_render_sizing_estimate_html(estimate), encoding="utf-8")
-        self._update_environment_resource_estimate(environment_id, estimate)
-        self._send_json(HTTPStatus.OK, {"ok": True, "fileName": json_file_name, "htmlFileName": html_file_name})
+        json_content = json.dumps(estimate, indent=2)
+        html_content = _render_sizing_estimate_html(estimate)
+        with environments_transaction(self.base_directory):
+            findings_dir, already_sent = self._resolve_findings_dir_for_request(environment_id)
+            if already_sent:
+                return
+            findings_dir.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            stem = f"resource-estimation-{stamp}-{uuid.uuid4().hex}"
+            json_path = findings_dir / f"{stem}.json"
+            html_path = findings_dir / f"{stem}.html"
+            json_staging = json_path.with_suffix(".json.tmp")
+            html_staging = html_path.with_suffix(".html.tmp")
+            try:
+                with html_staging.open("x", encoding="utf-8") as output:
+                    output.write(html_content)
+                with json_staging.open("x", encoding="utf-8") as output:
+                    output.write(json_content)
+                os.replace(html_staging, html_path)
+                os.replace(json_staging, json_path)
+                self._update_environment_resource_estimate(environment_id, estimate)
+            except Exception:
+                json_path.unlink(missing_ok=True)
+                html_path.unlink(missing_ok=True)
+                raise
+            finally:
+                json_staging.unlink(missing_ok=True)
+                html_staging.unlink(missing_ok=True)
+        self._send_json(HTTPStatus.OK, {"ok": True, "fileName": json_path.name, "htmlFileName": html_path.name})
 
     def _update_environment_resource_estimate(self, environment_id: str, estimate: dict) -> None:
-        with ENVIRONMENTS_LOCK:
+        with environments_transaction(self.base_directory):
             self._update_environment_resource_estimate_locked(environment_id, estimate)
 
     def _update_environment_resource_estimate_locked(self, environment_id: str, estimate: dict) -> None:
@@ -4484,6 +4920,14 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         ui_action = body.get("uiAction")
         if ui_action not in (None, "save", "resetDefaults"):
             return HTTPStatus.BAD_REQUEST, {"error": "uiAction is not recognized"}
+        if "expectedSettingsRevision" in body:
+            expected_revision = body["expectedSettingsRevision"]
+            if not isinstance(expected_revision, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_revision):
+                return HTTPStatus.BAD_REQUEST, {"error": "Invalid settings revision."}
+            if expected_revision != _settings_revision(_load_settings(self.base_directory)):
+                return HTTPStatus.CONFLICT, {
+                    "error": "Settings changed after you opened them. Use Cancel to reload the saved settings before editing again."
+                }
 
         if "theme" in body:
             theme = body.get("theme")
@@ -4519,6 +4963,15 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
                     vcf_destination_release = "{}.{}.{}.{:04d}".format(*parsed_release)
             updates["VcfDestinationRelease"] = vcf_destination_release
 
+        if "vmwareToolsMinimumVersions" in body:
+            floors = body["vmwareToolsMinimumVersions"]
+            existing = _load_settings(self.base_directory)
+            destination = _get_vcf_destination_release(self.base_directory, settings={**existing, **updates})
+            error = self._validate_vmware_tools_floors(floors, existing, destination)
+            if error:
+                return HTTPStatus.BAD_REQUEST, {"error": error}
+            updates["VmwareToolsMinimumVersions"] = floors
+
         if "healthSummaryMaxPollAttempts" in body:
             health_summary_max_poll_attempts = body.get("healthSummaryMaxPollAttempts")
             if health_summary_max_poll_attempts not in HEALTH_SUMMARY_MAX_POLL_ATTEMPTS_CHOICES:
@@ -4552,6 +5005,20 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             if type(body["scanMemoryAutomatic"]) is not bool:
                 return HTTPStatus.BAD_REQUEST, {"error": "scanMemoryAutomatic must be a boolean"}
             updates["ScanMemoryAutomatic"] = body["scanMemoryAutomatic"]
+
+        if "vmHardwareMinimumVersion" in body:
+            catalog = _vm_hardware_catalog()
+            if catalog is None:
+                return HTTPStatus.SERVICE_UNAVAILABLE, {"error": "The virtual hardware compatibility catalog is unavailable"}
+            version = body["vmHardwareMinimumVersion"]
+            if type(version) is not int or not any(level["version"] == version for level in catalog["versions"]):
+                return HTTPStatus.BAD_REQUEST, {"error": "vmHardwareMinimumVersion must be a supported virtual hardware version"}
+            updates["VmHardwareMinimumVersion"] = version
+
+        if "warnOnE1000Adapters" in body:
+            if type(body["warnOnE1000Adapters"]) is not bool:
+                return HTTPStatus.BAD_REQUEST, {"error": "warnOnE1000Adapters must be a boolean"}
+            updates["WarnOnE1000Adapters"] = body["warnOnE1000Adapters"]
 
         if "hardwareCollectionMode" in body:
             if body["hardwareCollectionMode"] not in ("Automatic", "Isolated", "InProcess"):
@@ -4724,6 +5191,7 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             _telemetry_settings_saved()
 
         return HTTPStatus.OK, {
+            "settingsRevision": _settings_revision(existing),
             "theme": existing.get("Theme"),
             "logViewLevel": existing.get("LogViewLevel"),
             "tcpTimeoutSeconds": existing.get("TcpTimeoutSeconds"),
@@ -4731,6 +5199,9 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             "healthSummaryMaxPollAttempts": existing.get("HealthSummaryMaxPollAttempts"),
             "preUpgradeCheckSetMaxPollAttempts": existing.get("PreUpgradeCheckSetMaxPollAttempts"),
             "vsanHclMaxConcurrentHosts": existing.get("VsanHclMaxConcurrentHosts"),
+            "vmHardwareMinimumVersion": existing.get("VmHardwareMinimumVersion"),
+            "vmwareToolsMinimumVersions": _vmware_tools_minimum_versions(existing.get("VmwareToolsMinimumVersions")),
+            "warnOnE1000Adapters": existing.get("WarnOnE1000Adapters") is True,
             **_get_hardware_collection_settings(self.base_directory, settings=existing),
             "scanMemoryLimitMiB": _get_scan_memory_limit_mib(self.base_directory, settings=existing),
             "scanMemoryAutomatic": _get_scan_memory_automatic(self.base_directory, settings=existing),
@@ -4759,7 +5230,7 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             return None
 
     def _handle_environment_create(self, body: dict) -> None:
-        with ENVIRONMENTS_LOCK:
+        with environments_transaction(self.base_directory):
             response = self._environment_create_response(body)
         if response is not None:
             self._send_json(*response)
@@ -4785,7 +5256,7 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         return HTTPStatus.CREATED, new_environment
 
     def _handle_environment_update(self, environment_id: str, body: dict) -> None:
-        with ENVIRONMENTS_LOCK:
+        with environments_transaction(self.base_directory):
             response = self._environment_update_response(environment_id, body)
         if response is not None:
             self._send_json(*response)
@@ -4801,19 +5272,37 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         if existing is None:
             return HTTPStatus.NOT_FOUND, {"error": f"No environment found with id {environment_id!r}"}
 
+        if "expectedUpdatedAt" in body:
+            expected = body["expectedUpdatedAt"]
+            if expected is not None and not isinstance(expected, str):
+                return HTTPStatus.BAD_REQUEST, {"error": "expectedUpdatedAt must be a timestamp string or null."}
+            if expected != existing.get("updatedAt"):
+                return HTTPStatus.CONFLICT, {
+                    "error": "This environment changed after you opened it. Reopen the editor to review the saved changes before editing again."
+                }
+
         error = _validate_environment_body(body, environments, environment_types, exclude_id=environment_id)
         if error:
             return HTTPStatus.BAD_REQUEST, {"error": error}
 
         existing.update(_environment_fields_from_body(body, environment_types))
-        existing["updatedAt"] = datetime.now(timezone.utc).isoformat()
+        if body.get("migrationPath") != "Import" or ("importDestination" in body and body["importDestination"] is None):
+            existing.pop("importDestination", None)
+        updated_at = datetime.now(timezone.utc)
+        try:
+            previous = datetime.fromisoformat(existing.get("updatedAt", ""))
+            if previous.tzinfo is not None and updated_at <= previous:
+                updated_at = previous + timedelta(microseconds=1)
+        except (TypeError, ValueError, OverflowError):
+            pass
+        existing["updatedAt"] = updated_at.isoformat()
 
         _save_environments(self.base_directory, environments)
         _clear_extension_target_caches(self.base_directory, environment_id)
         return HTTPStatus.OK, existing
 
     def _handle_environment_delete(self, environment_id: str) -> None:
-        with ENVIRONMENTS_LOCK:
+        with environments_transaction(self.base_directory):
             response = self._environment_delete_response(environment_id)
         if response is not None:
             self._send_json(*response)
@@ -4851,15 +5340,16 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             environment_type="vSphere" if is_vsphere else "VCF5", nsx_password=nsx_password,
             aria_ops_for_networks_credentials=aria_ops_for_networks_credentials, vidm_credentials=vidm_credentials
         )
-        env["VCF_UPGRADE_PRECHECK_CREDENTIAL_ATTEMPT_ID"] = credential_attempt_id
-        # Cleared here rather than left to the subprocess's own first Write-CredentialCheckProgress
-        # call - otherwise a poll landing before pwsh starts up reads the previous run's stale
-        # "pass" phases and the browser flashes green checkmarks it hasn't actually earned yet.
-        _reset_credential_progress(self.base_directory, credential_attempt_id)
         parameters = {"ConnectivityTimeoutSeconds": str(_get_tcp_timeout_seconds(self.base_directory))}
         if is_vsphere:
             script = VALIDATE_VSPHERE_CREDENTIALS_SCRIPT
             parameters.update(VCenterFqdn=fqdn, VCenterUser=username)
+            if run_target.get("importSddcManagerPassword"):
+                parameters.update(
+                    ImportSddcManagerFqdn=run_target["importSddcManagerFqdn"],
+                    ImportSddcManagerUser=run_target["importSddcManagerUser"],
+                )
+                credentials["VCF_UPGRADE_PRECHECK_SDDC_PASSWORD"] = run_target["importSddcManagerPassword"]
             if run_target.get("nsxManagerFqdn"):
                 parameters.update(NsxManagerFqdn=run_target["nsxManagerFqdn"], NsxManagerUser=run_target["nsxManagerUser"])
         else:
@@ -4871,16 +5361,13 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         # Manager, NSX Manager, every Aria endpoint, and guestOS root credential probes across
         # potentially several appliance nodes, so a single TCP-connect budget is too small to
         # size the whole sequence's timeout off of.
-        subprocess_timeout_seconds = _get_credential_check_timeout_seconds(self.base_directory)
         try:
-            completed = _run_powershell(
-                POWERSHELL_SCRIPT_COMMAND,
-                env=env, input=_credential_input(credentials), capture_output=True, text=True,
-                timeout=subprocess_timeout_seconds, **_NO_WINDOW_KWARGS,
-            )
-        except subprocess.TimeoutExpired:
+            completed = _execute_credential_check(self.base_directory, POWERSHELL_SCRIPT_COMMAND, env, _credential_input(credentials), credential_attempt_id)
+        except CredentialCheckCancelled:
+            return {"success": False, "cancelled": True, "error": "Credential Check was cancelled.", "phases": [], "domains": []}
+        except subprocess.TimeoutExpired as exc:
             return {
-                "success": False, "error": f"Credential validation timed out after {subprocess_timeout_seconds} seconds.",
+                "success": False, "error": f"Credential validation timed out after {exc.timeout} seconds.",
                 "rootCredentialTested": False, "rootCredentialSuccess": None, "rootCredentialError": None,
                 "domains": [],
             }
@@ -4929,14 +5416,20 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         return response
 
     def _validate_vsphere_credentials(self, environment: dict, raw_item: dict, password: str, root_password: str) -> dict:
-        """Credential check for one vSphere environment's vCenter (SSO + root), optional NSX Manager and
-        any Aria components whose credentials the browser supplied."""
+        """Check a vSphere source and any optional destination or Aria credentials supplied."""
         environment_id = environment["id"]
         if not root_password:
             return {"environmentId": environment_id, "success": False, "error": "The vCenter root password is required", "domains": []}
         run_target = _environment_run_target(environment, raw_item)
         if run_target.get("nsxManagerFqdn") and not run_target.get("nsxPassword"):
             return {"environmentId": environment_id, "success": False, "error": "The NSX Manager password is required", "domains": []}
+        if "importDestination" in raw_item or "importSddcManagerPassword" in raw_item:
+            try:
+                if "importDestination" not in raw_item:
+                    raise ValueError("Select a saved destination SDDC Manager before verifying its password.")
+                run_target.update(_import_sddc_manager_target(environment, raw_item))
+            except ValueError as exc:
+                return {"environmentId": environment_id, "success": False, "error": str(exc), "domains": []}
         integration_credentials = raw_item.get("integrationCredentials")
         outcome = self._run_validate_credentials_script(
             run_target["fqdn"], run_target["username"], password, root_password,
@@ -4953,8 +5446,10 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         outcome["environmentId"] = environment_id
         return outcome
 
-    def _validate_vcf9_credentials(self, environment: dict, raw_item: dict) -> dict:
+    def _validate_vcf9_credentials(self, environment: dict, raw_item: dict, discovery_sequence: int) -> dict:
         environment_id = environment["id"]
+        is_vcf91 = environment.get("environmentType") == "VCF9.1"
+        release = "VCF 9.1" if is_vcf91 else "VCF 9.0"
         try:
             supplied = [entry for entry in (raw_item.get("credentials") or []) if isinstance(entry, dict) and entry.get("role") == "sddc_manager"]
             include_root = environment.get("enableRootCredentialChecks") is True and bool(supplied) and all(entry.get("rootPassword") for entry in supplied)
@@ -4963,49 +5458,63 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             return {"environmentId": environment_id, "success": False, "error": str(exc), "phases": [], "domains": []}
         env = _build_launcher_env(self.base_directory)
         credential_input = _credential_input({"VCF_UPGRADE_PRECHECK_VCF9_CREDENTIALS_JSON": json.dumps(credentials)})
-        env["VCF_UPGRADE_PRECHECK_CREDENTIAL_ATTEMPT_ID"] = str(raw_item.get("credentialAttemptId", "") or "")
-        _reset_credential_progress(self.base_directory, env["VCF_UPGRADE_PRECHECK_CREDENTIAL_ATTEMPT_ID"])
-        timeout_seconds = _get_credential_check_timeout_seconds(self.base_directory)
+        attempt_id = raw_item.get("credentialAttemptId") or ""
         try:
-            completed = _run_powershell(
-                ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(VALIDATE_VCF9_CREDENTIALS_SCRIPT)],
-                env=env, input=credential_input, capture_output=True, text=True, timeout=timeout_seconds, **_NO_WINDOW_KWARGS,
+            completed = _execute_credential_check(
+                self.base_directory,
+                ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(VALIDATE_VCF9_CREDENTIALS_SCRIPT),
+                 *(["-EnvironmentType", "VCF9.1"] if is_vcf91 else [])],
+                env, credential_input, attempt_id,
             )
-        except subprocess.TimeoutExpired:
-            logger.warning("VCF 9.0 credential validation for environment %s timed out after %s seconds.", environment_id, timeout_seconds)
+        except CredentialCheckCancelled:
+            return {"environmentId": environment_id, "success": False, "cancelled": True,
+                    "error": "Credential Check was cancelled.", "phases": [], "domains": []}
+        except subprocess.TimeoutExpired as exc:
+            logger.warning(f"{release} credential validation for environment %s timed out after %s seconds.", environment_id, exc.timeout)
             return {"environmentId": environment_id, "success": False,
-                    "error": f"VCF 9.0 credential validation timed out after {timeout_seconds} seconds.", "phases": [], "domains": []}
+                    "error": f"{release} credential validation timed out after {exc.timeout} seconds.", "phases": [], "domains": []}
         except OSError as exc:
-            logger.error("Could not start VCF 9.0 credential validation for environment %s: %s", environment_id, redact_credentials(str(exc)))
+            logger.error(f"Could not start {release} credential validation for environment %s: %s", environment_id, redact_credentials(str(exc)))
             return {"environmentId": environment_id, "success": False,
-                    "error": "Could not start VCF 9.0 credential validation.", "phases": [], "domains": []}
+                    "error": f"Could not start {release} credential validation.", "phases": [], "domains": []}
         result = _extract_json_object(completed.stdout, "success")
         if not isinstance(result, dict):
             logger.warning(
-                "VCF 9.0 credential validation for environment %s produced no parseable result (exit code %s). stdout tail: %r stderr tail: %r",
+                f"{release} credential validation for environment %s produced no parseable result (exit code %s). stdout tail: %r stderr tail: %r",
                 environment_id, completed.returncode, redact_credentials(completed.stdout or "")[-_CREDENTIAL_LOG_TAIL_CHARS:],
                 redact_credentials(completed.stderr or "")[-_CREDENTIAL_LOG_TAIL_CHARS:]
             )
             return {"environmentId": environment_id, "success": False,
-                    "error": "VCF 9.0 credential validation did not return a result.", "phases": [], "domains": []}
+                    "error": f"{release} credential validation did not return a result.", "phases": [], "domains": []}
         success = completed.returncode == 0 and bool(result.get("success"))
         logger.info(
-            "VCF 9.0 credential validation for environment %s: success=%s exit code=%s error=%s",
+            f"{release} credential validation for environment %s: success=%s exit code=%s error=%s",
             environment_id, success, completed.returncode, redact_credentials(str(result.get("error") or ""))
         )
         domains = _enrich_discovered_domains(environment, result.get("domains") or [])
-        if success and domains:
-            self._remember_discovered_domains(environment, domains)
+        if success and domains and not self._remember_discovered_domains(environment, domains, discovery_sequence):
+            return {"environmentId": environment_id, "success": False,
+                    "error": "The environment changed or a newer discovery finished during Credential Check. Run Credential Check again.",
+                    "phases": [], "domains": []}
         return {"environmentId": environment_id, "success": success,
-                "error": None if success else (result.get("error") or "VCF 9.0 credential validation failed."),
+                "error": None if success else (result.get("error") or f"{release} credential validation failed."),
                 "phases": result.get("phases") or [], "domains": domains}
 
     def _handle_validate_credentials(self, body: dict) -> None:
-        if body.get("environmentType") == "VCF9":
-            self._send_json(HTTPStatus.CONFLICT, {"error": "VCF 9.0 scans are not available yet."})
+        if body.get("environmentType") in ("VCF9", "VCF9.1"):
+            self._send_json(HTTPStatus.CONFLICT, {"error": "VCF 9.0 scans are not available yet." if body.get("environmentType") == "VCF9" else "Choose a saved VCF 9.1 environment for this scan."})
             return
         raw_items = body.get("items")
         if isinstance(raw_items, list) and raw_items:
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Credential Check items must be objects."})
+                    return
+                attempt = item.get("credentialAttemptId", "")
+                if not isinstance(attempt, str) or (attempt and not CREDENTIAL_ATTEMPT_ID.fullmatch(attempt)):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Credential Check attempt ID."})
+                    return
+            discovery_sequence = _next_discovery_sequence()
             environments = {env["id"]: env for env in _load_environments(self.base_directory)}
             results = []
             for raw_item in raw_items:
@@ -5014,28 +5523,27 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
                 if not environment:
                     results.append({"environmentId": environment_id, "success": False, "error": f"Unknown environment id: {environment_id!r}"})
                     continue
-                if environment.get("environmentType") == "VCF9":
-                    results.append(self._validate_vcf9_credentials(environment, raw_item))
+                if environment.get("environmentType") in {"VCF9", "VCF9.1"}:
+                    results.append(self._validate_vcf9_credentials(environment, raw_item, discovery_sequence))
                     continue
                 password = str(raw_item.get("password", "") or "")
                 if not password:
                     results.append({"environmentId": environment_id, "success": False, "error": "A password is required"})
                     continue
                 try:
-                    _validate_aria_shell_overrides(environment, raw_item.get("ariaVCenterCredentials"))
+                    root_password = str(raw_item.get("rootPassword", "") or "")
+                    if environment.get("environmentType", "VCF5") == "vSphere":
+                        results.append(self._validate_vsphere_credentials(environment, raw_item, password, root_password))
+                        continue
+                    aria_vcenter_credentials = _resolve_aria_vcenter_credentials(environment, raw_item.get("ariaVCenterCredentials"))
                 except ValueError as exc:
                     results.append({"environmentId": environment_id, "success": False, "error": str(exc)})
-                    continue
-                root_password = str(raw_item.get("rootPassword", "") or "")
-                if environment.get("environmentType", "VCF5") == "vSphere":
-                    results.append(self._validate_vsphere_credentials(environment, raw_item, password, root_password))
                     continue
                 aria_ops_credentials = _resolve_aria_ops_credentials(environment, raw_item.get("integrationCredentials"))
                 aria_automation_credentials = _resolve_aria_automation_credentials(environment, raw_item.get("integrationCredentials"))
                 aria_ops_for_logs_credentials = _resolve_aria_ops_for_logs_credentials(environment, raw_item.get("integrationCredentials"))
                 aria_ops_for_networks_credentials = _resolve_aria_ops_for_networks_credentials(environment, raw_item.get("integrationCredentials"))
                 vidm_credentials = _resolve_vidm_credentials(environment, raw_item.get("integrationCredentials"))
-                aria_vcenter_credentials = _resolve_aria_vcenter_credentials(environment, raw_item.get("ariaVCenterCredentials"))
                 aria_guestos_endpoints = _resolve_aria_guestos_endpoints(environment)
                 outcome = self._run_validate_credentials_script(
                     environment["sddcManagerFqdn"], environment["sddcManagerUser"], password, root_password,
@@ -5045,12 +5553,9 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
                     vidm_credentials=vidm_credentials,
                     credential_attempt_id=str(raw_item.get("credentialAttemptId", "") or "")
                 )
-                _cache_extension_vcenter_targets(self.base_directory, environment, outcome)
-                _cache_extension_nsx_target(self.base_directory, environment, outcome)
                 outcome["environmentId"] = environment_id
                 outcome["domains"] = _enrich_discovered_domains(environment, outcome.get("domains") or [])
-                if outcome.get("success") and outcome["domains"]:
-                    self._remember_discovered_domains(environment, outcome["domains"])
+                self._publish_vcf5_discovery(environment, outcome, discovery_sequence)
                 results.append(outcome)
             self._send_json(HTTPStatus.OK, {"results": results})
             return
@@ -5077,15 +5582,29 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         process reference) lived on, failing the next /api/run/start with "A run is already in
         progress" until it happened to exit on its own. A body of {"scope": "current"} cancels
         only the running item and lets the rest of the queue continue."""
-        _run_queue.cancel(current_only=body.get("scope") == "current")
+        current_only = body.get("scope") == "current"
+        target_id = body.get("runId" if current_only else "batchId")
+        if not isinstance(target_id, str) or not target_id:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "A scan identity is required to cancel."})
+            return
+        if not _run_queue.cancel(current_only=current_only, target_id=target_id, require_target=True):
+            self._send_json(HTTPStatus.CONFLICT, {"error": "That scan has already ended or changed. Refreshing scan status."})
+            return
         self._send_json(HTTPStatus.OK, {"cancelled": True})
 
-    def _handle_run_force_clear(self) -> None:
+    def _handle_run_force_clear(self, body: dict) -> None:
         """Clear queue state only after every launcher has released ownership."""
+        target = body.get("batchId")
+        if "batchId" not in body or (target is not None and (not isinstance(target, str) or not target)):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "The current scan batch identity is required to force clear."})
+            return
         try:
-            _run_queue.force_clear(self.base_directory)
+            matched = _run_queue.force_clear(self.base_directory, expected_batch_id=target, require_target=True)
         except OSError as exc:
             self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+            return
+        if not matched:
+            self._send_json(HTTPStatus.CONFLICT, {"error": "The scan batch has changed. Refresh scan status before using Force Clear."})
             return
         self._send_json(HTTPStatus.OK, {"forcedCleared": True, "message": "Run state cleared. You can now start a new scan."})
 
@@ -5172,7 +5691,7 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
                 logger.info("Skipping environment %s: none of the selected checks support its environment type.", environment["name"])
                 skipped_for_checks += 1
                 continue
-            if environment.get("environmentType") == "VCF9":
+            if environment.get("environmentType") in {"VCF9", "VCF9.1"}:
                 try:
                     queue_items.append(_build_vcf9_queue_item(self.base_directory, environment, raw_item, environment_selection))
                 except ValueError as exc:
@@ -5210,7 +5729,9 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
                 logger.info("Skipping environment %s: none of the selected domains belong to it.", environment["name"])
                 continue
             try:
-                _validate_aria_shell_overrides(environment, raw_item.get("ariaVCenterCredentials"))
+                aria_vcenter_credentials = _resolve_aria_vcenter_credentials(environment, raw_item.get("ariaVCenterCredentials"))
+                if "vcenter_adoption_appliance_placement" in item_check_ids:
+                    run_target.update(_import_sddc_manager_target(environment, raw_item))
             except ValueError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return None
@@ -5225,7 +5746,7 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
                 "ariaOpsForLogsCredentials": _resolve_aria_ops_for_logs_credentials(environment, integration_credentials),
                 "ariaOpsForNetworksCredentials": _resolve_aria_ops_for_networks_credentials(environment, integration_credentials),
                 "vidmCredentials": _resolve_vidm_credentials(environment, integration_credentials),
-                "ariaVCenterCredentials": _resolve_aria_vcenter_credentials(environment, raw_item.get("ariaVCenterCredentials")),
+                "ariaVCenterCredentials": aria_vcenter_credentials,
                 "checkIds": item_check_ids,
                 "domains": item_domains, "domainExecution": True,
                 "status": "pending", "runId": None, "totalChecks": len(item_check_ids),
@@ -5270,18 +5791,18 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         }
 
     def _handle_run_start(self, body: dict) -> None:
-        with ENVIRONMENTS_LOCK, _extensions_lock:
+        with environments_transaction(self.base_directory), _extensions_lock:
             response = self._run_start_response(body)
         if response is not None:
             self._send_json(*response)
 
     def _run_start_response(self, body: dict):
-        if body.get("environmentType") == "VCF9":
-            return HTTPStatus.CONFLICT, {"error": "VCF 9.0 scans are not available yet."}
+        if body.get("environmentType") in ("VCF9", "VCF9.1"):
+            return HTTPStatus.CONFLICT, {"error": "VCF 9.0 scans are not available yet." if body.get("environmentType") == "VCF9" else "Choose a saved VCF 9.1 environment for this scan."}
         if isinstance(body.get("items"), list) and body["items"]:
             for raw_item in body["items"]:
-                if isinstance(raw_item, dict) and raw_item.get("environmentType") == "VCF9":
-                    return HTTPStatus.CONFLICT, {"error": "VCF 9.0 scans are not available yet."}
+                if isinstance(raw_item, dict) and raw_item.get("environmentType") in ("VCF9", "VCF9.1"):
+                    return HTTPStatus.CONFLICT, {"error": "VCF 9.0 scans are not available yet." if raw_item.get("environmentType") == "VCF9" else "Choose a saved VCF 9.1 environment for this scan."}
         selection = self._run_check_selection(body)
         if selection is None:
             return
@@ -5316,22 +5837,32 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
             queue_items[0]["extensionTestTarget"] = endpoint_id
             queue_items[0]["showExtensionTestOutput"] = extension_test.get("showEngineOutput", False)
 
-        if _run_queue.is_active(self.base_directory):
-            return HTTPStatus.CONFLICT, {"error": "A run is already in progress"}
+        _run_queue.is_active(self.base_directory)
 
         for item in queue_items:
             item["_telemetryScanIntent"] = _telemetry_scan_intent(item, selection)
         result = _run_queue.start(self.base_directory, queue_items)
 
         if result.get("conflict"):
-            return HTTPStatus.CONFLICT, {"error": "A run is already in progress"}
+            return HTTPStatus.CONFLICT, {"error": "A run is already in progress", "batchId": result["batchId"]}
         if not result["started"]:
-            detail = "; ".join(result["blockReasons"]) if result["blockReasons"] else "no reason was recorded"
-            return HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Could not start any queued run - {detail}"}
+            detail = "; ".join(result["blockReasons"])
+            if result.get("insufficientHostMemory"):
+                error = (
+                    "There isn’t enough available memory on the computer running VCF Upgrade PreCheck to start a scan. "
+                    "Close unused applications on that computer, then run the scan again. "
+                    "If the scan still won’t start, add RAM to the computer or give the virtual machine more memory."
+                )
+                if detail:
+                    error += f" Other startup errors also affected the queue. {detail}"
+            else:
+                error = f"Could not start any queued run - {detail or 'no reason was recorded'}"
+            return HTTPStatus.INTERNAL_SERVER_ERROR, {"error": error, "batchId": result.get("batchId")}
 
         # Never log the request body/env - only run metadata.
         return HTTPStatus.ACCEPTED, {
             "runId": result["runId"],
+            "batchId": result["batchId"],
             "totalChecks": queue_items[0]["totalChecks"],
             "startedAt": result["startedAt"],
             "queueLength": len(queue_items),
@@ -5383,14 +5914,24 @@ try {
         $value = & /usr/sbin/sysctl -n hw.physicalcpu
         if ($LASTEXITCODE -eq 0) { $details.physicalCores = [int]$value }
     } elseif ($IsLinux) {
-        $processors = [IO.File]::ReadAllText('/proc/cpuinfo') -split '(?:\r?\n){2,}'
+        $cpuinfo = [IO.File]::ReadAllText('/proc/cpuinfo')
+        $processorIds = [regex]::Matches($cpuinfo, '(?m)^processor[ \t]*:[ \t]*([0-9]+)[ \t]*\r?$')
+        $processors = $cpuinfo -split '(?:\r?\n){2,}'
         $cores = @(foreach ($processor in $processors) {
             if ($processor -match '(?m)^physical id\s*:\s*(\d+)') {
                 $socket = $Matches[1]
                 if ($processor -match '(?m)^core id\s*:\s*(\d+)') { "$socket-$($Matches[1])" }
             }
         })
-        if ($cores.Count -gt 0) {
+        if ($cores.Count -ne $processorIds.Count) {
+            $cores = @(foreach ($processorId in $processorIds) {
+                $id = $processorId.Groups[1].Value
+                $siblings = [IO.File]::ReadAllText("/sys/devices/system/cpu/cpu$id/topology/core_cpus_list").Trim()
+                if ($siblings -notmatch '^[0-9]+(?:-[0-9]+)?(?:,[0-9]+(?:-[0-9]+)?)*$') { break }
+                $siblings
+            })
+        }
+        if ($cores.Count -gt 0 -and $cores.Count -eq $processorIds.Count) {
             $details.physicalCores = @($cores | Sort-Object -Unique).Count
         }
     }
@@ -5425,9 +5966,14 @@ def _positive_host_number(value):
 
 def _log_startup_environment(base_directory: Path, port: int) -> None:
     """Record the process environment so a server that later disappears can be diagnosed from its log."""
+    container_detected = os.environ.get("VCF_UPGRADE_PRECHECK_IN_CONTAINER") == "1" or (
+        sys.platform.startswith("linux")
+        and (os.path.isfile("/.dockerenv") or os.path.isfile("/run/.containerenv"))
+    )
     logger.info(
-        "Process: pid=%s ppid=%s python=%s (%s) platform=%s cwd=%s",
+        "Process: pid=%s ppid=%s python=%s (%s) platform=%s cwd=%s container=%s",
         os.getpid(), os.getppid(), sys.version.split()[0], sys.executable, sys.platform, Path.cwd(),
+        "detected" if container_detected else "not-detected",
     )
     logger.info(
         "Workspace: base_directory=%s port=%s windows_job_object=%s",
@@ -5473,6 +6019,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="VcfUpgradePrecheck local report viewer and launcher")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument(
+        "--container-listener",
+        action="store_true",
+        help="Listen on the container's network interface for Docker loopback port publishing",
+    )
+    parser.add_argument(
         "--base-directory",
         type=Path,
         default=None,
@@ -5489,8 +6040,6 @@ def main() -> None:
         parser.error("--base-directory is required when --pid-file is supplied")
     if args.base_directory is None:
         args.base_directory = Path.home() / "VcfUpgradePrecheck"
-    pid_file_path = args.pid_file
-
     # Resolve to an absolute path unconditionally, even though the default is already
     # absolute - argparse's type=Path does not resolve a relative --base-directory value
     # passed explicitly, and this directory is embedded verbatim into the launcher
@@ -5499,6 +6048,20 @@ def main() -> None:
     # server's intended data directory, scattering Findings/Logs wherever the server happened
     # to be started from.
     args.base_directory = args.base_directory.expanduser().resolve()
+    try:
+        with server_workspace_lock(args.base_directory):
+            try:
+                _serve_workspace(args, parser)
+            finally:
+                session_auth.remove_token_file(args.base_directory)
+    except BlockingIOError as exc:
+        if exc.filename != os.fspath(args.base_directory / "Run" / ".server.lock"):
+            raise
+        parser.error("Another server already owns this VCF Upgrade PreCheck workspace.")
+
+
+def _serve_workspace(args, parser):
+    pid_file_path = args.pid_file
     spawned_at = os.environ.get("VCF_UPGRADE_PRECHECK_SERVER_SPAWNED_AT", "")
     if spawned_at.replace(".", "", 1).isdigit():
         print(f"Server process reached startup {time.time() - float(spawned_at):.2f}s after launch.", flush=True)
@@ -5531,8 +6094,10 @@ def main() -> None:
 
     VcfUpgradePrecheckRequestHandler.base_directory = args.base_directory
     VcfUpgradePrecheckRequestHandler.port = args.port
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), VcfUpgradePrecheckRequestHandler)
-    logger.info("VcfUpgradePrecheck report viewer listening on http://127.0.0.1:%s", args.port)
+    VcfUpgradePrecheckRequestHandler.container_listener = args.container_listener
+    bind_address = "0.0.0.0" if args.container_listener else "127.0.0.1"
+    server = ThreadingHTTPServer((bind_address, args.port), VcfUpgradePrecheckRequestHandler)
+    logger.info("VcfUpgradePrecheck report viewer listening on %s:%s", bind_address, args.port)
     logger.info("Module PSD1: %s (exists: %s)", _MODULE_PSD1, _MODULE_PSD1.is_file())
     logger.info(
         "AllowInsecureTls resolved to %r at startup - pinned for every check run until this "
@@ -5564,7 +6129,6 @@ def main() -> None:
         server.server_close()
         raise SystemExit(f"Cannot write the session token file: {exc}") from exc
     VcfUpgradePrecheckRequestHandler.auth_token = session_token
-    atexit.register(session_auth.remove_token_file, args.base_directory)
     logger.info("Session authentication enabled (token file: %s)", session_auth.token_file_path(args.base_directory))
     logger.info("Session token setup took %.2fs.", time.monotonic() - token_started)
 
@@ -5596,26 +6160,23 @@ def main() -> None:
         threading.Thread(target=_log_execution_host_details, name="execution-host-details", daemon=True).start()
         if pid_file_path:
             try:
-                pid_file_path.parent.mkdir(parents=True, exist_ok=True)
-                pid_file_path.write_text(str(os.getpid()), encoding="utf-8")
-                try:
-                    pid_file_path.chmod(0o600)
-                except OSError:
-                    pass
+                publish_server_pid(pid_file_path)
                 logger.info("PID file: %s", pid_file_path)
             except OSError as exc:
-                logger.warning("Could not write PID file %s: %s", pid_file_path, exc)
-                pid_file_path = None
+                logger.critical("Could not publish server ownership at %s: %s", pid_file_path, exc)
+                raise SystemExit("Could not publish server process identity.") from exc
         server.serve_forever()
     except KeyboardInterrupt:
         logger.info("Shutting down.")
     finally:
         logger.info("Server loop exited; releasing resources.")
         _run_queue.terminate()
+        _credential_attempts.close(args.base_directory)
         _sizing_worker.terminate()
         if pid_file_path:
             try:
                 pid_file_path.unlink(missing_ok=True)
+                identity_path(pid_file_path).unlink(missing_ok=True)
             except OSError:
                 pass
         server.server_close()

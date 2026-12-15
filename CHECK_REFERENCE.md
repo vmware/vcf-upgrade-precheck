@@ -30,11 +30,12 @@ Maximum number of checks by environment type, counted from the check catalog:
 
 | Environment type | Maximum checks | Exclusive to this environment type |
 | --- | --- | --- |
-| vSphere 8.x with Aria | 143 | 2 |
-| vSphere 8.x without Aria | 78 | 2 |
-| VCF 5.2 with Aria | 169 | 12 |
-| VCF 5.2 without Aria | 101 | 9 |
-| VCF 9.0 | 108 | 33 |
+| vSphere 8.x with Aria | 150 | 3 |
+| vSphere 8.x without Aria | 84 | 3 |
+| VCF 5.2 with Aria | 174 | 12 |
+| VCF 5.2 without Aria | 105 | 9 |
+| VCF 9.0 | 119 | 22 |
+| VCF 9.1 | 76 | 13 |
 
 “Without Aria” excludes checks in the Aria Suite area. An exclusive check applies to only one environment type.
 
@@ -44,21 +45,21 @@ Total checks by component category and the number of them that apply to each env
 
 | Component category | Total checks | vSphere 8.x | VCF 5.2 | VCF 9.0 |
 | --- | --- | --- | --- | --- |
-| Aria Suite (total of the seven components below) | 68 | 65 | 68 | 0 |
+| Aria Suite (total of the seven components below) | 69 | 66 | 69 | 0 |
 | &nbsp;&nbsp;Aria Automation | 19 | 19 | 19 | 0 |
 | &nbsp;&nbsp;Aria Operations | 15 | 15 | 15 | 0 |
 | &nbsp;&nbsp;Aria Operations for Logs | 13 | 13 | 13 | 0 |
-| &nbsp;&nbsp;Aria Operations for Networks | 9 | 9 | 9 | 0 |
+| &nbsp;&nbsp;Aria Operations for Networks | 10 | 10 | 10 | 0 |
 | &nbsp;&nbsp;VMware Identity Manager (vIDM) | 8 | 8 | 8 | 0 |
 | &nbsp;&nbsp;Aria Suite Lifecycle | 3 | 0 | 3 | 0 |
 | &nbsp;&nbsp;Aria components common | 1 | 1 | 1 | 0 |
-| vCenter | 52 | 45 | 44 | 37 |
-| SDDC Manager | 27 | 0 | 23 | 18 |
+| vCenter | 58 | 49 | 47 | 42 |
+| SDDC Manager | 31 | 0 | 23 | 18 |
 | NSX | 16 | 15 | 15 | 12 |
-| VCF Management Services | 21 | 0 | 0 | 21 |
-| ESX | 13 | 11 | 12 | 13 |
-| vSAN | 7 | 7 | 7 | 7 |
-| **Total** | **204** | **143** | **169** | **108** |
+| VCF Management Services | 34 | 0 | 0 | 26 |
+| ESX | 14 | 12 | 12 | 13 |
+| vSAN | 8 | 8 | 8 | 8 |
+| **Total** | **230** | **150** | **174** | **119** |
 
 The Aria Suite row includes its indented components. Environment counts overlap because a check can apply to several environment types.
 
@@ -212,7 +213,7 @@ Each check lists the source environments supported by the check catalog. Whether
 * **Informational only check?** No
 * **Notes:**
   * Skipped if Aria Operations for Logs isn't deployed in the environment.
-  * A certificate whose expiration date can't be parsed reports Error.
+  * If expiry cannot be read, the result is Fail. Verify the installed certificate and its expiry in **Configuration > SSL**, then restore access to the certificate details and rerun the check.
   * This product's API exposes no SAN or signature-algorithm field, so unlike the Aria Operations Certificates, this check evaluates expiration only.
 
 #### Aria Operations for Logs Cluster Node Health
@@ -270,14 +271,15 @@ Each check lists the source environments supported by the check catalog. Whether
 #### Aria Operations for Logs Log Forwarder Status
 
 * **Source environments:** vSphere 8.x with Aria, VCF 5.2 with Aria
-* **Purpose:** Retrieves every log forwarder configured in Aria Operations for Logs (`GET /api/v2/log-forwarder?showDetails=true`) and warns for `IDLE`/`PENDING`, disabled SSL or disk cache below 2 GB (2,000,000,000 bytes). Missing or malformed observations report Error.
+* **Purpose:** Retrieves every log forwarder configured in Aria Operations for Logs (`GET /api/v2/log-forwarder?showDetails=true`) and warns for `IDLE`/`PENDING`, disabled SSL or disk cache below 2 GB (2,000,000,000 bytes). Missing or malformed observations fail verification.
 * **Blocks upgrade?** No
 * **Informational only check?** No
+* **Remediation:** Verify unavailable SSL settings directly on the affected forwarder. Correct confirmed SSL, disk cache or connectivity issues and verify event delivery.
 * **Notes:**
   * Skipped if Aria Operations for Logs isn't deployed in the environment.
   * Skips, reporting "Not Configured" rather than a blank/null value, when no log forwarder is configured at all. This is a valid deployment state, not a failure.
   * `ACTIVE` describes recent aggregate activity; `IDLE` can follow ten minutes without traffic. Neither establishes complete worker coverage or current destination delivery. Failed native statistics reads may leave configuration present without statistics.
-  * SSL enablement must be a Boolean value. Missing or malformed values report Error; a string such as `"false"` cannot establish that SSL is enabled.
+  * SSL enablement must be a Boolean value. Missing or malformed values fail verification; a string such as `"false"` cannot establish that SSL is enabled.
   * Applies to VCF 5.2 and vSphere; native VCF 9 ownership and target readiness remain separate.
   * The result retains each forwarder’s Status and Detail alongside its configured SSL flag and cache size in GB and exact bytes. The 2 GB threshold comes from Barclays T-058; the API reports cache size as an integer, and its 1,000,000,000 default indicates decimal byte units.
 
@@ -358,6 +360,7 @@ Each check lists the source environments supported by the check catalog. Whether
 #### Aria Operations for Networks Certificates
 
 * **Source environments:** vSphere 8.x with Aria, VCF 5.2 with Aria
+* **Remediation:** Follow the action for each reported endpoint. Renew or replace an expired or critically expiring platform certificate. If a separate HTTPS certificate lacks a required name, install a certificate that covers that name on its reported endpoint.
 * **Purpose** Checks platform HTTPS certificate expiration and configured endpoint identities. For VCF 9.1 targets, also checks the DNS and IP subject alternative names (SANs) on each platform and collector certificate.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
@@ -372,6 +375,14 @@ Each check lists the source environments supported by the check catalog. Whether
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
 * **Remediation:** Review the flagged node and services under **Settings > Infrastructure and Support**. For a disconnected collector, see [Troubleshoot a disconnected Networks collector (KB 445123)](https://knowledge.broadcom.com/external/article/445123/aria-operations-for-networks-collector-d.html). For unhealthy time services, see [Restore Networks time synchronization (KB 340847)](https://knowledge.broadcom.com/external/article/340847).
+
+#### Aria Operations for Networks Data Source Health
+
+* **Source environments:** vSphere 8.x with Aria, VCF 5.2 with Aria
+* **Purpose:** Reports collection health and last activity for each enabled data source. Disabled sources are skipped. An incomplete API response reports Error.
+* **Blocks upgrade?** No
+* **Informational only check?** No
+* **Remediation:** Open **Settings > Accounts and Data Sources**. Verify credentials and connectivity for the affected source and collector, then confirm fresh collection. [Restore collector connectivity (KB 391732)](https://knowledge.broadcom.com/external/article/391732/vmware-aria-operations-for-networks-plat.html).
 
 #### Aria Operations for Networks Licensing
 
@@ -418,14 +429,14 @@ Each check lists the source environments supported by the check catalog. Whether
 #### Aria Operations for Networks Disk Space
 
 * **Source environments:** vSphere 8.x with Aria, VCF 5.2 with Aria
-* **Purpose:** Runs `df -h` on every configured Aria Operations for Networks appliance VM through vCenter GuestOS operations as `support` and evaluates `/`.
+* **Purpose:** Runs `df -h` on every configured Aria Operations for Networks appliance VM through vCenter GuestOS operations as `support` and evaluates `/` and a separate `/boot` when present.
   * **Pass:** `/` has at least 12 GB available and is at or below 90% utilization.
-  * **Warn:** `/` is above 90% utilization, or its utilization could not be parsed.
-  * **Fail:** `/` has less than 12 GB available, which the upgrade requires, or is at 100% utilization.
+  * **Warn:** A monitored mount is above 90% utilization or its utilization is unverified, or `/boot` has legacy capacity of 256 MiB or less.
+  * **Fail:** `/` has less than 12 GB available or a monitored mount is full.
   * **Error:** The target connection or GuestOS preparation fails.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
-* **Notes:** Requires GuestOS settings with vCenter and VM names on the Aria Operations for Networks endpoint. A node whose VMware Tools is not running is skipped. See [KB 314387](https://knowledge.broadcom.com/external/article/314387/error-disk-space-on-should-be-at-least.html) for freeing space. Skipped in VCF 9.0.
+* **Notes:** Requires GuestOS settings with vCenter and VM names on the Aria Operations for Networks endpoint. A node whose VMware Tools is not running is skipped. [Resolve low root space (KB 409323)](https://knowledge.broadcom.com/external/article/409323) · [Expand a legacy boot partition (KB 372215)](https://knowledge.broadcom.com/external/article/372215)
 
 #### Aria Operations for Networks SSH Server Status
 
@@ -475,6 +486,7 @@ Each check lists the source environments supported by the check catalog. Whether
   * **Error:** Sign-in or the SCIM lookup fails.
 * **Blocks upgrade?** No
 * **Informational only check?** No
+* **Remediation:** Compare expiry with the migration and rollback dates. Rotate the password if it expires during that window, then update and verify stored access. For a locked or inactive account, restore access in the vIDM console and retest.
 * **Notes:** Skipped if no VMware Identity Manager (vIDM) is configured. An account with no password expiry passes.
 
 #### VMware Identity Manager (vIDM) Root Password Expiration
@@ -487,6 +499,7 @@ Each check lists the source environments supported by the check catalog. Whether
   * **Error:** The diagnostics request fails.
 * **Blocks upgrade?** No
 * **Informational only check?** No
+* **Remediation:** Verify expiry for the reported account on the affected appliance when the diagnostics cannot read it. Rotate a confirmed expired or soon-to-expire password, then verify access and rerun the check.
 * **Notes:** Skipped if no VMware Identity Manager (vIDM) is configured. The check applies its own thresholds and ignores the appliance severity.
 
 #### VMware Identity Manager (vIDM) DNS
@@ -568,7 +581,7 @@ Each check lists the source environments supported by the check catalog. Whether
 * **Source environments:** vSphere 8.x with Aria, VCF 5.2 with Aria
 * **Purpose:** Finds legacy Remote Collectors that prevent installation of a VCF Operations 9.0 package.
 * **Blocks upgrade?** Yes
-* **Notes:** Move adapter collection to supported Cloud Proxies and verify collection resumes. Follow [Replace Remote Collectors and redeploy Cloud Proxies](https://knowledge.broadcom.com/external/article/368898).
+* **Notes:** Verify unreported collector roles in the source Operations inventory. For a confirmed legacy Remote Collector, move adapter collection to supported Cloud Proxies and verify that collection resumes. [Replace Remote Collectors and redeploy Cloud Proxies](https://knowledge.broadcom.com/external/article/368898)
 
 #### Aria Operations Cluster Upgrade Readiness
 
@@ -593,6 +606,7 @@ Each check lists the source environments supported by the check catalog. Whether
 * **Notes:**
   * Skipped if Aria Operations isn't deployed in the environment.
   * Reports each matching alert's definition name, resource name (resolved from the resource ID, falling back to the raw ID if lookup fails), criticality, and start time.
+  * If the start time is unavailable or invalid, expand the alert definition and open **Alerts to verify**. Find the alert by ID or by its definition and resource.
 
 #### Aria Operations Sizing Overview
 
@@ -639,7 +653,7 @@ Each check lists the source environments supported by the check catalog. Whether
 * **Purpose:** Detects the single-node XL source profile that prevents import into VCF Automation 9.1, as described in [KB 458362](https://knowledge.broadcom.com/external/article/458362/the-aria-automation-single-node-fails-to.html).
 * **Blocks upgrade?** Yes, for a Fail result.
 * **Validation:** Reads the Kubernetes node inventory and `/proc/meminfo` from a Aria Automation 8.x source. The importer supports one or three nodes and classifies guest `MemTotal` above 94 GiB as XL. A single-node XL source fails. Exactly 94 GiB does not trigger this issue. Three-node XL sources pass this predicate. Missing, incomplete, or invalid evidence fails verification.
-* **Remediation:** For a single-node XL source, follow [KB 458362](https://knowledge.broadcom.com/external/article/458362/the-aria-automation-single-node-fails-to.html) during a maintenance window: stop services, power off the VM, set 12 CPUs and 92 GB memory, power on, and restart services. Verify pod and service health, then rerun this check. Investigate other topology or collection failures separately.
+* **Remediation:** If node count or memory is unverified, check the Kubernetes node inventory and guest memory on the reported appliance. If a confirmed topology has other than one or three nodes, contact Broadcom Support for a supported migration path. For a confirmed single-node XL source, follow [the resize procedure (KB 458362)](https://knowledge.broadcom.com/external/article/458362/the-aria-automation-single-node-fails-to.html) during a maintenance window. Stop services, power off the VM, set 12 CPUs and 92 GB of memory, power on, and restart services. Verify pod and service health, then rerun the check.
 * **Limits:** The check is read-only. It uses actual Kubernetes node count and guest memory, not configured VM-name count or allocated RAM. It does not validate every CPU/memory sizing requirement or resize the source. Other upgrade targets and VCF 9.0 sources are outside its scope.
 
 #### Aria Automation Database Health
@@ -650,7 +664,7 @@ Each check lists the source environments supported by the check catalog. Whether
 * **Purpose:** Checks that PostgreSQL has one primary and counts EBS audit-log rows before migrating Aria Automation 8.x to VCF Automation 9.1. Zero or multiple primaries fail. At least 2,000,000 audit rows warn. Unavailable evidence fails verification and retains any verified primary count.
 * **Blocks upgrade?** Yes, for a Fail result.
 * **Validation:** Select a 9.1 target, enable guest OS checks, and configure the source VM names and hosting vCenter. The probe confirms Aria Automation 8.18.1 or later in the 8.x family, then reads database evidence once per source endpoint.
-* **Remediation:** For multiple primaries, review node connectivity and follow [KB 317721](https://knowledge.broadcom.com/external/article/317721/network-isolation-causes-splitbrain-scen.html) with Broadcom Support. Follow [KB 450004](https://knowledge.broadcom.com/external/article/450004/audit-log-retention-and-cleanup-procedur.html) for audit-log cleanup. Take the backups required by those procedures before changing database state. Rerun this check after recovery or cleanup.
+* **Remediation:** If the audit-log count is unavailable, verify database access and the count on the source appliance. For a count at or above the warning threshold, [clean up the audit log (KB 450004)](https://knowledge.broadcom.com/external/article/450004/audit-log-retention-and-cleanup-procedur.html). For multiple primaries, review node connectivity and [the PostgreSQL recovery procedure (KB 317721)](https://knowledge.broadcom.com/external/article/317721/network-isolation-causes-splitbrain-scen.html) with Broadcom Support. Take the backups required by those procedures before changing database state. Rerun the check afterward.
 * **Limits:** This read-only check does not assess replication lag, WAL consistency, or disk latency. It does not change database roles or delete audit records.
 
 #### Aria Automation Database Export Capacity
@@ -804,7 +818,7 @@ Each check lists the source environments supported by the check catalog. Whether
 
 * **Source environments:** vSphere 8.x with Aria, VCF 5.2 with Aria
 * **Purpose:** Checks that SSH is active on each configured Aria Automation source node for the VCF 9.1 migration.
-* **Blocks upgrade?** Yes, if the check confirms that SSH is inactive or has failed. If the check cannot verify the service state, it reports **Error**.
+* **Blocks upgrade?** Yes, if the check confirms that SSH is inactive or has failed. An unknown or transitional state reports **Warning**. A failed GuestOS read reports **Error**.
 * **Informational only check?** No
 * **Notes:** This check uses GuestOS access to read the SSH service state. After importing Aria Automation into VCF Operations, go to **Build > Lifecycle > VCF Management**. Run the precheck for the Automation update to verify SSH connectivity and authentication.
 
@@ -854,14 +868,14 @@ Cluster-wide metadata remains batched, and image inventory keeps its representat
 
 * **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
 * **Purpose:** Checks each host's CPU against bundled compatibility and lifecycle data for the target ESX release. Reports CPU series, core count, and support status by host and cluster.
-* **Blocks upgrade?** Yes, when a host's CPU is unlisted for the target release or discontinued. A deprecated CPU reports a non-blocking warning.
+* **Blocks upgrade?** Yes, when a host's CPU is unlisted for the target release or discontinued. Deprecated and unverified CPUs report a non-blocking warning.
 * **Informational only check?** No
 * **Remediation:** Verify flagged CPUs against the [Broadcom Compatibility Guide](https://compatibilityguide.broadcom.com/) and review support dates in [KB 318697](https://knowledge.broadcom.com/external/article/318697). Resolve Unknown CPU findings before relying on the result.
-* **Scope:** Uses bundled data and host CPU inventory. Separate checks cover NICs, HBAs, drives, and boot devices.
+* **Scope:** Uses bundled data and host CPU inventory. The check reports CPU compatibility as unverified when the local data lacks coverage for the target release. Separate checks cover NICs, HBAs, drives, and boot devices.
 
 #### ESX Physical Uplink Redundancy
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Checks every pNIC assigned to a host vDS, including switches carrying VMkernel networks. Warns for disconnected links and fewer than two connected uplinks per host/vDS; excludes unassigned NICs and standard switches.
 * **Blocks upgrade?** No. Missing or ambiguous inventory reports Error rather than claiming a disconnected link.
 * **Informational only check?** No
@@ -873,7 +887,7 @@ Cluster-wide metadata remains batched, and image inventory keeps its representat
 * **Purpose:** Compares each host's vendor, model, and BIOS version with bundled Broadcom Compatibility Guide data for the target ESX release.
 * **Blocks upgrade?** Yes, when a recognized server model is absent from the target release's list and the bundled data is current. An unrecognized model or a BIOS below or between certified versions reports a warning.
 * **Informational only check?** No
-* **Results:** If the compatibility data is more than 14 days old or undated, a missing model entry for the target release warns. Dell BIOS versions above the highest certified version pass, matching vCenter. For HPE, a ROM version below the lowest certified version for its family warns. Other vendors receive no BIOS finding.
+* **Results:** If the compatibility data is more than 14 days old or undated, a missing model entry for the target release warns. Dell BIOS versions above the highest certified version pass, matching vCenter. For HPE, a ROM version below the lowest certified version for its family warns. Missing installed BIOS data warns. The check also warns when it cannot verify a Dell or HPE BIOS version. BIOS ordering is outside scope for other vendors. The check reports compatibility as unverified when the local data lacks coverage for the target release.
 * **Scope:** Reads host inventory and runs offline. The model must match exactly. GPUs and DIMMs are outside this check. NICs and HBAs are covered by **ESX NIC, HBA, and NVMe Device Compatibility**.
 * **Remediation:** Verify the reported model and BIOS against the [Broadcom Compatibility Guide](https://compatibilityguide.broadcom.com/). Search the engine log for `ESX server data gap:` to investigate models and BIOS findings the bundled data could not resolve.
 
@@ -886,6 +900,10 @@ Cluster-wide metadata remains batched, and image inventory keeps its representat
 * **Scope:** Includes vSAN hosts and skips hosts whose server model lacks target certification. HBA firmware is outside this check. This check covers NVMe only when the drive is used for memory tiering. Use the separate vSAN HCL check to assess vSAN compatibility.
 * **Certification evidence:** Expand a device's result to review its installed versions, certified driver and firmware pairs, and Guide entry. Recommendations use pairs from the same Guide entry and prefer firmware supported on both the installed and target releases. The driver can differ between releases. The primary I/O data covers ESX 9.0 and later. Bundled vSAN NIC data can establish support for a matching NIC on the exact ESX 8 update when that release is present. This fallback applies only to NICs.
 * **Memory tiering:** A drive needs an unambiguous compatibility match and firmware that matches a certified target driver and firmware pair. Ambiguous matches, unresolved minimum-only firmware evidence, and qualification notes report warnings. Review the Guide entry and notes under **Certification evidence**.
+* **Unverified compatibility:** VCF Upgrade PreCheck couldn’t verify the device against its local copy of the Broadcom Compatibility Guide.
+  1. Open **Data updates** and check for newer compatibility data. If an update is available, apply it and rerun the check.
+  2. If the warning remains, look up the exact device and target ESX release. Verify the listed driver and any firmware requirements. [I/O Devices Guide](https://compatibilityguide.broadcom.com/search?program=io&persona=live) · [Memory Tiering Guide](https://compatibilityguide.broadcom.com/search?program=memorytier&persona=live)
+  3. If the live guide still doesn’t confirm compatibility, contact Broadcom Support. Include the device model, PCI IDs, target ESX release, and reported driver and firmware versions.
 * **Remediation:** Confirm the update sequence with the hardware vendor if the report lacks source-release evidence or a firmware version certified on both releases. Search the engine log for `ESX IO data gap:` for unmatched or unverified devices, `ESX IO identity:` for PCI IDs, and `ESX memory tiering data gap:` for unmatched or unverified memory-tiering drives.
 
 #### ESX Boot Device and Bootbank Capacity
@@ -901,11 +919,11 @@ Cluster-wide metadata remains batched, and image inventory keeps its representat
 #### ESX Stored Root Credential Validity
 
 * **Source environments:** VCF 5.2, VCF 9.0
-* **Purpose:** Validates the root credential registered for every selected managed host by one direct API login. Separate from password complexity, expiry, service-account metadata, and a successful vCenter connection.
+* **Purpose:** Validates the stored root credential for each selected managed host with a verified credential match by attempting one direct API login. Separate from password complexity, expiry, service-account metadata, and a successful vCenter connection.
 * **Blocks upgrade?** Yes, for explicit `InvalidLogin` rejection.
 * **Informational only check?** No
-* **Evidence:** Verifies `HostAgent` service identity before sending credentials, uses a private cookie session, and verifies logout. Only explicit `InvalidLogin` fails; transport, TLS, access-policy, protocol, missing/ambiguous credential, or cleanup evidence reports Error. A rejected login can reflect a locked/expired account or access policy as well as a wrong password. No retry is made; only this probe's session is closed.
-* **Scope:** VCF 5.2 and VCF 9.0. Credentials come from the owning manager's explicit SDK connection, with exact host resource identity. Selected-domain filtering precedes credential reads.
+* **Evidence:** Verifies `HostAgent` service identity before sending credentials, uses a private cookie session, and verifies logout. An explicit `InvalidLogin` marks the credential as rejected. A rejection can reflect a locked or expired account, an access policy, or a wrong password. Missing or ambiguous evidence leaves credential validity unverified. The check makes one login attempt and closes its own session.
+* **Scope:** VCF 5.2 and VCF 9.0. Credentials come from the owning manager's explicit SDK connection. The check verifies that each host name identifies a unique host across the selected vCenter inventories. It leaves credential validity unverified when names are ambiguous or the selected inventory is incomplete.
 
   Uses shared host parallelism, default 10 and range 1–50. Does not validate arbitrary service accounts or SSH login; native SSH password validation has a different transport contract.
 * **Remediation:** Verify the reported host root credential, account lock and expiry, host access policy, API reachability, and TLS trust. Repair stored credentials through the supported credential-management workflow, then rerun.
@@ -930,16 +948,18 @@ Cluster-wide metadata remains batched, and image inventory keeps its representat
 
 #### ESX Maintenance Mode Evacuation Readiness
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Simulates evacuation of each clustered ESX host through its owning vCenter's REST/JSON API. Each request evaluates one host against current compute capacity, reservations, vMotion compatibility, and affinity constraints. Requests run concurrently using the shared host worker pool.
 * **Blocks upgrade?** Yes, for reported evacuation faults, stopped vpxa/ntpd services, a disabled or invalid password-aging policy, invalid VCF 9.0 host inventory names, or a verified NSX-managed host requiring reboot.
 * **Informational only check?** No
 * **Notes:**
-  * Pass requires an explicit evacuation recommendation for the selected host. Reported faults fail; missing recommendations, unsupported APIs, standalone hosts and incomplete evidence report Error. A disconnected or NotResponding host is a single warning that points to ESX Host Connectivity; its other host rows are not added. Hosts already in maintenance mode and recommendation warnings report Warning.
+  * Pass requires an explicit evacuation recommendation for the selected host. The check preserves confirmed faults when a host assessment reports a collection error. A collection error without a confirmed blocker reports Error. A disconnected or NotResponding host is skipped and points to ESX Host Connectivity. Hosts already in maintenance mode and recommendation warnings report Warning.
 * Reads fresh `HostSystem.Config.Service` and `Config.Option` evidence for each host through its owning vCenter in the same parallel worker. The `vpxa` management agent must have a Boolean running flag: true passes and false fails. Missing, duplicate, malformed, disconnected, or unreadable evidence reports Error.
 
     This service finding remains independent when evacuation cannot be simulated, including hosts already in maintenance mode. It does not start or restart services. The result reflects vCenter's observation of host service state; it is not an independent direct-host process probe.
-* Shares one owned host view read across `vpxa`, `ntpd`, and `Security.PasswordMaxDays`. A stopped `ntpd` service fails the native NTP-service prerequisite independently of clock synchronization. For intentional PTP, verify the exact upgrade requirements before changing time protocols. A finite integral password maximum age passes. The non-expiring value `99999` fails VCF 9.1 readiness, as do zero, negative, missing, duplicate, or malformed settings. [KB 454682](https://knowledge.broadcom.com/external/article/454682)
+* Shares one owned host view read across `vpxa`, `ntpd`, and `Security.PasswordMaxDays`. A stopped `ntpd` service fails the native NTP-service prerequisite independently of clock synchronization. For intentional PTP, verify the exact upgrade requirements before changing time protocols.
+
+  A positive, finite whole-number password maximum age passes. The check fails for `99999` (no expiration) and for zero, negative, missing, duplicate, or malformed settings. The value `99999` can cause password validation to fail during ESX host upgrades in VCF Operations. Set a finite maximum age in the host’s **Advanced System Settings**. The KB uses `9999` days as an example. [Troubleshoot host upgrade password validation (KB 454682)](https://knowledge.broadcom.com/external/article/454682)
 
     This is configured password aging policy, **not** the root account’s expiration date or days remaining. Review supported host policy and credential-management requirements; do not rotate credentials solely to change this policy finding. No extra root credential, SSH, service restart, or policy change is performed.
 * VCF 9.0 also checks the owning vCenter's host inventory name against the native FQDN syntax prerequisite. Invalid names fail; unavailable owned evidence reports Error. Labels must contain 1–63 ASCII letters, digits or hyphens, without leading or trailing hyphens; the final label must contain 2–63 letters. IP literals, single labels and trailing dots fail this prerequisite.
@@ -973,11 +993,21 @@ Cluster-wide metadata remains batched, and image inventory keeps its representat
 
 #### ESX Hostname Resolution from SDDC Manager
 
-* **Source environments:** VCF 9.0
+* **Source environments:** VCF 9.0, VCF 9.1
 
 VCF 9 upgrade readiness can fail when SDDC Manager cannot resolve an ESX inventory hostname. Enable guest OS checks and supply the owning SDDC Manager’s root credential to run this check. It uses the manager’s resolver through VMware Tools.
 
 A negative lookup or missing evidence fails the check. Correct the affected DNS records and rerun. [Resolve ESX hostname issues in VCF](https://knowledge.broadcom.com/external/article/447709).
+
+#### ESX offline VM evacuation policy for import
+
+* **Source environments:** vSphere 8.x
+
+Before import, check whether image-managed clusters let ESX move powered-off and suspended virtual machines (VMs) during maintenance. VCF compares the effective cluster setting, including inherited values, with the SDDC Manager default of `true`.
+
+The check warns when the setting is `false` and reports Error when it cannot verify the policy. It skips Converge, baseline-managed clusters, and clusters without hosts.
+
+In vSphere Client, open the affected cluster and go to **Updates** > **Hosts** > **Image**. From the **Image Compliance** menu, select **Edit remediation settings** and enable migration of powered-off and suspended VMs. If the cluster inherits the setting, review the **Image** settings under **Lifecycle Manager** > **Settings** > **Cluster Lifecycle**. Rerun the check. [Resolve the import policy mismatch (KB 409568)](https://knowledge.broadcom.com/external/article/409568).
 
 #### ESX Lifecycle Manager Depot Readiness
 
@@ -1004,13 +1034,13 @@ Review failed and warning findings from the saved remediation precheck. Open **P
 * **Blocks upgrade?** No
 * **Informational only check?** No
 * **Notes:**
-  * Rolls up host-level results per cluster when non-unique.
+  * Rolls up identical results within each cluster. Unreadable host evidence reports an error alongside verified findings. The check skips assessment when every host is unavailable.
   * Shows the status, completion time, and image commit of the last saved remediation precheck.
   * Warns when the desired base release differs from the selected ESX 9.x release. The check reports **Error** if it cannot verify the target image or match the saved precheck to the image and policy. It skips the target assessment for baseline-managed clusters. With no destination selected, **Pass** means the check collected inventory.
 
 #### ESX Host Connectivity
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Reviews vCenter inventory connection states and reports unavailable hosts. Other host checks report these hosts as not assessed instead of repeating the connectivity failure.
 * **Blocks upgrade?** Yes. One unreachable ESX transport node can block the NSX upgrade pre-check.
 * **Informational only check?** No
@@ -1024,17 +1054,51 @@ Review failed and warning findings from the saved remediation precheck. Open **P
 
 #### ESX Lockdown Mode
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Reports host Lockdown Mode for both vSphere and VCF-managed scans. In vSphere mode, enabled Lockdown Mode raises a readiness warning because it can prevent VCF import from creating host service accounts. For SDDC Manager managed hosts, the check verifies that each host with Lockdown Mode enabled lists its actual registered VCF service account under Exception Users. Missing or ambiguous identity and unknown Lockdown Mode report Error.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
 * **Notes:**
-  * Rolls up host-level results per cluster when non-unique.
+  * Rolls up identical results within each cluster. Unreadable host evidence reports an error alongside verified findings. The check skips assessment when every host is unavailable.
   * Shows ServiceAccount as N/A in vSphere mode and when Lockdown Mode is disabled.
   * Temporarily disable Lockdown Mode before VCF import; see [KB 430056](https://knowledge.broadcom.com/external/article/430056/vcf-9x-brownfield-import-fails-due-to-es.html).
 
 
 ### VCF Management Services
+
+#### VCF Services Runtime Health
+
+* **Source environments:** VCF 9.1
+
+Checks Fleet Lifecycle and SDDC Lifecycle services. Reports disk pressure, memory pressure, kubelet readiness, and kernel deadlock for registered runtime nodes.
+
+In VCF Operations, open **Operate > VCF Health > Component View > VCF Management Services**. Check **Nodes Health** for the affected node and **Build > Lifecycle > Tasks** for active maintenance. [Troubleshoot runtime node and service health (KB 417255)](https://knowledge.broadcom.com/external/article/417255)
+
+#### VCF Services Runtime Backups
+
+* **Source environments:** VCF 9.1
+
+Checks each management runtime for a restore point from the past 48 hours and an enabled backup schedule. A recent restore point without a verified schedule produces a warning.
+
+Open **Build > Lifecycle > VCF Management > Backup & Restore** and select the affected instance. If it has no recent restore point, check the backup destination and run an on-demand backup. [Verify scheduled backups and restore points (KB 443851)](https://knowledge.broadcom.com/external/article/443851/completed-scheduled-backups-data-does-no.html)
+
+#### VCF 9.1 Fleet Patch Readiness
+
+* **Source environments:** VCF 9.1
+
+To review component eligibility, upgrade order, required bundles, and saved prechecks for an existing plan, run `Invoke-VcfUpgradePrecheckVcf9Check` in PowerShell with `-EnvironmentType VCF9.1` and `-CheckId fleet91_patch_readiness`. Pass the plan UUID in `-FleetPlanId`.
+
+For a 9.1.1.0 upgrade order warning, open **Build > Lifecycle > VCF Management > Upgrade** in VCF Operations. Upgrade VCF Automation on its own. Wait for it to finish before upgrading the Migration service engine. [Upgrade VCF Automation before the Migration service engine (KB 455559)](https://knowledge.broadcom.com/external/article/455559)
+
+In **Build > Lifecycle > VCF Management > Upgrade**, resolve the reported findings and rerun the component precheck. If the Software Depot metadata refresh is stuck, check the offline depot configuration. [Troubleshoot a stuck Software Depot refresh (KB 452344)](https://knowledge.broadcom.com/external/article/452344/troubleshooting-stuck-software-depot-met.html)
+
+#### VCF Operations for Networks XL Platform Storage
+
+* **Source environments:** VCF 9.1
+
+Checks provisioned virtual disk capacity for registered 9.1 XL Platform appliances. The check fails below 2048 GB, warns from 2048 GB up to 2048 GiB, and passes at 2048 GiB or more. Incomplete inventory also produces a warning.
+
+If the VM is undersized, add a 1 TB disk in vCenter. Wait 10–15 minutes and check **Settings > Infrastructure and Support** in VCF Operations for Networks. After the disk warning clears, rerun the native `system.health.status.check` precheck to verify usable storage. [Add storage to an XL Platform appliance (KB 454602)](https://knowledge.broadcom.com/external/article/454602/the-vcf-operations-for-networks-upgrade.html)
 
 #### VCF Automation Cluster Health
 
@@ -1053,7 +1117,7 @@ Review failed and warning findings from the saved remediation precheck. Open **P
 
 #### VCF Automation Certificate Expiration
 
-* **Source environments:** VCF 9.0
+* **Source environments:** VCF 9.0, VCF 9.1
 * **Purpose:** Reads the Automation certificate library and trusted certificate store through the provider API on HTTPS port 443. Evaluates every certificate in each PEM chain and reports subject, issuer, expiration, days remaining, usage and SHA256 thumbprint.
 * **Blocks upgrade?** Expired, not-yet-valid, unreadable and critically expiring certificates (30 whole days or fewer) fail. The 30-day window is scan policy. Date findings for library certificates with zero consumers warn rather than block.
 * **Informational only check?** No
@@ -1062,6 +1126,14 @@ Review failed and warning findings from the saved remediation precheck. Open **P
   Collection uses sequential pages of at most 128 entries, capped at 1,000 pages per store, without automatic retries. Regression tests verify request counts; live response sizes, memory use, latency and timeout behavior have not been measured.
 
   Renew or replace affected certificates through the supported Automation certificate management workflow. Review unused entries before removal. See the [certificate library API](https://developer.broadcom.com/xapis/provider-infrastructure-apis/latest/certificate-library/).
+
+#### VCF Fleet Certificates
+
+* **Source environments:** VCF 9.1
+* **Purpose:** Reports certificate expiry and renewal state from the public Operations Fleet certificate inventory. Separately checks the HTTPS certificate the configured Automation VIP presents on TCP 443.
+* **Blocks upgrade?** A failing served Automation certificate blocks. Fleet inventory findings identify certificates to review in Operations.
+* **Remediation:** For a hostname mismatch, compare the configured Automation VIP with the names on the served certificate. Correct the saved VIP or install a certificate that covers the intended VIP, then rerun the check.
+* **Notes:** Expired certificates and certificates with 30 days or fewer remaining fail. Later expiry warns within the configured window (45 days by default). Fleet inventory uses the reported day count and warns on failed renewals. The live Automation probe also checks the validity start date and hostname. If a later inventory page fails, the report retains findings from validated pages and the Automation result. Inventory collection uses sequential pages of up to 100 records with a 1,000-page limit. [Fleet certificate inventory API](https://developer.broadcom.com/xapis/vcf-operations-api/latest/suite-api/api/fleet-management/certificate-management/certificates/query/post/)
 
 #### VCF Management HTTPS Certificates
 
@@ -1077,7 +1149,7 @@ Review failed and warning findings from the saved remediation precheck. Open **P
 
 #### VCF Operations Adapter Collection Status
 
-* **Source environments:** VCF 9.0
+* **Source environments:** VCF 9.0, VCF 9.1
 * **Purpose:** Checks collection evidence for every configured adapter through the public Operations APIs. An adapter passes when at least one resource reports `DATA_RECEIVING` or `OLD_DATA_RECEIVING`; known nonreceiving states with no receiving resources fail. Missing inventory or unknown evidence reports Error. Empty adapters are Skipped.
 * **Blocks upgrade?** No
 * **Informational only check?** No
@@ -1085,11 +1157,12 @@ Review failed and warning findings from the saved remediation precheck. Open **P
 
 #### VCF Operations Active Critical Alerts
 
-* **Source environments:** VCF 9.0
-* **Purpose:** Reports active Critical and Immediate alerts from the public VCF Operations API. An alert fails the check; unavailable pages or unverifiable alert identity or state report Error.
+* **Source environments:** VCF 9.0, VCF 9.1
+* **Purpose:** Reports active Critical and Immediate resource alerts from VCF Operations, including any it returns for Log Management. Confirmed active alerts fail. Incomplete evidence reports Error unless a verified alert already fails the check.
 * **Blocks upgrade?** No
 * **Informational only check?** No
-* **Notes:** Runs once across all resources monitored by this Operations instance. Rows include the resource name, alert, criticality, and UTC start time. A resource ID remains visible when its name cannot be resolved. This scope can include resources outside an individual SDDC Manager.
+* **Remediation:** Expand the alert definition and open **Alerts to verify** if the report cannot confirm the alert. Find it in VCF Operations by ID, resource, or start time. Confirm its state and criticality before following the native recommendation.
+* **Notes:** Runs once across all resources monitored by this Operations instance. Rows include the resource name, alert, criticality, and UTC start time. A resource ID remains visible when its name cannot be resolved. This scope can include resources outside an individual SDDC Manager. When a later page fails, the report retains verified alerts from completed pages. For log-based alert rules, open Log Management in VCF Operations.
 
 #### VCF Management Appliance Upgrade Paths
 
@@ -1111,7 +1184,7 @@ Review failed and warning findings from the saved remediation precheck. Open **P
 
 #### VCF Operations Node Time Skew
 
-* **Source environments:** VCF 9.0
+* **Source environments:** VCF 9.0, VCF 9.1
 * **Purpose:** Compares clocks on eligible VCF Operations nodes. The report shows node times, request duration, and offsets from the earliest sampled node. One-way remote collectors are excluded.
 * **Blocks upgrade?** Yes, when eligible node clocks are confirmed to differ by more than 30 seconds.
 * **Informational only check?** No
@@ -1120,7 +1193,7 @@ Review failed and warning findings from the saved remediation precheck. Open **P
 
 #### VCF Operations Node and HA Readiness
 
-* **Source environments:** VCF 9.0
+* **Source environments:** VCF 9.0, VCF 9.1
 * **Purpose:** Checks whether VCF Operations nodes are online and whether the cluster and HA are healthy.
 * **Blocks upgrade?** Yes, when a node reports FAILURE, UNREACHABLE, UNKNOWN, or REMOVING, or an offline HA cluster is missing its replica.
 * **Informational only check?** No
@@ -1129,7 +1202,7 @@ Review failed and warning findings from the saved remediation precheck. Open **P
 
 #### VCF Operations Certificates
 
-* **Source environments:** VCF 9.0
+* **Source environments:** VCF 9.0, VCF 9.1
 * **Purpose:** Checks the certificate each VCF Operations node and the load balancer VIP present on port 443. Certificates expiring within 30 days fail; those within the configured warning window (default 45 days) warn. Every certificate must list all node names and the VIP as DNS SAN entries.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
@@ -1137,11 +1210,46 @@ Review failed and warning findings from the saved remediation precheck. Open **P
 
 #### VCF Operations Collector Health and Inventory
 
-* **Source environments:** VCF 9.0
+* **Source environments:** VCF 9.0, VCF 9.1
 * **Purpose:** Checks every registered VCF Operations collector through the public API and reports type, host address, state, and last heartbeat. DOWN collectors fail; missing, unknown, or ambiguous state reports Error.
 * **Blocks upgrade?** No
 * **Informational only check?** No
 * **Notes:** Runs once per VCF 9.0 environment. Host addresses can be IP addresses. Heartbeat timestamps are shown in UTC; heartbeat age has no separate alarm threshold. Collector type is included in this check's inventory.
+
+#### VCF Operations for Networks Node Health
+
+* **Source environments:** VCF 9.0, VCF 9.1
+* **Purpose:** Verifies platform and collector inventory, node and service health, and full software build consistency. VCF 9.1 also reports current upgrade activity. Credential Check verifies that the Networks account can read the management service-health endpoint.
+* **Blocks upgrade?** No
+* **Notes:** Verify the node inventory in **Settings > Infrastructure and Support** or in VCF Operations Fleet Lifecycle. Add any missing required node so the deployment has at least one platform node and at least one registered collector node. Review the health details for any affected existing nodes, then rerun the check. For stopped or unhealthy services in a Networks 6.x or 9.0.x cluster, [troubleshoot essential service failures (KB 444697)](https://knowledge.broadcom.com/external/article/444697/).
+
+#### VCF Operations for Networks Certificates
+
+* **Source environments:** VCF 9.0, VCF 9.1
+* **Purpose:** Checks the HTTPS certificate presented on TCP 443 by each platform node and by collectors with a reachable HTTPS listener. If inventory omits the platform or sign-in fails, checks the configured Networks endpoint. Inventory failures also report incomplete node coverage.
+* **Blocks upgrade?** A served certificate blocks if it is expired, not yet valid, or has 30 whole days or fewer remaining. An unreadable platform certificate also blocks. Installed collector certificate findings are non-blocking. Expiry within the configured warning window (45 days by default) and hostname mismatches warn.
+* **Notes:** The collector listener depends on webhook configuration. If TCP 443 refuses the connection, the check reads the installed certificate inventory once per deployment and assesses a uniquely matched HTTPS certificate. The report labels served and installed evidence. A collector skips if the inventory contains no matching record. An inaccessible inventory, ambiguous match, or unverifiable certificate reports Error. [Collector HTTPS listener (KB 459579)](https://knowledge.broadcom.com/external/article/459579/aria-operations-for-networks-collector-v.html) · [Installed certificates API](https://developer.broadcom.com/xapis/vcf-operations-for-networks-api/latest/api/ni/settings/certificates/get/)
+
+#### VCF Operations for Networks Backups
+
+* **Source environments:** VCF 9.0, VCF 9.1
+* **Purpose:** Checks the configured schedule and latest configuration backup job. A missing, failed, or stale job fails. A disabled or unconfigured schedule or a running job warns. The latest successful job must be no more than 24 hours old, evaluated before display rounding.
+* **Blocks upgrade?** No
+* **Notes:** Unavailable job or schedule evidence reports Error. The check reads the latest job and schedule through the Networks API. [Networks backup API](https://developer.broadcom.com/xapis/vcf-operations-for-networks-api/latest/config/)
+
+#### VCF Operations for Networks Data Source Health
+
+* **Source environments:** VCF 9.0, VCF 9.1
+* **Purpose:** Checks collection health for enabled data sources and shows the assigned collector ID and last reported activity in UTC. Disabled sources are skipped.
+* **Blocks upgrade?** No
+* **Notes:** Open **Settings > Accounts and Data Sources** and review the affected source. Verify its credentials and the collector's connection to the source. If the platform receives no data from the collector, [troubleshoot collector connectivity (KB 391732)](https://knowledge.broadcom.com/external/article/391732).
+
+#### VCF Operations for Networks Resource Alerts
+
+* **Source environments:** VCF 9.0, VCF 9.1
+* **Purpose:** Reports open CPU, memory, and disk alerts from the Networks API. Critical alerts fail the check. Other matching alerts warn. Incomplete alert data reports an error.
+* **Blocks upgrade?** No
+* **Remediation:** Open **Settings > Infrastructure and Support** and follow the action for each alert. If the appliance name is missing, use the alert ID to identify the affected node. For high disk utilization, [investigate Networks appliance storage (KB 464295)](https://knowledge.broadcom.com/external/article/464295/).
 
 #### VCF Operations Cluster Upgrade Health
 
@@ -1150,18 +1258,39 @@ Review failed and warning findings from the saved remediation precheck. Open **P
 * **Blocks upgrade?** Yes, when Operations confirms a package installation rejection.
 * **Notes:** When an interrupted 9.1.x upgrade leaves analytics offline, follow [recover an interrupted Operations upgrade](https://knowledge.broadcom.com/external/article/462638). For a stalled Cloud Proxy renewal during 9.0.2 to 9.1.x, follow [recover Cloud Proxy upgrade activity](https://knowledge.broadcom.com/external/article/446552).
 
+#### Log Management Forwarder Configuration
+
+* **Source environments:** VCF 9.1
+* **Purpose:** Shows the destination address, port, enabled state, and TLS setting for each listed forwarder. Warns when a forwarder is disabled or TLS is off.
+* **Blocks upgrade?** No
+* **Notes:** Use a VCF Operations account with permission to view log forwarding. Review the listed settings against your forwarding requirements. [Configure log forwarding](https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-1/infrastructure-operations/log-analysis/configuring-log-forwarding.html)
+
+#### Log Management vCenter Log Collection
+
+* **Source environments:** VCF 9.1
+* **Purpose:** Searches for events from the past hour tagged with each vCenter address in the Operations adapter inventory.
+* **Blocks upgrade?** No
+* **Notes:** Select this optional check after cutover. Use a VCF Operations account that can search logs for those vCenters. If you expect logs from a vCenter with no matches, verify that its adapter is running and log collection is enabled. [Troubleshoot Log Collection (KB 433089)](https://knowledge.broadcom.com/external/article/433089/)
+
+#### Identity Broker Health
+
+* **Source environments:** VCF 9.1
+* **Purpose:** Reports the health and single sign-on (SSO) realm issues that VCF Operations sees for each listed broker. Checks OpenID Connect discovery from the scan runner using the scan's TLS settings.
+* **Blocks upgrade?** No
+* **Notes:** If you expect a broker and the check skips, verify its inventory and your Operations account permissions. Review realm alerts and the Identity Broker Health adapter for reported issues. Verify sign-in separately. [Troubleshoot Identity Broker health (KB 459084)](https://knowledge.broadcom.com/external/article/459084)
+
 #### VCF Operations Service Health
 
-* **Source environments:** VCF 9.0
+* **Source environments:** VCF 9.0, VCF 9.1
 * **Purpose:** Reads health from each Operations node. A service fault can interrupt package installation or prevent the cluster from coming online.
 * **Blocks upgrade?** No
 * **Informational only check?** No
-* **Notes:** Check the affected node’s services and logs. For analytics stuck after a site outage on 9.0, see [recover analytics after an outage](https://knowledge.broadcom.com/external/article/406917/data-center-went-down-attempting-to-brin.html).
+* **Notes:** Verify missing service names and health states in Operations self-monitoring. For a confirmed fault, check the affected service and node logs. [Recover analytics after an outage on VCF 9.0](https://knowledge.broadcom.com/external/article/406917/data-center-went-down-attempting-to-brin.html)
 
 #### VCF Operations License Status
 
 * **Source environments:** VCF 9.0
-* **Purpose:** Checks the licensed flag and optional expiration date from the public VCF Operations 9.0 licensing API. An unlicensed or expired response fails; a reported expiration within the configured license warning window (default and minimum 90 days) warns. Missing licensing state or an unavailable API reports Error.
+* **Purpose:** Checks the licensed flag and optional expiration date from the public VCF Operations 9.0 licensing API. An unlicensed or expired response fails; a reported expiration within the configured license warning window (default and minimum 90 days) warns. Missing licensing state or an unavailable product licensing API fails. Unavailable allocation inventory or an unreadable allocation expiry warns while verified license findings stay visible.
 * **Blocks upgrade?** No
 * **Informational only check?** No
 * **Notes:** Runs once per VCF 9.0 environment. License keys are excluded from reports.
@@ -1195,9 +1324,10 @@ Review failed and warning findings from the saved remediation precheck. Open **P
 #### VCF Fleet Manager Backups
 
 * **Source environments:** VCF 9.0
-* **Purpose:** Checks that Fleet Manager, VCF Automation and VCF Identity Broker each have a scheduled backup enabled and that a backup location is configured. A disabled schedule or missing location warns that application-level backup is not configured. This can be expected when a supported image-based backup method is used, which PreCheck cannot verify. An unreadable location or failed latest backup fails, and each row names the cause. A latest backup older than 48 hours, or one that cannot be verified, warns and says why (no backup found, or the evidence could not be read). Fleet Manager reports its last backup directly; VCF Automation and VCF Identity Broker are judged from the bounded Fleet request history.
+* **Purpose:** Checks that Fleet Manager, VCF Automation and VCF Identity Broker each have a scheduled backup enabled and a backup location configured. A disabled schedule or missing location warns that application-level backup is not configured. An unreadable location or failed latest backup fails. A backup older than 48 hours or unverified backup history warns. Fleet Manager reports its last backup directly. VCF Upgrade PreCheck evaluates the bounded Fleet request history for Automation and Identity Broker.
 * **Blocks upgrade?** No
 * **Informational only check?** No
+* **Remediation:** For the Management Node on VCF Operations 9.0.0.0 or 9.0.1.0, use an image-based backup stored outside the appliance. For other builds, open a Broadcom Support case with the installed build and recovery scenario. Confirm the supported backup and restore procedure before relying on the backup. Configure native SFTP backups for VCF Automation and VCF Identity Broker. Confirm that you can retrieve a current backup with the source offline and test an isolated restore. [Management Node backup guidance (KB 420088)](https://knowledge.broadcom.com/external/article/420088) · [Configure SFTP backups (KB 455965)](https://knowledge.broadcom.com/external/article/455965)
 * **Notes:** Runs once per VCF 9.0 environment. Backup server credentials and passphrases are excluded from reports.
 
 ##### Restore points and recovery test
@@ -1208,7 +1338,7 @@ The VCF 9.0 Fleet API specifications used by this check provide backup status an
 
 1. Record the component, installed version/build, recovery owner, recovery point objective (RPO), and recovery time objective (RTO). Select the release-specific Broadcom recovery procedure and an isolated recovery environment that meets its prerequisites. Keep recovery identities and networking isolated from production; arrange local administrator access if SSO will be unavailable.
 2. Verify the actual recovery source. For Automation and Identity Broker, use an authorized repository account to list retained SFTP backup sets; record the chosen path, UTC backup time, size, and required full/incremental dependencies. Confirm the set meets the RPO and is readable from the recovery environment with the required credentials and encryption passphrase. Record secret references, never secret values.
-3. Verify Management Node protection separately in the image-backup platform: identify a completed recovery point, its repository and retention, and its availability to the recovery infrastructure. For VCF Operations 9.0.0.0/9.0.1.0, [KB 420088](https://knowledge.broadcom.com/external/article/420088/management-node-backups-are-stored-local.html) explains that Management Node ad-hoc backups remain local and directs operators to image-based backup. A successful local backup is insufficient evidence of external protection.
+3. Verify Management Node protection separately. Identify a completed recovery point, its repository and retention, and whether the recovery environment can reach it. For VCF Operations 9.0.0.0/9.0.1.0, [KB 420088](https://knowledge.broadcom.com/external/article/420088/management-node-backups-are-stored-local.html) explains that Management Node ad-hoc backups remain local and directs operators to image-based backup. A successful local backup is insufficient evidence of external protection.
 4. Restore the selected recovery point using the procedure for that component and release. Use supported backup/restore for Automation and Identity Broker; [KB 403412](https://knowledge.broadcom.com/external/article/403412/snapshot-management-options-removed-from.html) explains their snapshot restrictions. Follow required inventory reconciliation and identity steps; [KB 436356](https://knowledge.broadcom.com/external/article/436356/restore-and-failover-of-vcf-identity-bro.html) describes VCF 9.0.x Identity Broker recovery and must not be applied to VCF 9.1.
 5. Validate service health, administrator login, recovered configuration, Fleet inventory, and component integrations. For Automation, validate a representative nonproduction workflow; for Identity Broker, validate SSO to a test relying service. Measure recovery duration and recovered data age against RTO/RPO. Record cleanup and production isolation checks.
 6. Retain a recovery test record with the component/build, backup path or image recovery-point ID, backup and test UTC timestamps, repository access evidence and source host, procedure link/revision, restore task/log references, validation results, measured RPO/RTO, owner, outcome, and next test date. Mark recovery as unverified until an actual restore and its validation succeed. Rerun after material backup, repository, credential, or release changes according to the recovery policy.
@@ -1233,13 +1363,64 @@ The VCF 9.0 Fleet API specifications used by this check provide backup status an
 
 * **Source environments:** VCF 9.0
 
-For a VCF 9.0 source targeting 9.1, VCF Upgrade PreCheck lists component identities from Fleet Manager. Correct missing or repeated identities and investigate any affected Logs build. Use the list to check registration after VCF Management Services starts. [Resolve failed imports](https://knowledge.broadcom.com/external/article/441858) · [Resolve Logs node restarts](https://knowledge.broadcom.com/external/article/439198)
+For a VCF 9.0 source targeting 9.1, VCF Upgrade PreCheck shows the addresses Fleet Lifecycle uses for import. It checks TCP 9543 for Logs and TCP 443 for the other legacy components from the VCF Upgrade PreCheck runner. Confirm connectivity from SDDC Manager before deployment. Verify SSH and sudo access for the Automation and Identity Broker import user. [Reset the import user password (KB 424323)](https://knowledge.broadcom.com/external/article/424323)
+
+To verify Networks and Logs API sign-in, pass a hashtable of import endpoints and session-only credentials to the PowerShell scan with `-ImportCredentialByEndpoint`. After deployment, pass the check rows to `Invoke-VcfUpgradePrecheckFleet91Evidence -ExpectedComponent` to compare them with Fleet registrations. [Resolve failed imports (KB 441858)](https://knowledge.broadcom.com/external/article/441858)
+
+If the Networks certificate lacks the platform IP, replace it with a certificate that includes an IP-address subject alternative name (SAN). If the check flags a Logs build, check for primary-node restarts. [Replace the Networks certificate (KB 440459)](https://knowledge.broadcom.com/external/article/440459) · [Resolve Logs node restarts (KB 439198)](https://knowledge.broadcom.com/external/article/439198)
 
 ### SDDC Manager
 
+#### SDDC Manager Update Precheck Path
+
+* **Source environments:** VCF 9.1
+
+Checks the update paths from SDDC Manager 9.1.0.0400 to 9.1.1.0.25713928 and from 9.1.1.0.25713928 to 9.1.1.0200.25801071. The check reports what the manager lists and warns when it cannot verify the target.
+
+In VCF Operations, open **Build > Lifecycle > VCF Instances** and select your instance and domain. Under **Upgrades**, choose the plan for your target release.
+
+- **9.1.1.0**. Choose **Plan Domain Upgrade** or **Plan Component Upgrade**. [Plan the SDDC Manager upgrade to 9.1.1.0 (KB 455225)](https://knowledge.broadcom.com/external/article/455225)
+- **9.1.1.0200**. Choose **Plan Component Upgrade** and select **SDDC Manager**. [Plan the SDDC Manager patch to 9.1.1.0200 (KB 459815)](https://knowledge.broadcom.com/external/article/459815)
+
+Submit the plan, then select **Run Prechecks** under **Upgrades**.
+
+For 9.1.1 EP1 targeting 9.1.2.0 build 25936686, the shortcut can fail because it uses the full build number as the manifest release key. The report shows whether the active manifest contains both the release key and the SDDC Manager build.
+
+Run prechecks from the management domain in VCF Operations.
+
+1. Open **Build > Lifecycle > Upgrades > VCF Instances**.
+2. Expand your instance, select its management domain, and choose **Upgrades > Run Prechecks**.
+3. Once the prechecks pass, choose **Plan Domain Upgrade** or **Plan Component Upgrade** on that page.
+
+[Troubleshoot the SDDC Manager compatibility precheck (KB 464005)](https://knowledge.broadcom.com/external/article/464005)
+
+#### Domain Draft Upgrade Plan
+
+* **Source environments:** VCF 9.1
+
+VCF Upgrade PreCheck checks upgrade eligibility for each selected management or workload domain. It flags a draft in that domain or a shared domain when it blocks an upgrade. If SDDC Manager provides too little information to verify the draft state, VCF Upgrade PreCheck warns.
+
+In SDDC Manager, open **Plan Domain Upgrade** for the domain that owns the draft. Use the draft domain ID in the report when available. Cancel the plan if it’s abandoned, then rerun VCF Upgrade PreCheck. If cancellation fails, follow the KB with Broadcom Support. [Resolve an incomplete draft upgrade plan (KB 447646)](https://knowledge.broadcom.com/external/article/447646/vcenter-upgrade-option-grayed-out-in-sdd.html)
+
+#### SDDC Manager VMware Tools Disk Reporting
+
+* **Source environments:** VCF 9.1
+
+Before patching SDDC Manager 9.1.1.0 to 9.1.1.0200, VCF Upgrade PreCheck verifies that VMware Tools is running. It checks disk entries for `/`, `/data`, `/opt/vmware/vcf`, and `/var/log/vmware`. VCF Upgrade PreCheck needs access to the management vCenter and must be able to identify the appliance VM there. It reads vCenter inventory without guest credentials.
+
+Open the SDDC Manager VM in vCenter and check the VMware Tools status. If Tools is running and disk entries are still missing, follow the restore procedure. Rerun VCF Upgrade PreCheck before retrying the patch. [Restore VMware Tools disk reporting (KB 459691)](https://knowledge.broadcom.com/external/article/459691/error-triggering-sddc-manager-upgrade-bu.html)
+
+#### Management Domain Stale Upgrade Target
+
+* **Source environments:** VCF 9.1
+
+A saved target older than the installed release can disable management domain upgrade and plan actions. The check fails when it finds a stale target and reports an error when it cannot verify the releases.
+
+Use the domain ID in the finding to confirm the saved release. If the target is stale, follow the reset procedure and check that SDDC Manager enables the upgrade actions. [Clear a stale management domain target (KB 444168)](https://knowledge.broadcom.com/external/article/444168/management-domain-upgrade-option-for-vc.html)
+
 #### SDDC Manager and vCenter Host Membership
 
-* **Source environments:** VCF 9.0
+* **Source environments:** VCF 9.0, VCF 9.1
 * **Purpose:** Compares each selected domain’s managed cluster hosts with its owning vCenter inventory. An ACTIVE manager host missing from vCenter, or a vCenter host missing from its manager cluster, fails.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
@@ -1281,6 +1462,7 @@ For a resolved VCF 9.1.2 destination from VCF 5.2.x or 9.0.x, the check shows th
 * **Purpose:** This check verifies SDDC Manager's appliance logs for any record of an out-of-band async-patch having been applied, flagging it so it can be reviewed with Broadcom support before proceeding with the upgrade.
 * **Blocks upgrade?** No
 * **Informational only check?** No
+* **Remediation:** If the log directory contains no history files, verify patch history in SDDC Manager and compare installed component builds with the intended target release. If history entries are present, review them with Broadcom Support.
 
 #### Hotfix Version Alias Coverage
 
@@ -1339,7 +1521,7 @@ Both checks evaluate the reported mounts against the SDDC Manager upgrade assess
 
 #### SDDC Manager Certificate Expiration
 
-* **Source environments:** VCF 5.2, VCF 9.0
+* **Source environments:** VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Checks the SDDC Manager certificate listed in the management domain resource certificate inventory. Certificates with 30 whole days or fewer remaining fail; certificates above 30 whole days through the configured warning period (45 days by default) warn.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
@@ -1356,7 +1538,7 @@ Both checks evaluate the reported mounts against the SDDC Manager upgrade assess
 
 #### SDDC Manager Failed Tasks
 
-* **Source environments:** VCF 5.2, VCF 9.0
+* **Source environments:** VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Checks SDDC Manager's most recent tasks for any with a `Failed` status, rolling up repeated occurrences by task name (with counts and timestamps) and their failing sub-tasks, so operators can spot and resolve underlying issues before upgrading.
 * **Blocks upgrade?** No
 * **Informational only check?** No
@@ -1366,7 +1548,7 @@ Both checks evaluate the reported mounts against the SDDC Manager upgrade assess
 
 #### SDDC Manager Backup Status
 
-* **Source environments:** VCF 5.2, VCF 9.0
+* **Source environments:** VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Confirms that scheduled SDDC Manager backups are enabled, the backup destination is separate from SDDC Manager, and the latest backup is recent, so a current backup exists before an upgrade.
 * **Blocks upgrade?** No
 * **Informational only check?** No
@@ -1377,7 +1559,7 @@ Both checks evaluate the reported mounts against the SDDC Manager upgrade assess
 
 #### SDDC Manager Health Summary
 
-* **Source environments:** VCF 5.2, VCF 9.0
+* **Source environments:** VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Checks direct service status and runs SDDC Manager health-summary collection for 11 categories and reports collection and category task status on VCF 5.2 and VCF 9.0. Failed category tasks fail the check. Collection still reporting IN_PROGRESS or PENDING when monitoring stops warns, as does successful collection with incomplete category status. Missing or unrecognized task status remains Error.
 * **Blocks upgrade?** No
 * **Informational only check?** No
@@ -1413,6 +1595,7 @@ Both checks evaluate the reported mounts against the SDDC Manager upgrade assess
 * **Informational only check?** No
 * **Notes:**
   * This check uses `Invoke-VMScript` to inspect configuration files on the SDDC Manager VM using its root credentials.
+  * Comments do not count as active settings. The check warns when the active setting is missing, invalid, disabled, or conflicting.
 
 * **Related check:** **SDDC Manager Manifest Target Release** confirms the active manifest lists the selected target. Enabled polling alone does not prove the manifest is current.
 
@@ -1431,7 +1614,7 @@ Both checks evaluate the reported mounts against the SDDC Manager upgrade assess
 
 * **Source environments:** VCF 9.0
 * **Purpose:** Reports the connectivity SDDC Manager last recorded for credentials it manages in VCF 9.
-* **Blocks upgrade?** A cached ERROR blocks for assessed accounts. Unknown or missing connectivity warns for review. Unconfirmed NSX-owned service accounts show as Not validated. Accounts on unavailable ESX hosts are skipped. See **ESX Host Connectivity** for those hosts.
+* **Blocks upgrade?** A cached ERROR blocks for assessed accounts. Unknown or missing connectivity warns for review. Unconfirmed NSX-owned service accounts show as Not validated. The manager’s last sign-in result is independent of the host’s current vCenter connectivity.
 * **Informational only check?** No
 * **Collection:** Reads the managed account inventory and connectivity cache in two bulk requests and matches them by credential ID. Cached service-account results are included when the inventory view omits them.
 * **Notes:** The check attempts no sign-ins and retrieves no passwords. The cached status can lag a recent password change.
@@ -1495,11 +1678,14 @@ Both checks evaluate the reported mounts against the SDDC Manager upgrade assess
 #### SDDC Manager Pre-Upgrade Check-Set Assessment
 
 * **Source environments:** VCF 5.2, VCF 9.0
-* **Purpose:** Runs SDDC Manager's own pre-upgrade check-set assessment and reports resource findings and per-domain summary counts. Critical summary findings fail even when individual classification rows are absent. Missing or invalid validation evidence reports Error.
+* **Purpose:** Runs the native SDDC Manager pre-upgrade assessment and reports resource findings and per-domain summary counts. Critical validation rows and Critical summary counts both cause a blocking Fail. When SDDC Manager supplies an action for a validation, the report shows it on that validation's row.
 * **Blocks upgrade?** Yes, when the assessment reports a readiness failure.
 * **Informational only check?** No
 * **Notes:** Available for VCF 5.2 and VCF 9.0 and included in recommended scans for supported environments. It runs the allowlisted SDDC Manager upgrade check-set. The NSX check-set resets and rewrites the NSX upgrade plan, the vCenter check-set enables SSH on the vCenter appliance, and the cluster check-set runs host-level validators that have not been reviewed as read-only, so none of them is started. The result detail names each check-set that was not started, and the check skips when no allowed check-set applies. A successfully completed collection can still contain readiness failures.
 * **Assessment side effects.** Starting the assessment creates a task and run record on SDDC Manager. In UPF mode, it can acquire a domain precheck lock. The first run registers the assessment data source.
+* **Review findings.** Open the run ID for the reported workload domain in the SDDC Manager **Tasks** tab. Review the warning or failed subtask, follow its remedy, and rerun the native assessment. If the summary gives only a warning count, use the native run to find the individual warnings.
+* **Escalate unresolved findings.** If the native task gives no remedy, open a Broadcom Support case with the assessment report, run ID, workload domain, source and target releases, and relevant diagnostics. [VCF Diagnostic Tool for SDDC Manager (KB 314610)](https://knowledge.broadcom.com/external/article/314610)
+* **Record approved exceptions.** When an applicable Broadcom KB or Support case authorizes proceeding, record the exact warning, workload domain, upgrade path, and approval reference in the change record. VCF Upgrade PreCheck keeps the native Warning visible. A fresh assessment that clears the finding verifies resolution.
 
 #### SDDC Manager VxRail Manager Table
 
@@ -1542,16 +1728,16 @@ Both checks evaluate the reported mounts against the SDDC Manager upgrade assess
   Withheld passwords remain unavailable, incomplete inventory reports Error, and confirmed character failures remain Fail. No guest operation or credential-expiration refresh is used for this check in VCF 9.0.
 * **Blocks upgrade?** No
 * **Informational only check?** No
-* **Notes:** Known accounts without credential data appear as informational rows; those added rows do not affect the check status. ESX host findings collapse to a cluster row when every host has the same account status, and stay at host level when statuses differ or coverage is incomplete. Unavailable accounts and rules that require product state, including dictionary and password history checks, require separate verification. Stored ESX service secrets returned by SDDC Manager may differ from the current host password.
+* **Notes:** Known accounts without credential data appear as informational rows; those added rows do not affect the check status. ESX host findings collapse to a cluster row when every host has the same account status, and stay at host level when statuses differ or coverage is incomplete. ESX dictionary policy evidence requires a unique host match in the owning vCenter. Ambiguous matches leave dictionary enforcement unverified. Unavailable credentials and password history require separate verification. Stored ESX service secrets returned by SDDC Manager may differ from the current host password.
 
 #### Datastore Free Space
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Reports each datastore’s free space. Warns when a datastore is inaccessible or falls below its configured minimum: 20% for vSAN and 10% for other datastores by default.
 * **Blocks upgrade?** No
 * **Informational only check?** No
 
-* **Notes:** Collection reads only datastore identity and capacity properties in sequential pages of 100 per vCenter. Empty inventory or collection failures report Error with account/session guidance; missing, malformed, or conflicting per-datastore capacity/accessibility evidence reports Fail. Threshold comparisons use the original percentage; displayed percentages are rounded to four decimals. Identical shared datastore records are deduplicated by ID.
+* **Notes:** The check reads datastore identity and capacity in pages of 100 per vCenter. An empty inventory or failed page reports Error. The report keeps findings from completed pages. Missing, malformed, or conflicting capacity or accessibility evidence reports Fail for the affected datastore. The check compares unrounded percentages and displays four decimal places. It deduplicates identical datastore records by ID.
 
   VCF 9.0 uses the same saved threshold settings. These policy thresholds do not certify target appliance placement or vSAN reserved capacity; review native vSAN capacity health separately.
 
@@ -1601,7 +1787,7 @@ Both checks evaluate the reported mounts against the SDDC Manager upgrade assess
 
 #### DRS, HA, and Affinity Rules
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Checks Distributed Resource Scheduler (DRS) automation, vSphere High Availability (HA), and mandatory affinity rules on each cluster. Each cluster passes or warns:
   * Pass: DRS is fully automated, HA is enabled, and no mandatory rule is enabled.
   * Warning: DRS is disabled, manual, or partially automated; HA is disabled; or a mandatory rule is enabled.
@@ -1615,21 +1801,21 @@ Both checks evaluate the reported mounts against the SDDC Manager upgrade assess
 
 #### ESX Host Memory Utilization
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Reports each ESX host's memory usage against RED (≥95% by default)/YELLOW (≥80% by default)/GREEN thresholds (adjustable under `Utilization thresholds` in Advanced Settings), flagging any host approaching capacity before the upgrade proceeds. Missing host inventory or invalid memory measurements report Error, preserving the affected host rows.
 * **Blocks upgrade?** No
 * **Informational only check?** No
 
 #### ESX Host Power State
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Checks the power state of reachable ESX hosts. Hosts already in maintenance mode warn for remediation planning. ESX Host Connectivity reports unreachable hosts. Missing host inventory or usable power state reports Error.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
 
 #### Cross-Component Clock Skew
 
-* **Source environments:** VCF 5.2, VCF 9.0
+* **Source environments:** VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Compares the selected domains' vCenter, ESX, and NSX Manager node clocks with their SDDC Manager. Complements NTP peer-offset and host synchronization checks; synchronized services can still use inconsistent time sources. Operations node-to-node skew remains a separate 30-second check.
 * **Blocks upgrade?** Yes, for proven violations of the stated comparison boundaries, including the NSX check policy.
 * **Informational only check?** No
@@ -1649,8 +1835,8 @@ Both checks evaluate the reported mounts against the SDDC Manager upgrade assess
 
 #### ESX Host Time Synchronization
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
-* **Purpose:** Reads each ESX host's `serviceSync` state from vCenter. Results are grouped by cluster, with Pass, Warning, and Error counts and expandable details for each host. An unsynchronized host warns; an unavailable state is an error.
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
+* **Purpose:** Reads each ESX host's `serviceSync` state from vCenter. Results are grouped by cluster, with expandable details for each host. A live diagnostic that reports a time-service problem or disagrees with vCenter warns. An unverified state fails.
 * **Blocks upgrade?** No
 * **Informational only check?** No
 * **Notes:** The API reports synchronization with the configured NTP or PTP source. It does not provide clock skew in milliseconds.
@@ -1661,7 +1847,7 @@ Both checks evaluate the reported mounts against the SDDC Manager upgrade assess
 * **Purpose:** Checks the registered HCX extension version against the 9.1 minimum for a VCF/vCenter 9.1 upgrade. Older or unrecognized versions warn; an absent extension is skipped.
 * **Blocks upgrade?** No
 * **Informational only check?** No
-* **Notes:** Extension registration does not establish Service Mesh versions or cloud pairing compatibility. Review [KB 450437](https://knowledge.broadcom.com/external/article/450437): on-premises and VMware Cloud on AWS pairings require different upgrade decisions.
+* **Notes:** If the extension version is unrecognized, verify the installed release in HCX Manager. Check Service Mesh versions and pairing compatibility before deciding how to upgrade. [HCX upgrade requirements for VMware Cloud Foundation 9.1 (KB 450437)](https://knowledge.broadcom.com/external/article/450437)
 
 #### IPFIX/NetFlow Configuration Consistency
 
@@ -1720,7 +1906,7 @@ Test-VcfVcenterOperationsPluginPrerequisite -Context $context -NativeExtraArgs $
 * **Purpose:** Flags management VMs when the largest snapshot, snapshot count, or oldest snapshot age reaches its configured warning or critical limit. Defaults are >5/>50 GB, at least 3/10 snapshots, and at least 72/168 hours. The check covers vCenter and configured NSX Manager and Aria VMs in vSphere mode; VCF 5.2 also covers SDDC Manager and Aria Suite Lifecycle. VCF 9 covers the owning managers, vCenters, every domain’s NSX Manager nodes, Operations nodes, Fleet Manager and configured Automation nodes.
 * **Blocks upgrade?** VCF Upgrade PreCheck reports critical findings as nonblocking failures.
 * **Informational only check?** No
-* **Notes:** Snapshots are matched to their VM by exact inventory ID within each vCenter. Missing ownership, invalid sizes, or missing or future creation times report Error. Verified critical findings retain Fail; partial values are labeled in the report. VCF 9 matches exact guest FQDNs or literal IPs to authoritative inventory, never short VM names.
+* **Notes:** Snapshots are matched to their VM by exact inventory ID within each vCenter. Missing ownership, invalid sizes, or missing or future creation times report Error. Verified critical findings retain Fail; partial values are labeled in the report. VCF 9 matches exact guest FQDNs or literal IPs to authoritative inventory, never short VM names. Legacy name-based matches require complete name coverage and a unique match. When a name is ambiguous, the report keeps independently verified guest IP matches.
 
   Operations node identities come from CASA; Fleet resolves the saved Automation VIP to node IPs and hosting vCenters. All manager identities are collected before scanning VMs, so appliances hosted under another manager remain discoverable. An additional identity-coverage result warns without blocking when an API-discovered appliance has no matching VM in the scanned vCenters. Its snapshot state remains unverified; this does not establish a snapshot threshold breach. Unmatched Fleet nodes include environment, component and node IDs, deployment and environment states, declared hosting vCenter, completed hosting inventory coverage, and exact guest identity candidates excluded by hosting scope. Failed deployments remain in coverage because they can leave real VMs; a possible stale or incomplete deployment is identified without assuming the VM is absent. Matching includes the direct guest IP address as well as guest network and summary identity evidence. Ambiguous ownership and inventory collection failures still fail. Coverage findings provide inventory-correlation guidance; verified per-vCenter snapshot findings retain their threshold status and remediation. Saved Operations and Fleet credentials are used only for these read-only inventory requests, and arbitrary product properties are excluded from reports.
 
@@ -1735,7 +1921,7 @@ Test-VcfVcenterOperationsPluginPrerequisite -Context $context -NativeExtraArgs $
 
 #### vCenter STS Signing Certificate Health
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 
 The Security Token Service (STS) issues tokens that upgrade checks use to authenticate. VCF Upgrade PreCheck verifies dates, signatures, and chain order for the active signing certificate. It warns when any certificate in that chain expires within 30 days or the verification list contains duplicate chains. An expired historical certificate alone does not affect the result. Review the active chain in Certificate Management or vCert. [View STS signing certificates](https://knowledge.broadcom.com/external/article/318968) · [Troubleshoot STS authentication](https://knowledge.broadcom.com/external/article/444576)
 
@@ -1747,6 +1933,22 @@ The vCenter upgrade uses its machine account to read ESX Agent Manager (EAM). VC
 
 In the vSphere Client, select the vCenter inventory root and open Permissions to verify the reported group has the Administrator role. Run the native vCenter upgrade precheck to verify machine-account access and EAM download certificate trust. [Verify EAM authorization](https://knowledge.broadcom.com/external/article/461695) · [Resolve EAM download certificate trust](https://knowledge.broadcom.com/external/article/313026)
 
+#### vCenter License Upgrade Readiness
+
+* **Source environments:** vSphere 8.x, VCF 9.0, VCF 9.1
+
+Before a standalone upgrade to vCenter 9.1.x, check the Operations version in the vCenter licensing registration. The sequence check applies to vCenter 9.x with an assigned license. It skips 8.x sources and confirmed evaluation mode.
+
+If the check warns about the registration, verify which Operations instance manages licensing and upgrade it first. Configure the License Server and check connectivity from vCenter on TCP 443. To run the connectivity probe from PowerShell, pass `-LicenseServerByVCenter` to `Invoke-VcfUpgradePrecheckVcf9Check`. Supply a hashtable with each vCenter FQDN and its License Server address. The probe uses VMware Tools guest access. [Restore licensing after an upgrade (KB 440471)](https://knowledge.broadcom.com/external/article/440471) · [Troubleshoot License Server connectivity (KB 424533)](https://knowledge.broadcom.com/external/article/424533)
+
+#### vCenter Patch Time Zone
+
+* **Source environments:** VCF 9.0, VCF 9.1
+
+When you target 9.1.1.0 from vCenter 9.0.x or 9.1.0.x, the check reads the appliance time zone. A non-UTC time zone can cause the patch precheck to fail even when the clock is synchronized.
+
+Open the vCenter appliance management interface on port 5480. Under **Time > Time Zone**, select **Edit** and set the time zone to UTC. Retry the 9.1.1.0 patch precheck. [Set the vCenter time zone to UTC (KB 455439)](https://knowledge.broadcom.com/external/article/455439)
+
 #### vCenter Update and Migration Readiness
 
 * **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
@@ -1757,7 +1959,7 @@ Check for conflicting appliance updates and Reduced Downtime Upgrade (RDU) opera
 
 #### vCenter and ESX Certificates
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Checks vCenter certificate expiration and ESX certificate validity and hostname.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
@@ -1785,7 +1987,7 @@ Check for conflicting appliance updates and Reduced Downtime Upgrade (RDU) opera
 
 #### vCenter Appliance Health Endpoints
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Checks each vCenter Appliance VAMI health value: red fails, yellow/orange warns. In VCF 9, gray or unavailable system, memory or storage health reports Error; legacy modes and other endpoints retain Warning. Shows VAMI diagnostic messages and resolutions when available.
 * **Blocks upgrade?** Native vCenter 9.1 prechecks can block before staging on red, gray or unavailable system, memory or storage health. This scan preserves the native evidence gap as Error and does not claim the upgrade has been staged or validated.
 * **Informational only check?** No
@@ -1800,7 +2002,7 @@ Check for conflicting appliance updates and Reduced Downtime Upgrade (RDU) opera
 
 #### vCenter NTP Clock Offset
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Runs `ntpq -pn` on every vCenter appliance VM and measures the selected NTP peer's clock offset. Passes below 100 ms; warns at 100 ms or when another peer is unreachable; fails at 1000 ms, when no peer is selected, or when the selected peer is not a reachable external source.
 * **Blocks upgrade?** No
 * **Informational only check?** No
@@ -1810,7 +2012,7 @@ Check for conflicting appliance updates and Reduced Downtime Upgrade (RDU) opera
 
 #### vCenter DNS Server Reachability
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Reads each vCenter appliance's configured DNS servers and tests each server separately from that appliance through the vSphere API.
 * **Blocks upgrade?** No
 * **Informational only check?** No
@@ -1829,15 +2031,29 @@ Check for conflicting appliance updates and Reduced Downtime Upgrade (RDU) opera
 * **Purpose:** Flags expired or soon-to-expire vCenter appliance root passwords. VCF 5.2 results also report the SDDC Manager rotation policy; that policy does not determine the check verdict.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
+* **Remediation:** If SDDC Manager reports an expired password with a future expiry date, verify expiry on the vCenter appliance. If the appliance confirms that expiry is outside the warning window, check the stored root credential in SDDC Manager. Synchronize it if it differs from the appliance credential and rerun the check.
 * **Notes:** VCF 9.x and vSphere read root expiration through the public vCenter appliance local-accounts API using the existing vCenter connection. The check requires no root credential, GuestOS command, or password task. Verified disabled expiration warns for VCF 9.1 readiness, including in source VCF 5.2 and vSphere scans. Missing or unreadable expiration evidence fails as unverified. [KB 435599](https://knowledge.broadcom.com/external/article/435599)
+
+#### Workload Domain vCenter Cluster Folder
+
+* **Source environments:** VCF 9.1
+
+Checks registered workload-domain vCenter appliances on SDDC Manager 9.1.0. A cluster inside a custom folder can block workload-domain import or inventory sync. The report shows the hosting vCenter and cluster path. Missing or ambiguous inventory produces an Unverified warning.
+
+If the report confirms a custom folder, upgrade SDDC Manager to 9.1.1 or later. To retry import on 9.1.0, use the vSphere Client to move the cluster directly under its datacenter. Retry the import. After it completes, move the cluster back if needed. [Resolve workload-domain import failures (KB 446163)](https://knowledge.broadcom.com/external/article/446163/vcf-import-fails-when-workload-domain-vc.html)
+
+The scan uses vCenters known to the owning SDDC Manager. A candidate outside that inventory requires a separate inventory check before import.
 
 #### vCenter and NSX Manager VM placement
 
 * **Source environments:** vSphere 8.x
-* **Purpose:** Checks the vCenter VM and existing NSX Manager node VMs against the selected Converge or Import placement rules. Reports their hosting cluster and network. Import also checks the existing NSX compute-manager connection. A distributed port group is detectable; its VCF management traffic classification must be confirmed in the VCF validation.
+* **Purpose:** Checks where the vCenter and NSX Manager VMs run for Converge or Import. The report lists their hosting clusters and networks. For Import, the check also verifies the NSX compute manager connection.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
-* **Scope:** vSphere environments. Import locations under an existing management-domain vCenter remain unverified because that vCenter is not an environment endpoint.
+* **Destination setup:** In **Add Environment** or **Edit Environment**, enter the VCF 9 destination SDDC Manager FQDN and username on the optional **Destination SDDC Manager** step. Enter the password under **Run Scan** when this check is selected. The scan verifies any supplied destination password before it starts. Use an account that can read the Platform Services Controller (PSC) credential for the management domain and the cluster network inventory.
+* **Destination verification:** The check uses the guest hostname from VMware Tools to find the source vCenter VM. It then checks whether SDDC Manager lists the connected port group as `VM_MANAGEMENT`.
+* **Report results:** The check fails if it confirms that the port group is missing from the cluster inventory or uses an incompatible traffic type. It warns when it cannot confirm the traffic type or finds a host management (`MANAGEMENT`) port group. [Resolve import network failures (Broadcom KB 420920)](https://knowledge.broadcom.com/external/article/420920)
+* **VCF import validation:** Use VCF import validation to confirm the traffic type for VMs in the source vCenter inventory and to verify NSX Manager placement at the destination.
 
 #### vCenter Upgrade Placement Capacity
 
@@ -1901,11 +2117,11 @@ The [native OVF validation API](https://developer.broadcom.com/xapis/vsphere-web
 * **Blocks upgrade?** No
 * **Informational only check?** Yes
 * **Notes:**
-  * The report estimates licensing capacity from inventory. There is no connection to the Broadcom license portal.
+  * The report identifies partial subtotals and unavailable inventory. It shows zero vSAN capacity when the datastore query succeeds and finds no vSAN datastores.
 
 #### vCenter Enhanced Linked Mode (ELM) Compatibility
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Reports configured local vmdir replication agreements separately from each partner's health. ELM membership remains a compatibility advisory before adopting VCF SSO; healthy replication does not remove that advisory. This check does not assess VCF Linking.
 * **Scope:** VCF 5.2, vSphere and VCF 9. Reuses selected-domain discovery and owning-manager root/SSO credentials through existing GuestOS access. Native PNID must match the intended appliance before read-only commands run locally.
 * **Evidence:** Reads native `showpartners`, `showpartnerstatus` and `showpartners` again with bounded timeouts, explicit success and complete output boundaries. Reports every configured partner's host/status availability, local and observed change counters, lag and individual verdict. Inventory must remain stable and reconcile exactly with status identities; aliases are not guessed. SSO credentials are supplied through native stdin and are excluded from report evidence.
@@ -1918,7 +2134,7 @@ The [native OVF validation API](https://developer.broadcom.com/xapis/vsphere-web
 
 #### vCenter Lookup Service SSL Trust Mismatch
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Compares every configured HTTPS port443 trust registration with real X.509 SHA256 identities from its presented TLS chain. Separate service IDs and endpoint ordinals remain visible when registrations share an endpoint or have different trust sets. Each unique authority is inspected once; multiple valid trust alternatives within one registration may match any presented chain certificate.
 * **Scope:** VCF 5.2, vSphere and VCF 9. Uses existing appliance-root and GuestOS access through the owning manager's management vCenter. Both reads verify the intended appliance's native PNID before collecting registration or TLS evidence.
 * **Verdicts:** A verified mismatch is Warning. Malformed trust, unreadable certificates, unreachable endpoints, duplicate identities or incomplete collection are Error, with verified mismatch rows retained. Native endpoints with no optional SSL trust pin remain visible as Skipped; they are not classified as matches.
@@ -1931,13 +2147,47 @@ The [native OVF validation API](https://developer.broadcom.com/xapis/vsphere-web
 
 #### vCenter Appliance Filesystem Usage
 
-* **Source environments:** VCF 9.0
+* **Source environments:** VCF 9.0, VCF 9.1
 * **Purpose:** Checks Tools-reported used space on every vCenter partition. A partition at 80% used or more warns; below 80% passes. `/storage/archive` is listed but exempt because it is designed to fill. Uses half-up rounding to two decimal places before comparison.
 * **Blocks upgrade?** No
 * **Informational only check?** No
 * **Scope:** VCF 9.0. Uses the existing vCenter API connection and exact appliance identity in its hosting inventory. Requires a powered-on VM, running VMware Tools, one root disk record and valid capacity for every reported partition; missing or ambiguous evidence reports Error. No appliance root credential or GuestOS command is needed.
 * **Notes:** Reads VMware Tools disk reporting rather than measuring through an appliance shell. Does not validate target migration capacity, inodes or heap dumps.
 * **Remediation:** Follow [KB 318953](https://knowledge.broadcom.com/external/article/318953/vcenter-server-appliance-disk-space-is-f.html) to free space on each flagged partition, then rerun this check.
+
+#### Deprecated VM Network Adapters
+
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
+* **Scope** covers VMs in every power state on each selected vCenter. VM templates are excluded.
+* **Warnings** identify each VLANCE, Flexible, VMXNET, or VMXNET2 (Enhanced VMXNET) adapter by VM name, VM ID, and adapter label, with its network backing when available. VLANCE and VMXNET2 are deprecated as of VCF 9.0 and will be removed in a future release. [VCF 9.0 vSphere product support notes](https://techdocs.broadcom.com/us/en/vmware-cis/vcf/vcf-9-0-and-later/9-0/release-notes/vmware-cloud-foundation-90-release-notes/platform-product-support-notes/product-support-notes-vsphere.html)
+* **Remediation** is to choose E1000 or VMXNET3 based on guest operating system and driver support, replace the adapter during a maintenance window, and verify guest connectivity. [Compare network adapter types](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/9-1/vsphere-virtual-machine-administration/configuring-virtual-machine-hardware/virtual-machine-network-configuration/network-adapter-types.html) · [Change the virtual network adapter configuration](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/9-1/vsphere-virtual-machine-administration/configuring-virtual-machine-hardware/virtual-machine-network-configuration/change-the-virtual-network-adapter-nic-configuration.html)
+* **Inventory coverage.** Unreadable VM properties warn. A failed page reports Error and keeps adapter findings from completed pages.
+* **Upgrade impact** is a nonblocking warning.
+* In **Advanced settings**, open **Timeouts & performance**. Select **Warn on E1000 and E1000e adapters**, then select **Save**. This option is off by default. vSphere 9.1 supports both adapter types for compatibility. [E1000 and E1000e support (KB 447191)](https://knowledge.broadcom.com/external/article/447191)
+
+#### VM Virtual Hardware Compatibility
+
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
+* **Scope:** The check reads VM inventory from vCenter, covers every power state, and excludes templates and VMs on hosts older than ESX 8.0.
+* **Advanced settings → Virtual hardware** lets you compare two levels and set the scan minimum. The default is hardware version 4, the ESX 9.1 minimum. The comparison lists each level’s minimum ESX release and its documented feature differences. [Broadcom hardware features by compatibility level](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/9-1/vsphere-virtual-machine-administration/configuring-virtual-machine-hardware/virtual-machine-compatibility/hardware-features-available-with-virtual-machine-compatibility-levels.html)
+* **VM results** group findings by cluster. Versions below 4 or above the recorded host’s limit are critical. Versions absent from the catalog, unverified evidence, and versions below the effective minimum warn. If you select version 22 for a VM recorded on ESX 8.0 Update 2, the report shows that the check used version 21 for that VM. In a mixed-version cluster, the result applies to the recorded host. For ESX families newer than the catalog covers, the check evaluates the requested minimum and reports the host limit as unverified. [ESX host compatibility (KB 312100)](https://knowledge.broadcom.com/external/article/312100)
+* **Inventory coverage.** The check distinguishes an empty visible VM inventory from an inventory whose VMs are all on hosts older than ESX 8.0. The report identifies VMs with unreadable properties. A failed page reports Error and keeps findings from completed pages.
+* **Upgrade guidance.** Upgrade VM hardware only when you need a newer feature or must meet a security requirement. Security compliance may require a newer version to expose CPU flags that help the guest mitigate known vulnerabilities. A hardware upgrade changes the virtual devices presented to the guest. Verify that the guest OS can handle the change before upgrading. [vSphere Configuration Hardening Guide](https://knowledge.broadcom.com/external/article/396963) · [Upgrade virtual machine hardware (KB 1010675)](https://knowledge.broadcom.com/external/article/315390/upgrading-a-virtual-machine-to-the-lates.html) · [Upgrading the virtual hardware (KB 315655)](https://knowledge.broadcom.com/external/article/315655/virtual-machine-hardware-versions.html)
+
+#### VMware Tools Compatibility
+
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
+* **Purpose:** Compares VMware-managed Tools releases with the destination ESX and vCenter releases.
+* **Scope:** Runs once per workload domain. Reads VM inventory from vCenter and shows expandable clusters with counts by verdict. Excludes VM templates. Unreadable Tools properties warn on the affected VM. A failed page reports Error and keeps findings from completed pages.
+* **Compatibility:** Running VMware-managed Tools pass when the matrix lists the release as compatible with both destinations. Running incompatible or unsupported releases are critical. Stopped, starting, or unverified Tools warn on powered-on VMs. Informational means VMware Tools isn’t installed. Install it only if the VM needs it. Guest-managed Tools pass and receive updates through the guest operating system. [Guest Managed VMware Tools (KB 343269)](https://knowledge.broadcom.com/external/article/343269)
+* **Powered-off VMs:** The check uses the last reported release. It warns when that release is incompatible, unsupported, or below a configured minimum. Verify the installed release in the guest before choosing a replacement.
+* **Optional minimum versions:** Set a shared minimum for 11.x, 12.x, or 13.x in **Advanced settings**. The check keeps the compatibility verdict and warns separately when an installed VMware-managed release is below its family’s active minimum. If the targets or matrix change, the report identifies any saved minimums you need to review. See [Set minimum VMware Tools versions](README.md#set-minimum-vmware-tools-versions).
+* **Report filters:** Search by VM name and filter by Tools release and status. Choose a release family, an exact release, or the version number reported by vCenter. An update can appear alongside a passing compatibility verdict.
+* **Compare releases:** Select VMware Tools and your destination products in the [Broadcom Product Interoperability Matrix](https://interopmatrix.broadcom.com/Interoperability).
+* **Blocks upgrade?** No
+* **Informational only check?** No
+* **Remediation:** Install a compatible release that meets your configured minimum. If a VM without Tools needs them, install a compatible release. For appliances, follow the appliance’s upgrade instructions. [Install or upgrade VMware Tools (KB 316546)](https://knowledge.broadcom.com/external/article/316546) · [Download VMware Tools](https://packages.vmware.com/tools/releases/) · [Configure optional automatic upgrades](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/9-1/managing-host-and-cluster-lifecycle/upgrading-virtual-machines-with-vsphere-lifecycle-manager/upgrading-virtual-machines/upgrade-vmware-tools-for-virtual-machines-h5.html)
+* **Release notes:** [VMware Tools 12.5.x](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/tools/12-5-0/release-notes.html), [13.0.x](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/tools/13-0-0/release-notes.html), [13.1.x](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/tools/13-1-0/release-notes.html).
 
 #### vCenter Uplink NetFlow Readiness
 
@@ -1950,18 +2200,21 @@ The [native OVF validation API](https://developer.broadcom.com/xapis/vsphere-web
 
 #### vCenter Recent Backup
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Checks public vCenter file-based backup history. VCF 9.0 uses default vCenter 9.1 NDU age windows: a success within 24 hours passes, over 24 through 72 hours warns, and over 72 hours fails. No recorded success or a later failed job warns.
 
   VCF 5.2 and standalone vSphere use the configurable age limit (24 hours by default) and fail on older or absent success. Exact timestamps determine the boundary before display rounding.
 * **Blocks upgrade?** A backup older than 72 hours can block an applicable native vCenter 9.1 NDU precheck. This scan does not establish native applicability or effective threshold overrides; review failed or unverified findings before proceeding.
 * **Informational only check?** No
+* **Remediation:** If a newer job failed, open backup history in the vCenter appliance management interface. Find the job by ID, correct its reported error, and verify that the next backup succeeds.
 * **Destination isolation (VCF 5.2 and VCF 9):** A destination for a newest attempt or latest successful backup warns when its normalized hostname or resolved IPv4/IPv6 address matches the owning SDDC Manager. Missing, malformed, or unresolved destination identity fails. The check includes tied timestamps and undated active attempts.
 
   Confirmed failures retain precedence over independent errors. Empty history follows the mode-specific no-backup policy without asserting isolation. Standalone vSphere does not apply this comparison. The existing advisory catalog classification is retained.
 * **Notes:** Uses the existing vCenter connection without root credentials or GuestOS commands. Unknown states, invalid/future timestamps, unavailable history or ambiguous completion order report Error. VCF 9 requires completion times; VCF 5.2 and standalone vSphere can use a start time when it proves freshness.
 
   Native NDU applicability depends on upgrade method, stage, ELM and effective settings. Reports the latest five jobs and relevant successful or uncertain evidence, with timestamp source and credential-free backup locations. Job history does not validate remote backup contents or restore success.
+
+  vCenter assigns a **Job ID** to each backup attempt. Use it to find the attempt in backup history. The **Backup configuration** row has no Job ID.
 * **Remediation:** Review backups in VAMI, use a destination separate from the owning SDDC Manager, and verify a current recoverable file-based backup. For scheduled jobs failing with server validation errors against a shared target, follow [KB 435925](https://knowledge.broadcom.com/external/article/435925/scheduled-filebased-backups-periodically.html), which includes vCenter 9.x.
 
 ##### Backup integrity and recovery test
@@ -1979,7 +2232,7 @@ This read-only precheck does not deploy a recovery appliance, start a restore, o
 
 #### vCenter Service Status
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Requires lookupsvc and vpxd to be STARTED. Other states for these services fail; missing required-service evidence reports Error. Unknown optional-service states warn.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
@@ -1996,7 +2249,7 @@ This read-only precheck does not deploy a recovery appliance, start a restore, o
   Displayed days are whole days remaining. A verified per-account exemption reports Never Expires. A zero domain lifetime without that exemption remains Error.
 * **Evidence:** Managed VCF reports each registered account ID, username, owning SDDC domain, policy basis, derived UTC expiry and verdict. Missing, duplicate, malformed or contradictory account/policy evidence is Error; proven expiration retains Fail with other Error rows visible. This is password-expiration evidence, separate from general account connectivity, external IdP policy and password complexity.
 * **Read-only behavior:** The SDDC Manager expiration-refresh endpoint is not invoked. Its native implementation can rotate a vCenter service credential after authentication failure. Direct directory reads avoid that repair behavior; no password or expiration policy is changed. Existing `MaxPollAttempts` and `PollDelaySeconds` parameters remain accepted for compatibility and do not trigger tasks or polling.
-* **Remediation:** In VCF 9, review the account under VCF Operations > Fleet Management > Passwords > VCF Instances and use the supported update/remediation workflow. Coordinate SDDC Manager rotation with [KB 426872](https://knowledge.broadcom.com/external/article/426872/password-rotation-in-vcf-9.html). Restore complete inventory, identity and directory evidence before acting on an Error.
+* **Remediation:** If expiry cannot be verified, confirm the account and its expiry in the vCenter directory. Restore directory and appliance access as needed, then rerun the check. For confirmed expiry in VCF 9, use **VCF Operations > Fleet Management > Passwords > VCF Instances**. Coordinate SDDC Manager rotation using [VCF password rotation (KB 426872)](https://knowledge.broadcom.com/external/article/426872/password-rotation-in-vcf-9.html).
 * **Blocks upgrade?** Yes, for proven expiration.
 * **Informational only check?** No
 
@@ -2010,7 +2263,7 @@ This read-only precheck does not deploy a recovery appliance, start a restore, o
 
 #### vCenter VMAFD Machine ID
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Compares the VMAFD machine UUID with the UUID in the vpxd principal configured in `vpxd.cfg`. A verified mismatch fails; missing, malformed, or conflicting identity evidence reports Error.
 * **Notes:** Supports VCF 5.2, vSphere, and VCF 9.0, including the service-account naming format used by vCenter 9. Uses the existing VMware Tools/root path and reports both compared UUIDs. Does not modify identities or establish that the directory is otherwise healthy.
 * **Blocks upgrade?** No
@@ -2027,7 +2280,7 @@ This read-only precheck does not deploy a recovery appliance, start a restore, o
 
 #### vCenter VMDir Health State
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Reads the local directory state using `vdcadmintool` option 6. Normal passes; recognized abnormal states fail. Missing, duplicated or unrecognized state evidence reports Error.
 * **Blocks upgrade?** No
 * **Informational only check?** No
@@ -2044,7 +2297,7 @@ This read-only precheck does not deploy a recovery appliance, start a restore, o
 
 #### vSphere Lifecycle Manager (vLCM) Enablement
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Checks each cluster to see if it's managed by vLCM baselines (VUM) or vLCM Images. vLCM Image management is required to complete an upgrade to ESX 9.0 or later.
 * **VCF 9 and vSphere:** Every environment mode runs the same read-only per-cluster check on each owning vCenter. Clusters with no hosts are not shown. A cluster still managed by baselines (VUM) reports **Warning**, including ESX 8 clusters managed by a VCF 9 environment. Clusters on vLCM images pass. No depot or lifecycle setting is read or changed.
 * **Blocks upgrade?** No
@@ -2098,7 +2351,7 @@ This read-only precheck does not deploy a recovery appliance, start a restore, o
 
 #### vSphere Supervisor Health
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 
 With a VCF destination selected, review the saved precheck for its recorded Supervisor version. Confirm the intended Supervisor version and run its upgrade precheck for etcd, workload clusters, installed Supervisor Services, and NSX networking. [Resolve Supervisor upgrade precheck findings](https://knowledge.broadcom.com/external/article/371838) · [Run Supervisor diagnostics](https://knowledge.broadcom.com/external/article/402184)
 
@@ -2143,14 +2396,14 @@ With a VCF destination selected, review the saved precheck for its recorded Supe
 
 #### NSX Compute Manager Registration Status
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Verifies that every vCenter registered as an NSX Manager compute manager remains registered and connected, flagging any that have lost registration or connectivity.
 * **Blocks upgrade?** No
 * **Informational only check?** No
 
 #### NSX Edge Cluster Failover Readiness
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Verifies that every Edge cluster is healthy with at least two UP Edge nodes, and that every Tier-0 and Tier-1 gateway with service routers has an ACTIVE service router and, when active-standby, a STANDBY failover target. Single-node clusters and gateways warn.
 * **Blocks upgrade?** No
 * **Informational only check?** No
@@ -2212,17 +2465,18 @@ With a VCF destination selected, review the saved precheck for its recorded Supe
 
 #### NSX Manager Backup History
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Evaluates backup configuration and cluster, node, and inventory backup history in one check. Each type fails when its latest attempt failed, no backup exists, or its last success is older than 48 hours; it warns between 24 and 48 hours.
 * **Blocks upgrade?** No
 * **Informational only check?** No
+* **Remediation:** If the check cannot read backup evidence, open **System > Lifecycle Management > Backup & Restore** in NSX Manager. Verify the saved configuration and job history. Restore API access and rerun before changing backup settings.
 * **Notes:** Reads configuration once and reports configuration and history findings separately. Disabled scheduling fails. A destination matching the current SDDC Manager's normalized hostname or resolved IPv4/IPv6 address warns. An unconfigured or unresolved destination fails.
 
   Destination isolation is not applicable in vSphere mode without an SDDC Manager. Restore activity is evaluated separately below. Existing selections retain the `nsxt_backup_history` ID.
 
 #### NSX Management Cluster Health
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Correlates control, management and overall cluster health with native upgrade phase and node service runtime in VCF 5.2, VCF 9.0 and vSphere modes. Reads cluster status, upgrade status summary, coordinator configuration and the paginated node inventory through the owning management NSX cluster.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
@@ -2232,7 +2486,8 @@ With a VCF destination selected, review the saved precheck for its recorded Supe
 
 #### NSX Manager Restore State
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
+* **Remediation:** If the restore state is unknown, verify it in NSX Manager. Restore API access and rerun the check. Complete or resolve a confirmed active restore before upgrading.
 * **Purpose:** Reads the NSX cluster restore status and fails for `RUNNING`, `SUSPENDED`, `SUSPENDED_BY_USER`, or `SUSPENDED_FOR_USER_ACTION`.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
@@ -2242,7 +2497,7 @@ With a VCF destination selected, review the saved precheck for its recorded Supe
 
 #### NSX Manager Certificates
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Inspects the active HTTPS leaf certificate at the cluster VIP and each NSX Manager node, with one result row per endpoint. Certificates with 30 whole days or fewer remaining fail; those above 30 whole days through the configured warning period (45 days by default) warn. An active leaf that is not yet valid fails.
 
   For a selected **9.1 upgrade destination**, the VIP certificate must contain the VIP FQDN in its DNS SAN, and each Manager node API certificate must contain that node's FQDN in its DNS SAN. CN alone does not satisfy this requirement. Separate node certificates do not need the VIP name. A certificate shared across all endpoints must contain all Manager node FQDNs and the VIP FQDN in SAN. Matching is literal and ignores case and a terminal DNS dot; IP endpoints require IP SANs. See [Broadcom KB 443348](https://knowledge.broadcom.com/external/article/443348/workload-domain-import-into-vcf-operatio.html).
@@ -2261,7 +2516,7 @@ With a VCF destination selected, review the saved precheck for its recorded Supe
 
 #### NSX Manager Node Install/Upgrade Service
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Checks that the NSX Manager node install/upgrade service is enabled and reports a literal IPv4 or IPv6 coordinator address. DNS names are rejected without resolution. Missing or non-boolean enablement state reports Fail; a disabled service or invalid coordinator address fails.
 * **Scope:** Reads the service configuration in VCF 5.2, vSphere, and VCF 9. Coordinator reachability is outside this check.
 
@@ -2270,17 +2525,17 @@ With a VCF destination selected, review the saved precheck for its recorded Supe
 
 #### NSX Manager Active Alarms
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Reads complete OPEN and ACKNOWLEDGED alarm inventories. Native upgrade event IDs are evaluated without an age limit. Other OPEN alarms retain the configurable lookback (default 30 days), failing for CRITICAL/HIGH severity and warning for lower or unknown severity.
 * **Upgrade events:** Duplicate Manager IP, very high Manager config-disk usage and expired passwords fail. Very high Manager CPU, disk or memory usage and passwords approaching expiration warn, following the NSX QE 9.1.0 catalog. Native event severity takes precedence over general alarm severity.
-* **Evidence:** Rows preserve event ID, alarm state, severity, last-reported date, affected nodes and instance count. Collection must finish for both statuses before publishing results. Invalid alarm state or timestamp fails. API status queries are sequential, independently paginated and stop on failure; live response-size, latency, memory and timeout behavior have not been measured.
+* **Evidence:** Rows preserve event ID, alarm state, severity, last-reported date, affected nodes and instance count. The report retains alarms from validated pages and flags incomplete coverage. A confirmed failure remains a failure when a later query fails. Invalid alarm state or timestamp fails. API status queries are sequential, independently paginated and stop on failure; live response-size, latency, memory and timeout behavior have not been measured.
 * **Blocks upgrade?** No automatic blocking; review Fail findings before upgrading.
 * **Informational only check?** No
 * **Limits:** These seven event rules do not establish complete target-bundle readiness. Resolve listed events and restore unavailable evidence before rerunning this check. General NTP alarms remain visible when they match the OPEN alarm lookback.
 
 #### NSX Node Disk Space
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Checks filesystem utilization and reports available space on every NSX Manager appliance and transport node. Usage above 75% warns, except `vsantraces` above 95%; equality passes.
 * **Scope:** Reads paginated node inventories through each instance's owning NSX Manager API, then queries each unique node sequentially. Manager `/image`, `/config`, and `/tmp` mounts must each have exactly one valid measurement. Filesystem capacity values are reported from the API's kilobyte telemetry.
 * **Results:** Missing, duplicate required mounts or invalid measurements report Fail. Inventory failure stops status requests for that inventory. A failed node read retains evidence from healthy peers and the independent inventory; unavailable capacity stays unknown.
@@ -2292,7 +2547,7 @@ With a VCF destination selected, review the saved precheck for its recorded Supe
 
 #### vSAN Cluster Health
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 
 If your 9.1 upgrade crosses a major ESX version, verify that enabled File Services can evacuate its nodes. File Services affinity rules can leave a cluster on mixed ESX releases. [Resolve File Services evacuation blockers](https://knowledge.broadcom.com/external/article/430981)
 
@@ -2303,7 +2558,7 @@ If your 9.1 upgrade crosses a major ESX version, verify that enabled File Servic
   For standalone or direct calls, supply authoritative metadata through `-ClusterExpectations @{ 'vc.example.com/domain-c123' = @{ DatastoreType = 'VSAN'; ExpectedStretched = $false } }`; keys include the exact owning vCenter and cluster managed-object ID. Witness observations never establish the expected topology.
 * **Results:** Each predicate shows native IDs, observed and accepted health, timestamp and verdict. Allowed colors and warning severity vary by rule; green/info acceptance is not universal. Missing required tests, malformed or duplicate evidence, unknown applicability and incomplete collection remain visible as supplemental Error rows without changing the overall-health result. Explicitly optional missing tests and verified inapplicable rules are Skipped.
 
-  Silenced/skipped required tests are reported as Skipped and do not change the combined result. Verified native Fail and Warning findings still affect the check status; overall-health collection errors remain Error. The existing overall-health policy can remain more conservative than individual native predicates.
+  Silenced/skipped required tests are reported as Skipped and do not change the combined result. Results show clusters with overall-health warnings alongside failed clusters. Verified native Fail and Warning findings affect the check status. The overall-health policy can remain more conservative than individual native predicates. Overall-health collection failures report Error. Restore access to Skyline Health and rerun the check.
 * **Collection:** Required-test collection reuses its cluster inventory and native views per vCenter, with one summary request per applicable cluster. It requests `fetchFromCache=false` with a null VM-creation timeout. In VCF 9, aggregate health also explicitly disables VM creation while querying current results. No remediation or configuration change runs.
 
   Processes up to 128 groups and 5,000 test records per cluster; larger responses report incomplete coverage. Reported timestamps do not certify freshness. A successful empty witness inventory means no observed stretched topology. Live validation covers one lab cluster at each of two managers; other storage topologies and fleet-scale collection behavior remain unverified.
@@ -2335,7 +2590,7 @@ Movement-time ranges require explicit sustained throughput assumptions. For dire
 
 #### vSAN Disk Group Mount Status
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Verifies every vSAN disk group across all workload domains is mounted, with per-disk tier, format, and cluster-level dedup/compression/encryption detail.
 * **Blocks upgrade?** No
 * **Informational only check?** No
@@ -2346,7 +2601,7 @@ Movement-time ranges require explicit sustained throughput assumptions. For dire
 
 #### vSAN Inaccessible Objects
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Flags vSAN objects with unhealthy or policy-noncompliant status across every vCenter attached to SDDC Manager, correlates each with the cluster's resync backlog, and points to the affected cluster and a KB for remediation.
 * **Blocks upgrade?** No
 * **Informational only check?** No
@@ -2364,7 +2619,7 @@ Movement-time ranges require explicit sustained throughput assumptions. For dire
   * Hosts with both VMware PVSCSI and vmxnet3 adapters are skipped with the reason “nested lab environment.” Other hosts in a mixed environment are still assessed.
   * Only hardware currently in use by vSAN can fail this check. A storage controller, NIC, or drive not currently backing vSAN is still shown in the report (in a collapsed "All Components Not Used By vSAN" table) for visibility, but a compatibility or firmware issue on it never fails the check or counts towards its status.
   * A failed lookup of vSAN device usage reports an error, since the check cannot establish which hardware affects the cluster.
-  * Uses packaged HCL data. You can update it through **Data updates** without changing the vCenter HCL feed. The packaged snapshot covers ESX 8.0/8.0 Un and 9.0/9.1, so the report can distinguish devices certified only for an older release from devices with no certification data.
+  * Uses packaged HCL data. You can update it through **Data updates** without changing the vCenter HCL feed. The packaged snapshot covers ESX 8.0/8.0 Un and 9.0/9.1, so the report can distinguish devices certified only for an older release from devices with no certification data. If the local data does not cover the target ESX family, the check warns and leaves compatibility unverified.
   * Collects up to 10 hosts per vCenter concurrently by default, adjustable up to 50 via the `Host scan parallelism` Advanced Setting in the web UI (or `-MaxConcurrentHosts` on `Test-VcfVsanHclCompliance` directly), to keep large-fleet scans fast, since each host's storage controller/NIC/drive collection is an independent esxcli round trip. A workload domain with fewer hosts than the configured value simply runs all of them concurrently, with no error. The sub-progress line during a run (e.g. "Scanning N/Total hosts") still counts accurately with concurrent collection, but names whichever host most recently finished rather than advancing host-by-host in order. The setting is shared by all ESX checks, vSAN HCL, vSAN Disk Group Mount Status, and unassigned-host reads in Hotfix Version Alias Coverage.
 * **Per-device status meanings** (the same table appears under "Status Reference" in the report):
   * `Compatible`: certified on the Broadcom Compatibility Guide for the target ESX release.
@@ -2377,23 +2632,33 @@ Movement-time ranges require explicit sustained throughput assumptions. For dire
 
 #### vSAN Rebuild Headroom and Resync Forecast
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Estimates whether each vSAN cluster can absorb a host evacuation and how long the rebuild would take, using native full-migration evacuation plans, the live resync backlog and the cluster topology (stretched, fault domains or flat).
 * **Thresholds:** Maximum host rebuild time defaults to 12 hours and minimum planning headroom to 20% of cluster capacity. Direct PowerShell calls can override both and supply a sustained rate with `-MaximumHostRebuildHours`, `-MinimumHeadroomPercent` and `-PlanningResyncMiBPerSecond`.
 * **Forecast:** Forecasts are estimates. The rate is a supplied value, else the rate implied by the live resync ETA, else a built-in planning default per architecture that is halved for stretched clusters and capped by any vSAN resync throttle. Headroom subtracts the evacuated data and the live backlog from free capacity and is a conservative planning figure; only a native extra-space requirement is authoritative.
-* **Results:** A native extra-space requirement, an unsuccessful evacuation plan, insufficient headroom or unreadable evidence fails. A forecast above the limit, or any active or suspended resync, warns. Clusters without vSAN are skipped. Hosts already in maintenance mode skip the evacuation simulation and report Warning, with headroom and forecast marked as not assessed.
-* **Reading results:** Expand cluster and host groups for planning evidence. Cluster headers show status counts, and each host has a status badge. Cluster collection failures appear separately from host counts.
+* **Results:** A native extra-space requirement, an unsuccessful evacuation plan, insufficient headroom, or missing or invalid evidence fails. If reported extra space is invalid, run the vSAN Data Migration Pre-check with **Full Data Migration** for the affected host. A forecast above the limit, or any active or suspended resync, warns. Clusters without vSAN are skipped. Hosts already in maintenance mode skip the evacuation simulation and report Warning, with headroom and forecast marked as not assessed.
+* **Rolling upgrade:** Verify that vSAN has no active resync before starting the cluster upgrade. After each upgraded host exits maintenance mode, wait for resync to finish before putting the next host into maintenance mode. In vCenter, open the cluster and select **Monitor > vSAN > Resyncing Objects**. Resolve suspended resync. [vSAN upgrade best practices (KB 326927)](https://knowledge.broadcom.com/external/article/326927)
+* **Evacuation capacity:** If VCF Upgrade PreCheck could not verify full evacuation capacity, run the native vSAN Data Migration Pre-check with **Full Data Migration** selected for the affected host. Resolve confirmed capacity or headroom shortages before maintenance.
+* **Reading results:** Expand cluster and host groups for planning evidence. The check uses host inventory IDs to match fault domains. If a later evacuation plan fails, the report keeps completed host findings and shows incomplete coverage under cluster evidence.
+* **Blocks upgrade?** No
+* **Informational only check?** No
+
+#### vSAN Service Authentication
+
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
+* **Purpose:** Reads one vSAN-enabled cluster configuration per vCenter. If the vSAN API keeps rejecting authentication after reconnecting, the check reports a failure for that vCenter.
+* **Lockout evidence:** If appliance guest access is available, the check looks for a recent `vsansvc` lockout in `vsanvcmgmtd.log`. For a confirmed lockout on vSAN 9.0.x or 9.1.x, see [Broadcom KB 459439](https://knowledge.broadcom.com/external/article/459439/notauthenticated-error-occurs-during-vsa.html).
 * **Blocks upgrade?** No
 * **Informational only check?** No
 
 #### vSAN Witness Host Version
 
-* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0
+* **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Compares current witness and data-host ESX builds in stretched and two-node vSAN configurations, including VCF 9. Uses exact cluster and host inventory IDs within the owning vCenter, so duplicate names cannot mix cluster membership. Missing witness assignments warn; verified mismatches fail under the existing nonblocking build-parity policy. This is a current-build comparison, not selected-target certification.
 * **Blocks upgrade?** No
 * **Informational only check?** No
 * **Notes:**
-  * Skipped requires complete cluster/configuration inventory with explicit Boolean states confirming no stretched/two-node configuration. Missing, malformed, conflicting or duplicate topology, identities or builds report Error; disconnected host builds are not accepted as current evidence.
+  * An explicitly non-stretched cluster is skipped. If vCenter reports a stretched cluster without a witness, verify the witness assignment in the owning vCenter and rerun the check. Missing or invalid build, inventory, or topology evidence fails verification.
   * All witness, data-host and topology rows are retained. A known mismatch remains Fail alongside collection Errors.
   * Uses bulk vCenter inventories; there are no per-host collection calls requiring the ESX worker pool.
   * Review [KB 438341](https://knowledge.broadcom.com/external/article/438341/esx-host-compliance-fails-adding-host-to.html) for VCF 9 witness/data-host version and build guidance. The check does not determine upgrade sequencing or target compatibility. Positive stretched/two-node topology remains fixture-tested until a matching live environment is available.

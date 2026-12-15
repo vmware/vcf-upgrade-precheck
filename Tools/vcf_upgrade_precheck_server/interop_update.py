@@ -30,7 +30,7 @@ stable latest.json. The installed bundle lives in Config/InteropData/current wit
 bundle in Config/InteropData/previous, which the PowerShell loader prefers over the shipped data.
 Probe, download and revoke handling make network calls and are opt-in: callers must check the
 VsanHclAutoCheckForUpdates setting first. Side-load makes no network call and does not depend on it.
-Mirrors InternalTools/Build/VcfUpgradePrecheckInteropBundle.ps1 (Test-VcfUpgradePrecheckInteropBundle)."""
+The client validates the archive and applies its local data contract to recognized files."""
 
 import hashlib
 import http.client
@@ -50,11 +50,12 @@ from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 
 from vcf_upgrade_precheck_server.interop_contract import bundle_content_problems, load_interop_contract
+from vcf_upgrade_precheck_server.workspace_lock import exclusive_file_lock
 
 logger = logging.getLogger("VcfUpgradePrecheck-Server")
 
-INTEROP_DEFAULT_BASE_URL = "https://raw.githubusercontent.com/vmware/vcf-upgrade-precheck/main/updates/"
-INTEROP_UPDATES_PAGE_URL = "https://github.com/vmware/vcf-upgrade-precheck/tree/main/updates"
+INTEROP_DEFAULT_BASE_URL = "https://raw.githubusercontent.com/vmware/vcf-upgrade-precheck/main/updates/interop/"
+INTEROP_UPDATES_PAGE_URL = "https://github.com/vmware/vcf-upgrade-precheck/tree/main/updates/interop"
 INTEROP_BASE_URL_ENV = "VCF_UPGRADE_PRECHECK_UPDATE_BASE_URL"
 INTEROP_TOKEN_ENV = "VCF_UPGRADE_PRECHECK_UPDATE_TOKEN"
 INTEROP_SUPPORTED_SCHEMA = 1
@@ -72,7 +73,10 @@ _BUNDLE_VERSION_PATTERN = re.compile(r"^\d{4}\.\d{2}\.\d{2}-\d{6}$")
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 _state_lock = threading.Lock()
+_bundle_lock = threading.RLock()
 _update_state = {
+    "stateRevision": 0,
+    "installedRevision": uuid.uuid4().hex,
     "status": "notChecked",
     "remoteVersion": None,
     "channelPublishedAt": None,
@@ -87,6 +91,10 @@ _update_state = {
 
 class BundleError(Exception):
     """A bundle, channel document or download that must not be installed."""
+
+
+class BundleChangedError(BundleError):
+    """The current bundle changed before a requested revert could run."""
 
 
 class _SameHostRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -111,12 +119,22 @@ def _interop_root(base_directory: Path) -> Path:
 def _set_update_state(**fields):
     with _state_lock:
         _update_state.update(fields)
+        _update_state["stateRevision"] += 1
         return dict(_update_state)
 
 
 def get_interop_update_state():
     with _state_lock:
         return dict(_update_state)
+
+def interop_read_transaction():
+    """Keep the installed paths stable for a server-side snapshot read."""
+    return _bundle_lock
+
+
+def interop_status_snapshot(base_directory: Path) -> dict:
+    with _bundle_lock:
+        return {**get_interop_update_state(), "installedVersion": installed_version(base_directory)}
 
 
 def _version_tuple(version: str):
@@ -313,7 +331,7 @@ def _interop_contract():
 
 
 def _check_contract(contents):
-    problems = bundle_content_problems(contents, _interop_contract())
+    problems = bundle_content_problems(contents, _interop_contract(), allow_unknown_files=True)
     if problems:
         shown = "; ".join(problems[:3])
         extra = f" (and {len(problems) - 3} more)" if len(problems) > 3 else ""
@@ -375,7 +393,8 @@ def validate_installed_directory(directory: Path):
 
 def installed_version(base_directory: Path):
     """Version of the bundle in Config/InteropData/current, or None when absent or unreadable."""
-    manifest = _read_json_file(_interop_root(base_directory) / "current" / "manifest.json")
+    with _bundle_lock:
+        manifest = _read_json_file(_interop_root(base_directory) / "current" / "manifest.json")
     version = manifest.get("version") if isinstance(manifest, dict) else None
     return version if isinstance(version, str) and _BUNDLE_VERSION_PATTERN.match(version) else None
 
@@ -392,6 +411,8 @@ def resolve_interop_data_file(base_directory: Path, dataset: str, file_name: str
         manifest = _read_json_file(current / "manifest.json")
         _check_manifest_fields(manifest)
         _check_installable(manifest, app_version, None, shipped_version)
+        if file_name not in _interop_contract()["datasets"].get(dataset, {}):
+            return shipped_path
         entry = next((f for f in manifest["files"] if f.get("path") == entry_name), None)
         if entry is None:
             return shipped_path
@@ -450,17 +471,24 @@ def _write_bundle_directory(directory: Path, manifest, contents):
 
 def _swap_in(root: Path, staging: Path):
     current, previous = root / "current", root / "previous"
-    if previous.exists():
-        shutil.rmtree(previous)
+    saved_previous = root / f"previous-{uuid.uuid4().hex}"
     had_current = current.exists()
-    if had_current:
-        os.replace(current, previous)
+    if previous.exists():
+        os.replace(previous, saved_previous)
     try:
-        os.replace(staging, current)
-    except OSError:
         if had_current:
-            os.replace(previous, current)
+            os.replace(current, previous)
+        try:
+            os.replace(staging, current)
+        except OSError:
+            if had_current:
+                os.replace(previous, current)
+            raise
+    except OSError:
+        if saved_previous.exists() and not previous.exists():
+            os.replace(saved_previous, previous)
         raise
+    shutil.rmtree(saved_previous, ignore_errors=True)
 
 
 def install_bundle_zip(base_directory: Path, zip_path: Path, app_version: str, shipped_version=None, expected_sha256=None, rejected_check=True):
@@ -468,16 +496,18 @@ def install_bundle_zip(base_directory: Path, zip_path: Path, app_version: str, s
     previous. Returns the installed version; raises BundleError and leaves existing data untouched
     on any failure."""
     manifest, contents = validate_bundle_zip(zip_path, expected_sha256)
-    if rejected_check and manifest["version"] in _rejected_versions(base_directory):
-        raise BundleError("This bundle version was reverted or revoked and will not be installed again.")
-    _check_installable(manifest, app_version, installed_version(base_directory), shipped_version)
     root = _interop_root(base_directory)
     root.mkdir(parents=True, exist_ok=True)
     staging = root / f"staging-{uuid.uuid4().hex}"
     try:
         _write_bundle_directory(staging, manifest, contents)
         validate_installed_directory(staging)
-        _swap_in(root, staging)
+        with _bundle_lock, exclusive_file_lock(root / "current.lock", timeout=15):
+            if rejected_check and manifest["version"] in _rejected_versions(base_directory):
+                raise BundleError("This bundle version was reverted or revoked and will not be installed again.")
+            _check_installable(manifest, app_version, installed_version(base_directory), shipped_version)
+            _swap_in(root, staging)
+            _set_update_state(installedVersion=manifest["version"], installedRevision=uuid.uuid4().hex)
     except OSError as exc:
         raise BundleError("The bundle could not be saved; the existing data was not changed.") from exc
     finally:
@@ -493,10 +523,28 @@ def _remove_current(root: Path):
         shutil.rmtree(trash, ignore_errors=True)
 
 
-def revert_to_previous(base_directory: Path, revoked_versions=()):
+def revert_to_previous(
+    base_directory: Path, revoked_versions=(), *, expected_version: str | None = None, expected_revision: str | None = None
+):
     """Make previous the current bundle and block the version that was replaced from reinstalling.
     Falls back to the shipped data when previous is absent, invalid or revoked. Returns the
     version now in use, or None for shipped data."""
+    with _bundle_lock, exclusive_file_lock(_interop_root(base_directory) / "current.lock", timeout=15):
+        installed = installed_version(base_directory)
+        state = get_interop_update_state()
+        if (expected_version is not None and installed != expected_version) or (
+            expected_revision is not None and state.get("installedRevision") != expected_revision
+        ):
+            raise BundleChangedError("The installed interoperability data changed. Review the current version before reverting.")
+        restored = _revert_locked(base_directory, revoked_versions)
+        fields = {"installedVersion": restored, "installedRevision": uuid.uuid4().hex}
+        if installed and state["remoteVersion"] == installed:
+            fields.update(status="reverted", detail=None)
+        _set_update_state(**fields)
+        return restored
+
+
+def _revert_locked(base_directory: Path, revoked_versions):
     root = _interop_root(base_directory)
     _reject_version(base_directory, installed_version(base_directory))
     _remove_current(root)
@@ -518,6 +566,17 @@ def revert_to_previous(base_directory: Path, revoked_versions=()):
 def repair_installed_bundle(base_directory: Path, revoked_versions=()):
     """Auto-rollback: when current fails validation or is revoked, revert to previous, then to the
     shipped data. Returns True when a rollback happened."""
+    root = _interop_root(base_directory)
+    if not root.is_dir():
+        return False
+    with _bundle_lock, exclusive_file_lock(root / "current.lock", timeout=15):
+        repaired = _repair_locked(base_directory, revoked_versions)
+        if repaired:
+            _set_update_state(installedVersion=installed_version(base_directory), installedRevision=uuid.uuid4().hex)
+        return repaired
+
+
+def _repair_locked(base_directory: Path, revoked_versions):
     current = _interop_root(base_directory) / "current"
     if not current.exists():
         return False
@@ -529,7 +588,7 @@ def repair_installed_bundle(base_directory: Path, revoked_versions=()):
     if problem is None:
         return False
     logger.warning("Installed interop bundle rolled back: %s", problem)
-    revert_to_previous(base_directory, revoked_versions)
+    _revert_locked(base_directory, revoked_versions)
     return True
 
 
@@ -589,14 +648,19 @@ def check_and_update_interop_data(base_directory: Path, app_version: str, shippe
     installed = installed_version(base_directory)
     state = _install_if_newer(base_directory, base_url, token, latest, revoked, installed, shipped_version, app_version, apply)
     published_at = latest.get("publishedAt")
-    return {
-        **_set_update_state(
-            installedVersion=installed_version(base_directory),
-            channelPublishedAt=published_at if isinstance(published_at, str) else None,
-            **common, **state,
-        ),
-        "etag": new_etag,
-    }
+    with _bundle_lock:
+        current = installed_version(base_directory)
+        remote = state.get("remoteVersion")
+        if remote and current != installed and state["status"] != "error":
+            if remote <= max(filter(None, (current, shipped_version, "")), default=""):
+                state["status"] = "updated" if current == remote and state["status"] == "updated" else "upToDate"
+            else:
+                state["status"] = "reverted" if remote in _rejected_versions(base_directory) else "updateAvailable"
+        return {
+            **_set_update_state(installedVersion=current, channelPublishedAt=published_at if isinstance(published_at, str) else None,
+                                **common, **state),
+            "etag": new_etag,
+        }
 
 
 def _install_if_newer(base_directory, base_url, token, latest, revoked, installed, shipped_version, app_version, apply):
@@ -617,9 +681,11 @@ def _install_if_newer(base_directory, base_url, token, latest, revoked, installe
         staging_zip.parent.mkdir(parents=True, exist_ok=True)
         try:
             _download_bundle(zip_url, token, staging_zip, bundle["sizeBytes"])
-            install_bundle_zip(base_directory, staging_zip, app_version, shipped_version, bundle["sha256"], rejected_check=False)
-            if was_reverted:
-                _clear_rejection(base_directory, remote)
+            with _bundle_lock:
+                install_bundle_zip(base_directory, staging_zip, app_version, shipped_version, bundle["sha256"],
+                                   rejected_check=not was_reverted)
+                if was_reverted:
+                    _clear_rejection(base_directory, remote)
         finally:
             staging_zip.unlink(missing_ok=True)
     except BundleError as exc:
@@ -661,5 +727,4 @@ def side_load_interop_bundle(
         return False, "The file could not be saved; the existing data was not changed."
     finally:
         temporary.unlink(missing_ok=True)
-    _set_update_state(installedVersion=version)
     return True, f"Interop data loaded from the bundle dated {version}."

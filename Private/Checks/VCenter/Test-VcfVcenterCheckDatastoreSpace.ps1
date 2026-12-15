@@ -48,21 +48,18 @@ function ConvertFrom-VcfUpgradePrecheckDatastoreCapacityProperty {
         [Parameter(Mandatory = $true)] [PSObject]$Record
     )
 
-    if (@($Record.MissingSet).Count -gt 0 -and $null -ne $Record.MissingSet) {
-        throw [IO.InvalidDataException]::new('Datastore capacity properties could not be read completely. Verify datastore inventory permissions.')
-    }
     if ($Record.Obj.Type -cne 'Datastore' -or [String]::IsNullOrWhiteSpace([String]$Record.Obj.Value)) {
         throw [IO.InvalidDataException]::new('Datastore identity is missing or invalid in the capacity inventory page.')
     }
-    $properties = @{}
-    foreach ($property in $Record.PropSet) { $properties[$property.Name] = $property.Val }
+    $evidence = Get-VcfUpgradePrecheckInventoryPropertyEvidence -Record $Record
+    $properties = $evidence.Properties
     $capacity = $properties['summary.capacity']
     $freeSpace = $properties['summary.freeSpace']
     if ($null -ne $capacity -and $capacity -isnot [Bool]) { $capacity = [Double]$capacity / 1GB }
     if ($null -ne $freeSpace -and $freeSpace -isnot [Bool]) { $freeSpace = [Double]$freeSpace / 1GB }
     return [PSCustomObject]@{
         Id = "Datastore-$($Record.Obj.Value)"; Name = $properties['name']; Type = $properties['summary.type']
-        CapacityGB = $capacity; FreeSpaceGB = $freeSpace
+        CapacityGB = $capacity; FreeSpaceGB = $freeSpace; MissingPaths = $evidence.MissingPaths
         ExtensionData = [PSCustomObject]@{ Summary = [PSCustomObject]@{
             Accessible = $properties['summary.accessible']; MaintenanceMode = $properties['summary.maintenanceMode']
         } }
@@ -113,6 +110,8 @@ function Get-VcfUpgradePrecheckDatastoreCapacityInventory {
         .DESCRIPTION
         Reads only datastore identity and capacity fields. Uses one private collector and container
         view per vCenter and releases both on success, failure, or downstream cancellation.
+        .PARAMETER Coverage
+        Receives PageError if a continuation fails or returns malformed evidence.
         .PARAMETER PageSize
         Maximum datastore records requested per response. Requests are sequential.
         .PARAMETER Server
@@ -121,11 +120,13 @@ function Get-VcfUpgradePrecheckDatastoreCapacityInventory {
         Get-VcfUpgradePrecheckDatastoreCapacityInventory -Server 'vc.example.com' -PageSize 100
         .NOTES
         Page size bounds object count, not response bytes or vCenter request latency.
+        An absent initial result is accepted only after the container view confirms there are no visible datastores.
     #>
 
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     Param (
+        [Parameter()] [AllowNull()] [Hashtable]$Coverage,
         [Parameter()] [ValidateRange(1, 1000)] [Int]$PageSize = 100,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Server
     )
@@ -133,6 +134,8 @@ function Get-VcfUpgradePrecheckDatastoreCapacityInventory {
     $collector = $null
     $container = $null
     $token = ''
+    $pageCoverage = $null
+    $seenToken = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
     try {
         $service = Get-View -Id ServiceInstance -Server $Server -Property Content.PropertyCollector, Content.ViewManager, Content.RootFolder -ErrorAction Stop
         $sharedCollector = Get-View -Id $service.Content.PropertyCollector -Server $Server -ErrorAction Stop
@@ -157,14 +160,21 @@ function Get-VcfUpgradePrecheckDatastoreCapacityInventory {
         $options = [VMware.Vim.RetrieveOptions]::new()
         $options.MaxObjects = $PageSize
         $page = $collector.RetrievePropertiesEx(@($filter), $options)
-        while ($true) {
-            if ($null -eq $page) { throw [System.InvalidOperationException]::new('Datastore capacity inventory returned no retrieval result.') }
+        if ($null -eq $page -or ($null -eq $page.Objects -and [String]::IsNullOrEmpty($page.Token))) {
+            if (-not (Test-VcfUpgradePrecheckEmptyInventoryView -Collector $collector -Container $container)) {
+                throw [System.InvalidOperationException]::new('Datastore capacity inventory returned no retrieval result, and the datastore view did not confirm an empty inventory.')
+            }
+            return
+        }
+        while ($null -ne $page) {
+            if ($page.Token -is [String] -and $page.Token) { $token = $page.Token }
+            if (-not (Test-VcfUpgradePrecheckInventoryPage -Page $page -PageSize $PageSize -Coverage $pageCoverage -SeenToken $seenToken)) { break }
             $token = [String]$page.Token
-            if (@($page.Objects).Count -gt $PageSize) { throw [IO.InvalidDataException]::new('Datastore inventory exceeded the requested page size.') }
             foreach ($record in $page.Objects) { ConvertFrom-VcfUpgradePrecheckDatastoreCapacityProperty -Record $record }
             $page = $null
             if ([String]::IsNullOrEmpty($token)) { break }
-            $page = $collector.ContinueRetrievePropertiesEx($token)
+            $pageCoverage = $Coverage
+            $page = Get-VcfUpgradePrecheckNextInventoryPage -Collector $collector -Coverage $Coverage -Token $token
         }
     } finally {
         Close-VcfUpgradePrecheckDatastoreCapacityInventory -Collector $collector -Container $container -Token $token
@@ -236,6 +246,11 @@ function ConvertTo-VcfUpgradePrecheckDatastoreCapacityRow {
             }
         }
     }
+    if ($Datastore.MissingPaths) {
+        $row.Status = 'Fail'
+        if ([String]::IsNullOrWhiteSpace($row.Datastore)) { $row.Datastore = $Datastore.Id }
+        $notes.Add("Could not read datastore properties: $($Datastore.MissingPaths -join ', '). Verify vCenter inventory permissions")
+    }
     $row.Detail = $notes -join '; '
     return $row
 }
@@ -296,9 +311,10 @@ function Test-VcfVcenterCheckDatastoreSpace {
 
     $results = @(Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'vcenter_check_datastore_space' -Area vCenter -DisplayName $DisplayName -Body {
         param($Context, $VCenterFqdn)
-        $datastores = @(Get-VcfUpgradePrecheckDatastoreCapacityInventory -Server $VCenterFqdn)
+        $coverage = @{}
+        $datastores = @(Get-VcfUpgradePrecheckDatastoreCapacityInventory -Server $VCenterFqdn -Coverage $coverage)
 
-        if ($datastores.Count -eq 0) {
+        if ($datastores.Count -eq 0 -and -not $coverage.PageError) {
             return [PSCustomObject]@{ Status = 'Error'; Detail = "Datastore capacity could not be verified: vCenter '$VCenterFqdn' returned no visible datastores. Verify the scan account's datastore inventory permissions and vCenter session, then rerun this check. No free-space or accessibility verdict was established."; Rows = @() }
         }
 
@@ -310,6 +326,7 @@ function Test-VcfVcenterCheckDatastoreSpace {
                 if ($entry.Name -cne $first.Name -or $entry.Type -cne $first.Type -or
                     -not [Object]::Equals($entry.CapacityGB, $first.CapacityGB) -or
                     -not [Object]::Equals($entry.FreeSpaceGB, $first.FreeSpaceGB) -or
+                    ($entry.MissingPaths -join ',') -cne ($first.MissingPaths -join ',') -or
                     -not [Object]::Equals($entry.ExtensionData.Summary.Accessible, $first.ExtensionData.Summary.Accessible) -or
                     -not [Object]::Equals($entry.ExtensionData.Summary.MaintenanceMode, $first.ExtensionData.Summary.MaintenanceMode)) { $conflict = $true }
             }
@@ -321,6 +338,10 @@ function Test-VcfVcenterCheckDatastoreSpace {
             $row
         } | Sort-Object -Property Datastore)
         $attention = @($rows | Where-Object Status -ne 'Pass')
+        if ($coverage.PageError) {
+            $detail = "Datastore inventory was incomplete after a page request failed. $($coverage.PageError) Findings for the $($rows.Count) collected datastore(s) are shown."
+            return [PSCustomObject]@{ Status = 'Error'; Detail = $detail; Rows = $rows }
+        }
         if ($attention.Count -gt 0) {
             $status = 'Warning'
             if (@($attention | Where-Object Status -eq 'Fail').Count -gt 0) { $status = 'Fail' }

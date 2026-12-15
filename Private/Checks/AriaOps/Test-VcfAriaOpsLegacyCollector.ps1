@@ -72,18 +72,31 @@ function Test-VcfAriaOpsLegacyCollector {
         }
         $proxies = $response.cloudproxies
         $keys = @(if ($proxies -is [System.Collections.IDictionary]) { $proxies.Keys } else { $proxies.PSObject.Properties.Name })
+        $verifyRoleAction = 'Verify the role of this collector in the source Operations inventory. Restore access to the collector role data, then rerun the check.'
         foreach ($key in $keys) {
             $proxy = if ($proxies -is [System.Collections.IDictionary]) { $proxies[$key] } else { $proxies.PSObject.Properties[$key].Value }
-            $role = [String]$proxy.role
-            $status = switch ($role) { 'REMOTE_COLLECTOR' { 'Fail' } '' { 'Fail' } default { 'Pass' } }
-            if (-not $role) { $role = 'Unverified' }
-            [PSCustomObject]@{ Collector = $key; Role = $role; Status = $status }
+            $role = ''
+            if ($proxy.role -is [String]) { $role = $proxy.role.Trim() }
+            $status = 'Pass'
+            $action = ''
+            if ($role -in @('', 'UNKNOWN', 'UNVERIFIED')) {
+                $role = 'Unverified'
+                $status = 'Fail'
+                $action = $verifyRoleAction
+            } elseif ($role -eq 'REMOTE_COLLECTOR') {
+                $status = 'Fail'
+                $action = 'Move the adapters from this collector to supported Cloud Proxies. Verify that collection resumes, then remove this collector.'
+            }
+            [PSCustomObject]@{ Collector = $key; Role = $role; Status = $status; Action = $action }
         }
     } -Evaluate {
         Param ($Target, $QueryResult, $ResultParameters)
         $rows = @($QueryResult | Where-Object { $null -ne $_ })
         $status = 'Pass'
         if ('Fail' -in $rows.Status) { $status = 'Fail' }
+        if ('Unverified' -in $rows.Role -and 'REMOTE_COLLECTOR' -notin $rows.Role) {
+            $ResultParameters.Remediation = "Verify the roles of the flagged collectors on $($Target.Fqdn), then rerun the check."
+        }
         New-VcfUpgradePrecheckResult @ResultParameters -Rows $rows -Status $status `
             -Detail 'Checked CASA collector roles for the 9.0 installer restriction. A legacy Remote Collector or an unverified role requires review.' -CompletedAt (Get-Date)
     }

@@ -421,30 +421,85 @@ function Get-VcfUpgradePrecheckEsxCredentialHostResult {
 
     $hostObject = $WorkItem.VMHost
     $outcome = [PSCustomObject]@{ Status = 'Fail'; Authentication = 'Unknown'; Detail = 'Host or stored root credential is unavailable; no login was attempted.'; SessionClosed = $null }
-    $unavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -VMHost $hostObject -DirectHostRequest
+    $unavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -Server ([String]$WorkItem.VCenterFqdn) -VMHost $hostObject -DirectHostRequest
     if ($WorkItem.Duplicate) {
         $outcome.Status = 'Skipped'
         $outcome.Detail = 'Duplicate host inventory identity; no additional login was attempted.'
-    } elseif ($unavailableReason -or -not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -VMHost $hostObject)) {
+    } elseif ($unavailableReason -or -not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server ([String]$WorkItem.VCenterFqdn) -VMHost $hostObject)) {
         $outcome.Status = 'Skipped'
-        $outcome.Detail = Get-VcfUpgradePrecheckHostNotAssessedDetail -Context $Context -VMHost $hostObject
+        $outcome.Detail = Get-VcfUpgradePrecheckHostNotAssessedDetail -Context $Context -Server ([String]$WorkItem.VCenterFqdn) -VMHost $hostObject
         if ($unavailableReason) { $outcome.Detail = $unavailableReason }
+    } elseif ($WorkItem.PSObject.Properties['IdentityIssue'] -and $WorkItem.IdentityIssue) {
+        $outcome.Detail = $WorkItem.IdentityIssue
     } elseif ($WorkItem.Credential -isnot [PSCredential]) {
         $outcome.Detail = 'No stored root credential was found for this host; no login was attempted.'
     } else {
         $outcome = Test-VcfUpgradePrecheckEsxRootAuthentication -Context $Context -Credential $WorkItem.Credential -Server $hostObject.Name
     }
     return [PSCustomObject]@{ Index = $WorkItem.Index; Rows = @([PSCustomObject]@{
-        Host = [String]$hostObject.Name; Cluster = [String]$hostObject.Parent.Name; Account = 'root'
+        Host = [String]$hostObject.Name; HostId = (Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $hostObject).HostId; Cluster = [String]$hostObject.Parent.Name; Account = 'root'
         Status = $outcome.Status; Authentication = $outcome.Authentication; SessionClosed = $outcome.SessionClosed; Detail = $outcome.Detail
     }) }
+}
+function Get-VcfUpgradePrecheckEsxCredentialHostInventory {
+    <#
+        .SYNOPSIS
+        Resolves selected inventory identities before binding name-keyed stored credentials.
+        .PARAMETER Context
+        Current manager and its vCenter connections.
+        .PARAMETER Server
+        Selected managed vCenter endpoints.
+        .OUTPUTS
+        [PSCustomObject] Per-vCenter inventory and coverage, with ambiguous names and IDs.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckEsxCredentialHostInventory -Context $context -Server $servers
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Context,
+        [Parameter(Mandatory)] [String[]]$Server
+    )
+
+    $hostIdsByName = @{}
+    $hostNamesById = @{}
+    $ambiguousNames = @{}
+    $ambiguousIds = @{}
+    $complete = $true
+    $domains = foreach ($endpoint in $Server) {
+        $domain = [PSCustomObject]@{ Server = $endpoint; Hosts = @(); ConnectionFailure = $null }
+        try {
+            try { Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $endpoint }
+            catch { $domain.ConnectionFailure = $_.Exception.Message; throw }
+            $hosts = @(Get-VcfUpgradePrecheckVMHostInventory -Server $endpoint)
+            $domain.Hosts = @(foreach ($vmHost in $hosts) {
+                $name = ([String]$vmHost.Name).TrimEnd('.')
+                $key = Get-VcfUpgradePrecheckHostInventoryKey -Server $endpoint -VMHost $vmHost
+                if ([String]::IsNullOrWhiteSpace($name)) {
+                    $complete = $false
+                } else {
+                    if (-not $key -or ($hostIdsByName.ContainsKey($name) -and $hostIdsByName[$name] -ne $key)) { $ambiguousNames[$name] = $true }
+                    $hostIdsByName[$name] = $key
+                }
+                if ($key) {
+                    if ($hostNamesById.ContainsKey($key) -and $hostNamesById[$key] -ne $name) { $ambiguousIds[$key] = $true }
+                    $hostNamesById[$key] = $name
+                }
+                [PSCustomObject]@{ VMHost = $vmHost; Name = $name; Key = $key }
+            })
+        } catch { $complete = $false }
+        if ($domain.Hosts.Count -eq 0) { $complete = $false }
+        $domain
+    }
+    return [PSCustomObject]@{ Domains = @($domains); Complete = $complete; AmbiguousNames = $ambiguousNames; AmbiguousIds = $ambiguousIds }
 }
 function Invoke-VcfUpgradePrecheckEsxRootHostCheck {
     <#
         .SYNOPSIS
         Validates stored ESX root credentials by direct host API authentication.
         .DESCRIPTION
-        Filters selected domains, resolves credentials using each manager's explicit SDK
+        Verifies host names across selected domain inventories, resolves credentials using the manager's explicit SDK
         connection, then runs one login per host with shared host concurrency. Known failures
         retain precedence over unavailable evidence. This does not validate service accounts.
         .PARAMETER Context
@@ -469,31 +524,42 @@ function Invoke-VcfUpgradePrecheckEsxRootHostCheck {
 
     $startedAt = Get-Date
     $id = 'esx_stored_credential_validity'
-    $detail = 'SDDC Manager needs each host''s root password to upgrade it. This check logs in to every host with the stored password.'
+    $detail = 'SDDC Manager needs each host''s root password to upgrade it. This check attempts one login per host with a verified credential match.'
     try {
         $servers = @(Get-VcfUpgradePrecheckExecutionVCenterFqdn -Context $Context | Where-Object { -not $Context.AriaOnlyVCenterFqdns.ContainsKey($_) })
         if (@($Context.SelectedDomains).Count -gt 0) { $servers = @($servers | Where-Object { (Get-VcfUpgradePrecheckVCenterDomainName -Context $Context -Fqdn $_) -in $Context.SelectedDomains }) }
         if ($servers.Count -eq 0) { throw [InvalidOperationException]::new('No managed domains selected.') }
     } catch { return New-VcfUpgradePrecheckResult -CheckId $id -Status Error -Detail 'No managed host scope could be established.' -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName }
+    $inventory = Get-VcfUpgradePrecheckEsxCredentialHostInventory -Context $Context -Server $servers
     $seen = @{}
     $credentials = @{}
     $credentialReadAttempted = $false
-    $outcomes = foreach ($server in $servers) {
+    $outcomes = foreach ($domain in $inventory.Domains) {
+        $server = $domain.Server
         $domainStartedAt = Get-Date
         $items = @()
         $rows = [Collections.Generic.List[Object]]::new()
-        $connectionFailure = $null
+        $connectionFailure = $domain.ConnectionFailure
         try {
-            try { Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $server } catch { $connectionFailure = $_.Exception.Message; throw }
-            $hosts = @(Get-VcfUpgradePrecheckVMHostInventory -Server $server)
-            if ($hosts.Count -eq 0) { throw [InvalidOperationException]::new('Empty host inventory.') }
+            $hosts = $domain.Hosts
+            if ($hosts.Count -eq 0) { throw [InvalidOperationException]::new('Host inventory unavailable.') }
             $items = @(for ($index=0; $index -lt $hosts.Count; $index++) {
                 $credential = $null
-                $name = ([String]$hosts[$index].Name).TrimEnd('.')
-                $duplicate = $seen.ContainsKey($name)
-                if (-not [String]::IsNullOrWhiteSpace($name) -and -not $duplicate) {
-                    $seen[$name] = $true
-                    if (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -VMHost $hosts[$index]) {
+                $entry = $hosts[$index]
+                $name = $entry.Name
+                $key = $entry.Key
+                $identityIssue = ''
+                if (-not $key -or [String]::IsNullOrWhiteSpace($name)) {
+                    $identityIssue = 'The host inventory identity could not be verified. No login was attempted.'
+                } elseif ($inventory.AmbiguousNames.ContainsKey($name) -or $inventory.AmbiguousIds.ContainsKey($key)) {
+                    $identityIssue = 'The host name could not be matched to a unique inventory identity. No login was attempted.'
+                } elseif (-not $inventory.Complete) {
+                    $identityIssue = 'Selected host inventory is incomplete. The credential match could not be verified and no login was attempted.'
+                }
+                $duplicate = -not $identityIssue -and $seen.ContainsKey($key)
+                if (-not $identityIssue -and -not $duplicate) {
+                    $seen[$key] = $true
+                    if (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $server -VMHost $entry.VMHost) {
                         if (-not $credentialReadAttempted) {
                             $credentialReadAttempted = $true
                             try { $credentials = Get-VcfUpgradePrecheckEsxRootCredentialMap -Context $Context }
@@ -503,7 +569,7 @@ function Invoke-VcfUpgradePrecheckEsxRootHostCheck {
                         $credentials.Remove($name)
                     }
                 }
-                [PSCustomObject]@{Index=$index; VMHost=$hosts[$index]; Credential=$credential; Duplicate=$duplicate}
+                [PSCustomObject]@{Index=$index; VMHost=$entry.VMHost; VCenterFqdn=$server; Credential=$credential; Duplicate=$duplicate; IdentityIssue=$identityIssue}
             })
             $evidence = @(Invoke-VcfUpgradePrecheckPerHostParallel -Context $Context -VCenterFqdn $server -WorkItem $items -CommandName 'Get-VcfUpgradePrecheckEsxCredentialHostResult' -CommandParameters @{Context=$Context} -MaxConcurrentHosts $MaxConcurrentHosts -SkipVCenterConnection)
             $evidenceByIndex = @{}
@@ -515,16 +581,14 @@ function Invoke-VcfUpgradePrecheckEsxRootHostCheck {
             foreach ($item in $items) {
                 $hostEvidence = $evidenceByIndex[[String]$item.Index]
                 if ($hostEvidence.Count -eq 1 -and @($hostEvidence[0].Rows).Count -eq 1) { $rows.Add($hostEvidence[0].Rows[0]) }
-                else { $rows.Add([PSCustomObject]@{Host=$item.VMHost.Name;Cluster=$item.VMHost.Parent.Name;Account='root';Status='Fail';Authentication='Unknown';SessionClosed=$null;Detail='Host worker evidence is missing or duplicated.'}) }
+                else { $rows.Add([PSCustomObject]@{Host=$item.VMHost.Name;HostId=(Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $item.VMHost).HostId;Cluster=$item.VMHost.Parent.Name;Account='root';Status='Fail';Authentication='Unknown';SessionClosed=$null;Detail='Host worker evidence is missing or duplicated.'}) }
                 $item.Credential = $null
             }
         } catch {
             if ($null -eq $connectionFailure) {
-                $reported = @{}
-                foreach ($row in $rows) { $reported[[String]$row.Host] = $true }
-                foreach ($item in $items) {
-                    if ($reported.ContainsKey([String]$item.VMHost.Name)) { continue }
-                    $rows.Add([PSCustomObject]@{Host=$item.VMHost.Name;Cluster=$item.VMHost.Parent.Name;Account='root';Status='Fail';Authentication='Unknown';SessionClosed=$null;Detail='Host credential evidence could not be collected; credential validity was not assessed.'})
+                for ($index = $rows.Count; $index -lt $items.Count; $index++) {
+                    $item = $items[$index]
+                    $rows.Add([PSCustomObject]@{Host=$item.VMHost.Name;HostId=(Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $item.VMHost).HostId;Cluster=$item.VMHost.Parent.Name;Account='root';Status='Fail';Authentication='Unknown';SessionClosed=$null;Detail='Host credential evidence could not be collected; credential validity was not assessed.'})
                 }
                 if ($items.Count -eq 0) { $rows.Add([PSCustomObject]@{Host=$server;Cluster='';Account='root';Status='Fail';Authentication='Unknown';SessionClosed=$null;Detail='Host credential evidence could not be collected for this domain.'}) }
             }

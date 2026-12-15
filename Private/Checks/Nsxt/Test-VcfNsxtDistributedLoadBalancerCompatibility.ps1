@@ -60,12 +60,19 @@ function Get-VcfUpgradePrecheckNsxLoadBalancerInventory {
     $cursors = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
     $paths = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
     $page = 0
+    $expectedTotal = $null
     do {
         if (++$page -gt $MaximumPages) { throw [IO.InvalidDataException]::new('Load balancer inventory exceeded its page limit.') }
         $response = & $command @parameters
         if ($null -eq $response -or $response -is [Array] -or $null -eq $response.Results -or $response.Results -is [String] -or
             $response.Results -is [Collections.IDictionary] -or $response.Results -isnot [Collections.IEnumerable]) {
             throw [IO.InvalidDataException]::new('Load balancer inventory results are missing or malformed.')
+        }
+        if ($page -eq 1 -and $null -ne $response.ResultCount) {
+            $expectedTotal = $response.ResultCount
+            if (($expectedTotal -isnot [Int] -and $expectedTotal -isnot [Long]) -or $expectedTotal -lt 0) {
+                throw [IO.InvalidDataException]::new('Load balancer inventory result count is malformed.')
+            }
         }
         foreach ($item in $response.Results) {
             if ($null -eq $item -or $item.Path -isnot [String] -or [String]::IsNullOrWhiteSpace($item.Path) -or -not $paths.Add($item.Path)) {
@@ -75,6 +82,10 @@ function Get-VcfUpgradePrecheckNsxLoadBalancerInventory {
         }
         $cursor = $response.Cursor
         if ($null -ne $cursor -and $cursor -isnot [String]) { throw [IO.InvalidDataException]::new('Load balancer inventory cursor is malformed.') }
+        if ($null -ne $expectedTotal -and ($items.Count -gt $expectedTotal -or
+            ([String]::IsNullOrWhiteSpace($cursor) -ne ($items.Count -eq $expectedTotal)))) {
+            throw [IO.InvalidDataException]::new('Load balancer inventory did not match its declared result count.')
+        }
         if ([String]::IsNullOrWhiteSpace($cursor)) { break }
         if (-not $cursors.Add($cursor)) { throw [IO.InvalidDataException]::new('Load balancer inventory repeated a cursor.') }
         $parameters.Cursor = $cursor
@@ -110,6 +121,7 @@ function Get-VcfUpgradePrecheckNsxDlbAssessmentError {
     $knownEvidenceErrors = @(
         'Load balancer inventory exceeded its page limit.', 'Load balancer inventory results are missing or malformed.',
         'Load balancer inventory identity is missing or duplicated.', 'Load balancer inventory cursor is malformed.',
+        'Load balancer inventory result count is malformed.', 'Load balancer inventory did not match its declared result count.',
         'Load balancer inventory repeated a cursor.', 'Load balancer service type is unrecognized.',
         'Virtual server service association is malformed.', 'Service is not a verified DLB.',
         'Connectivity path is malformed.', 'Access log setting is malformed.', 'Persistence setting is malformed.',

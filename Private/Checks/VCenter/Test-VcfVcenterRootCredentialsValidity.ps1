@@ -312,8 +312,13 @@ function Resolve-VcfUpgradePrecheckUnreadableExpiryOutcome {
 
     $applianceOutcome = Get-VcfUpgradePrecheckApplianceRootPasswordOutcome -Context $Context -VCenterFqdn $VCenterFqdn -WarningThresholdDays $WarningThresholdDays -Blocking $Blocking
     $applianceRow = @($applianceOutcome.Rows)[0]
+    $verifyStoredCredential = "Verify the stored root credential for $VCenterFqdn in SDDC Manager. If it differs from the appliance credential, synchronize the stored credential through password management, then rerun the check."
     if ($applianceRow.Status -eq 'UNKNOWN') {
-        return [PSCustomObject]@{ VCenterFqdn = $VCenterFqdn; Status = 'Warning'; Detail = "$SddcFailureDetail The expiry could not be read from the vCenter appliance either, so the root password state is unverified."; Rows = $Rows; Blocking = $Blocking }
+        return [PSCustomObject]@{
+            VCenterFqdn = $VCenterFqdn; Status = 'Warning'; Blocking = $Blocking; Rows = $Rows
+            Detail = "$SddcFailureDetail The expiry could not be read from the vCenter appliance either, so the root password state is unverified."
+            Remediation = "Verify root password expiry in the vCenter appliance management interface. $verifyStoredCredential"
+        }
     }
 
     $Rows[0].Status = $applianceRow.Status
@@ -321,8 +326,11 @@ function Resolve-VcfUpgradePrecheckUnreadableExpiryOutcome {
     $status = $applianceOutcome.Status
     $detail = "Expiry read directly from the vCenter appliance. $($applianceOutcome.Detail)"
     if ($status -eq 'Pass') {
-        $status = 'Warning'
         $detail = "$detail The password meets the $WarningThresholdDays-day expiration threshold. This Warning concerns SDDC Manager credential verification."
+        return [PSCustomObject]@{
+            VCenterFqdn = $VCenterFqdn; Status = 'Warning'; Detail = "$detail $SddcFailureDetail"
+            Rows = $Rows; Blocking = $Blocking; Remediation = $verifyStoredCredential
+        }
     }
     return [PSCustomObject]@{ VCenterFqdn = $VCenterFqdn; Status = $status; Detail = "$detail $SddcFailureDetail"; Rows = $Rows; Blocking = $Blocking }
 }
@@ -362,8 +370,12 @@ function Get-VcfUpgradePrecheckManagedVcenterRootPasswordOutcome {
     )
 
     try {
-        $rootCredential = @((Invoke-VcfGetCredentials -ResourceType VCENTER -AccountType USER -ResourceName $vcenterFqdn -ErrorAction Stop).Elements) |
-            Where-Object { $_.Username -eq 'root' } | Select-Object -First 1
+        $response = Invoke-VcfGetCredentials -ResourceType VCENTER -AccountType USER -ResourceName $vcenterFqdn -ErrorAction Stop
+        $rootCredentials = @(Get-VcfUpgradePrecheckCredentialInventoryRecord -Page $response | Where-Object Username -eq 'root')
+        if ($rootCredentials.Count -gt 1) {
+            throw [IO.InvalidDataException]::new('SDDC Manager returned multiple root account credentials for this vCenter.')
+        }
+        $rootCredential = $rootCredentials | Select-Object -First 1
     } catch {
         return [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Fail'; Detail = $_.Exception.Message; Rows = @(); Blocking = $blocking }
     }
@@ -398,7 +410,12 @@ function Get-VcfUpgradePrecheckManagedVcenterRootPasswordOutcome {
         return [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Fail'; Detail = "Credential-expiration task `"$($task.Id)`" did not complete after $MaxPollAttempts poll(s)."; Rows = @(); Blocking = $blocking }
     }
 
-    $expiryElement = @($task.Elements) | Where-Object { $_.Id -eq $rootCredential.Id -or $_.Username -eq 'root' } | Select-Object -First 1
+    $expiryElements = @($task.Elements | Where-Object { $_.Id -eq $rootCredential.Id -or (-not $_.Id -and $_.Username -eq 'root') })
+    $expiryElement = $null
+    if ($status -in 'COMPLETED', 'COMPLETED_WITH_SUCCESS', 'SUCCESS', 'SUCCESSFUL' -and
+        $expiryElements.Count -eq 1 -and $task.Elements -is [Collections.IList] -and $null -notin $task.Elements) {
+        $expiryElement = $expiryElements[0]
+    }
     $expiry = $expiryElement.Expiry
     $elementUsernames = @($task.Elements | ForEach-Object { $_.Username }) -join ', '
     Write-LogMessage -Type DEBUG -Message "[$vcenterFqdn] Task '$($task.Id)' finished with status '$status' after $attempt poll(s); $(@($task.Elements).Count) element(s) returned (usernames: '$elementUsernames'); root element found: $($null -ne $expiryElement)."
@@ -421,21 +438,28 @@ function Get-VcfUpgradePrecheckManagedVcenterRootPasswordOutcome {
         'Warning Threshold'      = $WarningThresholdDays
     })
 
-    if ([String]::IsNullOrEmpty($expiry.ExpiryDate)) {
+    $expiryDate = [DateTime]::MinValue
+    $styles = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
+    $hasExpiryDate = [DateTime]::TryParse([String]$expiry.ExpiryDate, [Globalization.CultureInfo]::InvariantCulture, $styles, [Ref]$expiryDate)
+    $now = [DateTime]::UtcNow
+    $contradictoryExpiry = $hasExpiryDate -and $expiry.Status -eq 'EXPIRED' -and $expiryDate -gt $now
+    if (-not $hasExpiryDate -or $contradictoryExpiry) {
+        $rows[0].Status = 'UNKNOWN'
         $elementError = Get-VcfUpgradePrecheckPasswordExpirationElementError -Element $expiryElement
         $failDetail = 'Could not determine password expiry for the root account.'
         if ($elementError) {
             $failDetail = "SDDC Manager could not read the root password expiry: $elementError"
+        } elseif ($contradictoryExpiry) {
+            $failDetail = 'SDDC Manager reported an expired root password with a future expiry date.'
         }
         $taskDump = try { $task | ConvertTo-Json -Depth 6 -Compress } catch { "unserializable task: $($_.Exception.Message)" }
-        Write-LogMessage -Type WARNING -Message "[$vcenterFqdn] No expiry date for root in task '$($task.Id)' (status '$status', element status '$($expiry.Status)'). $failDetail"
+        Write-LogMessage -Type WARNING -Message "[$vcenterFqdn] Unverified root expiry in task '$($task.Id)' (status '$status', element status '$($expiry.Status)'). $failDetail"
         Write-LogMessage -Type DEBUG -Message "[$vcenterFqdn] Raw credential-expiration task response: $taskDump"
         return Resolve-VcfUpgradePrecheckUnreadableExpiryOutcome -Context $Context -VCenterFqdn $vcenterFqdn -SddcFailureDetail $failDetail `
             -Rows $rows -WarningThresholdDays $WarningThresholdDays -Blocking $blocking
     }
 
-    $expiryDate = [DateTime]::Parse($expiry.ExpiryDate, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal)
-    $daysUntilExpiry = [Math]::Floor(($expiryDate - [DateTime]::UtcNow).TotalDays)
+    $daysUntilExpiry = [Math]::Floor(($expiryDate - $now).TotalDays)
 
     if ($expiry.Status -eq 'EXPIRED' -or $daysUntilExpiry -lt 0) {
         $rows[0].Status = 'EXPIRED'

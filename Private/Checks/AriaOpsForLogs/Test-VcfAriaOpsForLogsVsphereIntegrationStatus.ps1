@@ -85,7 +85,8 @@ function Test-VcfAriaOpsForLogsVsphereIntegrationStatus {
 
         if ($target.ConnectError) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
-                -TargetComponent $target.Fqdn -Exception $target.ConnectError `
+                -TargetComponent $target.Fqdn -Remediation "Verify network access and the configured Logs credentials for $($target.Fqdn), then rerun the check." `
+                -Exception $target.ConnectError `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
@@ -95,6 +96,7 @@ function Test-VcfAriaOpsForLogsVsphereIntegrationStatus {
         } catch {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
+                -Remediation "Verify that the scan account can read vCenter integration status on $($target.Fqdn), then rerun the check." `
                 -Exception "Failed to query $component for vCenter Server integration status: $($_.Exception.Message)" `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue

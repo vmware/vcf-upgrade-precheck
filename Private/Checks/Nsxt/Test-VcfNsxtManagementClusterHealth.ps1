@@ -229,7 +229,7 @@ function Get-VcfNsxtClusterCorrelationRow {
         $coordinatorAddress = Get-VcfUpgradePrecheckNsxCoordinatorAddress -Configuration $config
         $rows.Add((New-VcfNsxtClusterEvidenceRow -Plane Coordinator -State Enabled -Status Pass -Node $coordinatorAddress.ToString() -UpgradePhase $phase))
         $stage = 'Node inventory'
-        $nodes = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $Server -Path '/api/v1/cluster/nodes')
+        $nodes = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $Server -Path '/api/v1/cluster/nodes' -ReuseTopology)
         if ($nodes.Count -eq 0) { throw [System.FormatException]::new('Cluster node inventory is empty; services are unverified.') }
         $seen = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
         $coordinators = [System.Collections.Generic.List[Object]]::new()

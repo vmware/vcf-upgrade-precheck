@@ -447,17 +447,20 @@ function Connect-VcfUpgradePrecheckSddcManager {
 
     Write-LogMessage -Type INFO -NoNewline -Message "Connecting to SDDC Manager `"$Fqdn`" as `"$User`"..."
     try {
-        $connection = Connect-VcfSddcManagerServer -Server $Fqdn -User $User -Password $Password -IgnoreInvalidCertificate:$IgnoreInvalidCertificate.IsPresent -ErrorAction Stop
+        $connection = Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "SDDC Manager login at $Fqdn" -Request {
+            Connect-VcfSddcManagerServer -Server $Fqdn -User $User -Password $Password -IgnoreInvalidCertificate:$IgnoreInvalidCertificate.IsPresent -ErrorAction Stop
+        }
         Write-LogMessage -Type INFO -Continuation -Message 'connected.'
     } catch {
         $category = Get-VcfUpgradePrecheckSddcManagerConnectionFailureCategory -ErrorMessage $_.Exception.Message
         $failureKind = Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_
         $isTlsFailure = $failureKind -in @('CertificateExpired', 'CertificateUntrusted', 'TlsHandshakeFailed')
-        if ($isTlsFailure) { $category = $failureKind }
+        if ($isTlsFailure -or $failureKind -eq 'ServiceUnavailable') { $category = $failureKind }
         $cleanMessage = switch ($category) {
             'CertificateExpired' { 'The SDDC Manager TLS certificate or an issuing CA certificate is expired or not yet valid. Check the clocks on both systems and renew or replace the affected certificate, then retry.' }
             'CertificateUntrusted' { 'This machine could not verify the SDDC Manager TLS certificate. Verify that the certificate matches the server name and that this machine trusts its issuing CA. Install the required CA certificates or replace the server certificate, then retry.' }
             'TlsHandshakeFailed' { 'The TLS handshake with SDDC Manager failed before sign-in. Check the server and any intervening proxy or load balancer for TLS errors, then retry.' }
+            'ServiceUnavailable' { "The SDDC Manager service at $Fqdn is unavailable. Check service health, then retry." }
             'NetworkUnreachable' { "Could not reach SDDC Manager `"$Fqdn`" on port 443. Check VPN/network connectivity, firewall rules, and that the FQDN resolves correctly." }
             'AuthenticationFailed' { "Authentication failed for `"$Fqdn`". Verify the username and password are correct." }
             'TimedOut' { "Connecting to SDDC Manager `"$Fqdn`" did not complete in time - TCP reachability succeeded, but login never finished. This points at a slow/overloaded SDDC Manager or a network path that accepts the TCP handshake but stalls afterward." }
@@ -2373,41 +2376,43 @@ function Invoke-VcfUpgradePrecheckHostWorker {
             try { $counter.Active++; $counter.PeakActive = [Math]::Max($counter.PeakActive, $counter.Active) }
             finally { [Threading.Monitor]::Exit($counter) }
             try {
-                $output = @(Invoke-VcfUpgradePrecheckHostCommand -CommandName $commandName -Directory ([String]$State.CheckpointDirectory) -Item $indexed.Item -Parameters $parameters)
-            } catch {
-                if ($State.MemoryPressure -and $State.MemoryPressure.Requested -and $_.Exception.Data['VcfMemoryPressure']) { break }
-                if ($State.MemoryPressure -and $_.Exception.GetBaseException() -is [OutOfMemoryException]) {
-                    $null = Request-VcfUpgradePrecheckMemoryRecovery -State $State.MemoryPressure
-                    break
+                try {
+                    $output = @(Invoke-VcfUpgradePrecheckHostCommand -CommandName $commandName -Directory ([String]$State.CheckpointDirectory) -Item $indexed.Item -Parameters $parameters)
+                } catch {
+                    if ($State.MemoryPressure -and $State.MemoryPressure.Requested -and $_.Exception.Data['VcfMemoryPressure']) { break }
+                    if ($State.MemoryPressure -and $_.Exception.GetBaseException() -is [OutOfMemoryException]) {
+                        $null = Request-VcfUpgradePrecheckMemoryRecovery -State $State.MemoryPressure
+                        break
+                    }
+                    $counter.Failed = $true
+                    $failureLocation = ($_.ScriptStackTrace -split '\r?\n', 2)[0]
+                    Write-LogMessage -Type ERROR -Message "[$($State.VCenterFqdn)] Host '$hostName' $commandName failed: $($_.Exception.Message) (errorId=$($_.FullyQualifiedErrorId); location=$failureLocation)."
+                    Write-LogMessage -Type DEBUG -Message "[$($State.VCenterFqdn)] Host '$hostName' $commandName stack trace: $($_.ScriptStackTrace)"
+                    throw
                 }
-                $counter.Failed = $true
-                $failureLocation = ($_.ScriptStackTrace -split '\r?\n', 2)[0]
-                Write-LogMessage -Type ERROR -Message "[$($State.VCenterFqdn)] Host '$hostName' $commandName failed: $($_.Exception.Message) (errorId=$($_.FullyQualifiedErrorId); location=$failureLocation)."
-                Write-LogMessage -Type DEBUG -Message "[$($State.VCenterFqdn)] Host '$hostName' $commandName stack trace: $($_.ScriptStackTrace)"
-                throw
+                $elapsedHostMs = $hostTimer.Elapsed.TotalMilliseconds
+                Write-LogMessage -Type DEBUG -Message "[$($State.VCenterFqdn)] Host `"$hostName`" $commandName completed in $(Format-VcfUpgradePrecheckDuration -Milliseconds $elapsedHostMs)."
+                [System.Threading.Monitor]::Enter($counter)
+                try {
+                    $counter.Current++
+                    $counter.TotalHostMs += $elapsedHostMs
+                    if ($elapsedHostMs -gt $counter.MaxHostMs) { $counter.MaxHostMs = $elapsedHostMs }
+                    if ($State.BatchSize) {
+                        if ($counter.Current -eq $State.BatchSize) { $counter.TimingStartedAt = [DateTime]::UtcNow }
+                        if ($counter.TimingStartedAt) {
+                            $progressParameters.ScanStartedAt = $counter.TimingStartedAt
+                            $progressParameters.TimingBaselineCurrent = $State.BatchSize
+                        }
+                    }
+                    Write-VcfUpgradePrecheckSubProgress -Context $context -Current $counter.Current -Total $State.Total -Label $hostName @progressParameters
+                } finally {
+                    [System.Threading.Monitor]::Exit($counter)
+                }
+                [PSCustomObject]@{ Index = $indexed.Index; Output = $output }
             } finally {
                 [Threading.Monitor]::Enter($counter)
                 try { $counter.Active-- } finally { [Threading.Monitor]::Exit($counter) }
             }
-            $elapsedHostMs = $hostTimer.Elapsed.TotalMilliseconds
-            Write-LogMessage -Type DEBUG -Message "[$($State.VCenterFqdn)] Host `"$hostName`" $commandName completed in $(Format-VcfUpgradePrecheckDuration -Milliseconds $elapsedHostMs)."
-            [System.Threading.Monitor]::Enter($counter)
-            try {
-                $counter.Current++
-                $counter.TotalHostMs += $elapsedHostMs
-                if ($elapsedHostMs -gt $counter.MaxHostMs) { $counter.MaxHostMs = $elapsedHostMs }
-                if ($State.BatchSize) {
-                    if ($counter.Current -eq $State.BatchSize) { $counter.TimingStartedAt = [DateTime]::UtcNow }
-                    if ($counter.TimingStartedAt) {
-                        $progressParameters.ScanStartedAt = $counter.TimingStartedAt
-                        $progressParameters.TimingBaselineCurrent = $State.BatchSize
-                    }
-                }
-                Write-VcfUpgradePrecheckSubProgress -Context $context -Current $counter.Current -Total $State.Total -Label $hostName @progressParameters
-            } finally {
-                [System.Threading.Monitor]::Exit($counter)
-            }
-            [PSCustomObject]@{ Index = $indexed.Index; Output = $output }
         }
     } finally {
         try {
@@ -2423,6 +2428,44 @@ function Invoke-VcfUpgradePrecheckHostWorker {
             if ($tracksDisconnect) { $null = $disconnectsPending.Signal() }
         }
     }
+}
+function Get-VcfUpgradePrecheckVCenterCollectionFailure {
+    <#
+        .SYNOPSIS
+        Classifies known vCenter collection failures and preserves unexpected exceptions.
+        .PARAMETER Failure
+        The caught PowerShell error record.
+        .PARAMETER Target
+        The vCenter endpoint whose data could not be collected.
+        .PARAMETER Evidence
+        The requested data or the display name of the check.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [System.Management.Automation.ErrorRecord]$Failure,
+        [Parameter()] [String]$Target,
+        [Parameter()] [String]$Evidence
+    )
+
+    $authenticationDetail = 'The vCenter API rejected the session. Verify vCenter and vSAN service authentication, then rerun the check.'
+    $authenticationAction = "Verify network access and authentication for $Target from the scan runner, then rerun the check."
+    if ($Failure.ErrorDetails.Message -match '"_typeName"\s*:\s*"NotAuthenticated"') {
+        return [PSCustomObject]@{ Status = 'Fail'; Detail = $authenticationDetail; Remediation = $authenticationAction }
+    }
+    for ($exception = $Failure.Exception; $null -ne $exception; $exception = $exception.InnerException) {
+        if ($exception.GetType().Name -eq 'NotAuthenticated' -or $exception.Message -match '(?i)\bnot authenticated\b') {
+            return [PSCustomObject]@{ Status = 'Fail'; Detail = $authenticationDetail; Remediation = $authenticationAction }
+        }
+        if ($exception -is [TimeoutException] -and $exception.Message.StartsWith('A previous host worker batch is still stopping;', [StringComparison]::Ordinal)) {
+            return [PSCustomObject]@{ Status = 'Warning'; Detail = $exception.Message; Remediation = 'Wait for the previous host workers to stop, then rerun the check.' }
+        }
+    }
+    $collectionAction = "Review the collection error for $Evidence on $Target. Verify that the scan account can read the required data, then rerun the check."
+    return [PSCustomObject]@{ Status = 'Error'; Detail = $Failure.Exception.Message; Remediation = $collectionAction }
 }
 function Invoke-VcfUpgradePrecheckVCenterRead {
 
@@ -2460,16 +2503,14 @@ function Invoke-VcfUpgradePrecheckVCenterRead {
             return $output
         } catch {
             $failure = $_
-            $isExpired = $failure.ErrorDetails.Message -match '"_typeName"\s*:\s*"NotAuthenticated"'
+            if ((Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $failure).Status -ne 'Fail') { throw }
             $exception = $failure.Exception
             $alreadyRetried = $false
             while ($null -ne $exception) {
-                $isExpired = $isExpired -or $exception.GetType().Name -eq 'NotAuthenticated' -or
-                    $exception.Message -match '(?i)\bnot authenticated\b|session is not authenticated'
                 $alreadyRetried = $alreadyRetried -or $exception.Data.Contains('VcfSessionRetried')
                 $exception = $exception.InnerException
             }
-            if (-not $isExpired -or $alreadyRetried) { throw }
+            if ($alreadyRetried) { throw }
             if ($attempt -eq 1) {
                 $failure.Exception.Data['VcfSessionRetried'] = $true
                 throw
@@ -2490,7 +2531,7 @@ function Invoke-VcfUpgradePrecheckPerVCenterCheck {
         .DESCRIPTION
         Centralizes the "resolve catalog/displayName/blocking -> enumerate every vCenter FQDN
         (Error result on enumeration failure) -> foreach FQDN { connect, invoke -Body, stamp
-        StartedAt/CompletedAt, catch to an Error outcome } -> New-VcfUpgradePrecheckPerDomainResult"
+        StartedAt/CompletedAt, classify collection failures } -> New-VcfUpgradePrecheckPerDomainResult"
         skeleton that was duplicated near-verbatim across every vCenter/vSAN check under
         Private/Checks/VCenter and Private/Checks/Vsan - the PowerCLI/API-based counterpart to
         Invoke-VcfUpgradePrecheckVCenterApplianceCliCheck, which already centralizes the equivalent
@@ -2552,7 +2593,8 @@ function Invoke-VcfUpgradePrecheckPerVCenterCheck {
         $vcenterFqdns = Get-VcfUpgradePrecheckExecutionVCenterFqdn -Context $Context
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $CheckId -Area $Area -Status Error `
-            -Exception $_.Exception.Message -ValidationCriteria $validationCriteria -Remediation $remediation -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resolvedDisplayName
+            -Exception $_.Exception.Message -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resolvedDisplayName `
+            -Remediation 'Review the target discovery error and verify the selected vCenter targets in the scan setup. Rerun the check.'
     }
 
     $outcomes = foreach ($vcenterFqdn in $vcenterFqdns) {
@@ -2566,8 +2608,12 @@ function Invoke-VcfUpgradePrecheckPerVCenterCheck {
             $bodyResult | Add-Member -NotePropertyName Blocking -NotePropertyValue $blocking -Force
             $bodyResult
         } catch {
-            $failureStatus = if ($connected) { 'Error' } else { 'Fail' }
-            [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $failureStatus; Detail = $_.Exception.Message; Blocking = $blocking; Rows = @() }
+            $failure = Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_ -Target $vcenterFqdn -Evidence $resolvedDisplayName
+            if (-not $connected -and $failure.Status -eq 'Error') {
+                $failure.Status = 'Fail'
+                $failure.Remediation = "Verify network access and authentication for $vcenterFqdn from the scan runner, then rerun the check."
+            }
+            [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $failure.Status; Detail = $failure.Detail; Blocking = $blocking; Rows = @(); Remediation = $failure.Remediation }
         }
         $outcome | Add-Member -NotePropertyName StartedAt -NotePropertyValue $iterationStartedAt -Force
         $outcome | Add-Member -NotePropertyName CompletedAt -NotePropertyValue (Get-Date) -Force
@@ -2960,7 +3006,7 @@ function Get-VcfUpgradePrecheckConnectionFailureKind {
 
     <#
         .SYNOPSIS
-        Classifies a connection failure as certificate trust, dropped connection, or unspecific TLS handshake failure.
+        Classifies certificate, transport, TLS handshake, and service availability failures.
 
         .DESCRIPTION
         PowerCLI and .NET report every TLS handshake failure as "The SSL connection could not be
@@ -2976,7 +3022,8 @@ function Get-VcfUpgradePrecheckConnectionFailureKind {
         An error record, exception, or text to inspect. The full exception text, including inner exceptions, is searched.
 
         .OUTPUTS
-        [String] CertificateExpired, CertificateUntrusted, ConnectionDropped, TlsHandshakeFailed, or Unknown.
+        [String] CertificateExpired, CertificateUntrusted, ConnectionDropped, TlsHandshakeFailed,
+        ServiceUnavailable, or Unknown.
 
         .EXAMPLE
         Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_
@@ -3001,20 +3048,22 @@ function Get-VcfUpgradePrecheckConnectionFailureKind {
     if ($errorText -match '(?i)SSL connection could not be established|handshake') {
         return 'TlsHandshakeFailed'
     }
+    if ($errorText -match '(?i)\bServerTooBusyException\b|(?:HTTP service located at|vCenter API at) https://[^\s/]+/sdk is unavailable|\bHTTP(?:/\d(?:\.\d)?)? 503\b|\b503 \(Service Unavailable\)|\(503\) Service Unavailable|Response status code does not indicate success: 503\b|^The [^\r\n]+ service at \S+ is unavailable\.') {
+        return 'ServiceUnavailable'
+    }
     return 'Unknown'
 }
 function Connect-VcfUpgradePrecheckVIServerWithRetry {
 
     <#
         .SYNOPSIS
-        Calls Connect-VIServer, retrying on timeout errors so one transient stall does not fail the vCenter for the whole run.
+        Calls Connect-VIServer with bounded retries for transient failures.
 
         .DESCRIPTION
-        Connect-VcfUpgradePrecheckVCenter caches any connection failure on $Context.UnreachableVCenters for the rest
-        of the run. A single TCP or login timeout on a vCenter that has already served many checks would
-        otherwise fail every later check that targets it. Only timeout errors are retried; authentication,
-        certificate and prompt errors are rethrown immediately. A handshake closed by the peer
-        (unexpected EOF) is also retried because it is transient and not a certificate problem.
+        Connect-VcfUpgradePrecheckVCenter caches connection failures. Retries let a connection
+        recover before a transient failure is cached. Retries cover timeouts, dropped connections,
+        and temporary SDK service unavailability. Authentication, certificate, and prompt errors
+        are rethrown immediately.
 
         .PARAMETER Fqdn
         vCenter FQDN to connect to.
@@ -3043,7 +3092,8 @@ function Connect-VcfUpgradePrecheckVIServerWithRetry {
             $connection = Connect-VIServer -Server $Fqdn -Credential $Credential -ErrorAction Stop
             break
         } catch {
-            $isTransient = $_.Exception.Message -match '(?i)operation (has )?timed out|timeout period|the request was aborted' -or ((Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_) -eq 'ConnectionDropped')
+            $isTransient = $_.Exception.Message -match '(?i)operation (has )?timed out|timeout period|the request was aborted' -or
+                (Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_) -in @('ConnectionDropped', 'ServiceUnavailable')
             if (-not $isTransient -or $attempt -ge $RetryDelaySeconds.Count) {
                 throw
             }
@@ -3188,6 +3238,9 @@ function Connect-VcfUpgradePrecheckVCenter {
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object.
 
+        .PARAMETER AriaVCenterUsername
+        Explicit login for a vCenter configured to host Aria proxies or collectors.
+
         .PARAMETER Fqdn
         vCenter FQDN to connect to.
 
@@ -3199,14 +3252,17 @@ function Connect-VcfUpgradePrecheckVCenter {
         cached on $Context.UnreachableVCenters.
 
         .PARAMETER UnreachableRetrySeconds
-        How long a transient failure (TCP reachability, dropped connection, timeout) stays cached before the
-        next check is allowed to try the vCenter again. Authentication, certificate and prompt failures stay
-        cached for the whole run because retrying them cannot succeed.
+        How long a transient failure (TCP reachability, dropped connection, timeout, or service unavailability)
+        stays cached before the next check can try the vCenter again. Authentication, certificate, and prompt
+        failures stay cached for the whole run because retrying them cannot succeed.
 
         .PARAMETER Quiet
         Logs the connection progress at DEBUG instead of INFO. Parallel host workers each open
         their own session, so their per-worker lines would otherwise repeat the INFO message the
         calling check already logged for the same vCenter.
+
+        .PARAMETER ReauthenticateAriaVCenter
+        Opens a fresh session with the explicit Aria credential in the Credential Check process.
 
         .OUTPUTS
         None. Mutates $Context.ConnectedVCenters and $Context.UnreachableVCenters.
@@ -3217,11 +3273,13 @@ function Connect-VcfUpgradePrecheckVCenter {
 
     [CmdletBinding()]
     Param (
+        [Parameter(Mandatory = $false)] [String]$AriaVCenterUsername,
         [Parameter(Mandatory = $true)] [PSObject]$Context,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Fqdn,
         [Parameter(Mandatory = $false)] [Int]$ConnectivityTimeoutSeconds = 15,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 3600)] [Int]$UnreachableRetrySeconds = 120,
-        [Parameter(Mandatory = $false)] [Switch]$Quiet
+        [Parameter(Mandatory = $false)] [Switch]$Quiet,
+        [Parameter(Mandatory = $false)] [Switch]$ReauthenticateAriaVCenter
     )
 
     Assert-VcfUpgradePrecheckNoMemoryPressure
@@ -3239,7 +3297,13 @@ function Connect-VcfUpgradePrecheckVCenter {
     if ($Context.ConnectedVCenters.ContainsKey($Fqdn)) {
         $stillConnected = $global:DefaultVIServers | Where-Object { $_.Name -eq $Fqdn -and $_.IsConnected }
         if ($stillConnected) {
-            return
+            $accountPattern = '^([^\\]+)\\([^\\]+)$'
+            $configuredAccount = $AriaVCenterUsername -replace $accountPattern, '$2@$1'
+            if ($configuredAccount -and @($stillConnected | Where-Object { $_.User -and ($_.User -replace $accountPattern, '$2@$1') -ine $configuredAccount }).Count) {
+                throw [System.InvalidOperationException]::new("vCenter `"$Fqdn`" is already connected with another account. Configure the same vCenter account for its Aria proxy or collector VMs.")
+            }
+            if (-not ($AriaVCenterUsername -and $ReauthenticateAriaVCenter)) { return }
+            Disconnect-VIServer -Server $stillConnected -Confirm:$false -Force -ErrorAction Stop
         }
         $null = $Context.ConnectedVCenters.TryRemove($Fqdn, [Ref]$null)
     }
@@ -3251,7 +3315,9 @@ function Connect-VcfUpgradePrecheckVCenter {
         throw [System.InvalidOperationException]::new($reason)
     }
 
-    if ($Context.AriaOnlyVCenterFqdns.ContainsKey($Fqdn)) {
+    if ($AriaVCenterUsername) {
+        $credential = Get-VcfUpgradePrecheckAriaVCenterCredential -Context $Context -Fqdn $Fqdn -Username $AriaVCenterUsername
+    } elseif ($Context.AriaOnlyVCenterFqdns.ContainsKey($Fqdn)) {
         $ariaEndpoints = @($Context.AriaOpsEndpoints) + @($Context.AriaAutomationEndpoints) + @($Context.AriaOpsForLogsEndpoints) + @($Context.AriaOpsForNetworksEndpoints) + @($Context.VidmEndpoints)
         $ariaEndpoint = $ariaEndpoints | Where-Object { $_.VCenterFqdn -eq $Fqdn } | Select-Object -First 1
         if (-not $ariaEndpoint) {
@@ -3276,7 +3342,9 @@ function Connect-VcfUpgradePrecheckVCenter {
         Write-LogMessage -Type DEBUG -Message "Connect-VIServer to `"$Fqdn`" raised: $($_.Exception.GetType().FullName): $($_.Exception.ToString())"
         $failureKind = Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_
         Write-LogMessage -Type DEBUG -Message "Connect-VIServer failure to `"$Fqdn`" classified as $failureKind; exception chain: $(Get-VcfUpgradePrecheckExceptionTypeChain -Exception $_.Exception)"
-        if ($failureKind -eq 'ConnectionDropped') {
+        if ($failureKind -eq 'ServiceUnavailable') {
+            $reason = "The vCenter API at https://$Fqdn/sdk is unavailable. Check vCenter service health and retry when the API is responding."
+        } elseif ($failureKind -eq 'ConnectionDropped') {
             $reason = "Connecting to vCenter `"$Fqdn`" failed because the connection was closed during the TLS handshake after 3 attempts, although the earlier reachability pre-flight succeeded. This is a dropped connection, not an untrusted certificate. The vCenter, a load balancer, or the network path closed the connection (VPN, proxy, firewall, or an overloaded vCenter). Verify connectivity and vCenter load, then rerun."
         } elseif ($failureKind -eq 'TlsHandshakeFailed') {
             $reason = "Failed to connect to vCenter `"$Fqdn`" because the TLS handshake failed and the cause could not be determined from the error (no certificate error and no dropped connection was reported). Verify the vCenter is reachable and healthy and review the VcfUpgradePrecheck engine log for the full exception chain. If the vCenter uses a self-signed certificate, also check `"Get-PowerCLIConfiguration`" for InvalidCertificateAction."
@@ -3301,7 +3369,7 @@ function Connect-VcfUpgradePrecheckVCenter {
             Write-LogMessage -Type DEBUG -Message "Unclassified Connect-VIServer failure to `"$Fqdn`" (kind=$failureKind): $($_.Exception.ToString())"
         }
         $Context.UnreachableVCenters[$Fqdn] = $reason
-        $isTransientFailure = $failureKind -eq 'ConnectionDropped' -or $_.Exception.Message -match '(?i)operation (has )?timed out|timeout period|the request was aborted' -or (Test-VcfUpgradePrecheckVCenterRequestTimeout -ErrorMessage $_.Exception.Message)
+        $isTransientFailure = $failureKind -in @('ConnectionDropped', 'ServiceUnavailable') -or $_.Exception.Message -match '(?i)operation (has )?timed out|timeout period|the request was aborted' -or (Test-VcfUpgradePrecheckVCenterRequestTimeout -ErrorMessage $_.Exception.Message)
         if ($isTransientFailure) {
             $Context.UnreachableVCenterExpiry[$Fqdn] = [DateTime]::UtcNow.AddSeconds($UnreachableRetrySeconds)
         }
@@ -3314,7 +3382,7 @@ function Test-VcfUpgradePrecheckEsxHostConnectivity {
 
     <#
         .SYNOPSIS
-        Tests TCP connectivity to an ESX host on ports 443 and 902 (required for VMware Tools).
+        Tests HTTPS port reachability on the ESX host for VMware Tools guest operations.
 
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object. Must already be connected to vCenter.
@@ -3330,7 +3398,7 @@ function Test-VcfUpgradePrecheckEsxHostConnectivity {
         fallback lookups as Invoke-VcfApplianceCommand (see Resolve-VcfUpgradePrecheckApplianceVm).
 
         .PARAMETER TimeoutSeconds
-        Maximum time to wait for each TCP port check. Defaults to 30 seconds.
+        Maximum time to wait for the TCP port check. Defaults to 30 seconds.
 
         .OUTPUTS
         [PSObject] with Success (bool), Hostname (string), Error (null or message). Success=true
@@ -3401,32 +3469,22 @@ function Test-VcfUpgradePrecheckEsxHostConnectivity {
             }
         }
 
-        Write-LogMessage -Type DEBUG -Message "VM `"$VmName`" is on ESX host `"$esxHostname`". Testing TCP connectivity to ports 443 and 902..."
-
-        $failedPorts = @()
-        foreach ($port in @(443, 902)) {
-            if (-not (Test-VcfUpgradePrecheckTcpConnectivity -ComputerName $esxHostname -Port $port -TimeoutSeconds $TimeoutSeconds)) {
-                $failedPorts += $port
-                Write-LogMessage -Type WARNING -Message "Could not reach ESX host `"$esxHostname`" on TCP port $port."
-            }
-        }
-
-        if ($failedPorts.Count -eq 0) {
-            Write-LogMessage -Type DEBUG -Message "ESX host `"$esxHostname`" is reachable on ports 443 and 902."
+        Write-LogMessage -Type DEBUG -Message "VM `"$VmName`" is on ESX host `"$esxHostname`". Testing TCP connectivity to port 443..."
+        if (Test-VcfUpgradePrecheckTcpConnectivity -ComputerName $esxHostname -Port 443 -TimeoutSeconds $TimeoutSeconds) {
+            Write-LogMessage -Type DEBUG -Message "ESX host `"$esxHostname`" is reachable on TCP port 443."
             return [PSCustomObject]@{
                 Success  = $true
                 Hostname = $esxHostname
                 Error    = $null
             }
-        } else {
-            $portList = $failedPorts -join ', '
-            $msg = "ESX host `"$esxHostname`" is not reachable on TCP port(s) $portList. Verify network connectivity, firewall rules, and host configuration."
-            Write-LogMessage -Type WARNING -Message $msg
-            return [PSCustomObject]@{
-                Success  = $false
-                Hostname = $esxHostname
-                Error    = $msg
-            }
+        }
+
+        $msg = "ESX host `"$esxHostname`" is not reachable on TCP port 443. Verify network connectivity, firewall rules, and host configuration."
+        Write-LogMessage -Type WARNING -Message $msg
+        return [PSCustomObject]@{
+            Success  = $false
+            Hostname = $esxHostname
+            Error    = $msg
         }
     } catch {
         Write-LogMessage -Type ERROR -Message "Failed to resolve ESX host for connectivity check: $($_.Exception.Message)"
@@ -3680,7 +3738,9 @@ function Connect-VcfUpgradePrecheckNsxManager {
     $credential = Get-VcfUpgradePrecheckComponentCredential -Context $Context -ResourceType NSXT_MANAGER -AccountType SYSTEM -Fqdn $Fqdn -Username 'admin'
     Write-LogMessage -Type INFO -NoNewline -Message "Connecting to NSX Manager `"$Fqdn`"..."
     try {
-        $null = Connect-NsxServer -Server $Fqdn -Credential $credential -ErrorAction Stop
+        $null = Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "NSX Manager login at $Fqdn" -Request {
+            Connect-NsxServer -Server $Fqdn -Credential $credential -ErrorAction Stop
+        }
     } catch {
         $detail = $_.Exception.Message
         Write-LogMessage -Type ERROR -Message "Authentication failed: NSX Manager `"$Fqdn`" - $detail"
@@ -3761,7 +3821,8 @@ function Disconnect-VcfUpgradePrecheckComponent {
         }
     }
 
-    foreach ($cacheName in @('VsanDiskGroupInventoryCache','VsanEsaMemberDiskNameCache','VsanInUseDeviceNameCache')) {
+    foreach ($cacheName in @('VsanDiskGroupInventoryCache','VsanEsaMemberDiskNameCache','VsanInUseDeviceNameCache',
+            'VsanFullMigrationPlanCache','VmCompatibilityInventory')) {
         $cache = $Context.$cacheName
         if ($null -eq $cache) { continue }
         foreach ($key in @($cache.Keys | Where-Object { $_ -ieq $Fqdn -or $_.StartsWith("$Fqdn|", [StringComparison]::OrdinalIgnoreCase) })) {
@@ -3837,7 +3898,8 @@ function Disconnect-VcfUpgradePrecheckAll {
     $inventoryCaches = @(
         'AriaOpsCollectorIdentityCache', 'ApplianceVmResolutionCache', 'InventorySnapshotCache',
         'EsxHostHardwareDetailCache', 'HardwareInventoryScopes', 'VsanHclCacheInitializationLocks', 'VsanDiskGroupInventoryCache',
-        'VsanInUseDeviceNameCache', 'VsanEsaMemberDiskNameCache', 'VsanClusterArchitectureCache'
+        'VsanInUseDeviceNameCache', 'VsanEsaMemberDiskNameCache', 'VsanClusterArchitectureCache',
+        'VsanFullMigrationPlanCache', 'VmCompatibilityInventory'
     )
     foreach ($cacheName in $inventoryCaches) {
         $cache = $Context.$cacheName

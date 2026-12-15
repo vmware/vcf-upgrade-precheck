@@ -37,6 +37,8 @@ function Start-VcfUpgradePrecheckHardwareProcess {
         Plain requested host identities and parent cache keys.
         .PARAMETER Request
         Connection and logging configuration, including an in-memory PSCredential.
+        .PARAMETER RequestWriteTimeoutSeconds
+        Maximum time allowed for the collector to read its request from stdin.
         .PARAMETER Retry
         Marks a single-host fallback attempt.
         .PARAMETER TimeoutSeconds
@@ -54,6 +56,7 @@ function Start-VcfUpgradePrecheckHardwareProcess {
     Param (
         [Parameter(Mandatory = $true)] [Object[]]$HostEntry,
         [Parameter(Mandatory = $true)] [PSObject]$Request,
+        [Parameter()] [ValidateRange(1, 300)] [Int]$RequestWriteTimeoutSeconds = 30,
         [Parameter()] [Switch]$Retry,
         [Parameter()] [ValidateRange(1, 3600)] [Int]$TimeoutSeconds = 600
     )
@@ -98,7 +101,7 @@ function Start-VcfUpgradePrecheckHardwareProcess {
         $null = $process.Start()
         $started = $true
         $writing = $process.StandardInput.WriteAsync($serialized)
-        if (-not $writing.Wait([TimeSpan]::FromSeconds(30))) { throw [TimeoutException]::new('Hardware collector did not read its request.') }
+        if (-not $writing.Wait([TimeSpan]::FromSeconds($RequestWriteTimeoutSeconds))) { throw [TimeoutException]::new('Hardware collector did not read its request.') }
         $process.StandardInput.Close()
         $state = @{
             Process = $process; Hosts = @($HostEntry); Retry = $Retry.IsPresent; Deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
@@ -176,8 +179,8 @@ function Add-VcfUpgradePrecheckHardwareProcessRecord {
         $Context.EsxHostHardwareDetailCache[$hostEntry.CacheKey] = [PSCustomObject]@{ HardwareInventoryCommitted=$true }
     } else { $Context.EsxHostHardwareDetailCache[$hostEntry.CacheKey] = $detail }
     if ($record.VsanUsageError) {
-        $key = "$(Get-VcfUpgradePrecheckVMHostVCenterFqdn -VMHost $hostEntry)|$($hostEntry.Name)|VsanUsage"
-        $Context.EsxHostHardwareDetailCache[$key] = New-VcfUpgradePrecheckHardwareCollectionError -Message ([String]$record.VsanUsageError)
+        $key = Get-VcfUpgradePrecheckHardwareCacheKey -Section VsanUsage -Server ([String]$hostEntry.VCenterFqdn) -VMHost $hostEntry
+        if ($key) { $Context.EsxHostHardwareDetailCache[$key] = New-VcfUpgradePrecheckHardwareCollectionError -Message ([String]$record.VsanUsageError) }
     } elseif ($null -ne $record.VsanUsage) {
         $usageEvidence = ConvertTo-VcfUpgradePrecheckHardwareInventorySection -Section VsanUsage -Evidence $record.VsanUsage -ValidateRecord
         $null = Invoke-VcfUpgradePrecheckHardwareInventorySection -Context $Context -VMHost $hostEntry -Section VsanUsage -Collect {

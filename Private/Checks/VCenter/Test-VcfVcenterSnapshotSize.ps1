@@ -427,7 +427,18 @@ function Get-VcfUpgradePrecheckSnapshotCoverageResult {
     $domainTypes=@('SDDC Manager','vCenter','NSX Manager')
     $resolvedRows=@(foreach($key in @($State.Endpoints.Keys | Sort-Object)) {
         $endpoint=$State.Endpoints[$key]
-        if ($endpoint.Matches.Count -eq 1 -and $endpoint.Type -cnotin $domainTypes) { [PSCustomObject]@{Type=$endpoint.Type;Endpoint=$endpoint.Addresses -join ', ';Matches=1;Status='Pass';Detail="Owning VM: $($endpoint.VmNames[@($endpoint.Matches)[0]])"} }
+        if ($endpoint.Matches.Count -ne 1 -or $endpoint.Type -cin $domainTypes) { continue }
+        $incomplete = $false
+        if ($State.IncompleteVcenters) {
+            $incomplete = -not $endpoint.VCenterFqdn -or $State.IncompleteVcenters.Contains($endpoint.VCenterFqdn.TrimEnd('.'))
+        }
+        $observed = $endpoint.VmNames[@($endpoint.Matches)[0]]
+        $row = [PSCustomObject]@{ Type = $endpoint.Type; Endpoint = $endpoint.Addresses -join ', '; Matches = 1; Status = 'Pass'; Detail = "Owning VM: $observed" }
+        if ($incomplete) {
+            $row.Status = 'Warning'
+            $row.Detail = "Observed VM $observed. Incomplete inventory prevented verification of unique appliance ownership."
+        }
+        $row
     })
     $owners=@{}
     foreach($endpoint in $State.Endpoints.Values) {
@@ -551,13 +562,23 @@ function Get-VcfUpgradePrecheckManagementApplianceLookup {
         return [PSCustomObject]@{ IpTypes = $ipTypes; HostnameTypes = $hostnameTypes }
     }
 
-    foreach ($sddcManager in @((Invoke-VcfGetSddcManagers -ErrorAction Stop).Elements)) {
+    $managerPage = Invoke-VcfGetSddcManagers -ErrorAction Stop
+    Assert-VcfUpgradePrecheckSddcInventoryPage -Page $managerPage
+    foreach ($sddcManager in $managerPage.Elements) {
+        if (-not $sddcManager.Fqdn -and -not $sddcManager.IpAddress) {
+            throw [IO.InvalidDataException]::new('Snapshot inventory contains an SDDC Manager without an appliance identity.')
+        }
         if (-not [String]::IsNullOrWhiteSpace($sddcManager.IpAddress)) { $ipTypes[$sddcManager.IpAddress] = 'SDDC Manager' }
         if (-not [String]::IsNullOrWhiteSpace($sddcManager.Fqdn)) {
             $hostnameTypes[($sddcManager.Fqdn -split '\.')[0]] = 'SDDC Manager'
         }
     }
-    foreach ($vcenter in @((Invoke-VcfGetVcenters -ErrorAction Stop).Elements)) {
+    $vcenterPage = Invoke-VcfGetVcenters -ErrorAction Stop
+    Assert-VcfUpgradePrecheckSddcInventoryPage -Page $vcenterPage
+    foreach ($vcenter in $vcenterPage.Elements) {
+        if (-not $vcenter.Fqdn -and -not $vcenter.IpAddress) {
+            throw [IO.InvalidDataException]::new('Snapshot inventory contains a vCenter without an appliance identity.')
+        }
         if (-not [String]::IsNullOrWhiteSpace($vcenter.IpAddress)) { $ipTypes[$vcenter.IpAddress] = 'vCenter' }
         if (-not [String]::IsNullOrWhiteSpace($vcenter.Fqdn)) {
             $hostnameTypes[($vcenter.Fqdn -split '\.')[0]] = 'vCenter'
@@ -618,9 +639,14 @@ function Get-VcfUpgradePrecheckAriaVmTypesForVCenter {
 
     foreach ($group in $endpointGroups) {
         foreach ($endpoint in @($group.Endpoints)) {
-            if (-not $endpoint -or $endpoint.VCenterFqdn -ne $VCenterFqdn) { continue }
-            foreach ($vmName in @($endpoint.VmNames)) {
-                if (-not [String]::IsNullOrWhiteSpace($vmName)) { $vmTypes[$vmName] = $group.Type }
+            if (-not $endpoint) { continue }
+            foreach ($inventory in Get-VcfUpgradePrecheckAriaGuestVmGroup -Endpoint $endpoint) {
+                if ($inventory.VCenterFqdn -ne $VCenterFqdn) { continue }
+                foreach ($vmName in $inventory.VmNames) {
+                    if ([String]::IsNullOrWhiteSpace($vmName)) { continue }
+                    if (-not $vmTypes.ContainsKey($vmName)) { $vmTypes[$vmName] = $group.Type }
+                    elseif ($vmTypes[$vmName] -ne $group.Type) { $vmTypes[$vmName] = $null }
+                }
             }
         }
     }
@@ -713,13 +739,19 @@ function Get-VcfUpgradePrecheckSnapshotVmResult {
     }
 
     $status = 'Pass'
+    $nextStep = ''
     if ($maxSizeGb -gt $Thresholds.SizeCriticalGb -or $count -ge $Thresholds.CountCritical -or $maxAgeHours -ge $Thresholds.AgeCriticalHours) {
         $status = 'Fail'
+        $nextStep = 'Prioritize safe snapshot removal in an authorized maintenance window. Rerun before deciding whether to upgrade.'
     } elseif ($maxSizeGb -gt $Thresholds.SizeWarningGb -or $count -ge $Thresholds.CountWarning -or $maxAgeHours -ge $Thresholds.AgeWarningHours) {
         $status = 'Warning'
+        $nextStep = 'Check datastore headroom and schedule safe snapshot removal before the upgrade. Rerun after removal.'
     }
 
-    if ($unknown) { $status = 'Fail' }
+    if ($unknown) {
+        $status = 'Fail'
+        $nextStep = "$nextStep Verify snapshot sizes and creation times in vCenter and rerun before assessing readiness.".TrimStart()
+    }
 
     $row = [PSCustomObject]@{
         Type = $Type
@@ -729,6 +761,7 @@ function Get-VcfUpgradePrecheckSnapshotVmResult {
         'Age (Oldest)' = $oldestAge
         Status = $status
         Detail = if ($unknown) { 'Snapshot size or creation-time evidence is incomplete or invalid; displayed values cover verified samples only.' } else { '' }
+        'Next step' = $nextStep
     }
     return [PSCustomObject]@{ Status = $status; Row = $row }
 }
@@ -835,7 +868,17 @@ function Get-VcfUpgradePrecheckSnapshotVcenterOutcome {
     $managementVms = @($inventory.VM)
     $managementVmTypes = $inventory.Types
 
+    $inventoryIssue = ''
+    if ($inventory.Coverage.PageError) {
+        $inventoryIssue = "VM inventory was incomplete after a page request failed. $($inventory.Coverage.PageError)"
+    } elseif ($inventory.Coverage.PartialRecords) {
+        $inventoryIssue = "Could not verify management VM coverage because $($inventory.Coverage.PartialRecords) VM record(s) had unreadable identity properties."
+    }
+    if ($inventory.Coverage.UnverifiedNames) {
+        $inventoryIssue = "$inventoryIssue Could not verify a unique inventory match for these management VM names: $($inventory.Coverage.UnverifiedNames -join ', ').".Trim()
+    }
     if ($managementVms.Count -eq 0) {
+        if ($inventoryIssue) { return [PSCustomObject]@{ Status = 'Error'; Detail = $inventoryIssue; Rows = @() } }
         return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'No management-appliance VMs were identified in this vCenter inventory - nothing to check.'; SkipReasonTag = 'no management appliance VMs'; Rows = @() }
     }
 
@@ -850,11 +893,12 @@ function Get-VcfUpgradePrecheckSnapshotVcenterOutcome {
         if (-not [String]::IsNullOrWhiteSpace([String]$vm.Id) -and $ownerIndex.ByVmId.ContainsKey([String]$vm.Id)) {
             $vmSnapshots = $ownerIndex.ByVmId[[String]$vm.Id].ToArray()
         }
-        $vmResult = Get-VcfUpgradePrecheckSnapshotVmResult -VM $vm -Type $(if ($Context.Mode -eq 'VCF9') {$managementVmTypes[$vm.Id]} else {$managementVmTypes[$vm.Name]}) -Snapshots $vmSnapshots -Thresholds $Thresholds -CheckedAt $checkedAt
+        $vmResult = Get-VcfUpgradePrecheckSnapshotVmResult -VM $vm -Type $managementVmTypes[[String]$vm.Id] -Snapshots $vmSnapshots -Thresholds $Thresholds -CheckedAt $checkedAt
         if (($unmappedOwners -or [String]::IsNullOrWhiteSpace([String]$vm.Id)) -and $vmResult.Status -ne 'Fail') {
             $vmResult.Status = 'Fail'
             $vmResult.Row.Status = 'Fail'
             $vmResult.Row.Detail = 'Stable VM identity or snapshot owner identity is missing. Snapshot association could not be verified.'
+            $vmResult.Row.'Next step' = 'Verify VM identity and snapshot ownership in vCenter, then rerun before assessing snapshot readiness.'
         }
         if ($vmResult.Status -eq 'Fail') {
             $vcenterStatus = 'Fail'
@@ -868,9 +912,16 @@ function Get-VcfUpgradePrecheckSnapshotVcenterOutcome {
     if (-not ($rows | Where-Object -Property Detail | Select-Object -First 1)) {
         foreach ($row in $rows) { $row.PSObject.Properties.Remove('Detail') }
     }
+    if ($vcenterStatus -eq 'Pass') {
+        foreach ($row in $rows) { $row.PSObject.Properties.Remove('Next step') }
+    }
 
     $detail = "Checked $($managementVms.Count) management-appliance VM(s). Warning/critical limits: largest snapshot >$($Thresholds.SizeWarningGb)/>$($Thresholds.SizeCriticalGb) GB; count at least $($Thresholds.CountWarning)/$($Thresholds.CountCritical); oldest age at least $($Thresholds.AgeWarningHours)/$($Thresholds.AgeCriticalHours) hours."
 
+    if ($inventoryIssue) {
+        $detail = "$detail $inventoryIssue Findings for identified VMs are shown."
+        if ($vcenterStatus -ne 'Fail' -or $inventory.Coverage.PageError) { $vcenterStatus = 'Error' }
+    }
     return [PSCustomObject]@{ Status = $vcenterStatus; Detail = $detail; Rows = @($rows) }
 }
 function Test-VcfVcenterSnapshotSize {

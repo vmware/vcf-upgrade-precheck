@@ -867,19 +867,21 @@ function Start-VcfUpgradePrecheckServer {
     Write-VcfUpgradePrecheckStartupBreadcrumb -BaseDirectory $baseDirectory -Message "BEGIN port $Port owner lookup"
     $portOwner = Get-VcfUpgradePrecheckTcpListenerProcessId -Port $Port
     Write-VcfUpgradePrecheckStartupBreadcrumb -BaseDirectory $baseDirectory -Message "END port $Port owner lookup"
+    $listener = $null
     if ($null -ne $portOwner) {
         if (-not $Force.IsPresent) {
             Write-LogMessage -Type ERROR -Message "Port $Port is already in use by process $portOwner. Stop it first, or re-run with -Force to stop it automatically."
             Write-LogMessage -Type DEBUG -Message 'Start-VcfUpgradePrecheckServer exit code: 1'
             return
         }
-        $ownerName = (Get-Process -Id $portOwner -ErrorAction SilentlyContinue).ProcessName
+        $listener = Get-Process -Id $portOwner -ErrorAction SilentlyContinue
+        $ownerName = $listener.ProcessName
         $ownerLabel = if ($ownerName) { "$ownerName (PID $portOwner)" } else { "PID $portOwner" }
         Write-LogMessage -Type WARNING -Message "Port $Port is in use by $ownerLabel. Stopping it (-Force)."
     }
     if ($Force.IsPresent) {
         Write-VcfUpgradePrecheckStartupBreadcrumb -BaseDirectory $baseDirectory -Message "BEGIN stop of port $Port owner"
-        Stop-VcfUpgradePrecheckServer -Port $Port
+        Stop-VcfUpgradePrecheckServerForListener -BaseDirectory $baseDirectory -Port $Port -Listener $listener
         Write-VcfUpgradePrecheckStartupBreadcrumb -BaseDirectory $baseDirectory -Message "END stop of port $Port owner"
     }
 
@@ -974,18 +976,12 @@ function Stop-VcfUpgradePrecheckServer {
         Stops the bundled Python report viewer if it is running.
 
         .DESCRIPTION
-        Stops the PID-file-tracked process (via Manage-VcfUpgradePrecheckServer.py stop), then
-        independently re-checks Port: if something is still listening on it - whether that's
-        the same process not yet dead, or an entirely untracked process that never had a PID
-        file (e.g. started by invoking Start-VcfUpgradePrecheckServer.py directly) - it is killed too.
-        This second check is what makes -Force on Start-VcfUpgradePrecheckServer actually reliable.
-
-        If $env:VcfUpgradePrecheckBaseDirectory is not set or no longer exists (e.g. a fresh session
-        that never ran Initialize-VcfUpgradePrecheck), the tracked-server stop is skipped - there is no
-        PID file to read - and only the Port-based check below runs.
+        Captures the current port listener, then stops the process tracked by the server manager.
+        Stops the original listener if it still holds the port. In a session without an initialized
+        workspace, stops the original listener using the port alone.
 
         .PARAMETER Port
-        TCP port to check for a lingering listener after the tracked process is stopped.
+        TCP port on which to identify the listener to stop.
         Default 8766.
 
         .OUTPUTS
@@ -1004,20 +1000,73 @@ function Stop-VcfUpgradePrecheckServer {
         return
     }
 
-    $baseDirectory = ([String]$env:VcfUpgradePrecheckBaseDirectory).Trim()
-    if (-not [String]::IsNullOrWhiteSpace($baseDirectory) -and (Test-Path -LiteralPath $baseDirectory -PathType Container)) {
-        $python = Find-VcfUpgradePrecheckPythonInterpreter
-        $managerScript = Join-Path -Path (Join-Path -Path $baseDirectory -ChildPath 'Tools') -ChildPath 'Manage-VcfUpgradePrecheckServer.py'
-        Invoke-VcfUpgradePrecheckServerManager -Python $python -ManagerScript $managerScript `
-            -Arguments @('stop') | Out-Null
-    } else {
-        Write-LogMessage -Type INFO -Message 'VcfUpgradePrecheck has not been set up in this session - checking the port directly instead of the tracked server state.'
-    }
-
     $portOwner = Get-VcfUpgradePrecheckTcpListenerProcessId -Port $Port
+    $listener = $null
     if ($null -ne $portOwner) {
-        Write-LogMessage -Type WARNING -Message "Port $Port is still held by process $portOwner after stopping the tracked server (it may be an untracked process with no PID file) - stopping it too."
-        Stop-Process -Id $portOwner -ErrorAction SilentlyContinue
+        $listener = Get-Process -Id $portOwner -ErrorAction SilentlyContinue
+    }
+    Stop-VcfUpgradePrecheckServerForListener -BaseDirectory ([String]$env:VcfUpgradePrecheckBaseDirectory).Trim() `
+        -Port $Port -Listener $listener
+}
+function Stop-VcfUpgradePrecheckServerForListener {
+
+    <#
+        .SYNOPSIS
+        Stops the tracked server and any original listener that still holds the port.
+
+        .PARAMETER BaseDirectory
+        Workspace containing the server manager, when initialized.
+
+        .PARAMETER Port
+        Port associated with the original listener.
+
+        .PARAMETER Listener
+        Original listener process, disposed by this function.
+    #>
+
+    [CmdletBinding()]
+    Param (
+        [Parameter(Mandatory)] [AllowEmptyString()] [String]$BaseDirectory,
+        [Parameter(Mandatory)] [Int]$Port,
+        [Parameter(Mandatory)] [AllowNull()] [System.Diagnostics.Process]$Listener
+    )
+
+    try {
+        $listenerStart = $null
+        if ($null -ne $Listener) {
+            try {
+                if ($IsWindows) { $null = $Listener.get_SafeHandle() }
+                $listenerStart = $Listener.get_StartTime()
+            } catch {
+                Write-LogMessage -Type DEBUG -Message "Could not confirm the original listener's identity on port ${Port}: $($_.Exception.Message)"
+            }
+        }
+
+        if (-not [String]::IsNullOrWhiteSpace($BaseDirectory) -and (Test-Path -LiteralPath $BaseDirectory -PathType Container)) {
+            $python = Find-VcfUpgradePrecheckPythonInterpreter
+            $managerScript = Join-Path -Path (Join-Path -Path $BaseDirectory -ChildPath 'Tools') -ChildPath 'Manage-VcfUpgradePrecheckServer.py'
+            Invoke-VcfUpgradePrecheckServerManager -Python $python -ManagerScript $managerScript `
+                -Arguments @('stop') | Out-Null
+        } else {
+            Write-LogMessage -Type INFO -Message 'VCF Upgrade PreCheck has not been set up in this session. Checking the port directly.'
+        }
+
+        if ($null -eq $listenerStart -or (Get-VcfUpgradePrecheckTcpListenerProcessId -Port $Port) -ne $Listener.Id) {
+            return
+        }
+        $current = Get-Process -Id $Listener.Id -ErrorAction SilentlyContinue
+        try {
+            if ($null -ne $current -and $current.StartTime -eq $listenerStart -and -not $Listener.HasExited) {
+                Write-LogMessage -Type WARNING -Message "The original listener (PID $($Listener.Id)) still holds port $Port. Stopping it."
+                Stop-Process -InputObject $Listener -ErrorAction SilentlyContinue
+            }
+        } catch {
+            Write-LogMessage -Type DEBUG -Message "Could not stop the original listener on port ${Port}: $($_.Exception.Message)"
+        } finally {
+            if ($null -ne $current) { $current.Dispose() }
+        }
+    } finally {
+        if ($null -ne $Listener) { $Listener.Dispose() }
     }
 }
 function Get-VcfUpgradePrecheckServerStatus {
@@ -1148,10 +1197,18 @@ function Get-VcfUpgradePrecheckServerDiagnostic {
     $logTail = @('(VcfUpgradePrecheck has not been set up in this session)')
     if ($hasBaseDirectory) {
         $pidFile = Join-Path -Path (Join-Path -Path $baseDirectory -ChildPath 'Run') -ChildPath 'vcf-upgrade-precheck-server.pid'
+        $identityFile = [IO.Path]::ChangeExtension($pidFile, '.identity.json')
         $parsedPid = 0
         if ((Test-Path -LiteralPath $pidFile -PathType Leaf) -and [Int]::TryParse(([String](Get-Content -LiteralPath $pidFile -Raw)).Trim(), [Ref]$parsedPid)) {
             $trackedPid = $parsedPid
-            $trackedAlive = $null -ne (Get-Process -Id $trackedPid -ErrorAction SilentlyContinue)
+            if (Test-Path -LiteralPath $identityFile -PathType Leaf) {
+                try {
+                    $serverStatus = Get-VcfUpgradePrecheckServerStatus
+                    $trackedAlive = $serverStatus.Running -and $serverStatus.Pid -eq $trackedPid
+                } catch {
+                    Write-LogMessage -Type DEBUG -Message "Could not verify the tracked server process: $($_.Exception.Message)"
+                }
+            }
         }
         $logTail = @(Get-VcfUpgradePrecheckServerLogTail -BaseDirectory $baseDirectory -Lines $LogLines)
     }

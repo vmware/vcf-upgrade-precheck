@@ -341,7 +341,7 @@ function Assert-VcfUpgradePrecheckPowerCliCommand {
     )
 
     if (-not (Get-Command -Name $CommandName -ErrorAction SilentlyContinue)) {
-        throw [System.InvalidOperationException]::new("Required PowerCLI command '$CommandName' is unavailable. The '$ModuleName' SDK module is missing, cannot load, or conflicts with another installed version. This is a local PowerCLI dependency problem. In a fresh PowerShell 7 window, run: Import-Module -Name $ModuleName -ErrorAction Stop. Repair the VCF.PowerCLI installation using a consistent module set, remove conflicting VMware 13.3 modules, then restart PreCheck and its PowerShell processes.")
+        throw [System.InvalidOperationException]::new("Required PowerCLI command '$CommandName' is unavailable. The '$ModuleName' SDK module is missing, cannot load, or conflicts with another installed version. This is a local PowerCLI dependency problem. In a fresh PowerShell 7 window, run: Import-Module -Name $ModuleName -ErrorAction Stop. Repair the VCF.PowerCLI installation using a consistent module set, remove conflicting VMware 13.3 modules, then restart VCF Upgrade PreCheck and its PowerShell processes.")
     }
 }
 function Test-VcfUpgradePrecheckDependency {
@@ -406,7 +406,7 @@ function Test-VcfUpgradePrecheckDependency {
                 $hardRequirementsMet = $false
             }
         } catch {
-            $findings.Add("VCF.PowerCLI $($vcfPowerCli.Version) was found, but PreCheck could not $powerCliOperation. $($_.Exception.Message) Use a fresh PowerShell 7 window to verify the installation with Import-Module -Name VMware.VimAutomation.Core -ErrorAction Stop. For installation repair, see https://developer.broadcom.com/powercli/installation-guide.")
+            $findings.Add("VCF.PowerCLI $($vcfPowerCli.Version) was found, but VCF Upgrade PreCheck could not $powerCliOperation. $($_.Exception.Message) Use a fresh PowerShell 7 window to verify the installation with Import-Module -Name VMware.VimAutomation.Core -ErrorAction Stop. For installation repair, see https://developer.broadcom.com/powercli/installation-guide.")
             $hardRequirementsMet = $false
         }
     }
@@ -444,7 +444,7 @@ function Test-VcfUpgradePrecheckDependency {
         if ($conflictingModules.Count -eq 1) { $moduleLabel = 'module copy' }
         $findings.Add((@(
             "Found $($conflictingModules.Count) conflicting VMware PowerCLI 13.3 $moduleLabel."
-            'Close PreCheck and all PowerCLI sessions. Open a fresh PowerShell 7 window with pwsh -NoProfile. On Windows, use Run as administrator for system-wide modules.'
+            'Close VCF Upgrade PreCheck and all PowerCLI sessions. Open a fresh PowerShell 7 window with pwsh -NoProfile. On Windows, use Run as administrator for system-wide modules.'
             'Run the command below, review the backup summary, and type BACKUP to move the folders. Add -Details to see each path.'
             "  & '$quotedBackupScript'"
         ) -join [Environment]::NewLine))
@@ -535,6 +535,98 @@ function Test-VcfUpgradePrecheckOwnerOnlyAcl {
         $rules[0].InheritanceFlags -eq $Rule.InheritanceFlags -and
         $rules[0].PropagationFlags -eq $Rule.PropagationFlags -and -not $rules[0].IsInherited)
 }
+function Set-VcfUpgradePrecheckUnreadableWindowsAcl {
+
+    <#
+        .SYNOPSIS
+        Replaces the DACL of a workspace path that allows changes but denies reading security information.
+        .DESCRIPTION
+        Writes the protected security descriptor directly to the validated filesystem handle using WRITE_DAC.
+        .PARAMETER Access
+        The replacement protected DACL, including the current user's access rule.
+        .PARAMETER Path
+        Full path of the existing file or directory.
+        .EXAMPLE
+        Set-VcfUpgradePrecheckUnreadableWindowsAcl -Access $acl -Path $item.FullName
+        .NOTES
+        The write applies to the opened item. The directory's inheritable ACEs apply to newly created children.
+    #>
+
+    [CmdletBinding()]
+    Param (
+        [Parameter(Mandatory)] [Security.AccessControl.FileSystemSecurity]$Access,
+        [Parameter(Mandatory)] [String]$Path
+    )
+
+    if (-not ('VcfUpgradePrecheck.Runtime.WorkspaceAcl' -as [Type])) {
+        $gate = [String]::Intern('VcfUpgradePrecheck.Runtime.WorkspaceAcl')
+        [Threading.Monitor]::Enter($gate)
+        try {
+            if (-not ('VcfUpgradePrecheck.Runtime.WorkspaceAcl' -as [Type])) {
+                Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace VcfUpgradePrecheck.Runtime {
+    public static class WorkspaceAcl {
+        private const uint WriteDac = 0x00040000;
+        private const uint ReadAttributes = 0x00000080;
+        private const uint OpenExisting = 3;
+        private const uint BackupSemantics = 0x02000000;
+        private const uint OpenReparsePoint = 0x00200000;
+        private const int FileAttributeTagInfo = 9;
+        private const uint DaclInformation = 0x00000004;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct AttributeTagInfo {
+            public FileAttributes Attributes;
+            public uint ReparseTag;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share,
+            IntPtr security, uint disposition, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int infoClass,
+            out AttributeTagInfo info, uint size);
+
+        [DllImport("ntdll.dll", ExactSpelling = true)]
+        private static extern int NtSetSecurityObject(SafeFileHandle file, uint securityInfo, byte[] descriptor);
+
+        [DllImport("ntdll.dll", ExactSpelling = true)]
+        private static extern int RtlNtStatusToDosError(int status);
+
+        public static void ReplaceDacl(string path, byte[] descriptor) {
+            using (var file = CreateFileW(path, WriteDac | ReadAttributes, FileShare.ReadWrite,
+                IntPtr.Zero, OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero)) {
+                if (file.IsInvalid)
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                if (!GetFileInformationByHandleEx(file, FileAttributeTagInfo, out var info,
+                    (uint)Marshal.SizeOf<AttributeTagInfo>()))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Workspace path must not be a symbolic link or reparse point: " + path);
+                int status = NtSetSecurityObject(file, DaclInformation, descriptor);
+                if (status < 0)
+                    throw new Win32Exception(RtlNtStatusToDosError(status));
+            }
+        }
+    }
+}
+'@
+            }
+        } finally {
+            [Threading.Monitor]::Exit($gate)
+        }
+    }
+
+    [VcfUpgradePrecheck.Runtime.WorkspaceAcl]::ReplaceDacl($Path, $Access.GetSecurityDescriptorBinaryForm())
+}
 function Set-VcfUpgradePrecheckOwnerOnlyAccess {
 
     <#
@@ -614,7 +706,11 @@ function Set-VcfUpgradePrecheckOwnerOnlyAccess {
             }
             $acl.SetAccessRuleProtection($true, $false)
             $acl.AddAccessRule($rule)
-            [IO.FileSystemAclExtensions]::SetAccessControl($item, $acl)
+            if ($null -eq $actual) {
+                Set-VcfUpgradePrecheckUnreadableWindowsAcl -Access $acl -Path $item.FullName
+            } else {
+                [IO.FileSystemAclExtensions]::SetAccessControl($item, $acl)
+            }
             $actual = [IO.FileSystemAclExtensions]::GetAccessControl($item, $accessSection)
             if (-not (Test-VcfUpgradePrecheckOwnerOnlyAcl -Access $actual -Rule $rule)) {
                 throw [IO.IOException]::new("Could not verify owner-only ACL: $($item.FullName)")
@@ -1148,7 +1244,7 @@ function Initialize-VcfUpgradePrecheck {
             Write-LogMessage -Type WARNING -Message $finding
         }
         if (-not $dependencies.IsSatisfied) {
-            Write-LogMessage -Type ERROR -Message 'PreCheck setup is blocked. Complete the prerequisite steps above, then rerun Initialize-VcfUpgradePrecheck in a fresh PowerShell 7 window.'
+            Write-LogMessage -Type ERROR -Message 'VCF Upgrade PreCheck setup is blocked. Complete the prerequisite steps above, then rerun Initialize-VcfUpgradePrecheck in a fresh PowerShell 7 window.'
             return $null
         }
     }

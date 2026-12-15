@@ -75,6 +75,7 @@ function Test-VcfAriaOpsForLogsSmtpConfiguration {
         if ($target.ConnectError) {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn -Exception $target.ConnectError `
+                -Remediation "Verify network access and the configured Logs credentials for $($target.Fqdn), then rerun the check." `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }
@@ -85,6 +86,7 @@ function Test-VcfAriaOpsForLogsSmtpConfiguration {
             New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $target.Fqdn `
                 -Exception "Failed to query $component SMTP configuration: $($_.Exception.Message)" `
+                -Remediation "Verify that the scan account can read the SMTP configuration on $($target.Fqdn), then rerun the check." `
                 -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $component
             continue
         }

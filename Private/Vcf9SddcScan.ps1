@@ -68,6 +68,8 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
         Binds one manager, its optional root credential and warning settings to an independent context.
         .PARAMETER Manager
         Manager endpoint, API credentials, instance name, optional session-only RootCredential and optional Domains to scope checks to.
+        .PARAMETER EnvironmentType
+        Installed fleet release family.
         .PARAMETER HardwareCheckId
         Original run selection used to plan shared hardware coverage across recovery batches.
 
@@ -120,8 +122,16 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
         Saved snapshot AgeCriticalHours threshold.
         .PARAMETER SnapshotIdentityState
         Shared management identity coverage across the selected managers.
+        .PARAMETER VmHardwareMinimumVersion
+        Minimum virtual hardware version. Zero uses the bundled ESX 9.1 baseline.
+        .PARAMETER WarnOnE1000Adapters
+        Include E1000 and E1000e adapters in the VM network adapter performance review.
         .PARAMETER VsanHclMaxConcurrentHosts
         Host concurrency forwarded to selected host-based checks.
+        .PARAMETER VmwareToolsMinimumVersions
+        Shared VMware Tools minimum versions keyed by major release family.
+        .PARAMETER LicenseServerByVCenter
+        Optional License Server addresses keyed by vCenter FQDN.
         .OUTPUTS
         [Object[]] check results retaining domain targets and the owning manager instance.
     #>
@@ -134,7 +144,9 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
         [Parameter(Mandatory = $true)] [Object[]]$Check,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 100)] [Int]$DatastoreFreeThresholdPercent = 10,
         [Parameter(Mandatory = $false)] [Switch]$DisableGuestOsChecks,
+        [Parameter()] [ValidateSet('VCF9', 'VCF9.1')] [String]$EnvironmentType = 'VCF9',
         [Parameter(Mandatory = $false)] [ValidateRange(1, 60)] [Int]$HealthSummaryMaxPollAttempts = 24,
+        [Parameter()] [Hashtable]$LicenseServerByVCenter = @{},
         [Parameter(Mandatory = $true)] [PSObject]$Manager,
         [Parameter(Mandatory = $false)] [ValidateRange(0, 99)] [Int]$MemoryCriticalThresholdPercent = 0,
         [Parameter(Mandatory = $false)] [ValidateRange(0, 99)] [Int]$MemoryWarningThresholdPercent = 0,
@@ -152,11 +164,15 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
         [Parameter()] [ValidateRange(1, 999)] [Int]$SnapshotSizeWarningGb = 5,
         [Parameter(Mandatory = $false)] [ValidateNotNullOrEmpty()] [String]$VcfDestinationRelease = 'latest',
         [Parameter(Mandatory = $false)] [ValidateRange(1, 100)] [Int]$VsanDatastoreFreeThresholdPercent = 20,
+        [Parameter()] [AllowNull()] [PSObject]$VmwareToolsMinimumVersions,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 50)] [Int]$VsanHclMaxConcurrentHosts = 10,
-        [Parameter()] [AllowEmptyCollection()] [String[]]$HardwareCheckId
+        [Parameter()] [AllowEmptyCollection()] [String[]]$HardwareCheckId,
+        [Parameter()] [ValidateRange(0, [Int]::MaxValue)] [Int]$VmHardwareMinimumVersion = 0,
+        [Parameter()] [Switch]$WarnOnE1000Adapters
     )
 
     $context = New-VcfUpgradePrecheckContext
+    $context.VmwareToolsMinimumVersions = $VmwareToolsMinimumVersions
     $hardwareSelection = @($Check.Id)
     if ($PSBoundParameters.ContainsKey('HardwareCheckId')) { $hardwareSelection = @($HardwareCheckId) }
     $context | Add-Member -NotePropertyName HardwareCheckIds -NotePropertyValue $hardwareSelection -Force
@@ -187,6 +203,8 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
         Set-VcfUpgradePrecheckVcf9RunIdentity -Product SddcManager -Fqdn ([String]$Manager.Fqdn) -Version $managerVersion
         $invocationSetting = @{
             Operations = $Operations; VcfDestinationRelease = $VcfDestinationRelease; VsanHclMaxConcurrentHosts = $VsanHclMaxConcurrentHosts
+            VmHardwareMinimumVersion = $VmHardwareMinimumVersion
+            WarnOnE1000Adapters = $WarnOnE1000Adapters.IsPresent
             HealthSummaryMaxPollAttempts = $HealthSummaryMaxPollAttempts; PreUpgradeCheckSetMaxPollAttempts = $PreUpgradeCheckSetMaxPollAttempts
             CertificateWarningThresholdDays = $CertificateWarningThresholdDays; PasswordWarningThresholdDays = $PasswordWarningThresholdDays
             MemoryWarningThresholdPercent = $MemoryWarningThresholdPercent; MemoryCriticalThresholdPercent = $MemoryCriticalThresholdPercent
@@ -209,6 +227,12 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
                 $invocation = Resolve-VcfUpgradePrecheckInvocationArgument -CheckId $selectedCheck.Id -Setting $invocationSetting
                 $checkArgs = $invocation.Argument
                 $checkArgs.Context = $context
+                if ($selectedCheck.Id -eq 'vcenter_license_upgrade_readiness' -and -not $DisableGuestOsChecks) {
+                    $checkArgs.LicenseServerByVCenter = $LicenseServerByVCenter
+                }
+                if ($EnvironmentType -eq 'VCF9.1' -and $selectedCheck.Id -eq 'vsan_health_check') {
+                    $checkArgs.CurrentHealthOnly = $true
+                }
                 $override = $invocation.WarningOverride
                 $memoryOverride = $invocation.MemoryOverride
                 $checkResults = @()
@@ -252,14 +276,19 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
             } finally {
                 Clear-VcfUpgradePrecheckSubProgress -Context $context
             }
+            Write-VcfUpgradePrecheckCheckCompletion -CheckId $selectedCheck.Id
         }
     } catch {
         if ($publishingResult) { throw }
         Assert-VcfUpgradePrecheckNoMemoryPressure
+        $connectionFailure = 'Could not connect to this SDDC Manager. Check its network connection and credentials.'
+        if ((Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_.Exception.Message) -eq 'ServiceUnavailable') {
+            $connectionFailure = "The SDDC Manager service at $($Manager.Fqdn) is unavailable. Check service health, then retry."
+        }
         foreach ($selectedCheck in $Check) {
             $componentName = "$($selectedCheck.Area) ($instanceName)"
             New-VcfUpgradePrecheckResult -CheckId $selectedCheck.Id -Status Error -TargetComponent $Manager.Fqdn `
-                -Component $componentName -EnvironmentType VCF9 -Exception 'Could not connect to this SDDC Manager. Check its network connection and credentials.'
+                -Component $componentName -EnvironmentType VCF9 -Exception $connectionFailure
         }
     } finally {
         Disconnect-VcfUpgradePrecheckAll -Context $context
@@ -367,6 +396,8 @@ function Write-VcfUpgradePrecheckVcf9Report {
         Results must be finalized before publication; replace a result object to revise it.
         .PARAMETER CheckId
         Explicit check IDs selected for this run.
+        .PARAMETER EnvironmentType
+        Installed fleet release family.
         .PARAMETER EnvironmentName
         Saved environment name used in the report filename.
         .PARAMETER OutputPath
@@ -396,6 +427,7 @@ function Write-VcfUpgradePrecheckVcf9Report {
     Param (
         [Parameter(Mandatory = $true)] [String[]]$CheckId,
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$EnvironmentName = '',
+        [Parameter()] [ValidateSet('VCF9', 'VCF9.1')] [String]$EnvironmentType = 'VCF9',
         [Parameter(Mandatory = $true)] [String]$OutputPath,
         [Parameter()] [AllowNull()] [Hashtable]$PublicationState,
         [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$Result,
@@ -406,8 +438,8 @@ function Write-VcfUpgradePrecheckVcf9Report {
     )
 
     $identity = Get-VcfUpgradePrecheckVcf9RunIdentity
-    $report = ConvertTo-VcfUpgradePrecheckReportJson -RunId $RunId -CheckId $CheckId -Results $Result -StartedAt $StartedAt `
-        -CompletedAt (Get-Date) -EnvironmentType VCF9 -ScopeExclusion @($ScopeExclusion) `
+    $report = ConvertTo-VcfUpgradePrecheckReportJson -RunId $RunId -EnvironmentName $EnvironmentName -CheckId $CheckId -Results $Result -StartedAt $StartedAt `
+        -CompletedAt (Get-Date) -EnvironmentType $EnvironmentType -ScopeExclusion @($ScopeExclusion) `
         -SddcManagerFqdn $identity.SddcManagerFqdn -VcfVersion $identity.VcfVersion `
         -OperationsFqdn $identity.OperationsFqdn -OperationsVersion $identity.OperationsVersion
     return Write-VcfUpgradePrecheckReport -Report $report -OutputPath $OutputPath -EnvironmentName $EnvironmentName -SerializedResultCache $SerializedResultCache -PublicationState $PublicationState

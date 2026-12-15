@@ -1,9 +1,14 @@
 "use strict";
 
 (function () {
+    var environmentLoad = 0;
+
     VcfUpgradePrecheckUI.loadEnvironments = function (deferLastScan) {
+        var load = ++environmentLoad;
+        var isCurrent = function () { return load === environmentLoad; };
         var endpoint = deferLastScan ? "/api/environments?includeLastScan=false" : "/api/environments";
-        return VcfUpgradePrecheckUI.fetchJson(endpoint).then(function (data) {
+        return VcfUpgradePrecheckUI.fetchJson(endpoint, false, { retryIfBusy: deferLastScan }).then(function (data) {
+            if (!isCurrent()) return;
             var environments = data.environments || [];
             VcfUpgradePrecheckUI.environments = environments;
             renderEnvironmentList();
@@ -11,13 +16,13 @@
             VcfUpgradePrecheckUI.renderSizingEnvironmentSelect();
             updateEnvironmentsEmptyState();
             if (deferLastScan && environments.length) {
-                VcfUpgradePrecheckUI.fetchJson("/api/environments").then(function (details) {
-                    if (VcfUpgradePrecheckUI.environments === environments) {
+                VcfUpgradePrecheckUI.fetchJson("/api/environments", false, { retryIfBusy: true }).then(function (details) {
+                    if (isCurrent()) {
                         VcfUpgradePrecheckUI.updateLastScanBadges(details.environments || []);
                     }
                 }).catch(function () {});
             }
-            return VcfUpgradePrecheckUI.loadDiscoveredDomains().catch(function () {});
+            return VcfUpgradePrecheckUI.loadDiscoveredDomains(isCurrent).catch(function () {});
         });
     }
 
@@ -55,8 +60,6 @@
         document.getElementById("env-form-cancel-button").classList.toggle("hidden", isEmpty);
         if (isEmpty) {
             VcfUpgradePrecheckUI.openEnvironmentForm(null);
-        } else if (!VcfUpgradePrecheckUI.editingEnvironmentId) {
-            VcfUpgradePrecheckUI.closeEnvironmentForm();
         }
     }
 
@@ -137,9 +140,12 @@
         var actions = VcfUpgradePrecheckUI.el("div", "env-row-actions");
         var editButton = document.createElement("button");
         editButton.type = "button";
+        editButton.id = "edit-environment-" + environment.id;
         editButton.className = "env-edit-btn";
         editButton.textContent = "Edit";
-        editButton.addEventListener("click", function () { VcfUpgradePrecheckUI.openEnvironmentForm(environment); });
+        editButton.disabled = !document.getElementById("environment-form-wrap").classList.contains("hidden");
+        editButton.setAttribute("aria-describedby", "environment-draft-prerequisite");
+        editButton.addEventListener("click", function () { VcfUpgradePrecheckUI.openEnvironmentForm(environment, this); });
         var deleteButton = document.createElement("button");
         deleteButton.type = "button";
         deleteButton.className = "danger";
@@ -152,7 +158,7 @@
     }
 
     function appendStandardEnvironmentDetails(columns, environment) {
-        if (environment.environmentType !== "VCF9") {
+        if (!VcfUpgradePrecheckUI.isVcfFleetEnvironment(environment.environmentType)) {
             var mainCol = VcfUpgradePrecheckUI.el("dl", "env-row-detail-col");
             if (environment.environmentType === "vSphere" && environment.migrationPath) {
                 mainCol.appendChild(VcfUpgradePrecheckUI.el("dt", null, "Upgrade path to VCF 9.1"));
@@ -213,7 +219,7 @@
     function renderEnvironmentDetail(environment, index) {
         var detail = VcfUpgradePrecheckUI.el("div", "env-row-detail");
         detail.id = "environment-detail-" + index;
-        var columns = environment.environmentType === "VCF9"
+        var columns = VcfUpgradePrecheckUI.isVcfFleetEnvironment(environment.environmentType)
             ? vcf9EnvironmentDetail(environment) : VcfUpgradePrecheckUI.el("div", "env-row-detail-columns");
         appendStandardEnvironmentDetails(columns, environment);
         appendEnvironmentIntegrations(columns, environment);
@@ -241,7 +247,7 @@
         container.innerHTML = "";
         var visible = VcfUpgradePrecheckUI.environments.filter(function (env) { return environmentMatchesSearch(env, term); });
         if (visible.length === 0) {
-            container.appendChild(VcfUpgradePrecheckUI.el("div", VcfUpgradePrecheckUI.environments.length === 0 ? "empty-state-callout" : "checkbox-group-empty", VcfUpgradePrecheckUI.environments.length === 0 ? "No environments yet. Add your SDDC Manager, vCenter, and NSX endpoints as an environment to check readiness for VCF 9.1." : "No environments match your search."));
+            container.appendChild(VcfUpgradePrecheckUI.el("div", VcfUpgradePrecheckUI.environments.length === 0 ? "empty-state-callout" : "checkbox-group-empty", VcfUpgradePrecheckUI.environments.length === 0 ? "No environments yet. Add an environment for upgrade readiness or to discover a VCF 9.1 fleet for post-upgrade health checks." : "No environments match your search."));
             return;
         }
         visible.slice().sort(function (a, b) { return a.name.localeCompare(b.name); }).forEach(function (environment, index) {

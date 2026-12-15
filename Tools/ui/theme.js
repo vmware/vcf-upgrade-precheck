@@ -53,8 +53,12 @@
         }).catch(function () { /* badge just stays empty if the server can't resolve a version */ });
     }
 
+    var settingsLoad = 0;
     VcfUpgradePrecheckUI.loadSettings = function () {
+        var load = ++settingsLoad;
         return VcfUpgradePrecheckUI.fetchJson("/api/settings").then(function (data) {
+            if (load !== settingsLoad) return;
+            VcfUpgradePrecheckUI.settingsRevision = data.settingsRevision;
             VcfUpgradePrecheckUI.applyTheme(data.theme !== "dark");
             VcfUpgradePrecheckUI.applyTelemetrySettings(data);
             var lookupPath = document.getElementById("logbundle-lookup-path");
@@ -70,7 +74,10 @@
             }
             document.getElementById("tcp-timeout-input").value = tcpTimeoutSeconds;
 
-            VcfUpgradePrecheckUI.loadVcfDestinationReleaseOptions(data.vcfDestinationRelease || "");
+            var destinationOptions = VcfUpgradePrecheckUI.loadVcfDestinationReleaseOptions(data.vcfDestinationRelease || "");
+            if (VcfUpgradePrecheckUI.loadVmHardwareSettings) {
+                VcfUpgradePrecheckUI.loadVmHardwareSettings(data.vmHardwareCompatibility, data.vmHardwareMinimumVersion);
+            }
 
             var healthSummaryMaxPollAttempts = [12, 24, 48, 60].indexOf(data.healthSummaryMaxPollAttempts) !== -1 ? data.healthSummaryMaxPollAttempts : 24;
             document.getElementById("health-summary-max-poll-attempts-select").value = healthSummaryMaxPollAttempts;
@@ -87,6 +94,7 @@
 
             var scanMemoryLimitMiB = data.scanMemoryLimitMiB;
             document.getElementById("scan-memory-automatic-checkbox").checked = data.scanMemoryAutomatic === true;
+            document.getElementById("warn-on-e1000-adapters-checkbox").checked = data.warnOnE1000Adapters === true;
             document.getElementById("scan-memory-limit-mib-input").value = Number.isInteger(scanMemoryLimitMiB) && scanMemoryLimitMiB >= 1024 && scanMemoryLimitMiB <= 8192 ? scanMemoryLimitMiB : 3072;
 
             var ariaOpsAlertLookbackDays = parseInt(data.ariaOpsAlertLookbackDays, 10);
@@ -164,6 +172,9 @@
             VcfUpgradePrecheckUI.savedDefaultCheckCatalogIds = Array.isArray(data.defaultCheckCatalogIds) ? data.defaultCheckCatalogIds : null;
 
             VcfUpgradePrecheckUI.loadPowerCliTlsStatus();
+            return destinationOptions.then(function () {
+                if (load === settingsLoad) VcfUpgradePrecheckUI.loadVmwareToolsSettings(data.vmwareToolsMinimumVersions);
+            });
         });
     }
 

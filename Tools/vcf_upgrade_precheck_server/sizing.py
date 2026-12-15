@@ -346,8 +346,12 @@ def _describe_sizing_detect_progress(progress_file: Path) -> str:
 
 
 def _load_sizing_reference_data(base_directory: Path) -> dict:
-    return _load_json_file(_data_dir(base_directory) / "Sizing" / "vms-sizing-references-9.1.1.json") or {}
+    directory = _data_dir(base_directory) / "Sizing"
+    path = directory / "VmsSizingReferences911.json"
+    return _load_json_file(path if path.exists() else directory / "vms-sizing-references-9.1.1.json") or {}
 
 
 def _load_sizing_treatment_data(base_directory: Path) -> dict:
-    return _load_json_file(_data_dir(base_directory) / "Sizing" / "brownfield-upgrade-treatment.json") or {}
+    directory = _data_dir(base_directory) / "Sizing"
+    path = directory / "ComponentUpgradeCoexistence.json"
+    return _load_json_file(path if path.exists() else directory / "brownfield-upgrade-treatment.json") or {}

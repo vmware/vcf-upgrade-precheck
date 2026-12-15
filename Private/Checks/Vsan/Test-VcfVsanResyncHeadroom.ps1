@@ -126,7 +126,7 @@ function Get-VcfUpgradePrecheckVsanTopologyMap {
         .PARAMETER FaultDomain
         Native fault domains for the cluster.
         .OUTPUTS
-        [PSCustomObject] Topology and a HostDomain hashtable keyed by host name.
+        [PSCustomObject] Topology, membership coverage, and a HostDomain hashtable keyed by host ID.
         .EXAMPLE
         Get-VcfUpgradePrecheckVsanTopologyMap -Config $config -FaultDomain $domains
     #>
@@ -139,16 +139,27 @@ function Get-VcfUpgradePrecheckVsanTopologyMap {
     )
 
     $map = @{}
+    $complete = $true
     foreach ($domain in $FaultDomain) {
         foreach ($member in @($domain.VMHost)) {
-            $name = [String]$member.Name
-            if (-not [String]::IsNullOrWhiteSpace($name)) { $map[$name] = [String]$domain.Name }
+            if ($null -eq $member) { continue }
+            $hostId = (Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $member).HostId
+            if (-not $hostId) { $hostId = [String]$member.MoRef.Value }
+            $hostId = $hostId -creplace '^HostSystem-', ''
+            if (-not $hostId) { $complete = $false; continue }
+            if (-not $domain.Name -or ($map.ContainsKey($hostId) -and $map[$hostId] -cne $domain.Name)) {
+                $complete = $false
+                $map[$hostId] = ''
+                continue
+            }
+            $map[$hostId] = [String]$domain.Name
         }
     }
     $topology = 'Flat'
     if ($Config.StretchedClusterEnabled -is [Bool] -and $Config.StretchedClusterEnabled) { $topology = 'Stretched' }
     elseif ($map.Count -gt 0) { $topology = 'FaultDomains' }
-    return [PSCustomObject]@{ Topology = $topology; HostDomain = $map }
+    elseif (-not $complete) { $topology = 'Unknown' }
+    return [PSCustomObject]@{ Topology = $topology; HostDomain = $map; Complete = $complete }
 }
 function Get-VcfUpgradePrecheckVsanHostHeadroomRow {
 
@@ -159,8 +170,8 @@ function Get-VcfUpgradePrecheckVsanHostHeadroomRow {
         Fails on a native shortfall, an unsuccessful or malformed plan, or planning headroom below
         the minimum. Warns when the host is already in maintenance mode, the forecast exceeds
         the allowed hours, or resync is suspended.
-        Headroom is cluster free capacity less the host's data and the live backlog, as a percent
-        of cluster capacity. It is a conservative planning figure, not a native placement result.
+        Headroom deducts the live backlog from projected free capacity. A native resource
+        simulation already includes the host's data movement in its capacity projection.
         .PARAMETER BacklogGB
         Remaining live backlog in GB.
         .PARAMETER Domain
@@ -193,7 +204,7 @@ function Get-VcfUpgradePrecheckVsanHostHeadroomRow {
         [Parameter(Mandatory = $true)] [PSObject]$Throughput
     )
 
-    $row = [PSCustomObject]@{ HostName = [String]$Plan.HostName; FaultDomain = $Domain; DataToSyncGB = 'Unknown'; HeadroomPercent = 'Unknown'; ForecastHours = 'Unknown'; Status = 'Fail'; Detail = '' }
+    $row = [PSCustomObject]@{ HostName = [String]$Plan.HostName; HostId = [String]$Plan.HostId; FaultDomain = $Domain; DataToSyncGB = 'Unknown'; HeadroomPercent = 'Unknown'; ForecastHours = 'Unknown'; Status = 'Fail'; Detail = '' }
     if ([String]$Plan.ConnectionState -eq 'Maintenance') {
         $row.Status = 'Warning'
         $row.DataToSyncGB = 'Not assessed'
@@ -202,20 +213,25 @@ function Get-VcfUpgradePrecheckVsanHostHeadroomRow {
         $row.Detail = 'Host is already in maintenance mode; full-migration evacuation was not simulated. Rebuild headroom and forecast are not assessed. Rerun after the host returns to service.'
         return $row
     }
+    $nativeProjection = $null -ne $Plan.PSObject.Properties['PostEvacuationFreeGB']
+    $freeCapacity = if ($nativeProjection) { $Plan.PostEvacuationFreeGB } else { $Plan.FreeCapacityGB }
     $values = @($null, $null, $null)
-    $sources = @($Plan.DataToSyncGB, $Plan.FreeCapacityGB, $Plan.TotalCapacityGB)
+    $sources = @($Plan.DataToSyncGB, $freeCapacity, $Plan.TotalCapacityGB)
     for ($i = 0; $i -lt 3; $i++) {
         $number = 0.0
         if ($null -ne $sources[$i] -and [Double]::TryParse([String]$sources[$i], [Ref]$number) -and $number -ge 0 -and [Double]::IsFinite($number)) { $values[$i] = $number }
     }
     $extra = 0.0
-    if ($null -ne $Plan.ExtraSpaceNeededGB) { [Double]::TryParse([String]$Plan.ExtraSpaceNeededGB, [Ref]$extra) | Out-Null }
-    if (@($values | Where-Object { $null -eq $_ }).Count -gt 0 -or $Plan.EvacuationSuccess -isnot [Bool] -or $values[2] -le 0) {
-        $row.Detail = 'Full-migration plan evidence is missing or malformed.'
+    $validExtra = $null -eq $Plan.ExtraSpaceNeededGB -or
+        ([Double]::TryParse([String]$Plan.ExtraSpaceNeededGB, [Ref]$extra) -and [Double]::IsFinite($extra) -and $extra -ge 0)
+    if (-not $validExtra -or @($values | Where-Object { $null -eq $_ }).Count -gt 0 -or $Plan.EvacuationSuccess -isnot [Bool] -or $values[2] -le 0) {
+        $row.Detail = 'The vSAN evacuation plan is incomplete or contains invalid data. VCF Upgrade PreCheck could not verify whether the cluster can fully evacuate this host.'
         return $row
     }
     $moveGB = $values[0]
-    $headroom = [Math]::Round(($values[1] - $moveGB - $BacklogGB) / $values[2] * 100, 1)
+    $remainingGB = $values[1] - $BacklogGB
+    if (-not $nativeProjection) { $remainingGB -= $moveGB }
+    $headroom = [Math]::Round($remainingGB / $values[2] * 100, 1)
     $hours = [Math]::Round(($moveGB + $BacklogGB) * 1024 / $Throughput.MiBPerSecond / 3600, 1)
     $row.DataToSyncGB = [Math]::Round($moveGB, 1)
     $row.HeadroomPercent = $headroom
@@ -237,7 +253,7 @@ function Get-VcfUpgradePrecheckVsanClusterHeadroomRow {
         .SYNOPSIS
         Builds headroom rows for one cluster record.
         .DESCRIPTION
-        Emits a single Fail row when the plans or backlog could not be read, because absent
+        Emits a single Fail row when required cluster evidence could not be read, because absent
         evidence cannot establish headroom. Otherwise emits one row per host with the cluster
         topology and rebuild rate repeated for context.
         .PARAMETER MaximumHostRebuildHours
@@ -266,19 +282,32 @@ function Get-VcfUpgradePrecheckVsanClusterHeadroomRow {
     $backlog = Get-VcfUpgradePrecheckVsanResyncBacklog -Summary $Record.Summary
     $topology = Get-VcfUpgradePrecheckVsanTopologyMap -Config $Record.Config -FaultDomain @($Record.FaultDomains)
     $plans = @($Record.Plans)
-    $planErrors = @($Record.Errors | Where-Object { $_ -like 'evacuation plans:*' })
-    if (-not $backlog.Known -or $plans.Count -eq 0 -or $null -eq $Record.Config -or $planErrors.Count -gt 0) {
-        $reasons = @($Record.Errors) + @(if (-not $backlog.Known) { 'resync backlog unavailable' }) + @(if ($plans.Count -eq 0) { 'no evacuation plans returned' })
-        return @([PSCustomObject]@{ Cluster = $Record.ClusterName; Topology = $topology.Topology; HostName = '(cluster)'; FaultDomain = ''; DataToSyncGB = 'Unknown'; HeadroomPercent = 'Unknown'; ForecastHours = 'Unknown'; Status = 'Fail'; Detail = "Rebuild headroom cannot be established: $($reasons -join '; ')." })
+    $reasons = @($Record.Errors | Where-Object { $_ })
+    $faultDomainReadFailed = @($reasons | Where-Object { $_ -like 'fault domains:*' }).Count -gt 0
+    if ($topology.Topology -eq 'Flat' -and $faultDomainReadFailed) { $topology.Topology = 'Unknown' }
+    $canAssess = $backlog.Known -and $plans.Count -gt 0 -and $null -ne $Record.Config
+    if (-not $backlog.Known) { $reasons += 'resync backlog unavailable' }
+    if ($plans.Count -eq 0) { $reasons += 'no evacuation plans returned' }
+    if ($null -eq $Record.Config -and -not ($reasons -like 'configuration:*')) { $reasons += 'configuration unavailable' }
+    if (-not $topology.Complete -or ($topology.HostDomain.Count -gt 0 -and @($plans | Where-Object { -not $_.HostId }).Count -gt 0)) {
+        $reasons += 'fault-domain membership could not be verified for every host'
     }
+    if ($reasons.Count -gt 0) {
+        $coverage = if ($canAssess) { 'Rebuild headroom assessment is incomplete' } else { 'Rebuild headroom cannot be established' }
+        [PSCustomObject]@{ Cluster = $Record.ClusterName; Topology = $topology.Topology; HostName = '(cluster)'; FaultDomain = ''; DataToSyncGB = 'Unknown'; HeadroomPercent = 'Unknown'; ForecastHours = 'Unknown'; Status = 'Fail'; Detail = "${coverage}: $($reasons -join '; ')." }
+    }
+    if (-not $canAssess) { return }
     $stretched = $topology.Topology -eq 'Stretched'
     $throughput = Get-VcfUpgradePrecheckVsanRebuildThroughput -Backlog $backlog -Esa:($Record.Config.VsanEsaEnabled -is [Bool] -and $Record.Config.VsanEsaEnabled) -PlanningMiBPerSecond $PlanningMiBPerSecond -Stretched:$stretched -ThrottleMbps $Record.Config.ResyncThrottlingMbps
     $backlogGB = $backlog.TotalBytes / 1GB
     $suspendedGB = $backlog.SuspendedBytes / 1GB
-    return @($plans | ForEach-Object {
-        $row = Get-VcfUpgradePrecheckVsanHostHeadroomRow -Plan $_ -Domain ([String]$topology.HostDomain[[String]$_.HostName]) -Throughput $throughput -BacklogGB $backlogGB -SuspendedGB $suspendedGB -MinimumHeadroomPercent $MinimumHeadroomPercent -MaximumHostRebuildHours $MaximumHostRebuildHours
+    $plans | ForEach-Object {
+        $hostId = [String]$_.HostId -creplace '^HostSystem-', ''
+        $domain = [String]$topology.HostDomain[$hostId]
+        if (-not $domain -and ($faultDomainReadFailed -or -not $topology.Complete -or ($topology.HostDomain.Count -gt 0 -and -not $hostId))) { $domain = 'Unknown' }
+        $row = Get-VcfUpgradePrecheckVsanHostHeadroomRow -Plan $_ -Domain $domain -Throughput $throughput -BacklogGB $backlogGB -SuspendedGB $suspendedGB -MinimumHeadroomPercent $MinimumHeadroomPercent -MaximumHostRebuildHours $MaximumHostRebuildHours
         $row | Add-Member -NotePropertyName Cluster -NotePropertyValue $Record.ClusterName -PassThru | Add-Member -NotePropertyName Topology -NotePropertyValue $topology.Topology -PassThru
-    })
+    }
 }
 function Test-VcfVsanResyncHeadroom {
 
@@ -333,16 +362,27 @@ function Test-VcfVsanResyncHeadroom {
 
         $records = @()
         [System.Threading.Monitor]::Enter($Context.VCenterApiSessions)
-        try { $records = @(Get-VcfUpgradePrecheckVsanHeadroomInventory -Server $VCenterFqdn) } finally { [System.Threading.Monitor]::Exit($Context.VCenterApiSessions) }
+        try { $records = @(Get-VcfUpgradePrecheckVsanHeadroomInventory -Server $VCenterFqdn -FullMigrationPlanCache $Context.VsanFullMigrationPlanCache) } finally { [System.Threading.Monitor]::Exit($Context.VCenterApiSessions) }
         if ($records.Count -eq 0) {
             return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'No vSAN-enabled clusters found.'; SkipReasonTag = 'no vSAN clusters'; Rows = @() }
         }
         $rows = @($records | ForEach-Object { Get-VcfUpgradePrecheckVsanClusterHeadroomRow -Record $_ -MinimumHeadroomPercent $MinimumHeadroomPercent -MaximumHostRebuildHours $MaximumHostRebuildHours -PlanningMiBPerSecond $PlanningResyncMiBPerSecond })
-        $failed = @($rows | Where-Object Status -eq 'Fail').Count
-        $warned = @($rows | Where-Object Status -eq 'Warning').Count
-        if ($failed -gt 0) {
-            return [PSCustomObject]@{ Status = 'Fail'; Detail = "$failed host or cluster row(s) lack rebuild headroom or evidence. See results table below. Forecasts are estimates."; Rows = $rows }
+        $failed = @($rows | Where-Object -Property Status -EQ -Value 'Fail')
+        if ($failed.Count -gt 0) {
+            $unverifiedClusters = @($failed | Where-Object -Property HostName -EQ -Value '(cluster)').Count
+            $unverifiedHosts = @($failed | Where-Object { $_.HostName -ne '(cluster)' -and $_.HeadroomPercent -eq 'Unknown' }).Count
+            $belowRequirements = $failed.Count - $unverifiedClusters - $unverifiedHosts
+            $findings = @(
+                if ($unverifiedHosts -eq 1) { 'VCF Upgrade PreCheck could not verify vSAN evacuation capacity for 1 host.' }
+                elseif ($unverifiedHosts -gt 1) { "VCF Upgrade PreCheck could not verify vSAN evacuation capacity for $unverifiedHosts hosts." }
+                if ($belowRequirements -eq 1) { '1 host did not meet vSAN evacuation or rebuild headroom requirements.' }
+                elseif ($belowRequirements -gt 1) { "$belowRequirements hosts did not meet vSAN evacuation or rebuild headroom requirements." }
+                if ($unverifiedClusters -eq 1) { 'VCF Upgrade PreCheck could not read the data needed to assess 1 vSAN cluster.' }
+                elseif ($unverifiedClusters -gt 1) { "VCF Upgrade PreCheck could not read the data needed to assess $unverifiedClusters vSAN clusters." }
+            )
+            return [PSCustomObject]@{ Status = 'Fail'; Detail = $findings -join ' '; Rows = $rows }
         }
+        $warned = @($rows | Where-Object -Property Status -EQ -Value 'Warning').Count
         if ($warned -gt 0) {
             return [PSCustomObject]@{ Status = 'Warning'; Detail = "$warned host(s) are already in maintenance mode, have a long rebuild forecast, or have outstanding resync. See results table below. Forecasts are estimates."; Rows = $rows }
         }

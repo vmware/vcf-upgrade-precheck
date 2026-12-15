@@ -433,3 +433,158 @@ function Test-VcfSddcManagerDiskSpaceVcf9 {
     }
     return $results.ToArray()
 }
+function Get-VcfUpgradePrecheckSddcToolsDiskFinding {
+
+    <#
+        .SYNOPSIS
+        Verifies that VMware Tools reports the disks needed by the native precheck.
+        .DESCRIPTION
+        Validates each required mount by exact path, capacity, and free space.
+        .PARAMETER VM
+        The SDDC Manager VM resolved in its hosting vCenter.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckSddcToolsDiskFinding -VM $appliance.VM
+        .NOTES
+        The native disk checks look up exact paths in the VMware Tools guest disk list.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$VM
+    )
+
+    $power = [String]$VM.PowerState
+    $guest = $VM.ExtensionData.Guest
+    $tools = [String]$guest.ToolsRunningStatus
+    $outcome = [PSCustomObject]@{
+        Status = 'Error'; PowerState = $power; ToolsStatus = $tools; Rows = @()
+        Detail = 'Could not verify the appliance power state or VMware Tools status. Check the VM in vCenter.'
+    }
+    if ($power -in 'PoweredOff', 'Suspended') {
+        $outcome.Status = 'Fail'
+        $outcome.Detail = 'Power on the SDDC Manager VM before checking guest disk reporting.'
+        return $outcome
+    }
+    if ($power -ne 'PoweredOn') { return $outcome }
+    if ($tools -eq 'guestToolsNotRunning') {
+        $outcome.Status = 'Fail'
+        $outcome.Detail = 'Start VMware Tools on the SDDC Manager VM, then rerun the check.'
+        return $outcome
+    }
+    if ($tools -eq 'guestToolsExecutingScripts') {
+        $outcome.Status = 'Warning'
+        $outcome.Detail = 'VMware Tools is starting. Wait for it to report running, then rerun the check.'
+        return $outcome
+    }
+    if ($tools -ne 'guestToolsRunning') { return $outcome }
+
+    $required = '/', '/data', '/opt/vmware/vcf', '/var/log/vmware'
+    $disks = @($guest.Disk)
+    $outcome.Rows = @(foreach ($path in $required) {
+        $mounts = @($disks | Where-Object DiskPath -CEQ $path)
+        $state = 'Missing'
+        if ($mounts.Count -gt 1) { $state = 'Repeated' }
+        if ($mounts.Count -eq 1) {
+            $capacity = 0L
+            $free = 0L
+            $state = 'Invalid'
+            if ([Long]::TryParse([String]$mounts[0].Capacity, [Ref]$capacity) -and $capacity -gt 0 -and
+                [Long]::TryParse([String]$mounts[0].FreeSpace, [Ref]$free) -and $free -ge 0 -and $free -le $capacity) {
+                $state = 'Reported'
+            }
+        }
+        [PSCustomObject]@{ Mount = $path; GuestDiskEvidence = $state }
+    })
+    $unavailable = @($outcome.Rows | Where-Object GuestDiskEvidence -NE 'Reported')
+    if ($unavailable.Count -gt 0) {
+        $outcome.Status = 'Fail'
+        $outcome.Detail = "vCenter could not verify disk entries for $($unavailable.Mount -join ', '). Restore disk reporting before retrying the patch precheck."
+        return $outcome
+    }
+    $outcome.Status = 'Pass'
+    $outcome.Detail = 'vCenter reports a valid disk entry for each required path.'
+    return $outcome
+}
+function Test-VcfSddcManagerToolsDiskReporting {
+
+    <#
+        .SYNOPSIS
+        Checks VMware Tools disk reporting before patching SDDC Manager to 9.1.1.0200.
+        .DESCRIPTION
+        Reads the appliance's vSphere inventory properties without running a guest command.
+        .PARAMETER Context
+        Connected SDDC Manager scan context and selected domains.
+        .PARAMETER VcfDestinationRelease
+        Selected VCF destination or latest. A release family resolves to its SDDC Manager version.
+        .EXAMPLE
+        Test-VcfSddcManagerToolsDiskReporting -Context $context -VcfDestinationRelease '9.1.1.0200'
+        .NOTES
+        The management vCenter must have a unique inventory match for the SDDC Manager appliance.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Context,
+        [Parameter()] [ValidateNotNullOrEmpty()] [String]$VcfDestinationRelease = 'latest'
+    )
+
+    $managerFqdn = ([String]$Context.SddcManagerFqdn).TrimEnd('.')
+    $result = @{
+        CheckId = 'sddc_manager_tools_disk_reporting'; TargetComponent = $managerFqdn
+        EnvironmentType = 'VCF9.1'; StartedAt = Get-Date
+    }
+    $target = $VcfDestinationRelease.Replace('-', '.')
+    if ($target -eq 'latest' -or $target -eq '9.1.1') {
+        $target = Resolve-VcfUpgradePrecheckInteropMatrixReleaseInFamily -Component SDDC_MANAGER -Family $target
+    }
+    if (-not $target) {
+        return New-VcfUpgradePrecheckResult @result -Status Error -Detail 'Could not resolve the selected SDDC Manager target. Select a concrete release and rerun.' -CompletedAt (Get-Date)
+    }
+    if ($target -notin '9.1.1.0200', '9.1.1.0200.25801071') {
+        return New-VcfUpgradePrecheckResult @result -Status Skipped -SkipReasonTag 'Outside affected destination' -Detail 'This check applies to the SDDC Manager 9.1.1.0200 patch.' -CompletedAt (Get-Date)
+    }
+    try {
+        $request = Get-VcfUpgradePrecheckSddcManagerRequestParameter -Context $Context
+        if (-not $managerFqdn -or -not $request.ContainsKey('Server')) { throw [InvalidOperationException]::new('A scoped SDDC Manager connection is required.') }
+        $domainPage = Invoke-VcfGetDomains @request -Type MANAGEMENT
+        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $domainPage
+        $domain = $domainPage.Elements[0]
+        if (@($domainPage.Elements).Count -ne 1 -or $domain.Type -ne 'MANAGEMENT' -or -not $domain.Id -or -not $domain.Name) {
+            throw [IO.InvalidDataException]::new('The management domain identity is incomplete or ambiguous.')
+        }
+        if ($Context.SelectedDomains -and $domain.Name -notin $Context.SelectedDomains) {
+            return New-VcfUpgradePrecheckResult @result -Status Skipped -SkipReasonTag 'Management domain not selected' -CompletedAt (Get-Date)
+        }
+        $result.Domain = $domain.Name
+        $result.DomainType = 'MANAGEMENT'
+        $page = Invoke-VcfGetSddcManagers @request
+        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $page
+        $managers = @($page.Elements | Where-Object { ([String]$_.Fqdn).TrimEnd('.') -ieq $managerFqdn -and $_.Domain.Id -eq $domain.Id })
+        $source = [String]$managers[0].Version
+        if ($managers.Count -ne 1 -or $source -notmatch '\A\d+\.\d+\.\d+(?:\.\d+)?(?:[.-]\d{7,10})?\z') {
+            throw [IO.InvalidDataException]::new('The SDDC Manager source release is unavailable.')
+        }
+        if ($source.Replace('-', '.') -notin '9.1.1', '9.1.1.0', '9.1.1.0.25713928') {
+            return New-VcfUpgradePrecheckResult @result -Status Skipped -SkipReasonTag 'Outside affected source' -Detail "SDDC Manager $source is outside the source releases for this check." -CompletedAt (Get-Date)
+        }
+        $servers = @($domain.VCenters)
+        if ($servers.Count -ne 1 -or -not $servers[0].Fqdn) { throw [IO.InvalidDataException]::new('The management vCenter identity is incomplete or ambiguous.') }
+        $server = [String]$servers[0].Fqdn
+        $appliance = Get-VcfUpgradePrecheckVcenterPlacementAppliance -Context $Context -InventoryCache @{} -Servers @($server) -VCenterFqdn $managerFqdn
+        $finding = Get-VcfUpgradePrecheckSddcToolsDiskFinding -VM $appliance.VM
+        $rows = @($finding.Rows | ForEach-Object {
+            [PSCustomObject]@{
+                Mount = $_.Mount; GuestDiskEvidence = $_.GuestDiskEvidence; VMwareTools = $finding.ToolsStatus; PowerState = $finding.PowerState
+            }
+        })
+        if ($rows.Count -eq 0) {
+            $rows = @([PSCustomObject]@{ VMwareTools = $finding.ToolsStatus; PowerState = $finding.PowerState })
+        }
+        return New-VcfUpgradePrecheckResult @result -Status $finding.Status -Detail $finding.Detail -Rows $rows -Destination $target -CompletedAt (Get-Date)
+    } catch {
+        Write-LogMessage -Type DEBUG -Message "Could not verify SDDC Manager guest disk reporting ($($_.Exception.GetType().Name))."
+        return New-VcfUpgradePrecheckResult @result -Status Error -Detail 'Could not verify the SDDC Manager release or appliance VM. Check access to its hosting vCenter and verify the VM identity.' -CompletedAt (Get-Date)
+    }
+}

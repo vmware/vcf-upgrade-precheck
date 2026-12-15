@@ -150,8 +150,8 @@ function Invoke-VcfUpgradePrecheckHostCommand {
     if ([Text.Encoding]::UTF8.GetByteCount($json) -gt 16MB) { throw [IO.InvalidDataException]::new('Host assessment exceeds the recovery record limit.') }
     $null = Add-VcfUpgradePrecheckReportJournalRecord -LiteralPath $path -Value $json -CommittedLength 0 -Reset
     if ($env:VCF_UPGRADE_PRECHECK_SUPERVISED_RUN -and $Parameters.Context) {
-        $cacheKey = "$(Get-VcfUpgradePrecheckVMHostVCenterFqdn -VMHost $Item)|$($Item.Name)"
-        $null = $Parameters.Context.EsxHostHardwareDetailCache.TryRemove($cacheKey, [Ref]$null)
+        $cacheKey = Get-VcfUpgradePrecheckHardwareCacheKey -Section Devices -VMHost $Item
+        if ($cacheKey) { $null = $Parameters.Context.EsxHostHardwareDetailCache.TryRemove($cacheKey, [Ref]$null) }
     }
     return $output
 }

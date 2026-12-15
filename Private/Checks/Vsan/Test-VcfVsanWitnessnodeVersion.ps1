@@ -85,7 +85,7 @@ function New-VcfUpgradePrecheckVsanWitnessVersionRow {
         [Parameter(Mandatory = $true)] [PSObject]$Cluster,
         [Parameter(Mandatory = $true)] [String]$Detail,
         [Parameter()] [ValidateSet('', 'Pass', 'Fail')] [String]$Matched = '',
-        [Parameter(Mandatory = $true)] [ValidateSet('Pass', 'Fail', 'Skipped')] [String]$Status,
+        [Parameter(Mandatory = $true)] [ValidateSet('Pass', 'Warning', 'Fail', 'Skipped')] [String]$Status,
         [Parameter()] [AllowNull()] [PSObject]$VMHost,
         [Parameter()] [AllowNull()] [PSObject]$Witness
     )
@@ -106,7 +106,7 @@ function Get-VcfUpgradePrecheckVsanWitnessClusterRow {
         .SYNOPSIS
         Compares one configured witness with exact cluster members.
         .DESCRIPTION
-        Uses endpoint-scoped inventory IDs and checks witness ownership. Emits one row per data host, plus cluster rows for topology problems. A cluster with no witness assignment is skipped as NotStretched.
+        Uses endpoint-scoped inventory IDs and checks witness ownership. Emits one row per data host, plus cluster rows for topology problems. A stretched cluster with no witness assignment warns.
         .PARAMETER Config
         Native vSAN cluster configuration with an explicit enabled stretched state.
         .PARAMETER Hosts
@@ -132,7 +132,8 @@ function Get-VcfUpgradePrecheckVsanWitnessClusterRow {
     $cluster = $Config.Cluster
     $witness = $Config.WitnessHost
     if ($null -eq $witness) {
-        New-VcfUpgradePrecheckVsanWitnessVersionRow -Cluster $cluster -Status Skipped -Detail 'NotStretched'
+        New-VcfUpgradePrecheckVsanWitnessVersionRow -Cluster $cluster -Status Warning `
+            -Detail "vCenter reports $($cluster.Name) as stretched but returned no witness host. Verify the witness assignment for this cluster in $Server, then rerun the check."
         return
     }
     $owner = Get-VcfUpgradePrecheckVMHostVCenterFqdn -VMHost $witness
@@ -195,7 +196,7 @@ function Get-VcfUpgradePrecheckVsanWitnessVersionOutcome {
     $configs = @(Get-VcfUpgradePrecheckVsanClusterConfig -Server $Server)
     $rows = [System.Collections.Generic.List[Object]]::new()
     $hosts = @()
-    if (@($configs | Where-Object { $_.StretchedClusterEnabled -is [Bool] -and $_.StretchedClusterEnabled }).Count -gt 0) {
+    if ($configs | Where-Object { $_.StretchedClusterEnabled -is [Bool] -and $_.StretchedClusterEnabled -and $null -ne $_.WitnessHost } | Select-Object -First 1) {
         $hosts = @(Get-VcfUpgradePrecheckVMHostInventory -IncludeWitness -Server $Server)
     }
     foreach ($cluster in $clusters) {
@@ -223,10 +224,17 @@ function Get-VcfUpgradePrecheckVsanWitnessVersionOutcome {
     $status = 'Skipped'
     $states = @($rows | ForEach-Object Status)
     if ('Fail' -in $states) { $status = 'Fail' }
+    elseif ('Warning' -in $states) { $status = 'Warning' }
     elseif ('Pass' -in $states) { $status = 'Pass' }
     $hostRows = @($rows | Where-Object { $_.HostName })
     $matchedCount = @($hostRows | Where-Object { $_.Matched -eq 'Pass' }).Count
     $outcome = [PSCustomObject]@{Status=$status;Detail="$matchedCount of $($hostRows.Count) hosts run the same build as their cluster's witness. This check compares current builds only, not upgrade targets.";Rows=$rows.ToArray()}
+    if ('Warning' -in $states) {
+        $outcome.Detail += ' Verify the witness assignments for the clusters with warnings before comparing builds.'
+    }
+    if ($status -eq 'Warning') {
+        $outcome | Add-Member -NotePropertyName Remediation -NotePropertyValue 'Verify the witness assignment for each affected stretched cluster in the owning vCenter, then rerun the check.'
+    }
     if ($status -eq 'Skipped') {
         $outcome.Detail = 'No cluster in this vCenter is stretched.'
         $outcome | Add-Member -NotePropertyName SkipReasonTag -NotePropertyValue 'No vSAN Witness detected'
@@ -238,7 +246,7 @@ function Test-VcfVsanWitnessnodeVersion {
         .SYNOPSIS
         Compares current witness and data-host ESX builds across selected vCenter domains.
         .DESCRIPTION
-        Requires complete native cluster configuration with explicit Boolean topology state, exact cluster and host identities, and connected hosts with valid builds. Clusters without a witness are skipped. Mismatched or unverifiable builds fail, and the check skips only when no cluster is stretched.
+        Requires complete native cluster configuration with explicit Boolean topology state, exact cluster and host identities, and connected hosts with valid builds. A stretched cluster without a witness warns. Mismatched or unverifiable builds fail, and the check skips only when no cluster is stretched.
         .PARAMETER Context
         Current run context and selected-domain scope.
         .PARAMETER DisplayName

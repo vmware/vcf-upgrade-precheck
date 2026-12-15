@@ -60,8 +60,14 @@
     .PARAMETER NsxManagerUser
     NSX Manager user name.
 
+    .PARAMETER ImportSddcManagerFqdn
+    Optional destination SDDC Manager FQDN for vSphere Import. Requires ImportSddcManagerUser and VCF_UPGRADE_PRECHECK_SDDC_PASSWORD.
+
+    .PARAMETER ImportSddcManagerUser
+    Destination SDDC Manager user name.
+
     .PARAMETER ConnectivityTimeoutSeconds
-    Maximum time to wait for each Aria TCP reachability pre-flight check.
+    Maximum time to wait for each destination or Aria TCP reachability check.
 
     .NOTES
     Acts as the entry point contract for vSphere credential validation execution.
@@ -76,10 +82,13 @@ Param (
     [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$VCenterUser,
     [Parameter(Mandatory = $false)] [String]$NsxManagerFqdn = '',
     [Parameter(Mandatory = $false)] [String]$NsxManagerUser = '',
+    [Parameter(Mandatory = $false)] [String]$ImportSddcManagerFqdn = '',
+    [Parameter(Mandatory = $false)] [String]$ImportSddcManagerUser = '',
     [Parameter(Mandatory = $false)] [ValidateRange(1, 600)] [Int]$ConnectivityTimeoutSeconds = 15
 )
 
 . (Join-Path -Path $PSScriptRoot -ChildPath 'Read-VcfUpgradePrecheckLauncherCredentialInput.ps1')
+$browserLaunch = $env:VCF_UPGRADE_PRECHECK_CREDENTIAL_STDIN -ceq '1'
 $launcherSecrets = Read-VcfUpgradePrecheckLauncherCredentialInput -Name @(
     'VCF_UPGRADE_PRECHECK_ARIAAUTOMATION_CREDENTIALS_JSON',
     'VCF_UPGRADE_PRECHECK_ARIAOPSFORLOGS_CREDENTIALS_JSON',
@@ -88,6 +97,7 @@ $launcherSecrets = Read-VcfUpgradePrecheckLauncherCredentialInput -Name @(
     'VCF_UPGRADE_PRECHECK_ARIAVCENTER_CREDENTIALS_JSON',
     'VCF_UPGRADE_PRECHECK_NSX_PASSWORD',
     'VCF_UPGRADE_PRECHECK_ROOT_PASSWORD',
+    'VCF_UPGRADE_PRECHECK_SDDC_PASSWORD',
     'VCF_UPGRADE_PRECHECK_VCENTER_PASSWORD',
     'VCF_UPGRADE_PRECHECK_VIDM_CREDENTIALS_JSON'
 )
@@ -102,13 +112,15 @@ if (-not [String]::IsNullOrWhiteSpace($envModulePsd1) -and (Test-Path -LiteralPa
 }
 try {
     Import-Module -Name $modulePath -Force -ErrorAction Stop
+    Initialize-VcfUpgradePrecheckLauncherCertificatePolicy -BrowserLaunch:$browserLaunch
 } catch {
-    @{ success = $false; error = "Could not load the VcfUpgradePrecheck module from `"$modulePath`": $($_.Exception.Message)" } | ConvertTo-Json -Compress
+    @{ success = $false; error = "Could not initialize VcfUpgradePrecheck from `"$modulePath`": $($_.Exception.Message)" } | ConvertTo-Json -Compress
     exit 1
 }
 
+$credentialOutputDirectory = ([String]$env:VCF_UPGRADE_PRECHECK_CREDENTIAL_OUTPUT_DIRECTORY).Trim()
 try {
-    Initialize-VcfUpgradePrecheckLogging | Out-Null
+    Initialize-VcfUpgradePrecheckLogging -LogDirectory $credentialOutputDirectory | Out-Null
 } catch {
     # Logging initialization is best-effort when base directory environment variables are unconfigured.
     Write-Verbose "File logging unavailable: $($_.Exception.Message)"
@@ -124,7 +136,9 @@ if ([String]::IsNullOrEmpty($vcenterPasswordPlainText) -or [String]::IsNullOrEmp
 }
 
 $credentialProgressPath = $null
-if (-not [String]::IsNullOrWhiteSpace($env:VcfUpgradePrecheckBaseDirectory)) {
+if ($credentialOutputDirectory) {
+    $credentialProgressPath = Join-Path -Path $credentialOutputDirectory -ChildPath 'validate-credentials-progress.json'
+} elseif (-not [String]::IsNullOrWhiteSpace($env:VcfUpgradePrecheckBaseDirectory)) {
     $credentialProgressPath = Join-Path -Path $env:VcfUpgradePrecheckBaseDirectory.Trim() -ChildPath 'validate-credentials-progress.json'
 }
 $progressPhases = [System.Collections.Generic.List[Object]]::new()
@@ -158,6 +172,14 @@ try {
         $validationParams['NsxManagerFqdn'] = $NsxManagerFqdn
         $validationParams['NsxManagerUser'] = $NsxManagerUser
         $validationParams['NsxManagerPassword'] = ConvertTo-SecureString -String $nsxPasswordPlainText -AsPlainText -Force
+    }
+    if ($ImportSddcManagerFqdn -or $ImportSddcManagerUser) {
+        if (-not $ImportSddcManagerFqdn -or -not $ImportSddcManagerUser -or -not $launcherSecrets['VCF_UPGRADE_PRECHECK_SDDC_PASSWORD']) {
+            throw [System.ArgumentException]::new('Enter the destination SDDC Manager FQDN, username, and password together.')
+        }
+        $validationParams['ImportSddcManagerFqdn'] = $ImportSddcManagerFqdn
+        $validationParams['ImportSddcManagerCredential'] = [PSCredential]::new($ImportSddcManagerUser,
+            (ConvertTo-SecureString -String $launcherSecrets['VCF_UPGRADE_PRECHECK_SDDC_PASSWORD'] -AsPlainText -Force))
     }
     $validationParams['AriaEndpointCredentials'] = @{
         AriaOperations     = @(ConvertFrom-VcfUpgradePrecheckCredentialJson -Json $launcherSecrets['VCF_UPGRADE_PRECHECK_ARIAOPS_CREDENTIALS_JSON'] -SourceName 'VCF_UPGRADE_PRECHECK_ARIAOPS_CREDENTIALS_JSON')

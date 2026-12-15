@@ -111,5 +111,89 @@ function Get-VcfExceptionDetail {
         FullDetail     = $fullDetail
     }
 }
+function Invoke-VcfUpgradePrecheckHttpRequestWithRetry {
 
+    <#
+        .SYNOPSIS
+        Runs an HTTP operation with one bounded retry for a temporary service failure.
+        .DESCRIPTION
+        Retries a structured HTTP 503. Callers may also opt read-only requests into HTTP 502
+        and 504 retries. A Retry-After beyond five seconds causes the original error to propagate.
+        .PARAMETER Operation
+        A short description for the log, without request headers, credentials, or query parameters.
+        .PARAMETER ReadOnly
+        Allows gateway errors to be retried when the operation is safe to replay.
+        .PARAMETER Request
+        Sends exactly one request and throws on failure. The caller controls its timeout and TLS policy.
+        .EXAMPLE
+        Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation 'Fleet system details' -ReadOnly -Request {
+            Invoke-RestMethod -Uri $uri -Method Get -ErrorAction Stop
+        }
+        .NOTES
+        Diagnostics use the structured HTTP status and omit response bodies and exception text.
+        .OUTPUTS
+        [Object] The response from the request.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Object], [Object[]])]
+    Param (
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Operation,
+        [Parameter()] [Switch]$ReadOnly,
+        [Parameter(Mandatory = $true)] [ScriptBlock]$Request
+    )
+
+    $httpMaxRetryDelaySeconds = 5
+    $httpRetryableStatuses = @(503)
+    if ($ReadOnly) { $httpRetryableStatuses = @(502, 503, 504) }
+    $httpAttemptTimer = [Diagnostics.Stopwatch]::new()
+    for ($httpAttempt = 1; $httpAttempt -le 2; $httpAttempt++) {
+        $httpAttemptTimer.Restart()
+        try {
+            $httpRetryResult = & $Request
+        } catch {
+            $httpElapsedMs = $httpAttemptTimer.ElapsedMilliseconds
+            $httpStatusCode = (Get-VcfExceptionDetail -ErrorRecord $_).HttpStatusCode
+            $httpCanRetry = $httpStatusCode -in $httpRetryableStatuses
+            if ($httpCanRetry -or $httpAttempt -eq 2) {
+                $httpFailure = 'without an HTTP status'
+                if ($null -ne $httpStatusCode) { $httpFailure = "with HTTP $httpStatusCode" }
+                Write-LogMessage -Type DEBUG -FileOnly -Message "$Operation failed on attempt $httpAttempt after ${httpElapsedMs}ms $httpFailure."
+            }
+            if (-not $httpCanRetry -or $httpAttempt -eq 2) { throw }
+
+            $httpRetryDelaySeconds = 3
+            $httpFailureException = $_.Exception
+            while ($null -ne $httpFailureException -and $httpFailureException -isnot [Microsoft.PowerShell.Commands.HttpResponseException]) {
+                $httpFailureException = $httpFailureException.InnerException
+            }
+            $httpRetryAfter = $null
+            if ($null -ne $httpFailureException -and [Int]$httpFailureException.Response.StatusCode -eq $httpStatusCode) {
+                $httpRetryAfter = $httpFailureException.Response.Headers.RetryAfter
+            }
+            if ($null -ne $httpRetryAfter) {
+                if ($null -ne $httpRetryAfter.Delta) {
+                    $httpRetryDelaySeconds = $httpRetryAfter.Delta.TotalSeconds
+                } elseif ($null -ne $httpRetryAfter.Date) {
+                    $httpRetryDelaySeconds = [Math]::Max(0, ($httpRetryAfter.Date - [DateTimeOffset]::UtcNow).TotalSeconds)
+                }
+            }
+            if ($httpRetryDelaySeconds -gt $httpMaxRetryDelaySeconds) {
+                Write-LogMessage -Type DEBUG -FileOnly -Message "$Operation received a retry delay above the $httpMaxRetryDelaySeconds-second limit."
+                throw
+            }
+            Write-LogMessage -Type DEBUG -FileOnly -Message "Retrying $Operation in $httpRetryDelaySeconds seconds."
+            Start-Sleep -Seconds $httpRetryDelaySeconds
+            continue
+        }
+        if ($httpAttempt -eq 2) {
+            $httpOutcome = 'completed'
+            if ($httpRetryResult -is [Microsoft.PowerShell.Commands.WebResponseObject]) {
+                $httpOutcome = "returned HTTP $($httpRetryResult.StatusCode)"
+            }
+            Write-LogMessage -Type DEBUG -FileOnly -Message "$Operation $httpOutcome on attempt $httpAttempt after $($httpAttemptTimer.ElapsedMilliseconds)ms."
+        }
+        return ,$httpRetryResult
+    }
+}
 #endregion Error Helpers

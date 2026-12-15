@@ -130,10 +130,7 @@ def _search_last_marker(handle, size: int, marker: bytes, minimum: int = 0) -> i
 
 
 def _engine_log_path(base_directory: Path) -> Path:
-    """The dated log file Initialize-VcfUpgradePrecheckLogging (Private/Logging.ps1) writes to - shared
-    by Invoke-VcfUpgradePrecheck's own run and Invoke-VcfUpgradePrecheckValidateCredentials.ps1's credential
-    checks, both of which call it. Tailed by /api/validate-credentials/log for the browser's
-    Live Log panel."""
+    """Return the dated engine log used by scans and legacy credential requests."""
     return base_directory / "Logs" / f"VcfUpgradePrecheckEngine-{datetime.now().strftime('%Y-%m-%d')}.log"
 
 
@@ -179,9 +176,7 @@ def _tail_log_file(log_path: Path, since: int, marker: bytes | None = None) -> d
     `marker`, when given and `since<=0`, rewinds `start` to the last occurrence of that byte
     string in the file instead of the very beginning - used by _tail_launcher_log to scope a
     freshly opened live-log panel to the current run's own header line rather than the whole
-    day's file. `_tail_credential_log` has no such marker (a credential check has no run id to
-    anchor on); the browser primes that case itself by passing an out-of-range `since`, clamped
-    to the file's current size below, so it starts from "now" instead.
+    day's file. Attempt-scoped credential logs start at offset zero in their own file.
     """
     if not log_path.is_file():
         return {"text": "", "offset": 0}
@@ -210,16 +205,12 @@ def _tail_log_file(log_path: Path, since: int, marker: bytes | None = None) -> d
 
 
 def _tail_credential_log(base_directory: Path, since: int) -> dict:
-    """Tails today's engine log (_engine_log_path) from a byte offset - no marker-scoping like
-    _tail_launcher_log, since a credential check has no run id to anchor on."""
+    """Tail today's engine log for callers that omit a Credential Check attempt ID."""
     return _tail_log_file(_engine_log_path(base_directory), since)
 
 
 def _credential_progress_path(base_directory: Path) -> Path:
-    """The per-phase progress file Invoke-VcfUpgradePrecheckValidateCredentials.ps1 (Write-CredentialCheckProgress)
-    overwrites as each phase completes, mirroring progress.json/Write-VcfUpgradePrecheckSubProgress for the main
-    run. Polled by /api/validate-credentials/progress so the browser's phase checklist can flip icons
-    mid-run instead of waiting for the whole subprocess to exit."""
+    """Return the phase progress file within the attempt or legacy workspace directory."""
     return base_directory / "validate-credentials-progress.json"
 
 

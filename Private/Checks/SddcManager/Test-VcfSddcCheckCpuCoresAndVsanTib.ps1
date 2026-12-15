@@ -40,8 +40,8 @@ function Test-VcfSddcCheckCpuCoresAndVsanTib {
         - Total host CPU core count across all hosts in inventory.
         - Total vSAN storage capacity aggregated across all vSAN datastores, converted to tebibytes (TiB).
 
-        Informational only: returns a Pass status for each domain where inventory is retrieved successfully,
-        containing a 4-column table detailing 'vCenter Name', 'Domain', 'Total Cores', and 'vSAN Capacity (TiB)'.
+        Reports verified totals when inventory is complete. Unreadable inventory produces a partial
+        subtotal or an unknown value, with independent coverage for CPU cores and vSAN capacity.
         Delegates per-domain result packaging to New-VcfUpgradePrecheckPerDomainResult.
 
         .PARAMETER Context
@@ -76,46 +76,66 @@ function Test-VcfSddcCheckCpuCoresAndVsanTib {
         $outcome = try {
             Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vcenterFqdn
 
-            # 1. Compute Host CPU Cores
-            $hosts = @(Get-VcfUpgradePrecheckVMHostInventory -Context $Context -Server $vcenterFqdn)
-            $vCenterTotalCores = 0
+            $hosts = @()
+            $cpuCoverage = 'Complete'
+            try { $hosts = @(Get-VcfUpgradePrecheckVMHostInventory -Context $Context -Server $vcenterFqdn) }
+            catch { $cpuCoverage = 'Unavailable' }
+            $vCenterTotalCores = $null
             $skippedHostCount = 0
-            foreach ($h in $hosts) {
+            foreach ($hostItem in $hosts) {
+                $cores = 0L
+                $value = $null
                 try {
-                    $cores = if ($h.ExtensionData.Hardware.CpuInfo.NumCpuCores) {
-                        [int]$h.ExtensionData.Hardware.CpuInfo.NumCpuCores
-                    } else {
-                        [int]$h.NumCpu
-                    }
+                    $value = $hostItem.ExtensionData.Hardware.CpuInfo.NumCpuCores
+                    if ($null -eq $value) { $value = $hostItem.NumCpu }
                 } catch {
-                    Write-LogMessage -Type WARNING -Message "Could not determine CPU core count for host `"$($h.Name)`" on `"$vcenterFqdn`": $($_.Exception.Message)"
+                    $skippedHostCount++
+                    continue
+                }
+                if (-not [Int64]::TryParse([String]$value, [Ref]$cores) -or $cores -le 0) {
                     $skippedHostCount++
                     continue
                 }
                 $vCenterTotalCores += $cores
             }
-
-            # 2. Query vSAN Datastores & Aggregate Capacity (in TiB)
-            $vsanDatastores = @(Get-Datastore -Server $vcenterFqdn -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq 'vsan' })
-            $skippedDatastoreCount = 0
-            if ($vsanDatastores.Count -gt 0) {
-                $vsanTotalBytes = 0
-                foreach ($ds in $vsanDatastores) {
-                    try {
-                        if ($ds.ExtensionData.Summary.Capacity) {
-                            $vsanTotalBytes += [int64]$ds.ExtensionData.Summary.Capacity
-                        } elseif ($ds.CapacityBytes) {
-                            $vsanTotalBytes += [int64]$ds.CapacityBytes
-                        }
-                    } catch {
-                        Write-LogMessage -Type WARNING -Message "Could not determine capacity for vSAN datastore `"$($ds.Name)`" on `"$vcenterFqdn`": $($_.Exception.Message)"
-                        $skippedDatastoreCount++
-                    }
-                }
-                $vsanTotalTiB = [Math]::Round($vsanTotalBytes / 1TB, 2)
-            } else {
-                $vsanTotalTiB = 0
+            if ($cpuCoverage -eq 'Complete') {
+                if ($hosts.Count -eq 0) { $vCenterTotalCores = 0 }
+                elseif ($skippedHostCount -eq $hosts.Count) { $cpuCoverage = 'Unknown' }
+                elseif ($skippedHostCount -gt 0) { $cpuCoverage = 'Partial' }
             }
+
+            $datastores = @()
+            $vsanCoverage = 'Complete'
+            try { $datastores = @(Get-Datastore -Server $vcenterFqdn -ErrorAction Stop) }
+            catch { $vsanCoverage = 'Unavailable' }
+            $vsanTotalBytes = 0L
+            $readVsanDatastores = 0
+            $skippedDatastoreCount = 0
+            foreach ($datastore in $datastores) {
+                $capacity = 0L
+                $value = $null
+                try {
+                    $type = $datastore.Type
+                    if (-not $type) { $skippedDatastoreCount++; continue }
+                    if ($type -ne 'vsan') { continue }
+                    $value = $datastore.ExtensionData.Summary.Capacity
+                    if ($null -eq $value) { $value = $datastore.CapacityBytes }
+                } catch {
+                    $skippedDatastoreCount++
+                    continue
+                }
+                if (-not [Int64]::TryParse([String]$value, [Ref]$capacity) -or $capacity -le 0) {
+                    $skippedDatastoreCount++
+                    continue
+                }
+                $readVsanDatastores++
+                $vsanTotalBytes += $capacity
+            }
+            if ($vsanCoverage -eq 'Complete' -and $skippedDatastoreCount -gt 0) {
+                $vsanCoverage = if ($readVsanDatastores -gt 0) { 'Partial' } else { 'Unknown' }
+            }
+            $vsanTotalTiB = $null
+            if ($vsanCoverage -in @('Complete', 'Partial')) { $vsanTotalTiB = [Math]::Round($vsanTotalBytes / 1TB, 2) }
 
             $domainName = Get-VcfUpgradePrecheckVCenterDomainName -Context $Context -Fqdn $vcenterFqdn
             if ([String]::IsNullOrWhiteSpace($domainName)) { $domainName = 'N/A' }
@@ -126,17 +146,26 @@ function Test-VcfSddcCheckCpuCoresAndVsanTib {
                     'Domain'             = $domainName
                     'Total Cores'        = $vCenterTotalCores
                     'vSAN Capacity (TiB)' = $vsanTotalTiB
+                    'CPU Inventory'      = $cpuCoverage
+                    'vSAN Inventory'     = $vsanCoverage
                 }
             )
 
-            $detail = "Total domain inventory: $vCenterTotalCores core(s), ${vsanTotalTiB} TiB vSAN capacity across $($hosts.Count) host(s)"
-            if ($skippedHostCount -gt 0 -or $skippedDatastoreCount -gt 0) {
-                $detail += " ($skippedHostCount host(s) and $skippedDatastoreCount vSAN datastore(s) skipped due to unparseable inventory data)"
+            $detail = if ($cpuCoverage -eq 'Complete' -and $vsanCoverage -eq 'Complete') {
+                "Total domain inventory: $vCenterTotalCores core(s), $vsanTotalTiB TiB vSAN capacity across $($hosts.Count) host(s)."
+            } else {
+                "CPU core inventory is $($cpuCoverage.ToLowerInvariant()). vSAN capacity inventory is $($vsanCoverage.ToLowerInvariant())."
             }
+            if ($skippedHostCount -gt 0 -or $skippedDatastoreCount -gt 0) {
+                $detail += " $skippedHostCount host(s) and $skippedDatastoreCount datastore(s) skipped due to unreadable inventory data."
+            }
+            $status = 'Pass'
+            if ('Unavailable' -in @($cpuCoverage, $vsanCoverage)) { $status = 'Error' }
+            elseif ($cpuCoverage -ne 'Complete' -or $vsanCoverage -ne 'Complete') { $status = 'Warning' }
 
             [PSCustomObject]@{
                 VCenterFqdn = $vcenterFqdn
-                Status      = 'Pass'
+                Status      = $status
                 Detail      = $detail
                 Rows        = $rows
             }

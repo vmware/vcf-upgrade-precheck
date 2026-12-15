@@ -110,7 +110,8 @@ function Invoke-VcfUpgradePrecheckPerTargetCheck {
         }
 
         if ($currentTarget.ConnectError) {
-            New-VcfUpgradePrecheckResult @resultParameters -Status Fail -Exception $currentTarget.ConnectError -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @resultParameters -Status Fail -Exception $currentTarget.ConnectError -CompletedAt (Get-Date) `
+                -Remediation "Verify network access and the configured $Component credentials for $($currentTarget.Fqdn), then rerun the check."
             continue
         }
 
@@ -118,7 +119,8 @@ function Invoke-VcfUpgradePrecheckPerTargetCheck {
             $queryResult = & $Query $currentTarget
         } catch {
             New-VcfUpgradePrecheckResult @resultParameters -Status Fail -CompletedAt (Get-Date) `
-                -Exception "Failed to query $Component for ${QueryDescription}: $($_.Exception.Message)"
+                -Exception "Failed to query $Component for ${QueryDescription}: $($_.Exception.Message)" `
+                -Remediation "Review the query error for $($currentTarget.Fqdn). Verify that the scan account can read $QueryDescription, then rerun the check."
             continue
         }
 

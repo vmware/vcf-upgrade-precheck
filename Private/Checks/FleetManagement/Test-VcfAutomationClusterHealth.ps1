@@ -52,14 +52,14 @@ function Get-VcfUpgradePrecheckAutomationTransportMessage {
     )
 
     $reason = 'The platform health service could not be reached.'
-    $guidance = 'Allow outbound TCP 30006 from the PreCheck host; verify DNS, routing, firewall rules, and that the FQDN reaches the platform health service on this port. Rerun the check after restoring connectivity.'
+    $guidance = 'Allow outbound TCP 30006 from the VCF Upgrade PreCheck host; verify DNS, routing, firewall rules, and that the FQDN reaches the platform health service on this port. Rerun the check after restoring connectivity.'
     $current = $Exception
     while ($null -ne $current) {
         if ($current -is [Security.Authentication.AuthenticationException] -or $current.HttpRequestError -eq 'SecureConnectionError' -or $current.Message -match '(?i)certificate|ssl|tls|trust relationship') {
             return "Automation health at $Uri failed: The platform health service TLS certificate could not be verified. Trust its issuing CA or review the explicitly configured scan TLS setting."
         }
         if ($current.HttpRequestError -eq 'NameResolutionError' -or $current.SocketErrorCode -in @('HostNotFound', 'NoData', 'TryAgain') -or $current.Status -eq 'NameResolutionFailure') {
-            $reason = 'DNS lookup failed. Verify the Automation FQDN and DNS resolution from the PreCheck host.'
+            $reason = 'DNS lookup failed. Verify the Automation FQDN and DNS resolution from the VCF Upgrade PreCheck host.'
             break
         }
         if ($current.SocketErrorCode -eq 'ConnectionRefused') {
@@ -267,7 +267,7 @@ function Test-VcfAutomationClusterHealth {
         $connection = Connect-VcfUpgradePrecheckFleetManager -Fqdn 'fleet.example.com' -Password $password
         Test-VcfAutomationClusterHealth -Connection $connection
         .NOTES
-        Requires outbound TCP 30006 from the PreCheck host. No remediation is performed.
+        Requires outbound TCP 30006 from the VCF Upgrade PreCheck host. No remediation is performed.
     #>
 
     [CmdletBinding()]

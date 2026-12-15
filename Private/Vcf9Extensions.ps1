@@ -164,6 +164,7 @@ function Invoke-VcfUpgradePrecheckVcf9ManagementExtension {
                 try { Disconnect-VcfUpgradePrecheckVcfOperations -Connection $target.Connection } catch { Write-LogMessage -Type WARNING -Message 'VCF Operations disconnect did not complete.' }
             }
         }
+        Write-VcfUpgradePrecheckCheckCompletion -CheckId $package.id
     }
 }
 function Invoke-VcfUpgradePrecheckVcf9ManagerExtension {
@@ -198,26 +199,26 @@ function Invoke-VcfUpgradePrecheckVcf9ManagerExtension {
     $context.AllowInsecureTls = $AllowInsecureTls.IsPresent
     $instanceName = [String]$Manager.InstanceName
     if ([String]::IsNullOrWhiteSpace($instanceName)) { $instanceName = [String]$Manager.Fqdn }
-    foreach ($id in $ExtensionId) {
-        Write-VcfUpgradePrecheckVcf9CheckProgress -Check ([PSCustomObject]@{ Id = $id; DisplayName = $id })
-    }
     try {
-        Connect-VcfUpgradePrecheckSddcManager -Context $context -Fqdn $Manager.Fqdn -User $Manager.Username -Password $Manager.Password `
-            -IgnoreInvalidCertificate:$AllowInsecureTls
-        $run = Invoke-VcfUpgradePrecheckSelectedExtension -SelectedIds $ExtensionId -Context $context -SddcManagerAddress $Manager.Fqdn
-        foreach ($result in @($run.Results)) {
-            $label = [String]$result.Component
-            if ([String]::IsNullOrWhiteSpace($label)) { $label = [String]$result.TargetType }
-            $result.Component = "$label ($instanceName)"
-            $result
+        try {
+            Connect-VcfUpgradePrecheckSddcManager -Context $context -Fqdn $Manager.Fqdn -User $Manager.Username -Password $Manager.Password `
+                -IgnoreInvalidCertificate:$AllowInsecureTls
+        } catch {
+            Write-LogMessage -Type ERROR -Message "Partner checks could not run for SDDC Manager '$($Manager.Fqdn)'."
+            foreach ($id in $ExtensionId) {
+                New-VcfUpgradePrecheckResult -CheckId $id -Area Custom -DisplayName $id -Status Error -TargetComponent $Manager.Fqdn `
+                    -Component "SDDC Manager ($instanceName)" -EnvironmentType VCF9 `
+                    -Exception 'Could not connect to this SDDC Manager. Check its network connection and credentials.'
+            }
+            return
         }
-    } catch {
-        Write-LogMessage -Type ERROR -Message "Partner checks could not run for SDDC Manager '$($Manager.Fqdn)'."
-        foreach ($id in $ExtensionId) {
-            New-VcfUpgradePrecheckResult -CheckId $id -Area Custom -DisplayName $id -Status Error -TargetComponent $Manager.Fqdn `
-                -Component "SDDC Manager ($instanceName)" -EnvironmentType VCF9 `
-                -Exception 'Could not connect to this SDDC Manager. Check its network connection and credentials.'
-        }
+        Invoke-VcfUpgradePrecheckSelectedExtension -SelectedIds $ExtensionId -Context $context -SddcManagerAddress $Manager.Fqdn -StreamManagerResults |
+            ForEach-Object {
+                $label = [String]$_.Component
+                if ([String]::IsNullOrWhiteSpace($label)) { $label = [String]$_.TargetType }
+                $_.Component = "$label ($instanceName)"
+                $_
+            }
     } finally {
         Disconnect-VcfUpgradePrecheckAll -Context $context
     }

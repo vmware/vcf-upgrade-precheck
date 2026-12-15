@@ -94,7 +94,7 @@
     function manifestFromFields() {
         var manifest = {
             schemaVersion: 1,
-            extensionApiVersion: 1,
+            extensionApiVersion: 2,
             packageVersion: $("extension-builder-version").value.trim(),
             id: "custom." + $("extension-builder-publisher").value.trim() + "." + $("extension-builder-name").value.trim(),
             displayName: $("extension-builder-display-name").value.trim(),
@@ -127,16 +127,16 @@
     }
 
     function missingItems(manifest) {
-        var missing = [];
-        if (!$("extension-builder-publisher").value.trim()) missing.push("publisher namespace");
-        if (!$("extension-builder-name").value.trim()) missing.push("check name");
-        if (!manifest.displayName) missing.push("display name");
-        if (!manifest.engines.length) missing.push("at least one engine");
-        if (!manifest.supportedEnvironmentTypes.length) missing.push("at least one environment mode");
-        if (!manifest.validationCriteria) missing.push("what must be true to pass");
-        if (manifest.remediation && !manifest.remediation.label) missing.push("remediation link label");
-        if (manifest.remediation && !manifest.remediation.url) missing.push("remediation URL");
-        return missing;
+        return [
+            { present: $("extension-builder-publisher").value.trim(), label: "publisher namespace", selector: "#extension-builder-publisher" },
+            { present: $("extension-builder-name").value.trim(), label: "check name", selector: "#extension-builder-name" },
+            { present: manifest.displayName, label: "display name", selector: "#extension-builder-display-name" },
+            { present: manifest.engines.length, label: "at least one engine", selector: ".extension-builder-engine" },
+            { present: manifest.supportedEnvironmentTypes.length, label: "at least one environment mode", selector: ".extension-builder-mode" },
+            { present: manifest.validationCriteria, label: "what must be true to pass", selector: "#extension-builder-criteria" },
+            { present: !manifest.remediation || manifest.remediation.label, label: "remediation link label", selector: "#extension-builder-remediation-label" },
+            { present: !manifest.remediation || manifest.remediation.url, label: "remediation URL", selector: "#extension-builder-remediation-url" }
+        ].filter(function (field) { return !field.present; });
     }
 
     function friendlyIssue(issue, manifest) {
@@ -222,7 +222,14 @@
         var checkName = $("extension-builder-name").value.trim() || "<check-name>";
         $("extension-builder-id").textContent = "custom." + publisher + "." + checkName;
         var missing = missingItems(manifest);
-        $("extension-builder-needed").textContent = missing.length ? "Still needed: " + missing.join(", ") + "." : "";
+        if (missing.length) {
+            var labels = missing.map(function (field) { return field.label; });
+            VcfUpgradePrecheckUI.setPrerequisiteNotice("extension-builder-needed", "Required package fields",
+                "Still needed: " + labels.join(", ") + ".", "Go to first required field",
+                function () { return document.querySelector(missing[0].selector); });
+        } else {
+            VcfUpgradePrecheckUI.setPrerequisiteNotice("extension-builder-needed");
+        }
         $("extension-builder-preview").textContent = JSON.stringify(manifest, null, 2);
         $("extension-builder-criteria-count").textContent = $("extension-builder-criteria").value.length;
         renderAuthoringGuidance();

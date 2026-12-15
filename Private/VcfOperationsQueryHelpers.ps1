@@ -100,8 +100,11 @@ function Get-VcfUpgradePrecheckOperationsPagedItem {
         Requested records per page.
         .PARAMETER MaxPages
         Maximum page requests before reporting incomplete inventory.
+        .PARAMETER Coverage
+        Optional mutable state for callers that can report findings from validated pages.
+        Complete is true only after validating the entire collection.
         .OUTPUTS
-        [Object[]] Complete collection of unique records.
+        [Object[]] Complete collection, or records from validated pages when Coverage is supplied.
         .EXAMPLE
         Get-VcfUpgradePrecheckOperationsPagedItem -PageReader $reader -ItemsProperty '_Alerts' -IdentityProperty 'AlertId'
         .NOTES
@@ -116,42 +119,57 @@ function Get-VcfUpgradePrecheckOperationsPagedItem {
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$ItemsProperty,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$IdentityProperty,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 1000)] [Int]$PageSize = 1000,
-        [Parameter(Mandatory = $false)] [ValidateRange(1, 10000)] [Int]$MaxPages = 1000
+        [Parameter(Mandatory = $false)] [ValidateRange(1, 10000)] [Int]$MaxPages = 1000,
+        [Parameter()] [Hashtable]$Coverage
     )
 
     $records = [System.Collections.Generic.List[Object]]::new()
     $expectedTotal = $null
     $seen = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
-    for ($page = 0; $page -lt $MaxPages; $page++) {
-        $response = & $PageReader $page $PageSize @PageArguments
-        if ($null -eq $response.PageInfo -or $null -eq $response.PageInfo.TotalCount) {
-            throw [System.InvalidOperationException]::new('Operations omitted collection pagination metadata.')
-        }
-        $reportedTotal = [Double]$response.PageInfo.TotalCount
-        if ($response.PageInfo.TotalCount -is [Bool] -or [Double]::IsNaN($reportedTotal) -or
-            [Double]::IsInfinity($reportedTotal) -or $reportedTotal -lt 0 -or $reportedTotal -ne [Math]::Truncate($reportedTotal)) {
-            throw [System.InvalidOperationException]::new('Operations returned invalid collection pagination metadata.')
-        }
-        $total = [Int64]$response.PageInfo.TotalCount
-        if ($null -ne $expectedTotal -and $total -ne $expectedTotal) {
-            throw [System.InvalidOperationException]::new('Operations collection total changed during pagination.')
-        }
-        $expectedTotal = $total
-        $items = @($response.$ItemsProperty | Where-Object { $null -ne $_ })
-        foreach ($item in $items) {
-            $identifier = [String]$item.$IdentityProperty
-            if ([String]::IsNullOrWhiteSpace($identifier) -or -not $seen.Add($identifier)) {
-                throw [System.InvalidOperationException]::new('Operations returned missing or repeated collection identities.')
+    if ($null -ne $Coverage) { $Coverage.Complete = $false }
+    try {
+        for ($page = 0; $page -lt $MaxPages; $page++) {
+            $response = & $PageReader $page $PageSize @PageArguments
+            if ($null -eq $response.PageInfo -or $null -eq $response.PageInfo.TotalCount) {
+                throw [System.InvalidOperationException]::new('Operations omitted collection pagination metadata.')
             }
-            $records.Add($item)
+            $reportedTotal = [Double]$response.PageInfo.TotalCount
+            if ($response.PageInfo.TotalCount -is [Bool] -or [Double]::IsNaN($reportedTotal) -or
+                [Double]::IsInfinity($reportedTotal) -or $reportedTotal -lt 0 -or $reportedTotal -ne [Math]::Truncate($reportedTotal)) {
+                throw [System.InvalidOperationException]::new('Operations returned invalid collection pagination metadata.')
+            }
+            $total = [Int64]$response.PageInfo.TotalCount
+            if ($null -ne $expectedTotal -and $total -ne $expectedTotal) {
+                throw [System.InvalidOperationException]::new('Operations collection total changed during pagination.')
+            }
+            $expectedTotal = $total
+            $pageRecords = $response.$ItemsProperty
+            $items = @($pageRecords)
+            if ($null -eq $pageRecords -or $items -contains $null -or $items.Count -gt $PageSize) {
+                throw [System.InvalidOperationException]::new('Operations returned a missing, oversized or null-containing collection page.')
+            }
+            foreach ($item in $items) {
+                $identifier = $item.$IdentityProperty
+                if ($identifier -is [Guid] -and $identifier -ne [Guid]::Empty) { $identifier = $identifier.ToString('D') }
+                if ($identifier -isnot [String] -or [String]::IsNullOrWhiteSpace($identifier) -or -not $seen.Add($identifier)) {
+                    throw [System.InvalidOperationException]::new('Operations returned missing or repeated collection identities.')
+                }
+            }
+            if ($records.Count + $items.Count -gt $total) { throw [System.InvalidOperationException]::new('Operations returned more records than its declared total.') }
+            $records.AddRange($items)
+            if ($records.Count -eq $total) {
+                if ($null -ne $Coverage) { $Coverage.Complete = $true }
+                return $records.ToArray()
+            }
+            if ($items.Count -eq 0) {
+                throw [System.InvalidOperationException]::new('Operations pagination stopped before all records were returned.')
+            }
         }
-        if ($records.Count -gt $total) { throw [System.InvalidOperationException]::new('Operations returned more records than its declared total.') }
-        if ($records.Count -eq $total) { return $records.ToArray() }
-        if ($items.Count -eq 0) {
-            throw [System.InvalidOperationException]::new('Operations pagination stopped before all records were returned.')
-        }
+        throw [System.InvalidOperationException]::new('Operations collection exceeded the pagination limit.')
+    } catch {
+        if ($null -eq $Coverage) { throw }
+        return $records.ToArray()
     }
-    throw [System.InvalidOperationException]::new('Operations collection exceeded the pagination limit.')
 }
 function Invoke-VcfUpgradePrecheckOperationsPublicGet {
 
@@ -251,15 +269,18 @@ function Get-VcfUpgradePrecheckOperationsCriticalAlert {
         .SYNOPSIS
         Retrieves all active Critical and Immediate alerts from Operations.
         .DESCRIPTION
-        Pages through the public alert query using one SDK connection and rejects incomplete pagination.
+        Pages through the public alert query using one SDK connection. Callers requesting partial
+        coverage can report verified alerts from validated pages.
         .PARAMETER Connection
         Authenticated Operations SDK connection.
         .PARAMETER PageSize
         Requested alerts per page. Default 1000.
         .PARAMETER LookbackDays
         Restricts the query to alerts whose start time is within this many days of now. 0 (default) applies no start-time filter.
+        .PARAMETER Coverage
+        Optional state for callers that report alerts from validated pages after a collection failure.
         .OUTPUTS
-        [PSCustomObject] Complete _Alerts collection and total count.
+        [PSCustomObject] Collected _Alerts and the number of records collected.
         .EXAMPLE
         Get-VcfUpgradePrecheckOperationsCriticalAlert -Connection $connection -LookbackDays 30
         .NOTES
@@ -271,7 +292,8 @@ function Get-VcfUpgradePrecheckOperationsCriticalAlert {
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Connection,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 1000)] [Int]$PageSize = 1000,
-        [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [Int]$LookbackDays = 0
+        [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [Int]$LookbackDays = 0,
+        [Parameter()] [Hashtable]$Coverage
     )
 
     $queryParameter = @{ ActiveOnly = $true; AlertCriticality = @('CRITICAL', 'IMMEDIATE') }
@@ -285,7 +307,7 @@ function Get-VcfUpgradePrecheckOperationsCriticalAlert {
         Invoke-VcfOpsQueryAlert -Server $Server -AlertQuery $Query -Page $Page -PageSize $Size -ErrorAction Stop
     }
     $alerts = @(Get-VcfUpgradePrecheckOperationsPagedItem -PageReader $reader -PageArguments @($Connection, $query) `
-        -ItemsProperty '_Alerts' -IdentityProperty 'AlertId' -PageSize $PageSize)
+        -ItemsProperty '_Alerts' -IdentityProperty 'AlertId' -PageSize $PageSize -Coverage $Coverage)
     return [PSCustomObject]@{ _Alerts = $alerts; PageInfo = [PSCustomObject]@{ TotalCount = $alerts.Count } }
 }
 function Get-VcfUpgradePrecheckOperationsResource {

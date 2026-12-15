@@ -3,6 +3,10 @@
 (function () {
 
     var logbundleWarningResolve = null;
+    var logbundleButton = document.getElementById("export-logbundle-button");
+    var logbundleLabel = document.getElementById("logbundle-button-label");
+    var logbundleIdleLabel = logbundleLabel.textContent;
+    var logbundleResetTimer;
 
     function showLogbundleWarning() {
         return new Promise(function (resolve) {
@@ -54,19 +58,13 @@
     });
 
     function exportLogBundle() {
-        var btn = document.getElementById("export-logbundle-button");
-        if (btn.getAttribute("aria-disabled") === "true") return;
+        if (logbundleButton.getAttribute("aria-disabled") === "true") return;
         return showLogbundleWarning().then(function (confirmed) {
             if (!confirmed) return;
-            btn.setAttribute("aria-disabled", "true");
-            btn.classList.add("collecting");
-            var originalLabel = btn.textContent;
-            btn.textContent = "";
-            var spinSpan = document.createElement("span");
-            spinSpan.className = "spin";
-            spinSpan.textContent = "↻";
-            btn.appendChild(spinSpan);
-            btn.appendChild(document.createTextNode(" Collecting…"));
+            clearTimeout(logbundleResetTimer);
+            logbundleLabel.textContent = logbundleIdleLabel;
+            logbundleButton.setAttribute("aria-disabled", "true");
+            logbundleButton.classList.add("is-busy");
             var scrub = confirmed.scrub;
             var params = [];
             if (confirmed.environmentId) params.push("environmentId=" + encodeURIComponent(confirmed.environmentId));
@@ -88,20 +86,20 @@
                     a.download = filename;
                     a.click();
                     URL.revokeObjectURL(blobUrl);
-                    btn.textContent = "✓ Downloaded";
+                    logbundleLabel.textContent = "✓ Downloaded";
                 });
             }).catch(function (err) {
                 VcfUpgradePrecheckUI.showErrorNotification(err.message || "Failed to collect logs.");
-                btn.textContent = "✗ Failed";
+                logbundleLabel.textContent = "✗ Failed";
             }).finally(function () {
-                btn.classList.remove("collecting");
-                btn.removeAttribute("aria-disabled");
-                setTimeout(function () { btn.textContent = originalLabel; }, 3000);
+                logbundleButton.removeAttribute("aria-disabled");
+                logbundleButton.classList.remove("is-busy");
+                logbundleResetTimer = setTimeout(function () { logbundleLabel.textContent = logbundleIdleLabel; }, 3000);
             });
         });
     }
 
-    document.getElementById("export-logbundle-button").addEventListener("click", exportLogBundle);
+    logbundleButton.addEventListener("click", exportLogBundle);
 
     document.getElementById("documentation-button").addEventListener("click", function () {
         VcfUpgradePrecheckUI.openLocalPage("/docs");
