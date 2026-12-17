@@ -64,8 +64,20 @@ function Get-VcfUpgradePrecheckVidmHttpsCertificateEvaluation {
     $remediation = 'Replace the vIDM HTTPS certificate in the appliance configurator before it expires.'
     $result = Invoke-VcfUpgradePrecheckVidmDiagnosticApi -Session $Session -Metric 'httpsportcheck'
     $points = @(Get-VcfUpgradePrecheckVidmDiagnosticDataPoint -Result $result)
-    $valueOf = { Param ($Label) "$(($points | Where-Object { "$($_.label)" -eq $Label } | Select-Object -First 1).value)" }
-    $endText = & $valueOf 'End Date'
+    $fields = @{}
+    foreach ($label in 'End Date', 'Subject', 'Issuer') {
+        $values = @($points | Where-Object label -eq $label | ForEach-Object { ([String]$_.value).Trim() } | Sort-Object -Unique -CaseSensitive)
+        if ($values.Count -gt 1) {
+            return [PSCustomObject]@{
+                Status = 'Fail'
+                Detail = "The appliance returned conflicting HTTPS certificate $label values."
+                Rows = @()
+                Remediation = 'Verify the HTTPS certificate presented by the appliance and check the configurator diagnostic output.'
+            }
+        }
+        $fields[$label] = [String]$values[0]
+    }
+    $endText = $fields['End Date']
     $endDate = ConvertFrom-VcfUpgradePrecheckVidmDiagnosticDate -Value $endText
 
     if ($null -eq $endDate) {
@@ -79,8 +91,8 @@ function Get-VcfUpgradePrecheckVidmHttpsCertificateEvaluation {
 
     $verdict = Get-VcfUpgradePrecheckVidmExpiryVerdict -ExpiryDate $endDate -Kind Certificate -Subject 'The vIDM HTTPS certificate' -WarningThresholdDays $WarningThresholdDays
     $row = [PSCustomObject]@{
-        Subject        = & $valueOf 'Subject'
-        Issuer         = & $valueOf 'Issuer'
+        Subject        = $fields['Subject']
+        Issuer         = $fields['Issuer']
         ExpirationDate = $verdict.ExpirationDate
         DaysRemaining  = $verdict.DaysRemaining
         Status         = $verdict.Status

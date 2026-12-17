@@ -31,6 +31,7 @@ Use VCF Upgrade PreCheck from a Windows, macOS, or Linux workstation. Assess vSp
 - [Configure scan and data settings](#configure-scan-and-data-settings)
 - [Update or remove VCF Upgrade PreCheck](#update-or-remove-vcf-upgrade-precheck)
 - [Troubleshoot](#troubleshoot)
+  - [Collect logs](#collect-logs)
 - [Local browser access and support exports](#local-browser-access-and-support-exports)
 - [GitHub releases](https://github.com/vmware/vcf-upgrade-precheck/releases)
 
@@ -218,6 +219,8 @@ Enter the discovery passwords again when you [scan the fleet](#scan-an-installed
 
 For VCF 9.0, enter the VCF Operations and Fleet Manager discovery passwords again at scan time. To edit or delete a saved configuration, open **Settings & Environments**. Deleting a configuration leaves earlier reports and logs in the workspace.
 
+When you change an environment’s **Display Name**, earlier reports stay in the `Findings/` folder for the previous name. The next scan saves its reports in a folder based on the new name. The UI looks for reports under the new name, so earlier reports may disappear from view.
+
 ## Run a scan
 
 Set the target, select an environment, and run the recommended checks.
@@ -250,7 +253,9 @@ For a VCF 9.0 upgrade, compare the expected Fleet imports from your report with 
 
 ### Health checks
 
-Use **Customize Checks** to change the check selection. Use **Choose domains…** to limit a VCF 5.2, 9.0, or 9.1 scan to specific workload domains. Select multiple environments to queue one scan per environment. After a fix, select **Rerun only previous errors, warnings, and failures** in **Health checks**.
+To run a few specific checks, select **Choose checks for one run…** in **Run Scan**. Search for and select the checks you need, then use the run button to confirm the count. The scan uses your selected environments and domains regardless of previous findings. Your regular selection and saved defaults stay intact.
+
+Use **Customize Checks** to change the regular check selection. Use **Choose domains…** to limit a VCF 5.2, 9.0, or 9.1 scan to specific workload domains. Select multiple environments to queue one scan per environment. After a fix, select **Rerun only previous errors, warnings, and failures** in **Health checks**.
 
 ## Scan an installed VCF 9.1 fleet
 
@@ -263,7 +268,7 @@ Use this workflow after you [add the installed fleet](#add-an-installed-vcf-91-f
 VCF Upgrade PreCheck uses the credentials stored in SDDC Manager to sign in to vCenter and NSX Manager. If vCenter answers on port 443 but `/sdk` is unavailable, restore the vCenter API before retrying. If you supply an SDDC Manager root password for guest OS checks, the appliance VM also needs running VMware Tools.
 
 1. In **Run Scan**, select the saved **VCF 9.1** environment. Enter the requested passwords, including the management VSP password.
-2. Select **Run Recommended Scan**. To choose checks individually, open **Customize Checks**, select the infrastructure and VCF Management Services checks you need, then select **Run Selected Checks**.
+2. Select **Run Recommended Scan**. For a one-time scan, select **Choose checks for one run…** and pick the infrastructure or VCF Management Services checks you need.
 3. Review the results after **Credential Check** passes and the scan runs.
 
 To assess a specific Fleet Lifecycle patch plan, use `Invoke-VcfUpgradePrecheckVcf9Check` in PowerShell. Pass the existing plan’s universally unique identifier (UUID) to `-FleetPlanId`. See **VCF 9.1 Fleet Patch Readiness** in the [check reference](CHECK_REFERENCE.md) for the other parameters and assessment criteria.
@@ -276,47 +281,66 @@ Start with the report summary. For installed VCF 9.1 fleets, look for **Review p
 
 <a id="review-check-results"></a>
 
-| What you see                        | What to do                                                                                                                                     |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Must resolve before VCF upgrade** | Fix the failed blocking check and rerun it.                                                                                                    |
-| **Review before upgrade**           | Review warnings and any gaps in coverage. Open checks that couldn’t run or that couldn’t verify a prerequisite.                               |
-| **Warning**                         | Review the advisory, the affected scope, and any follow-up in the finding.                                                                      |
-| **Error**                           | Read why VCF Upgrade PreCheck couldn’t evaluate the check. Restore access or verify the prerequisite through the appropriate product workflow. |
-| **Skipped**                         | Open the result to see whether the check was outside the selected scope or whether evidence was unavailable.                                   |
-| **Fail**                            | Review the criteria and remediation for the failed check.                                                                                      |
-| **Pass**                            | The result met the check criteria for the scope shown.                                                                                         |
+| Result | What it means |
+| --- | --- |
+| **Blocking failure** | Resolve the finding before the affected upgrade phase, then rerun the check. The report names the phase when known. |
+| **Non-blocking failure** | The result misses a check criterion. Review the evidence and remediation before upgrading. |
+| **Warning** | Review the advisory and any follow-up in the finding. |
+| **Error** | VCF Upgrade PreCheck couldn’t evaluate the check. Restore access or verify the prerequisite through the appropriate product workflow. |
+| **Skipped** | Open the result to see why the check didn’t run. |
+| **Passed** | The result met the check criteria for the scope shown. |
 
 <a id="filter-results"></a>
 <a id="track-scan-progress"></a>
 <a id="environment-badges"></a>
 <a id="password-complexity-findings"></a>
 
-Use **Blocking only** to focus on failed blocking checks. Use the status, component, and domain controls to narrow the report, or **Show all** to reset filters. Results appear as checks finish. Closing the browser leaves the scan running. To stop it, return to the app and select **Cancel**.
+Select **Blocking failures only** to focus on upgrade blockers. Select **Failures** to include both failure levels. Use component and domain filters to narrow the report. Select **Show all** to reset filters. These controls also work in HTML reports.
+
+Results appear as checks finish. Closing the browser leaves the scan running. To stop it, return to the app and select **Cancel**.
 
 See the [check reference](CHECK_REFERENCE.md) for individual checks, including **VCF 9.1 Password Complexity**.
+
+### Interpret certificate findings
+
+The component sets the validity dates for certificates it issues. For a custom certificate, the issuing certificate authority sets those dates. VCF Upgrade PreCheck compares the reported expiration date with the readiness thresholds listed under **Validation Criteria**. The product can also enforce requirements such as specific certificate names for Fleet registration.
 
 ### Filter VM findings
 
 Open a VM check in the report. Use **Search VM names** with the filters next to it. The report shows findings that match all active filters.
 
 - **VM Virtual Hardware Compatibility.** Choose an exact **Hardware version**, such as `vmx-14`, or choose **vmx-14 or newer**. If you set a custom scan minimum, **Detail** shows it next to the default. Each finding shows the VM’s hardware version and the minimum the check used for that VM.
-- **Deprecated VM Network Adapters.** Leave **All adapters** selected or choose an **Adapter type**, such as **E1000e**, to show matching adapter findings.
+- **VM Network Adapter Review.** Expand a cluster and then a VM to see its flagged adapters. Select the **Pass** count to hide passing VMs. Choose an **Adapter type** to find VMs with that finding.
 - **VMware Tools Compatibility.** Combine **Tools release** with **Tools status**. For example, choose `13.0.x` and **Update available**. You can also select an exact release or a reported version number. **Informational** means VMware Tools isn’t installed.
 
 These filters also work in HTML reports. Select **Show all** to clear filters for the open check.
+
+### Add a note to a check
+
+Expand the check, select **Add note**, enter your note, and select **Save note**. The help icon beside **Add note** explains where the note is saved. Open **Notes** for the environment to review saved notes. Use **Check note drafts** in the report to resume an unfinished note.
 
 <a id="exporting-your-report"></a>
 <a id="report-dates-and-guest-os-checks"></a>
 
 ### Export a report
 
-Choose a format for the open report.
+Use **Export** in the top toolbar to download the open report. Use **Download** next to the report name or in **Scan reports** to download HTML or ZIP. When at least two reports are available, select **Download all reports (ZIP)** in **Scan reports**.
 
 - **HTML** downloads a filterable report.
-- **ZIP** downloads HTML, JSON, and CSV copies. A single-report ZIP also includes the environment’s resource estimate if you saved it in this browser session.
 - **PDF** opens the browser’s print dialog. Choose **Save as PDF** to create the file.
+- **ZIP** downloads HTML, JSON, and CSV copies. A single-report ZIP also includes the environment’s resource estimate if you saved it in this browser session.
 
-A report ZIP allows up to 128 MiB per file, 2 GiB of file contents, and 3,000 files. Export fewer reports if the archive exceeds its total size or file count limit. If one file exceeds 128 MiB, narrow the scan scope to produce a smaller report. If a completed scan has JSON findings but no HTML report, use the retained JSON under `Findings`.
+A report ZIP allows up to 128&nbsp;MiB per file, 2&nbsp;GiB of file contents, and 3,000 files. Export fewer reports if the archive exceeds its total size or file count limit. If one file exceeds 128&nbsp;MiB, narrow the scan scope to produce a smaller report. If a completed scan has JSON findings but no HTML report, use the retained JSON under `Findings`.
+
+#### Choose which notes to export
+
+Set **Notes in exported HTML** under **Settings & Environments** > **Advanced settings** > **Report exports**.
+
+- **All saved notes** includes the environment’s notes and check notes from all scans. This is the default.
+- **Only notes from each exported scan** includes only notes linked to the scan in each report.
+- **No notes** omits notes from every report you download.
+
+Select **Save** to apply your choice to HTML downloads, including HTML reports inside ZIP files.
 
 ## Deployment requirements
 
@@ -337,7 +361,7 @@ Allow the VCF Upgrade PreCheck workstation to reach the HTTPS ports for your env
 
 For guest OS checks with VCF PowerCLI 9 and ESX 8.0 or later, allow outbound TCP 443 to the management interfaces of the hosts that can run the appliance VMs. Guest file transfers connect directly to those hosts even when PowerCLI connects through vCenter. Trust the certificate chain for each host in the scan runner’s trust store. [Broadcom KB 431327](https://knowledge.broadcom.com/external/article/431327)
 
-For management API connections, check **Insecure TLS Settings** under **Advanced settings** > **Usage & overrides**. The status reflects PowerCLI’s Transport Layer Security (TLS) certificate setting, `InvalidCertificateAction`, when the server starts. Guest file transfers still require trusted ESX certificates when PowerCLI allows untrusted certificates. [PowerCLI certificate settings](https://developer.broadcom.com/powercli/latest/vmware.vimautomation.core/commands/set-powercliconfiguration)
+For management API connections, check **Insecure TLS Settings** under **Advanced settings** > **Telemetry & overrides**. The status reflects PowerCLI’s Transport Layer Security (TLS) certificate setting, `InvalidCertificateAction`, when the server starts. Guest file transfers still require trusted ESX certificates when PowerCLI allows untrusted certificates. [PowerCLI certificate settings](https://developer.broadcom.com/powercli/latest/vmware.vimautomation.core/commands/set-powercliconfiguration)
 
 | Component                      | Port                  | VCF 5.2  | VCF 9.0  | vSphere 8.x |
 | ------------------------------ | --------------------- | -------- | -------- | ----------- |
@@ -506,6 +530,7 @@ Open **Settings & Environments** > **Advanced settings**. Select **Save** to app
 - In **Scan timing and resources**, set connection and credential check timeouts, host parallelism, scan memory, and SDDC Manager wait budgets.
 - In **Alert and alarm checks**, set the shared lookback window for Aria Operations alerts and NSX Manager alarms.
 - In **Virtual hardware**, compare hardware versions, set the scan minimum, or enable advisory warnings for E1000 and E1000e adapters.
+- In **Report exports**, [choose which notes to include in HTML downloads](#choose-which-notes-to-export).
 
 ### Set minimum VMware Tools versions
 
@@ -680,7 +705,13 @@ Open the engine log for check results or component connections. Open the server 
 
 ### Collect logs
 
-Select **Collect Logs** to prepare a support bundle. Leave **Scrub** selected and inspect the downloaded archive before sharing. Scrubbing can leave sensitive data, and dated logs can contain details about other environments even when you filter the findings. Follow the [support disclosure procedure](#support-disclosure-procedure).
+Select **Collect Logs** to prepare a support ZIP. The ZIP can include endpoint names and IP addresses, environment names and topology, service account usernames, and logs and error messages.
+
+Select **Scrub identifying details in the ZIP** to replace endpoint names and IP addresses in the ZIP. Your original logs and findings stay intact. Other identifying details can remain, and dated logs can include details about other environments even when you filter the findings.
+
+To look up a scrubbed value, open `scrub-info.json` in the ZIP and find `lookupFile`. Open that relative path from your local VCF Upgrade PreCheck workspace. The file is in `LogBundleMappings` and maps replacement values to the original values. Keep this private file separate from the ZIP.
+
+Review every file before sharing. Share the ZIP securely and only with Broadcom or an authorized Broadcom partner. Follow the [support disclosure procedure](#support-disclosure-procedure) for transfer and cleanup.
 
 <a id="security-operating-requirements"></a>
 
@@ -701,7 +732,7 @@ Local audit records identify the server’s operating system account and record 
 ### Support disclosure procedure
 
 1. Get the data owner’s approval for the recipient, support purpose, protected transfer, and deletion date.
-2. In **Collect Logs**, review the advisory, leave **Scrub** selected, and select **I Understand, Proceed**.
+2. In **Collect Logs**, select **Scrub identifying details in the ZIP**, then select **Save ZIP to this device**.
 3. Inspect every file in the downloaded archive. Remove residual sensitive data and unrelated environment details, then review the final package again.
 4. Send the approved package through your organization’s encrypted support channel. Record the transfer and follow the agreed retention and deletion requirements.
 

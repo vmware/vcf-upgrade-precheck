@@ -102,7 +102,7 @@ function Get-VcfUpgradePrecheckOperationsPagedItem {
         Maximum page requests before reporting incomplete inventory.
         .PARAMETER Coverage
         Optional mutable state for callers that can report findings from validated pages.
-        Complete is true only after validating the entire collection.
+        Complete is true only after validating the entire collection. RemoteFailure marks a recognized access failure.
         .OUTPUTS
         [Object[]] Complete collection, or records from validated pages when Coverage is supplied.
         .EXAMPLE
@@ -126,7 +126,10 @@ function Get-VcfUpgradePrecheckOperationsPagedItem {
     $records = [System.Collections.Generic.List[Object]]::new()
     $expectedTotal = $null
     $seen = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
-    if ($null -ne $Coverage) { $Coverage.Complete = $false }
+    if ($null -ne $Coverage) {
+        $Coverage.Complete = $false
+        $Coverage.RemoteFailure = $false
+    }
     try {
         for ($page = 0; $page -lt $MaxPages; $page++) {
             $response = & $PageReader $page $PageSize @PageArguments
@@ -168,6 +171,7 @@ function Get-VcfUpgradePrecheckOperationsPagedItem {
         throw [System.InvalidOperationException]::new('Operations collection exceeded the pagination limit.')
     } catch {
         if ($null -eq $Coverage) { throw }
+        $Coverage.RemoteFailure = Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_
         return $records.ToArray()
     }
 }

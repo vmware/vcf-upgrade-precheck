@@ -771,9 +771,14 @@ function Get-VcfUpgradePrecheckVsanEvacuationScopedObjectContext {
 
     $clusterByHost = @{}
     foreach ($entry in $VMHost) {
+        $hostName = [String]$entry.Name
+        if ([String]::IsNullOrWhiteSpace($hostName)) { continue }
         $parent = $entry.ExtensionData.Parent
         if ($null -eq $parent) { $parent = $entry.Parent.ExtensionData.MoRef }
-        if ($parent.Type -eq 'ClusterComputeResource' -and $parent.Value) { $clusterByHost[[String]$entry.Name] = "ClusterComputeResource-$($parent.Value)" }
+        $clusterId = ''
+        if ($parent.Type -eq 'ClusterComputeResource' -and $parent.Value) { $clusterId = "ClusterComputeResource-$($parent.Value)" }
+        if ($clusterByHost.ContainsKey($hostName) -and $clusterByHost[$hostName] -cne $clusterId) { $clusterId = '' }
+        $clusterByHost[$hostName] = $clusterId
     }
     $contexts = @{}
     $ownerByUuid = @{}
@@ -796,6 +801,7 @@ function Get-VcfUpgradePrecheckVsanEvacuationScopedObjectContext {
     Write-LogMessage -Type DEBUG -Message "[$Server] Resolving context for $($contexts.Count) affected vSAN objects across $($byCluster.Count) clusters."
     foreach ($clusterId in @($byCluster.Keys | Sort-Object)) {
         $ids = @($byCluster[$clusterId] | Where-Object { $ownerByUuid[$_] -eq $clusterId })
+        if ($ids.Count -eq 0) { continue }
         $resolved = Get-VcfUpgradePrecheckVsanEvacuationClusterObjectContext -ClusterId $clusterId -ObjectUuid $ids -Server $Server -State $state
         foreach ($uuid in $resolved.Keys) { $contexts[$uuid] = $resolved[$uuid] }
     }

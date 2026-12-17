@@ -25,6 +25,58 @@
 # IN THE SOFTWARE.
 #
 # =============================================================================
+function Get-VcfUpgradePrecheckHcxRegistrationOutcome {
+    <#
+        .SYNOPSIS
+        Assesses the versions of multiple HCX extension registrations.
+        .PARAMETER Rows
+        Distinct HCX extension registrations reported by one vCenter.
+        .PARAMETER MinimumVersion
+        Minimum supported HCX version.
+        .PARAMETER Remediation
+        Upgrade guidance for confirmed below-minimum registrations.
+        .OUTPUTS
+        [PSCustomObject] Status, detail, and remediation for the registration evidence.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [Version]$MinimumVersion,
+        [Parameter(Mandatory)] [AllowEmptyString()] [String]$Remediation,
+        [Parameter(Mandatory)] [PSObject[]]$Rows
+    )
+
+    $belowMinimum = 0
+    $unrecognized = 0
+    $conflicting = 0
+    foreach ($registration in ($Rows | Group-Object Key)) {
+        $versions = @($registration.Group | ForEach-Object { [String]$_.Version } | Sort-Object -Unique)
+        if ($versions.Count -ne 1) {
+            $conflicting++
+            continue
+        }
+        $version = $null
+        if (-not [Version]::TryParse($versions[0], [Ref]$version)) { $unrecognized++ }
+        elseif ($version -lt $MinimumVersion) { $belowMinimum++ }
+    }
+
+    $status = 'Pass'
+    $detail = "All $($Rows.Count) HCX extension records report versions that meet the HCX $MinimumVersion minimum."
+    $actions = @()
+    if ($belowMinimum -or $unrecognized -or $conflicting) {
+        $status = 'Warning'
+        $detail = "Found $($Rows.Count) HCX extension records."
+        if ($belowMinimum) {
+            $detail += " $belowMinimum registration(s) report a version below the HCX $MinimumVersion minimum."
+            if ($Remediation) { $actions += $Remediation }
+        }
+        if ($unrecognized) { $detail += " $unrecognized registration(s) report an unrecognized version." }
+        if ($conflicting) { $detail += " $conflicting extension key(s) have conflicting registered versions." }
+        if ($unrecognized -or $conflicting) { $actions += 'In HCX Manager, verify the installed release and pairing, then verify the matching registrations in vCenter.' }
+    }
+    return [PSCustomObject]@{ Status = $status; Detail = $detail; Remediation = ($actions -join ' ') }
+}
 function Test-VcfVcenterDetectHcxplugin {
 
     <#
@@ -45,6 +97,8 @@ function Test-VcfVcenterDetectHcxplugin {
         surfacing the requirement rather than silently passing an unrecognized version string.
         Remediation distinguishes supported on-premises upgrades from VMware Cloud on AWS
         pairing constraints. Extension registration does not prove Service Mesh readiness.
+        Multiple registered extension keys are assessed together. Conflicting versions for a
+        single key are reported as unverified.
 
         New-VcfUpgradePrecheckResult (via New-VcfUpgradePrecheckPerDomainResult) falls back to the catalog's
         remediation text whenever a result's Remediation isn't explicitly set, regardless of that
@@ -92,18 +146,16 @@ function Test-VcfVcenterDetectHcxplugin {
         $outcome = try {
             Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vcenterFqdn
             $extensions = Get-VcfUpgradePrecheckVCenterExtension -Context $Context -Server $vcenterFqdn
-            $hcxExtension = $extensions | Where-Object {
-                $_.Key -match 'hcx' -or $_.Description.Label -match 'HCX'
-            } | Select-Object -First 1
-
-            if (-not $hcxExtension) {
+            $rows = @($extensions | Where-Object { $_.Key -match 'hcx' -or $_.Description.Label -match 'HCX' } |
+                ForEach-Object { [PSCustomObject]@{ Key = $_.Key; Description = $_.Description.Label; Version = $_.Version } } |
+                Sort-Object -Property Key, Version, Description -Unique)
+            if ($rows.Count -eq 0) {
                 [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Skipped'; Detail = 'HCX plugin is not registered as a vCenter extension.'; SkipReasonTag = 'HCX not installed'; Blocking = $blocking; Rows = @(); Remediation = $null }
+            } elseif ($rows.Count -gt 1) {
+                $assessment = Get-VcfUpgradePrecheckHcxRegistrationOutcome -Rows $rows -MinimumVersion $minimumSupportedVersion -Remediation $remediation
+                [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $assessment.Status; Detail = $assessment.Detail; Blocking = $blocking; Rows = $rows; Remediation = $assessment.Remediation }
             } else {
-                $rows = @([PSCustomObject]@{
-                    Key = $hcxExtension.Key
-                    Description = $hcxExtension.Description.Label
-                    Version = $hcxExtension.Version
-                })
+                $hcxExtension = $rows[0]
                 $parsedVersion = $null
                 $versionParsed = [Version]::TryParse($hcxExtension.Version, [Ref]$parsedVersion)
 

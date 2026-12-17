@@ -122,17 +122,17 @@ function Get-VcfUpgradePrecheckDomainNsxClockRow {
         if ($ClockState) { $Reference = Get-VcfUpgradePrecheckCurrentManagerClockSample -ClockState $ClockState -NowMs $Stopwatch.Elapsed.TotalMilliseconds }
         return New-VcfUpgradePrecheckComponentClockComparisonRow -Manager $manager -NowMs $Stopwatch.Elapsed.TotalMilliseconds -Reference $Reference -Sample $failure -Target $cluster -TargetType 'NSX inventory' -Cluster $cluster
     }
-    $seen = @{}
+    $nodeCounts = @{}
+    foreach ($node in $nodes) { $nodeCounts[[String]$node.id]++ }
     foreach ($node in $nodes) {
         $nodeId = [String]$node.id
         $target = "$cluster/$nodeId"
         $sample = $null
         try {
-            if ([String]::IsNullOrWhiteSpace($nodeId) -or $seen.ContainsKey($nodeId) -or
+            if ([String]::IsNullOrWhiteSpace($nodeId) -or $nodeCounts[$nodeId] -ne 1 -or
                 ($node.manager_role -isnot [PSCustomObject] -and $node.manager_role -isnot [System.Collections.IDictionary])) {
                 throw [System.FormatException]::new('NSX manager role or node identity is absent, invalid or duplicated.')
             }
-            $seen[$nodeId] = $true
             $sample = Get-VcfUpgradePrecheckNsxComponentClockSample -Context $Context -Server $cluster -NodeId $nodeId -Stopwatch $Stopwatch
         } catch { $sample = New-VcfUpgradePrecheckComponentClockCollectionFailure -ErrorRecord $_ }
         if ($ClockState) { $Reference = Get-VcfUpgradePrecheckCurrentManagerClockSample -ClockState $ClockState -NowMs $Stopwatch.Elapsed.TotalMilliseconds }
@@ -196,14 +196,12 @@ function Get-VcfUpgradePrecheckDomainComponentClockRow {
             $reference = Get-VcfUpgradePrecheckCurrentManagerClockSample -ClockState $clockState -NowMs $watch.Elapsed.TotalMilliseconds
             $rows.Add((New-VcfUpgradePrecheckComponentClockComparisonRow -Manager $manager -NowMs $watch.Elapsed.TotalMilliseconds -Reference $reference -Sample $inventoryFailure -Target $Server -TargetType 'ESX inventory' -EqualityFails))
         }
-        $hostNames = @{}
         Get-VcfUpgradePrecheckVsphereHostClockView -Context $Context -Server $Server -VMHost $hosts | ForEach-Object {
             $vmHost = $_.VMHost
             $target = [String]$vmHost.Name
             $sample = $null
             try {
-                if ([String]::IsNullOrWhiteSpace($target) -or $hostNames.ContainsKey($target)) { throw [System.InvalidOperationException]::new('Host identity is missing or duplicated.') }
-                $hostNames[$target] = $true
+                if ([String]::IsNullOrWhiteSpace($target) -or $_.Ambiguous) { throw [System.InvalidOperationException]::new('Host identity is missing or duplicated.') }
                 if (-not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -VMHost $vmHost)) {
                     $rows.Add([PSCustomObject]@{
                         Manager = $manager; Component = $target; Type = 'ESX'; Cluster = [String]$vmHost.Parent.Name
@@ -253,12 +251,16 @@ function Test-VcfCrossComponentTimeSkew {
     $startedAt = Get-Date
     try {
         $servers = @(Get-VcfUpgradePrecheckExecutionVCenterFqdn -Context $Context | Where-Object { -not $Context.AriaOnlyVCenterFqdns.ContainsKey($_) })
-        if ($servers.Count -eq 0) { throw [System.InvalidOperationException]::new('No managed vCenters match the selected scope.') }
+        if ($servers.Count -eq 0) {
+            return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Warning -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName `
+                -Detail 'No managed vCenters match the selected scope. Select a managed domain, then rerun the check.'
+        }
         $managementServer = Get-VcfUpgradePrecheckPrimaryVCenterFqdn -Context $Context
         Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $managementServer
         $credential = Get-VcfUpgradePrecheckSddcManagerRootCredential -Context $Context
     } catch {
-        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Error -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName `
+        $status = if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_) { 'Warning' } else { 'Error' }
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status $status -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName `
             -Detail 'Could not establish the selected manager/domain scope or manager guest access for clock comparison.'
     }
     $outcomes = foreach ($server in $servers) {
@@ -279,7 +281,10 @@ function Test-VcfCrossComponentTimeSkew {
                 $skippedCount = @($states -eq 'Skipped').Count
                 $detail += " ESX hosts not assessed due to connection state: $skippedCount. See ESX Host Connectivity."
             }
-        } catch { $detail = 'Clock evidence could not be evaluated for this domain; verify vCenter access, host connectivity, and manager guest operations.' }
+        } catch {
+            if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_) { $status = 'Warning' }
+            $detail = 'Clock evidence could not be evaluated for this domain. Verify vCenter access, host connectivity, and manager guest operations.'
+        }
         [PSCustomObject]@{
             VCenterFqdn = $server; Status = $status; HostDetails = @(ConvertTo-VcfUpgradePrecheckComponentClockHostDetail -Row $rows); HostDetailsLabel = 'Hosts'; Detail = $detail
             StartedAt = $iterationStartedAt; CompletedAt = Get-Date

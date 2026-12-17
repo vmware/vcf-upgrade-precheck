@@ -26,7 +26,8 @@
 
     function partnerTableToHtml(table) {
         if (!table || !Array.isArray(table.columns) || !Array.isArray(table.rows)) return "";
-        var columns = VcfUpgradePrecheckUI.moveVerdictColumnsLast(table.columns);
+        var columns = VcfUpgradePrecheckUI.partnerTableColumns(table.columns);
+        if (!columns.length) return "";
         var head = columns.map(function (column) { return "<th>" + VcfUpgradePrecheckUI.escapeHtml(column.label) + "</th>"; }).join("");
         var rows = table.rows.map(function (row) {
             return "<tr>" + columns.map(function (column) {
@@ -76,7 +77,7 @@
                     : result.checkId === "vcenter_check_drs_and_affinity_rule"
                         ? VcfUpgradePrecheckUI.renderClusterRules(result.rows, "export|" + index)
                     : result.checkId === "vsan_health_check"
-                        ? VcfUpgradePrecheckUI.renderVsanHealth(result.rows, "export|" + index)
+                        ? VcfUpgradePrecheckUI.renderVsanHealth(result.rows, "export|" + index, result.hostDetails)
                     : result.checkId === "vsan_resync_headroom"
                         ? VcfUpgradePrecheckUI.renderVsanResyncHeadroom(result.rows, "export|" + index, false)
                     : result.checkId === "sddc_version_alias_check"
@@ -106,7 +107,8 @@
         if (maintenanceGroups) details += "<dd>" + VcfUpgradePrecheckUI.maintenanceMethodology(result).outerHTML + "</dd>";
         var partnerTableHtml = partnerTableToHtml(result.table);
         if (partnerTableHtml) details += "<dt>Results</dt><dd>" + partnerTableHtml + "</dd>";
-        var hostDetailsHtml = VcfUpgradePrecheckUI.hostDetailsToHtml(result.hostDetails, result.hostDetailsLabel);
+        var hostDetailsHtml = result.checkId === "vsan_health_check" ? "" :
+            VcfUpgradePrecheckUI.hostDetailsToHtml(result.hostDetails, result.hostDetailsLabel);
         if (hostDetailsHtml) {
             details += "<dt>" + VcfUpgradePrecheckUI.escapeHtml(result.hostDetailsLabel || "Hosts") + "</dt><dd>" + hostDetailsHtml + "</dd>";
         }
@@ -126,8 +128,11 @@
             domainHtml += " <span class=\"result-domain result-domain-component\">" + VcfUpgradePrecheckUI.escapeHtml(scopeLabels.component) + "</span>";
         }
         var optionalDiagnosticHtml = result.optionalDiagnostic ? " <span class=\"result-optional-diagnostic\">Optional diagnostic</span>" : "";
-        var blockingTagHtml = result.blocking && result.status === "Fail"
-            ? "<span class=\"blocking-tag\" title=\"" + (result.isFleetHealth ? "Blocking fleet health finding" : "Must resolve before VCF upgrade") + "\">Blocking</span>" : "";
+        var statusBadge = VcfUpgradePrecheckUI.resultStatusBadge(result);
+        var statusTitle = statusBadge.title ? " title=\"" + escape(statusBadge.title) + "\"" : "";
+        var impactHtml = statusBadge.impact
+            ? "<span class=\"result-upgrade-impact\" title=\"" + escape(statusBadge.impact.title) + "\">" + escape(statusBadge.impact.label) + "</span>"
+            : "";
         var checkDescription = VcfUpgradePrecheckUI.checkDescriptionFor ? VcfUpgradePrecheckUI.checkDescriptionFor(result.area, result.displayName) : "";
         var descriptionClass = checkDescription ? " has-description" : "";
         var infoIconHtml = checkDescription
@@ -148,10 +153,9 @@
             ? " <span class=\"result-skip-reason\" title=\"" + VcfUpgradePrecheckUI.escapeHtml(result.detail || result.skipReasonTag) + "\">" + VcfUpgradePrecheckUI.escapeHtml(result.skipReasonTag) + "</span>"
             : "";
         return "<details class=\"result-row" + (result.checkId === "esx_maintenance_readiness" ? " maintenance-result" : "") + descriptionClass + "\"" + anchorId + filterAttrs + sortStyle + "><summary class=\"result-summary\">" + infoIconHtml +
-            "<span class=\"badge " + VcfUpgradePrecheckUI.escapeHtml(result.status) + "\">" + VcfUpgradePrecheckUI.escapeHtml(VcfUpgradePrecheckUI.statusLabel(result.status)) + "</span>" +
-            blockingTagHtml +
+            "<span class=\"" + escape(statusBadge.className) + "\"" + statusTitle + ">" + escape(statusBadge.label) + "</span>" +
             "<span class=\"result-name\"><span class=\"result-name-text\" title=\"" + VcfUpgradePrecheckUI.escapeHtml(result.displayName || result.checkId) + "\">" + VcfUpgradePrecheckUI.escapeHtml(result.displayName || result.checkId) + "</span>" +
-            areaHtml + domainHtml + optionalDiagnosticHtml + skipReasonHtml + "</span>" +
+            areaHtml + domainHtml + optionalDiagnosticHtml + skipReasonHtml + impactHtml + "</span>" +
             "<span class=\"result-chevron\">&#9660;</span></summary>" +
             "<template class=\"result-detail-template\"><dl class=\"result-detail open\">" + details + footerHtml + "</dl></template></details>";
     }
@@ -185,8 +189,8 @@
     function buildExportDomainCss(domainTiles) {
         if (!domainTiles.length) return "";
         return domainTiles.map(function (tile, index) {
-            return ".export-layout:has(#export-domain-" + index + ":not(:checked)) #results > .result-row[data-domain=\"" + index + "\"]";
-        }).join(",\n") + " { display: none; }\n";
+            return ".export-layout:has(#export-domain-" + index + ":not(:checked)) #results .result-row[data-domain=\"" + index + "\"]";
+        }).join(",\n") + " { --report-filtered-out: 1; display: none; }\n";
     }
 
     function exportFilterTileHtml(id, classes, count, label, tooltip, unchecked) {
@@ -199,11 +203,12 @@
         var tilesHtml = VcfUpgradePrecheckUI.STATUS_FILTER_TILES.map(function (entry) {
             var key = entry[0], label = entry[1], isBlocking = entry[2];
             var count = summary && summary[key] != null ? summary[key] : 0;
-            return exportFilterTileHtml("export-filter-" + key, "tile tile-" + key + " filter-tile" + (isBlocking ? " blocking" : ""), count, label, isBlocking ? "Show only blocking failures (subset of Fail)" : null, isBlocking);
+            return exportFilterTileHtml("export-filter-" + key, "tile tile-" + key + " filter-tile" + (isBlocking ? " blocking" : ""), count, label, isBlocking ? VcfUpgradePrecheckUI.BLOCKING_FILTER_TITLE : null, isBlocking);
         }).join("");
+        var areaCounts = VcfUpgradePrecheckUI.countResultsBy(results, function (result) { return result.area; });
         var areaTilesHtml = VcfUpgradePrecheckUI.AREA_FILTER_TILES.map(function (entry) {
             var key = entry[0], label = entry[1];
-            var count = results.filter(function (r) { return r.area === key; }).length;
+            var count = areaCounts.get(key) || 0;
             if (key === "Custom" && count === 0) return "";
             var exclusion = count === 0 ? VcfUpgradePrecheckUI.findScopeExclusion(excludedAreas, key) : null;
             if (exclusion) {
@@ -214,10 +219,14 @@
             }
             return exportFilterTileHtml("export-area-" + exportAreaSlug(key), "tile filter-tile", count, label);
         }).join("");
-        var domainTilesHtml = (domainTiles || []).map(function (entry, index) {
-            var count = results.filter(entry[2]).length;
-            return exportFilterTileHtml("export-domain-" + index, "tile filter-tile", count, entry[1], entry[3]);
-        }).join("");
+        var domainTilesHtml = "";
+        if (domainTiles && domainTiles.length) {
+            var domainCounts = VcfUpgradePrecheckUI.countResultsBy(results, VcfUpgradePrecheckUI.resultDomainKey);
+            domainTilesHtml = domainTiles.map(function (entry, index) {
+                var count = domainCounts.get(entry[0]) || 0;
+                return exportFilterTileHtml("export-domain-" + index, "tile filter-tile", count, entry[1], entry[3]);
+            }).join("");
+        }
         var scopeLabel = domainTilesHtml ? "Filter by component or domain" : "Filter by component";
         var domainSectionHtml = domainTilesHtml
             ? "<div class=\"tiles-section\"><p class=\"tiles-section-label\">By domain</p>" +
@@ -238,7 +247,7 @@
 
     // These functions cannot reference VcfUpgradePrecheckUI because the standalone report embeds them via toString().
     function buildExportChipFilterScript(nonce) {
-        return "<script nonce=\"" + nonce + "\">(" + VcfUpgradePrecheckUI.installStatusFilter.toString() + ")(document);(" + VcfUpgradePrecheckUI.installSummaryChipFilter.toString() + ")(document);(" + VcfUpgradePrecheckUI.installReportSearch.toString() + ")(document);(" + VcfUpgradePrecheckUI.installExpandAllToggle.toString() + ")(document);(" + VcfUpgradePrecheckUI.installUpgradeCopy.toString() + ")(document);(" + VcfUpgradePrecheckUI.localizeInteropSnapshotTimes.toString() + ")(document);(" + VcfUpgradePrecheckUI.installBackupCheckLinks.toString() + ")(document);<\/script>";
+        return "<script nonce=\"" + nonce + "\">(" + VcfUpgradePrecheckUI.installStatusFilter.toString() + ")(document," + VcfUpgradePrecheckUI.skipGroupTitle.toString() + ");(" + VcfUpgradePrecheckUI.installSummaryChipFilter.toString() + ")(document);(" + VcfUpgradePrecheckUI.installReportSearch.toString() + ")(document);(" + VcfUpgradePrecheckUI.installExpandAllToggle.toString() + ")(document);(" + VcfUpgradePrecheckUI.installUpgradeCopy.toString() + ")(document);(" + VcfUpgradePrecheckUI.localizeInteropSnapshotTimes.toString() + ")(document);(" + VcfUpgradePrecheckUI.installBackupCheckLinks.toString() + ")(document);<\/script>";
     }
 
     function buildExportHeaderHtml(report) {
@@ -255,7 +264,7 @@
             "<input type=\"checkbox\" class=\"export-sort-input\" id=\"export-expand-all\">" +
             "<label class=\"result-sort-option\" for=\"export-expand-all\" title=\"Open every result's details at once\">Expand all</label></div>";
         return expandAllHtml + "<div class=\"result-sort-group export-sort-group\" role=\"radiogroup\" aria-label=\"Sort results by\"><span>Sort by:</span>" +
-            option("severity", "Severity", "Most serious statuses first: blocking failures, failures, warnings, errors, skipped, then passes") +
+            option("severity", "Severity", "Most serious statuses first: blocking failures, non-blocking failures, warnings, errors, passed checks, then skipped checks") +
             option("alphabetical", "Alphabetical", "Order check results by check name, A to Z") + "</div>";
     }
 
@@ -295,8 +304,7 @@
     }
 
     // Mirrors Format-VcfUpgradePrecheckHtmlRunSummary in the PowerShell-generated report.
-    function buildExportRunSummaryHtml(report) {
-        var escape = VcfUpgradePrecheckUI.escapeHtml;
+    VcfUpgradePrecheckUI.buildReportRunSummary = function (report) {
         var started = report.startedAt ? new Date(report.startedAt).getTime() : NaN;
         var completed = report.completedAt ? new Date(report.completedAt).getTime() : NaN;
         var elapsed = !isNaN(started) && !isNaN(completed) && completed >= started ? formatExportElapsed(completed - started) : "\u2014";
@@ -307,7 +315,9 @@
         var execution = report.execution || {};
         var incompleteExecution = execution.invalidResultCount || execution.incompleteEvidence || execution.invalidScope || ["cancelled", "failed", "running"].includes(execution.status) ||
             VcfUpgradePrecheckUI.unassessedCheckCount(execution) > 0;
-        if (execution.status === "cancelled") {
+        if (execution.status === "running") {
+            statusText = "Scan in progress";
+        } else if (execution.status === "cancelled") {
             statusText = "Cancelled - selected checks may remain unassessed";
         } else if (execution.invalidResultCount) {
             statusText = "Incomplete - findings have missing or invalid check IDs or verdicts";
@@ -323,29 +333,51 @@
             statusText = "Completed after a process failure";
         }
         var inventory = report.scope && report.scope.inventory;
-        var scannedRow = inventory
-            ? "<tr><th>Scanned</th><td>" + Number(inventory.vCenters || 0) + " vCenter(s), " + Number(inventory.clusters || 0) +
-                " cluster(s), " + Number(inventory.hosts || 0) + " host(s)</td></tr>"
-            : "";
-        var operationsRow = report.operationsFqdn
-            ? "<tr><th>VCF Operations</th><td>" + escape(report.operationsFqdn + (report.operationsVersion ? " (" + report.operationsVersion + ")" : "")) + "</td></tr>"
-            : "";
+        var counts = inventory ? [["vCenters", "vCenter(s)"], ["clusters", "cluster(s)"], ["hosts", "host(s)"]]
+            .filter(function (metric) { return Number.isSafeInteger(inventory[metric[0]]) && inventory[metric[0]] >= 0; })
+            .map(function (metric) { return inventory[metric[0]] + " " + metric[1]; }) : [];
+        var scannedLabel = inventory && (inventory.partial === true || counts.length < 3) ? "Scanned (partial inventory)" : "Scanned";
         var isVCenterRun = !!report.vcenterFqdn;
         var managerLabel = isVCenterRun ? "vCenter" : "SDDC Manager";
         var managerText = (isVCenterRun ? report.vcenterFqdn : report.sddcManagerFqdn) || "";
         var managerVersion = isVCenterRun ? report.vcenterVersion : report.vcfVersion;
-        var environmentLine = typeof report.environmentName === "string" && report.environmentName.trim()
-            ? "<p class=\"report-environment\">Environment: " + escape(report.environmentName) + "</p>"
-            : "";
-        return "<h1>VCF Upgrade PreCheck Report</h1>" + environmentLine + "<table class=\"run-meta\">" + operationsRow +
-            "<tr><th>" + managerLabel + "</th><td>" + escape(managerText + (managerVersion ? " (" + managerVersion + ")" : "")) + "</td></tr>" +
-            "<tr><th>VCF Upgrade PreCheck Version</th><td>" + escape(report.toolVersion || "") + "</td></tr>" +
-            "<tr><th>Started</th><td>" + escape(formatExportLocalTimestamp(report.startedAt)) + "</td></tr>" +
-            "<tr><th>Completed</th><td>" + escape(formatExportLocalTimestamp(report.completedAt)) + "</td></tr>" +
-            "<tr><th>Total Execution Time</th><td>" + elapsed + "</td></tr>" + scannedRow +
-            "<tr><th>Run Status</th><td style=\"color: " + (errorCount > 0 || incompleteExecution ? "var(--warning-text)" : "var(--pass-text)") + "; font-weight: bold;\">" + escape(statusText) + "</td></tr></table>" +
-            "<p class=\"report-run-id\">Run ID: " + escape(report.runId || "") + "</p>";
-    }
+        var rows = [];
+        if (report.operationsFqdn) {
+            rows.push(["VCF Operations", report.operationsFqdn + (report.operationsVersion ? " (" + report.operationsVersion + ")" : "")]);
+        }
+        rows.push(
+            [managerLabel, managerText + (managerVersion ? " (" + managerVersion + ")" : "")],
+            ["VCF Upgrade PreCheck Version", report.toolVersion || ""],
+            ["Started", formatExportLocalTimestamp(report.startedAt)],
+            ["Completed", formatExportLocalTimestamp(report.completedAt)],
+            ["Total Execution Time", elapsed]
+        );
+        if (counts.length) rows.push([scannedLabel, counts.join(", ")]);
+        rows.push(["Run Status", statusText, errorCount > 0 || incompleteExecution ? "var(--warning-text)" : "var(--pass-text)"]);
+
+        var el = VcfUpgradePrecheckUI.el;
+        var table = el("table", "run-meta");
+        var body = el("tbody");
+        table.appendChild(body);
+        rows.forEach(function ([label, value, color]) {
+            var row = el("tr");
+            var cell = el("td", null, value);
+            if (color) {
+                cell.style.color = color;
+                cell.style.fontWeight = "bold";
+            }
+            row.appendChild(el("th", null, label));
+            row.appendChild(cell);
+            body.appendChild(row);
+        });
+
+        var sections = [el("h1", null, "VCF Upgrade PreCheck Report")];
+        if (typeof report.environmentName === "string" && report.environmentName.trim()) {
+            sections.push(el("p", "report-environment", "Environment: " + report.environmentName));
+        }
+        sections.push(table, el("p", "report-run-id", "Run ID: " + (report.runId || "")));
+        return sections;
+    };
 
     function buildExportTimingHtml(results) {
         var breakdown = VcfUpgradePrecheckUI.buildTimingBreakdown(results);
@@ -373,19 +405,14 @@
         return "<div id=\"domain-scope-summary\" class=\"mb-4\"><div>Showing results for: " + VcfUpgradePrecheckUI.escapeHtml(names.sort().join(", ")) + "</div></div>";
     }
 
-    function buildExportReadinessHtml(evidence, resultIndexes) {
+    function buildExportReadinessHtml(evidence, resultIndexes, delta) {
         var safeSummary = evidence.summary || {};
         var verdict = VcfUpgradePrecheckUI.readinessVerdict(safeSummary, evidence.execution, evidence.isFleetHealth);
-        var counts = [
-            (safeSummary.blockingFailures || 0) + " blocking",
-            (safeSummary.warning || 0) + " warning" + ((safeSummary.warning || 0) === 1 ? "" : "s"),
-            (safeSummary.error || 0) + " error" + ((safeSummary.error || 0) === 1 ? "" : "s"),
-            (safeSummary.pass || 0) + " passed",
-            (safeSummary.skipped || 0) + " skipped"
-        ];
+        var counts = VcfUpgradePrecheckUI.reportStatusCounts(safeSummary);
+        var deltaHtml = delta ? '<p class="readiness-delta">' + VcfUpgradePrecheckUI.escapeHtml(VcfUpgradePrecheckUI.readinessDeltaText(delta)) + '</p>' : "";
         return "<div class=\"readiness-summary readiness-" + verdict.level + "\" role=\"status\"><p class=\"readiness-verdict\">" +
-            VcfUpgradePrecheckUI.escapeHtml(verdict.text) + "</p><p class=\"readiness-counts\">" + VcfUpgradePrecheckUI.escapeHtml(counts.join(" \u00B7 ")) +
-            "</p>" + VcfUpgradePrecheckUI.buildUpgradeReviewHtml(evidence.results, evidence.execution, resultIndexes, {
+            VcfUpgradePrecheckUI.escapeHtml(verdict.text) + "</p><p class=\"readiness-counts\">" + VcfUpgradePrecheckUI.escapeHtml(counts) +
+            "</p>" + deltaHtml + VcfUpgradePrecheckUI.buildUpgradeReviewHtml(evidence.results, evidence.execution, resultIndexes, {
                 isFleetHealth: evidence.isFleetHealth
             }) + "</div>";
     }
@@ -396,25 +423,62 @@
         return btoa(String.fromCharCode.apply(null, bytes));
     }
 
-    function buildHtmlExportContent(report) {
+    function buildNotesHtml(notes, reportRunId, onlyScan) {
+        if (!notes || !notes.length) return "";
+        var escape = VcfUpgradePrecheckUI.escapeHtml;
+        var entries = notes.map(function (note) {
+            var context = VcfUpgradePrecheckUI.notebookCheckLabel(note);
+            var source = note.runId ? (note.runId === reportRunId ? "This scan · " : "Other scan · ") + note.runId
+                : note.checkId ? "Source scan unavailable" : "General environment note";
+            return '<article class="notebook-entry"><time datetime="' + escape(note.createdAt) + '">' +
+                escape(new Date(note.createdAt).toLocaleString()) + '</time>' +
+                (context ? '<p>' + escape(context) + '</p>' : '') +
+                '<p>' + escape(source) + '</p>' +
+                '<p class="notebook-text">' + escape(note.text) + '</p></article>';
+        }).join("");
+        return '<section class="notebook-entries mb-4" aria-labelledby="export-notebook-title">' +
+            '<h2 id="export-notebook-title">Environment notes</h2><p>' +
+            (onlyScan ? 'Saved notes linked to this scan at the time of export.' : 'Saved environment notes at the time of export.') +
+            '</p>' + entries + '</section>';
+    }
+
+    function buildHtmlExportContent(report, notes, onlyScan, delta) {
         // Built entirely from the report's data with every value escaped - deliberately not
         // a serialization of the live DOM, since Detail/Exception/Remediation originate from
         // live infrastructure state and this is exactly the unescaped-interpolation shape
         // documented as the legacy tool's confirmed stored-XSS pattern (InternalDocs/architecture.md).
         var styleText = document.querySelector("style").textContent;
         var isLight = document.body.classList.contains("light");
-        var activeMode = VcfUpgradePrecheckUI.resultSortMode === "alphabetical" ? "alphabetical" : "severity";
+
         var evidence = VcfUpgradePrecheckUI.getReportEvidence(report);
         var normalizedResults = evidence.results;
-        var results = VcfUpgradePrecheckUI.sortResultsForDisplay(normalizedResults, activeMode);
+        var results = VcfUpgradePrecheckUI.sortResultsForDisplay(normalizedResults, "severity");
         var resultIndexes = new Map(results.map(function (result, index) { return [result, index]; }));
-        var severityOrder = VcfUpgradePrecheckUI.sortResultsForDisplay(results, "severity");
-        var alphabeticalOrder = VcfUpgradePrecheckUI.sortResultsForDisplay(results, "alphabetical");
+        var alternateRanks = new Uint32Array(results.length);
+        VcfUpgradePrecheckUI.sortResultsForDisplay(results, "alphabetical").forEach(function (result, index) {
+            alternateRanks[resultIndexes.get(result)] = index;
+        });
         var domainTiles = VcfUpgradePrecheckUI.buildDomainFilterTiles(results);
         var domainIndexByKey = exportDomainIndexByKey(domainTiles);
-        var cardsHtml = results.map(function (result, index) {
-            return resultToHtml(result, index, { severity: severityOrder.indexOf(result), alphabetical: alphabeticalOrder.indexOf(result) }, domainIndexByKey);
-        }).join("");
+        var cards = [];
+        var skipped = [];
+        var skippedCards = [];
+        results.forEach(function (result, index) {
+            var card = resultToHtml(result, index, { severity: index, alphabetical: alternateRanks[index] }, domainIndexByKey);
+            if (result.status === "Skipped") {
+                skipped.push(result);
+                skippedCards.push(card);
+            } else {
+                cards.push(card);
+            }
+        });
+        if (skipped.length) {
+            cards.push('<details class="result-row skip-group" style="--sort-severity:' + results.length + ';--sort-alpha:' + results.length +
+                '"><summary class="result-summary"><span class="badge Skipped">Skipped</span>' +
+                '<span class="result-name"><span class="result-name-text">' + VcfUpgradePrecheckUI.escapeHtml(VcfUpgradePrecheckUI.skipGroupTitle(skipped)) +
+                '</span></span><span class="skip-group-count">' + skipped.length + ' check' + (skipped.length === 1 ? '' : 's') +
+                '</span><span class="result-chevron">▼</span></summary><div class="skip-group-body">' + skippedCards.join("") + '</div></details>');
+        }
         var nonce = newExportNonce();
         var policy = VcfUpgradePrecheckUI.REPORT_CSP_TEMPLATE.replace("{NONCE}", nonce);
         return "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\">" +
@@ -423,24 +487,45 @@
             "<style>" + styleText + buildExportDomainCss(domainTiles) + "</style></head>" +
             "<body class=\"" + (isLight ? "light" : "") + "\">" + buildExportHeaderHtml(report) +
             "<div id=\"top\" class=\"export-layout\"><main>" +
-            buildExportRunSummaryHtml({ ...report, summary: evidence.summary, execution: evidence.execution, results: evidence.rawResults }) +
-            buildExportTimingHtml(results) + buildExportDomainScopeHtml(results) + buildExportReadinessHtml(evidence, resultIndexes) +
+            VcfUpgradePrecheckUI.buildReportRunSummary({
+                ...report, summary: evidence.summary, execution: evidence.execution, results: evidence.rawResults
+            }).map(function (section) { return section.outerHTML; }).join("") +
+            buildExportTimingHtml(results) + buildExportDomainScopeHtml(results) + buildExportReadinessHtml(evidence, resultIndexes, delta) +
+            buildNotesHtml(notes, report.runId, onlyScan) +
             buildExportTilesHtml(evidence.summary, results, (report.scope || {}).excludedAreas, domainTiles) +
-            buildExportSortControlHtml(activeMode) + buildExportSearch() +
-            "<div id=\"results\">" + cardsHtml + "<div class=\"results-showing\" data-total=\"" + results.length + "\"></div></div>" +
+            '<div class="results-toolbar">' + buildExportSortControlHtml("severity") + buildExportSearch() + '</div>' +
+            '<details class="filter-hidden-summary" id="filter-hidden-summary" hidden><summary id="filter-hidden-summary-text"></summary>' +
+            '<ul id="filter-hidden-summary-list"></ul></details>' +
+            "<div id=\"results\">" + cards.join("") + "<div class=\"results-showing\">Showing " + results.length + " of " + results.length + " checks</div></div>" +
             extensionDiagnosticsToHtml(report.extensionDiagnostics) +
             "</main></div>" +
             buildExportChipFilterScript(nonce) + "</body></html>";
     }
 
-    function downloadReportHtml(report, environmentId, name) {
-        var base = reportExportBasename(VcfUpgradePrecheckUI.formatTimestampForFilename(), environmentId, name);
-        VcfUpgradePrecheckUI.downloadBlob(buildHtmlExportContent(report), "text/html", base + ".html");
+    async function loadExportNotes(report, environmentId, options) {
+        var notes = await VcfUpgradePrecheckUI.loadEnvironmentNotes(environmentId);
+        return options.onlyScan ? (notes || []).filter(function (note) { return note.runId && note.runId === report.runId; }) : notes;
     }
 
-    function exportHtml() {
+    async function downloadReportHtml(report, environmentId, name, options) {
+        var base = reportExportBasename(VcfUpgradePrecheckUI.formatTimestampForFilename(), environmentId, name);
+        var notes = null;
+        if (options.includeNotes) {
+            if (!await VcfUpgradePrecheckUI.confirmNotebookExport([{ environmentId: environmentId, runId: report.runId }], options.onlyScan)) return;
+            notes = await loadExportNotes(report, environmentId, options);
+        }
+        var delta = await VcfUpgradePrecheckUI.getReportReadinessDelta(report, environmentId);
+        VcfUpgradePrecheckUI.downloadBlob(buildHtmlExportContent(report, notes, options.onlyScan, delta), "text/html", base + ".html");
+    }
+
+    async function exportHtml() {
         var report = VcfUpgradePrecheckUI.currentReport;
-        if (report) downloadReportHtml(report, VcfUpgradePrecheckUI.reportEnvironmentId);
+        if (!report) return;
+        try {
+            await downloadReportHtml(report, VcfUpgradePrecheckUI.reportEnvironmentId, undefined, exportNoteOptions());
+        } catch (error) {
+            VcfUpgradePrecheckUI.showErrorNotification(error.message || "Report export failed.");
+        }
     }
 
     async function fetchEnvironmentReport(item) {
@@ -458,6 +543,12 @@
 
     var allReportsZipButton = document.getElementById("export-all-zip-button");
     var reportZipButton = document.getElementById("export-zip-button");
+
+    function exportNoteOptions() {
+        var scope = VcfUpgradePrecheckUI.reportExportNotes;
+        return { includeNotes: scope !== "none", onlyScan: scope === "scan" };
+    }
+
     var reportExportInFlight = false;
     var MAX_REPORT_EXPORT_ENTRY_BYTES = 128 * 1024 * 1024;
 
@@ -467,8 +558,8 @@
         });
         if (response.ok) return response.json();
         var body = await response.json().catch(function () { return {}; });
-        if (body.code === "invalid_token" || body.code === "missing_token") {
-            throw new Error("This tab’s session is no longer valid. Use the latest VCF Upgrade PreCheck window. To reopen the app, run Start-VcfUpgradePrecheckServer -Force.");
+        if (VcfUpgradePrecheckUI.isSessionRejection(response, body)) {
+            throw new Error(VcfUpgradePrecheckUI.sessionExpiredMessage);
         }
         throw new Error(body.error || "Please try again.");
     }
@@ -491,9 +582,11 @@
         control.setAttribute("aria-disabled", "true");
         control.classList.add("is-busy");
         status.textContent = "Preparing ZIP…";
+        var notesOptionsForExport = exportNoteOptions();
         var sizingEstimate = singleReport && VcfUpgradePrecheckUI.savedSizingEstimates.get(items[0].environmentId);
         var token = null;
         try {
+            if (notesOptionsForExport.includeNotes && !await VcfUpgradePrecheckUI.confirmNotebookExport(items, notesOptionsForExport.onlyScan)) return;
             var created = await reportExportRequest("/api/export/reports", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -510,6 +603,8 @@
             for (var index = 0; index < items.length; index++) {
                 var item = items[index];
                 var report = item.report || await fetchEnvironmentReport(item);
+                var notes = notesOptionsForExport.includeNotes ? await loadExportNotes(report, item.environmentId, notesOptionsForExport) : null;
+                var delta = await VcfUpgradePrecheckUI.getReportReadinessDelta(report, item.environmentId);
                 var base = reportExportBasename(timestamp, item.environmentId, item.name);
                 var folder = base;
                 for (var suffix = 2; usedFolders[folder]; suffix++) folder = base + "-" + suffix;
@@ -517,7 +612,7 @@
                 for (var format = 0; format < builders.length; format++) {
                     var builder = builders[format];
                     var path = (singleReport ? "" : folder + "/") + base + "." + builder.extension;
-                    await uploadReportContent(token, path, function () { return builder.build(report); });
+                    await uploadReportContent(token, path, function () { return builder.build(report, notes, notesOptionsForExport.onlyScan, delta); });
                 }
                 report = null;
             }
@@ -549,7 +644,7 @@
         var report = VcfUpgradePrecheckUI.currentReport;
         if (!report) return;
         var filename = reportExportBasename(VcfUpgradePrecheckUI.formatTimestampForFilename(), VcfUpgradePrecheckUI.reportEnvironmentId) + ".zip";
-        return downloadReportZip([{ report: report, environmentId: VcfUpgradePrecheckUI.reportEnvironmentId }], filename, true, reportZipButton,
+        return downloadReportZip([{ report: report, runId: report.runId, environmentId: VcfUpgradePrecheckUI.reportEnvironmentId }], filename, true, reportZipButton,
             document.getElementById("export-zip-status"), document.getElementById("export-zip-error"));
     }
 
@@ -558,9 +653,10 @@
             var filename = reportExportBasename(VcfUpgradePrecheckUI.formatTimestampForFilename(), item.environmentId, item.name) + ".zip";
             return downloadReportZip([item], filename, true, control, status, errorStatus);
         }
+        var options = exportNoteOptions();
         try {
             var report = await fetchEnvironmentReport(item);
-            downloadReportHtml(report, item.environmentId, item.name);
+            await downloadReportHtml(report, item.environmentId, item.name, options);
         } catch (error) {
             VcfUpgradePrecheckUI.showErrorNotification(error.message || "Report export failed.");
         }

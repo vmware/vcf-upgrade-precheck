@@ -74,7 +74,7 @@ function Test-VcfSddcClusterResourceUtilization {
         Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vcenterFqdn
 
         $vmName = ($Context.SddcManagerFqdn -split '\.')[0]
-        $resolution = Resolve-VcfUpgradePrecheckApplianceVm -VmName $vmName -Server $vcenterFqdn -Fqdn $Context.SddcManagerFqdn -Context $Context
+        $resolution = Resolve-VcfUpgradePrecheckApplianceVm -VmName $vmName -Server $vcenterFqdn -Fqdn $Context.SddcManagerFqdn
         if (-not $resolution.Vm) {
             return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
                 -TargetComponent $vcenterFqdn `

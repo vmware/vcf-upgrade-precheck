@@ -257,12 +257,13 @@ function Invoke-VcfUpgradePrecheckAutomationMigrationCheck {
     }
     $endpoints = @($Context.AriaAutomationEndpoints | Where-Object { $null -ne $_ })
     if ($endpoints.Count -eq 0) { return New-VcfUpgradePrecheckResult @argsForResult -Status Skipped -Detail 'No vRA source endpoint is configured.' -SkipReasonTag 'Aria Automation not deployed' }
+    $singleNode = $Kind -ne 'ExportCapacity'
     foreach ($endpoint in $endpoints) {
         $target = [PSCustomObject]@{ Fqdn = $endpoint.Fqdn; ConnectError = $null }
-        $prepared = Get-VcfUpgradePrecheckAriaGuestOsTarget -CheckDescription 'the 9.1 migration prerequisite' -CheckId $CheckId -Component 'Aria Automation' -Context $Context -DisplayName $DisplayName -Endpoints @($endpoint) -StartedAt $startedAt -Target $target
+        $prepared = Get-VcfUpgradePrecheckAriaGuestOsTarget -CheckDescription 'the 9.1 migration prerequisite' -CheckId $CheckId -Component 'Aria Automation' `
+            -Context $Context -DisplayName $DisplayName -Endpoints @($endpoint) -SingleNode:$singleNode -SortVmNames -StartedAt $startedAt -Target $target
         if ($prepared.Result) { $prepared.Result; continue }
-        $nodes = @($prepared.NodeNames | Sort-Object -Unique)
-        if ($Kind -ne 'ExportCapacity') { $nodes = @($nodes[0]) }
+        $nodes = $prepared.NodeNames
         $rows = @(Invoke-VcfUpgradePrecheckAriaGuestOsNode -Component 'Aria Automation' -Context $Context -Credential $prepared.Credential -Endpoint $endpoint -NodeCommand 'Invoke-VcfUpgradePrecheckAutomationMigrationNode' -NodeNames $nodes -NodeParameters @{ Kind = $Kind })
         $status = 'Pass'
         $failed = @($rows | Where-Object Status -eq 'Fail').Count

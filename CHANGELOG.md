@@ -1,5 +1,34 @@
 # VCF Upgrade PreCheck release notes
 
+## 1.0.0.1024 : 2026-12-17
+
+### Highlights
+
+- **See what each upgrade blocker affects.** Scan results and HTML reports name the component or upgrade step that each confirmed blocker affects. Before you run a scan, the check picker shows which components a failure could block. Use **Blocking failures only** to focus on confirmed blockers. [Review results](README.md#review-results)
+- **Coordinate fixes with shared notes.** Leave notes on environments and individual checks to track fixes. HTML downloads include all saved notes for the environment by default. In **Advanced settings** > **Report exports**, choose to include only notes from each exported scan or omit notes. [Add a note to a check](README.md#add-a-note-to-a-check) · [Choose which notes to export](README.md#choose-which-notes-to-export)
+- **Run only the checks you pick.** In **Run Scan**, open **Choose checks for one run…**. The picker starts with every check cleared so you can select the ones you need. Your regular selection and saved defaults stay intact. [Choose health checks](README.md#health-checks)
+
+### New checks
+
+- **vCenter Datastore Transfer Advisory.** Warns about VM backup and datastore upload issues when you run or target vCenter 9.1.2.0 build 25946533. It lists VM NVRAM files over 256&nbsp;KiB so you know which VMs to test. [Check reference](CHECK_REFERENCE.md#vcenter-datastore-transfer-advisory) · [Datastore downloads (KB 431375)](https://knowledge.broadcom.com/external/article/431375) · [Datastore uploads (KB 377127)](https://knowledge.broadcom.com/external/article/377127)
+- **VCF Services Runtime Worker Sizing.** This optional PowerShell diagnostic checks for sizing drift in VCF 9.1 and premature worker replacement risk during a 9.1.2 GA upgrade. It reports sizing as unverified if it can’t read the settings from a verified control-plane node. [Check reference](CHECK_REFERENCE.md#vcf-services-runtime-worker-sizing) · [Runtime worker sizing (KB 466798)](https://knowledge.broadcom.com/external/article/466798)
+- **VMFS Datastore Version and Paths.** Checks each datastore once per cluster and identifies hosts with All Paths Down or Permanent Device Loss. It keeps verified findings if a later inventory request fails. The default minimum is VMFS5. Set **Minimum VMFS version** to **VMFS6** to see migration guidance for VMFS5 datastores. [Check reference](CHECK_REFERENCE.md#vmfs-datastore-version-and-paths)
+
+### Updates to existing checks
+
+- **vSphere Supervisor Upgrade Path.** Now flags Supervisors running Kubernetes earlier than 1.33 as blockers when you target vCenter 9.1.2.0 build 25946533. [Check reference](CHECK_REFERENCE.md#vsphere-supervisor-upgrade-path) · [Supervisor upgrade availability (KB 454714)](https://knowledge.broadcom.com/external/article/454714)
+- **Upgrade and import guidance.** Findings explain how upgrade order, stale targets, draft plans, and unmet staging or import requirements can stall an upgrade. Aria Automation findings explain what to verify for sizing, database health, and export capacity before migration. [VCF 9.1 Upgrade Sequence](CHECK_REFERENCE.md#vcf-91-upgrade-sequence) · [Check reference](CHECK_REFERENCE.md)
+- **SDDC Manager VxRail Manager Table.** VCF 5.2 scans no longer run this check.
+
+### Scan and report fixes
+
+- **Scan startup.** Scans start when **Warn on E1000 and E1000e adapters** is on. With validation off, you can start a scan without selecting checks or entering credentials needed only for validation. You can also run environment-level VCF 9 checks with all SDDC Manager domains deselected.
+- **Reruns and cancellations.** When you rerun a scan for previous findings, VCF Upgrade PreCheck tells you if no checks match. If you cancel a domain scan, the report keeps saved findings and shows which checks the scan couldn’t assess.
+- **Incomplete results.** Reports show what the scan couldn’t verify and label partial inventory counts. Appliance, backup, and license checks flag ambiguous or missing records.
+- **vCenter checks.** License Upgrade Readiness runs in standalone vSphere scans and skips vCenter 8.x. When VMware Tools is unavailable, the database consistency check explains how to restore access. [vCenter License Upgrade Readiness](CHECK_REFERENCE.md#vcenter-license-upgrade-readiness)
+- **Report performance.** VCF Upgrade PreCheck does less processing when you filter or sort results, compare scans, or export HTML.
+- **Log downloads and browser sessions.** **Collect Logs** explains where to find the downloaded ZIP and how to share it separately. If your browser session expires, the page shows you how to reopen VCF Upgrade PreCheck.
+
 ## 1.0.0.1023 : 2026-12-15
 
 ### Highlights

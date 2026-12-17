@@ -118,7 +118,9 @@ function Get-VcfUpgradePrecheckAriaGuestOsTarget {
         .PARAMETER Endpoints
         Product endpoints from the context.
         .PARAMETER SingleNode
-        Uses the singular VM-name skip reason for a check that reads one node.
+        Prepares the first configured VM and resolves its guest credential for checks that read one node.
+        .PARAMETER SortVmNames
+        Sorts and deduplicates VM names before selecting the nodes and resolving their credentials.
         .PARAMETER StartedAt
         Start time of the check.
         .PARAMETER Target
@@ -143,6 +145,7 @@ function Get-VcfUpgradePrecheckAriaGuestOsTarget {
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [ValidateNotNull()] [String]$DisplayName = '',
         [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$Endpoints,
         [Parameter(Mandatory = $false)] [Switch]$SingleNode,
+        [Parameter(Mandatory = $false)] [Switch]$SortVmNames,
         [Parameter(Mandatory = $true)] [DateTime]$StartedAt,
         [Parameter(Mandatory = $true)] [PSObject]$Target,
         [Parameter(Mandatory = $false)] [ValidateSet('root', 'support')] [String]$Username = 'root'
@@ -157,8 +160,14 @@ function Get-VcfUpgradePrecheckAriaGuestOsTarget {
             -TargetComponent $Target.Fqdn -Exception $Target.ConnectError `
             -StartedAt $StartedAt -CompletedAt (Get-Date) -DisplayName $DisplayName -Component $Component
     } else {
-        $endpoint = $Endpoints | Where-Object { $_.Fqdn -eq $Target.Fqdn }
-        if (-not $endpoint -or [String]::IsNullOrWhiteSpace($endpoint.VCenterFqdn)) {
+        $fqdnKey = ([String]$Target.Fqdn).TrimEnd('.')
+        $matchingEndpoints = @($Endpoints | Where-Object { ([String]$_.Fqdn).TrimEnd('.') -eq $fqdnKey })
+        $endpoint = $matchingEndpoints[0]
+        if ($matchingEndpoints.Count -gt 1) {
+            $result = New-VcfUpgradePrecheckResult -CheckId $CheckId -Status Fail -TargetComponent $Target.Fqdn `
+                -Exception "Multiple $Component endpoints reference `"$($Target.Fqdn)`". Correct the duplicate endpoint configuration." `
+                -StartedAt $StartedAt -CompletedAt (Get-Date) -DisplayName $DisplayName -Component $Component
+        } elseif (-not $endpoint -or [String]::IsNullOrWhiteSpace($endpoint.VCenterFqdn)) {
             $result = New-VcfUpgradePrecheckResult -CheckId $CheckId -Status Skipped `
                 -TargetComponent $Target.Fqdn `
                 -Detail "GuestOS checks are not enabled for `"$($Target.Fqdn)`" - a vCenter FQDN must be configured on this endpoint to run $CheckDescription." `
@@ -166,7 +175,7 @@ function Get-VcfUpgradePrecheckAriaGuestOsTarget {
                 -StartedAt $StartedAt -CompletedAt (Get-Date) -DisplayName $DisplayName -Component $Component
         } else {
             $nodeNames = @($endpoint.VmNames)
-            if ($endpoint.ProxyVCenterGroups) {
+            if ($endpoint.ProxyVCenterGroups -and -not $SingleNode) {
                 $nodeNames = @(Get-VcfUpgradePrecheckAriaGuestVmGroup -Endpoint $endpoint | ForEach-Object { $_.VmNames })
                 $credential = [PSCredential]::Empty
             } elseif ($nodeNames.Count -eq 0) {
@@ -181,6 +190,8 @@ function Get-VcfUpgradePrecheckAriaGuestOsTarget {
                     -TargetComponent $Target.Fqdn -Detail $detail -SkipReasonTag $skipReasonTag `
                     -StartedAt $StartedAt -CompletedAt (Get-Date) -DisplayName $DisplayName -Component $Component
             } else {
+                if ($SortVmNames) { $nodeNames = @($nodeNames | Sort-Object -Unique) }
+                if ($SingleNode) { $nodeNames = @($nodeNames[0]) }
                 try {
                     Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $endpoint.VCenterFqdn
                     $credential = Get-VcfUpgradePrecheckAriaVCenterRootCredential -Context $Context -Fqdn $endpoint.VCenterFqdn -VmName $nodeNames -Username $Username
@@ -235,8 +246,9 @@ function Invoke-VcfUpgradePrecheckAriaGuestOsGroup {
             Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $server -AriaVCenterUsername $group.VCenterUsername
             $guestCredential = Get-VcfUpgradePrecheckAriaVCenterRootCredential -Context $Context -Fqdn $server `
                 -VmName $group.VmNames -Username $Endpoint.GuestUsername
+            $inventory = @{ VCenterFqdn = $server; GuestUsername = $Endpoint.GuestUsername }
             foreach ($row in Invoke-VcfUpgradePrecheckAriaGuestOsNode -Component $Component -Context $Context -Credential $guestCredential `
-                -Endpoint $group -NodeCommand $NodeCommand -NodeNames $group.VmNames -NodeParameters $NodeParameters) {
+                -Endpoint $inventory -NodeCommand $NodeCommand -NodeNames $group.VmNames -NodeParameters $NodeParameters) {
                 $row | Add-Member -NotePropertyName VCenterFqdn -NotePropertyValue $server -Force -PassThru
             }
         } catch {
@@ -293,22 +305,18 @@ function Invoke-VcfUpgradePrecheckAriaGuestOsNode {
     }
     $hostDetails = [System.Collections.Generic.List[PSCustomObject]]::new()
     $nodeIndex = 0
-    $vCenterCacheKey = $Endpoint.VCenterFqdn.ToLowerInvariant()
+    $username = $Endpoint.GuestUsername
+    if (-not $username) { $username = $Credential.UserName }
+    if (-not $username) { $username = 'root' }
+    $scopedCredentials = @{}
     foreach ($vmName in $NodeNames) {
-        $vmCacheKey = "$vCenterCacheKey|$($vmName.ToLowerInvariant())"
-        if ($Context.AriaRequiredVmRootCredentials.ContainsKey($vmCacheKey) -and -not $Context.AriaVmRootCredentials.ContainsKey($vmCacheKey)) {
-            throw [System.InvalidOperationException]::new("Shell credential missing for appliance `"$vmName`". Re-enter its password.")
-        }
+        $scopedCredentials[$vmName] = Get-VcfUpgradePrecheckAriaVmGuestCredential -Context $Context -Fqdn $Endpoint.VCenterFqdn -Username $username -VmName $vmName
     }
     foreach ($vmName in $NodeNames) {
         $nodeIndex++
         Write-VcfUpgradePrecheckSubProgress -Context $Context -Current $nodeIndex -Total $NodeNames.Count `
             -Label $vmName -Unit "$Component nodes"
-        $nodeCredential = $Credential
-        $vmCacheKey = "$vCenterCacheKey|$($vmName.ToLowerInvariant())"
-        if ($Context.AriaVmRootCredentials.ContainsKey($vmCacheKey)) {
-            $nodeCredential = $Context.AriaVmRootCredentials[$vmCacheKey]
-        }
+        $nodeCredential = $scopedCredentials[$vmName] ?? $Credential
         $parameters = @{ Credential = $nodeCredential; VCenterFqdn = $Endpoint.VCenterFqdn; VmName = $vmName }
         foreach ($name in $NodeParameters.Keys) {
             $parameters[$name] = $NodeParameters[$name]

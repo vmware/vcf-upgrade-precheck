@@ -3,9 +3,12 @@
 (function () {
     // TEST-EXTRACT-FILTERS-START (see Tests/vcf-upgrade-precheck-ui.filters.test.js - keep this marker
     // pair around the filter-tile/isResultVisible block so the test can eval it verbatim)
-    VcfUpgradePrecheckUI.STATUS_ORDER = { Fail: 0, Warning: 1, Error: 2, Skipped: 3, Pass: 4 };
-    VcfUpgradePrecheckUI.STATUS_DISPLAY_LABELS = { Skipped: "Skipped" };
-    VcfUpgradePrecheckUI.statusLabel = function (status) { return VcfUpgradePrecheckUI.STATUS_DISPLAY_LABELS[status] || status; };
+    VcfUpgradePrecheckUI.STATUS_ORDER = { Fail: 0, Warning: 1, Error: 2, Pass: 3, Skipped: 4 };
+    VcfUpgradePrecheckUI.statusLabel = function (status, blocking) {
+        if (status === "Fail") return blocking ? "Blocking failure" : "Non-blocking failure";
+        return status === "Pass" ? "Passed" : status;
+    };
+    VcfUpgradePrecheckUI.BLOCKING_FILTER_TITLE = "Show only blocking failures. The Failures filter includes both types.";
     VcfUpgradePrecheckUI.AREA_ORDER = { "Aria Suite": 0, "ESX": 1, "VCF Management Services": 2, "NSX": 3, "SDDC Manager": 4, "vCenter": 5, "vSAN": 6, "Custom": 7 };
     VcfUpgradePrecheckUI.CSV_COLUMNS = [
         "CheckId", "Area", "Domain", "Component", "DisplayName", "Status", "Blocking", "OptionalDiagnostic", "TargetComponent",
@@ -14,12 +17,12 @@
     VcfUpgradePrecheckUI.EXPORT_BUTTON_IDS = ["export-html-button", "export-pdf-button", "export-zip-button"];
 
     VcfUpgradePrecheckUI.STATUS_FILTER_TILES = [
-        ["blockingFailures", "Blocking only", true, function (r) { return r.status === "Fail" && !!r.blocking; }],
-        ["fail", "Fail", false, function (r) { return r.status === "Fail"; }],
-        ["warning", "Warning", false, function (r) { return r.status === "Warning"; }],
-        ["error", "Error", false, function (r) { return r.status === "Error"; }],
+        ["blockingFailures", "Blocking failures only", true, function (r) { return r.status === "Fail" && !!r.blocking; }],
+        ["fail", "Failures", false, function (r) { return r.status === "Fail"; }],
+        ["warning", "Warnings", false, function (r) { return r.status === "Warning"; }],
+        ["error", "Errors", false, function (r) { return r.status === "Error"; }],
         ["skipped", "Skipped", false, function (r) { return r.status === "Skipped"; }],
-        ["pass", "Pass", false, function (r) { return r.status === "Pass"; }]
+        ["pass", "Passed", false, function (r) { return r.status === "Pass"; }]
     ];
     VcfUpgradePrecheckUI.statusFilters = {};
     VcfUpgradePrecheckUI.STATUS_FILTER_TILES.forEach(function (tile) { VcfUpgradePrecheckUI.statusFilters[tile[0]] = !tile[2]; });
@@ -47,6 +50,15 @@
     VcfUpgradePrecheckUI.resultDomainKey = function (result) {
         if (!result.domain) { return VcfUpgradePrecheckUI.NON_DOMAIN_KEY; }
         return result.instanceName ? result.instanceName + "\u001f" + result.domain : result.domain;
+    }
+
+    VcfUpgradePrecheckUI.countResultsBy = function (results, keyFor) {
+        var counts = new Map();
+        results.forEach(function (result) {
+            var key = keyFor(result);
+            counts.set(key, (counts.get(key) || 0) + 1);
+        });
+        return counts;
     }
 
     VcfUpgradePrecheckUI.nonDomainTooltip = function (results) {
@@ -105,9 +117,12 @@
         });
         var areaFilters = VcfUpgradePrecheckUI.areaFilters;
         var areaMatch = !Object.hasOwn(areaFilters, result.area) || areaFilters[result.area];
-        var domainMatch = VcfUpgradePrecheckUI.domainFilterTiles.length === 0 || VcfUpgradePrecheckUI.domainFilterTiles.some(function (tile) {
-            return VcfUpgradePrecheckUI.domainFilters[tile[0]] && tile[2](result);
-        });
+        var domainMatch = VcfUpgradePrecheckUI.domainFilterTiles.length === 0;
+        if (!domainMatch) {
+            var domainKey = VcfUpgradePrecheckUI.resultDomainKey(result);
+            var domainFilters = VcfUpgradePrecheckUI.domainFilters;
+            domainMatch = Object.hasOwn(domainFilters, domainKey) && domainFilters[domainKey];
+        }
         return statusMatch && areaMatch && domainMatch;
     }
 

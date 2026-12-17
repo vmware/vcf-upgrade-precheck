@@ -299,6 +299,12 @@ def _check_manifest_fields(manifest):
     files = manifest.get("files")
     if not isinstance(files, list) or not files or not all(isinstance(f, dict) for f in files):
         raise BundleError("Manifest lists no files.")
+    seen_paths = set()
+    for entry in files:
+        path = entry.get("path")
+        if not isinstance(path, str) or not path.strip() or path in seen_paths:
+            raise BundleError("Manifest contains a missing or duplicate dataset path.")
+        seen_paths.add(path)
 
 
 def _load_verified_files(read_entry, manifest, listed_names):
@@ -308,8 +314,8 @@ def _load_verified_files(read_entry, manifest, listed_names):
     for file in manifest["files"]:
         path = str(file.get("path", ""))
         data = read_entry(path)
-        if data is None or path in contents:
-            raise BundleError(f"Manifest file '{path}' is missing from the archive or listed twice.")
+        if data is None:
+            raise BundleError(f"Manifest file '{path}' is missing from the archive.")
         if hashlib.sha256(data).hexdigest() != file.get("sha256") or len(data) != file.get("size"):
             raise BundleError(f"Manifest hash or size mismatch for '{path}'.")
         try:

@@ -269,6 +269,7 @@ function Test-VcfVcenterMultiwriterEnabledVm {
             $vmNames = ($rows | ForEach-Object { $_.VMName } | Select-Object -Unique) -join '; '
             return [PSCustomObject]@{ Status = 'Warning'; Detail = "Multiwriter-enabled disk(s) found on: $vmNames"; Rows = $rows }
         }
-        return [PSCustomObject]@{ Status = 'Pass'; Detail = "Checked $($evidence.DiskCount) virtual disk(s); none are multiwriter-enabled."; Rows = @() }
+        $diskCount = if ($evidence.DiskCount -eq 1) { '1 virtual disk' } else { "$($evidence.DiskCount) virtual disks" }
+        return [PSCustomObject]@{ Status = 'Pass'; Detail = "The check inspected $diskCount and found no multiwriter-enabled disks."; Rows = @() }
     }
 }

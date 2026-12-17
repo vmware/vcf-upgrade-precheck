@@ -35,7 +35,9 @@ def _endpoint_key(fqdn: str) -> str:
     return fqdn.strip().rstrip(".").casefold()
 
 
-def resolve_vcf9_run_credentials(environment: dict, raw_item: dict, include_manager_root: bool = False) -> list[dict]:
+def resolve_vcf9_run_credentials(environment: dict, raw_item: dict, include_manager_root: bool = False,
+                                 *, manager_domains: dict | None = None, include_supplied_manager_roots: bool = False,
+                                 required_roles: set[str] | None = None) -> list[dict]:
     """Bind request passwords to saved identities; include manager roots only when explicitly requested."""
     endpoints = environment.get("endpoints") or {}
     is_91 = environment.get("environmentType") == "VCF9.1"
@@ -93,25 +95,45 @@ def resolve_vcf9_run_credentials(environment: dict, raw_item: dict, include_mana
                 raise ValueError("Enter a non-empty root password for the SDDC Manager.")
             root_passwords[key] = root_password
         passwords[key] = password
-    required = {(role, fqdn) for role, fqdn, *_ in expected}
-    if set(passwords) != required:
-        raise ValueError(f"{release} credentials must match every configured connection exactly.")
-    if include_manager_root and any((role, key) not in root_passwords for role, key, *_ in expected if role == "sddc_manager"):
+    known = {(role, fqdn) for role, fqdn, *_ in expected}
+    excluded = {("sddc_manager", _endpoint_key(fqdn)) for fqdn, domains in (manager_domains or {}).items() if domains == []}
+    required = known if required_roles is None else {key for key in known if key[0] in required_roles}
+    required = required - excluded
+    if not required <= passwords.keys() <= known:
+        if required_roles is None:
+            raise ValueError(f"{release} credentials must match every configured connection exactly.")
+        raise ValueError(f"{release} credentials must match the configured connections required for this scan.")
+    if include_manager_root:
+        required_roots = {key for key in known - excluded if key[0] == "sddc_manager"}
+    else:
+        required_roots = root_passwords.keys() - excluded if include_supplied_manager_roots else set()
+    if not required_roots <= root_passwords.keys():
         raise ValueError("Enter a root password for every SDDC Manager required by the selected GuestOS checks.")
     return [
         {"role": role, "fqdn": fqdn, "username": username, "password": passwords[(role, key)],
-         **({"rootPassword": root_passwords[(role, key)]} if include_manager_root and role == "sddc_manager" else {})}
-        for role, key, fqdn, username in expected
+         **({"rootPassword": root_passwords[(role, key)]} if (role, key) in required_roots else {})}
+        for role, key, fqdn, username in expected if (role, key) in passwords and (role, key) not in excluded
     ]
 
 
 def build_vcf9_run_payload(environment: dict, raw_item: dict, include_fleet: bool = False,
                            include_operations: bool = False, include_manager_root: bool = False,
-                           include_automation: bool = False, include_networks: bool = False) -> dict:
+                           include_automation: bool = False, include_networks: bool = False,
+                           *, manager_domains: dict | None = None) -> dict:
     """Bind only selected run secrets to saved endpoint identities for the headless runner."""
-    resolved = resolve_vcf9_run_credentials(environment, raw_item, include_manager_root=include_manager_root)
-    operations = next(entry for entry in resolved if entry["role"] == "vcf_ops")
-    fleet = next(entry for entry in resolved if entry["role"] == "fleet_management")
+    required_roles = {role for role, include in (
+        ("sddc_manager", True), ("fleet_management", include_fleet), ("vcf_ops", include_operations),
+        ("vcf_automation", include_automation), ("vcf_ops_for_networks", include_networks),
+    ) if include}
+    resolved = resolve_vcf9_run_credentials(environment, raw_item, include_manager_root=include_manager_root,
+                                            manager_domains=manager_domains, required_roles=required_roles)
+    endpoints = environment["endpoints"]
+    fleet_identity = endpoints["fleet_management"]
+    operations_identity = endpoints["vcf_ops"]
+    if isinstance(fleet_identity, list):
+        fleet_identity = fleet_identity[0]
+    if isinstance(operations_identity, list):
+        operations_identity = operations_identity[0]
     saved_managers = {
         _endpoint_key(endpoint["fqdn"]): endpoint
         for endpoint in environment["endpoints"]["sddc_manager"]
@@ -138,7 +160,7 @@ def build_vcf9_run_payload(environment: dict, raw_item: dict, include_fleet: boo
             except ValueError as exc:
                 raise ValueError("Enter a valid Fleet Lifecycle upgrade plan ID.") from exc
             payload["fleetPlanId"] = str(plan)
-    management_endpoints = [{"type": "VCF Services Runtime" if is_91 else "VCF Fleet Manager", "fqdn": fleet["fqdn"]}]
+    management_endpoints = [{"type": "VCF Services Runtime" if is_91 else "VCF Fleet Manager", "fqdn": fleet_identity["fqdn"]}]
     automation = environment["endpoints"].get("vcf_automation") or []
     if isinstance(automation, dict):
         automation = [automation]
@@ -148,13 +170,15 @@ def build_vcf9_run_payload(environment: dict, raw_item: dict, include_fleet: boo
         if not isinstance(endpoint, dict) or not isinstance(endpoint.get("fqdn"), str) or not _endpoint_key(endpoint["fqdn"]):
             raise ValueError("Saved Automation identities are incomplete.")
         management_endpoints.append({"type": "VCF Automation", "fqdn": endpoint["fqdn"]})
-    management_endpoints.append({"type": "VCF Operations", "fqdn": operations["fqdn"]})
+    management_endpoints.append({"type": "VCF Operations", "fqdn": operations_identity["fqdn"]})
     payload["managementEndpoints"] = management_endpoints
     if include_fleet:
+        fleet = next(entry for entry in resolved if entry["role"] == "fleet_management")
         payload["fleetManager"] = {"fqdn": fleet["fqdn"], "password": fleet["password"]}
         if is_91:
             payload["fleetManager"]["username"] = fleet["username"]
     if include_operations:
+        operations = next(entry for entry in resolved if entry["role"] == "vcf_ops")
         payload["operations"] = {
             "fqdn": operations["fqdn"], "username": operations["username"], "password": operations["password"],
         }

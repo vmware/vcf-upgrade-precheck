@@ -83,6 +83,7 @@ function Get-VcfUpgradePrecheckInventorySnapshot {
         Empty reads are cached. Failed reads propagate and leave the entry uninitialized so a
         later caller retries. Refresh discards the old snapshot before attempting a new read.
         A connection change also invalidates SDK objects tied to the previous session.
+        Session-bound snapshots require an unambiguous vCenter connection.
         Primitive cluster image-mode values remain valid for the run across worker sessions.
         .PARAMETER CanReuse
         Optional predicate that determines whether a completed read can be retained.
@@ -122,15 +123,19 @@ function Get-VcfUpgradePrecheckInventorySnapshot {
     $cache = $null
     if ($null -ne $Context) { $cache = $Context.InventorySnapshotCache }
     if ($null -eq $cache) { return @(& $Read -Server $Server) }
+    $session = $null
+    if ($Kind -notin 'ClusterImageMode', 'NsxTopology') {
+        $sessions = @($Global:DefaultVIServers | Where-Object { $_.Name -ieq $Server -and $_.IsConnected })
+        if ($sessions.Count -gt 1) {
+            throw [InvalidOperationException]::new("Multiple active vCenter sessions match '$Server'. Inventory ownership cannot be verified.")
+        }
+        if ($sessions.Count -eq 1) { $session = $sessions[0] }
+    }
     $key = "$Kind|$Server"
     if (-not [String]::IsNullOrEmpty($Scope)) { $key = "$key|$Scope" }
     $entry = $null
     if (-not $cache.TryGetValue($key, [Ref]$entry)) {
         $entry = $cache.GetOrAdd($key, [PSCustomObject]@{ SyncRoot = [Object]::new(); Ready = $false; Items = @(); Session = $null })
-    }
-    $session = $null
-    if ($Kind -notin 'ClusterImageMode', 'NsxTopology') {
-        $session = $Global:DefaultVIServers | Where-Object { $_.Name -ieq $Server -and $_.IsConnected } | Select-Object -First 1
     }
     [System.Threading.Monitor]::Enter($entry.SyncRoot)
     try {
@@ -711,14 +716,16 @@ function Get-VcfUpgradePrecheckScanInventoryCount {
 
         .DESCRIPTION
         Covers the vCenters selected for execution. A vCenter that cannot be connected or read is
-        left out of every count, so the totals describe what was reachable.
+        left out of every count. Marks the remaining totals partial.
 
         .PARAMETER Context
         Run context used to select and connect vCenters.
 
         .OUTPUTS
-        [PSCustomObject] with vCenters, clusters, and hosts counts.
+        [PSCustomObject] with vCenters, clusters, and hosts counts, or null when inventory
+        cannot be obtained for any selected vCenter or the selection cannot be read.
     #>
+
     [CmdletBinding()]
     [OutputType([PSObject])]
     Param (
@@ -728,7 +735,12 @@ function Get-VcfUpgradePrecheckScanInventoryCount {
     $vcenterCount = 0
     $clusterCount = 0
     $hostCount = 0
-    try { $vcenterFqdns = @(Get-VcfUpgradePrecheckExecutionVCenterFqdn -Context $Context) } catch { $vcenterFqdns = @() }
+    try {
+        $vcenterFqdns = @(Get-VcfUpgradePrecheckExecutionVCenterFqdn -Context $Context -ErrorAction Stop)
+    } catch {
+        Write-LogMessage -Type DEBUG -Message "Could not determine which vCenters to count in the scan inventory: $($_.Exception.Message)"
+        return $null
+    }
     foreach ($vcenterFqdn in $vcenterFqdns) {
         try {
             Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vcenterFqdn -Quiet
@@ -742,7 +754,10 @@ function Get-VcfUpgradePrecheckScanInventoryCount {
         $clusterCount += $clusters
         $hostCount += $hosts
     }
-    return [PSCustomObject]@{ vCenters = $vcenterCount; clusters = $clusterCount; hosts = $hostCount }
+    if ($vcenterFqdns.Count -gt 0 -and $vcenterCount -eq 0) { return $null }
+    $counts = [PSCustomObject]@{ vCenters = $vcenterCount; clusters = $clusterCount; hosts = $hostCount }
+    if ($vcenterCount -lt $vcenterFqdns.Count) { $counts | Add-Member -NotePropertyName partial -NotePropertyValue $true }
+    return $counts
 }
 function Get-VcfUpgradePrecheckVMHostForVM {
     <#
@@ -1187,7 +1202,7 @@ function Get-VcfUpgradePrecheckDistributedPortGroupUplinkName {
         .EXAMPLE
         Get-VcfUpgradePrecheckDistributedPortGroupUplinkName -Context $context -PortGroupName 'vSAN' -VMHost $vmHost
         .NOTES
-        Cached names retain verified switch ownership; host uplinks are read on every call.
+        Cached names retain switch ownership. A name shared by multiple switches is ambiguous.
     #>
 
     [CmdletBinding()]
@@ -1215,7 +1230,11 @@ function Get-VcfUpgradePrecheckDistributedPortGroupUplinkName {
                     ForEach-Object { [String]$_.PortGroup.Name }
             })
         }
-        if ($names -contains $PortGroupName) { $distributedSwitch = $currentSwitch; break }
+        if ($names -notcontains $PortGroupName) { continue }
+        if ($null -ne $distributedSwitch) {
+            throw [IO.InvalidDataException]::new("Distributed port group '$PortGroupName' matches multiple switches on host '$($VMHost.Name)'.")
+        }
+        $distributedSwitch = $currentSwitch
     }
     if (-not $distributedSwitch) { return @() }
     return @(Get-VMHostNetworkAdapter -VMHost $VMHost -Physical -DistributedSwitch $distributedSwitch -ErrorAction Stop | ForEach-Object { $_.Name })
@@ -1513,10 +1532,8 @@ function Get-VcfUpgradePrecheckVsanObjectInventory {
 
         .DESCRIPTION
         Iterates clusters individually (rather than one flat Get-Cluster | Get-VsanObject pipeline)
-        so each returned object can be tagged with its own cluster's name via a ClusterName note
-        property - Get-VsanObject's own output carries no cluster reference, and a vCenter with
-        more than one vSAN-enabled cluster otherwise leaves a caller unable to say which cluster an
-        unhealthy object belongs to.
+        so each returned object can be tagged with its owning cluster's ID and display name.
+        Get-VsanObject output carries no owning cluster reference.
 
         .PARAMETER Server
         The connected vCenter FQDN.
@@ -1529,8 +1546,9 @@ function Get-VcfUpgradePrecheckVsanObjectInventory {
     $clusters = Get-Cluster -Server $Server -ErrorAction Stop
     return @($clusters | ForEach-Object {
         $clusterName = $_.Name
+        $clusterId = [String]$_.Id
         $_ | Get-VsanObject -ErrorAction Stop | ForEach-Object {
-            $_ | Add-Member -NotePropertyName 'ClusterName' -NotePropertyValue $clusterName -Force -PassThru
+            $_ | Add-Member -NotePropertyMembers @{ ClusterName = $clusterName; ClusterId = $clusterId } -Force -PassThru
         }
     })
 }
@@ -1578,20 +1596,20 @@ function Get-VcfUpgradePrecheckVsanResyncInventory {
         .PARAMETER Server
         The connected vCenter FQDN.
         .OUTPUTS
-        [PSCustomObject[]] ClusterName and Summary pairs; Summary is $null when unavailable.
+        [Object[]] ClusterId, ClusterName and Summary records; Summary is $null when unavailable.
         .EXAMPLE
         Get-VcfUpgradePrecheckVsanResyncInventory -Server 'vc.example.com'
     #>
 
     [CmdletBinding()]
-    [OutputType([PSCustomObject[]])]
+    [OutputType([Object[]])]
     Param (
         [Parameter(Mandatory = $true)] [String]$Server
     )
 
     $clusters = @(Get-Cluster -Server $Server -ErrorAction Stop)
     return @($clusters | ForEach-Object {
-        [PSCustomObject]@{ ClusterName = [String]$_.Name; Summary = Get-VcfUpgradePrecheckVsanResyncSummary -Cluster $_ -Server $Server }
+        [PSCustomObject]@{ ClusterId = [String]$_.Id; ClusterName = [String]$_.Name; Summary = Get-VcfUpgradePrecheckVsanResyncSummary -Cluster $_ -Server $Server }
     })
 }
 function Get-VcfUpgradePrecheckVsanHeadroomFaultDomain {
@@ -2149,19 +2167,20 @@ function Get-VcfUpgradePrecheckApplianceStorageUsage {
 
         .DESCRIPTION
         Confirmed via Get-vSphereOperation -Path '/appliance/monitoring/query' (VMware.Sdk.vSphere).
-        Queries a single monitored item name (e.g. 'storage.totalsize.filesystem.root') over a
-        1-hour lookback window using the MAX function.
+        Queries monitored item names in a single 1-hour MAX request.
 
         .PARAMETER Server
         The connected vCenter FQDN.
 
         .PARAMETER ItemName
-        The monitored item name to query, e.g. 'storage.totalsize.filesystem.root'.
+        The monitored item names to query, e.g. 'storage.totalsize.filesystem.root'.
     #>
+
     [CmdletBinding()]
+    [OutputType([Object[]])]
     Param (
         [Parameter(Mandatory = $true)] [String]$Server,
-        [Parameter(Mandatory = $true)] [String]$ItemName
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String[]]$ItemName
     )
     $spec = Initialize-VcfUpgradePrecheckMonitoringItemDataRequest
     return Invoke-GetMonitoringQuery -Server $Server -Item $spec -Names @($ItemName) -ErrorAction Stop

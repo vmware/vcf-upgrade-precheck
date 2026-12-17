@@ -85,7 +85,8 @@ function Test-VcfOpsUpgradePath {
             InstalledVersion = $installed; DestinationVersion = $destination; Status = $status
             Source = 'Shipped Broadcom upgrade-path matrix'; Notes = $note
         }
-        return New-VcfUpgradePrecheckResult @resultArgs -Status $status -Rows @($row) -CompletedAt (Get-Date) `
+        $blockedSteps = @(if ($status -eq 'Fail') { 'VCF Operations upgrade' })
+        return New-VcfUpgradePrecheckResult @resultArgs -Status $status -BlockedUpgradeSteps $blockedSteps -Rows @($row) -CompletedAt (Get-Date) `
             -Detail "$note This validates the Operations release path; target-package capacity, management packs and cross-product interoperability require separate validation."
     } catch {
         return New-VcfUpgradePrecheckResult @resultArgs -Status Error -CompletedAt (Get-Date) `

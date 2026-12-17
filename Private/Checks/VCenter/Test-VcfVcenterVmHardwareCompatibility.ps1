@@ -64,6 +64,13 @@ function Get-VcfUpgradePrecheckVmHardwareDetail {
     $maximum = $Placement.Maximum
     $effective = if ($maximum) { [Math]::Min($MinimumVersion, $maximum) } elseif ($Placement.BeyondCatalog) { $MinimumVersion } elseif ($MinimumVersion -eq $Baseline) { $Baseline }
     $version = if ($VM.HardwareVersion -match '^vmx-(\d{1,9})$') { [Int]$Matches[1] }
+    $minimumLabel = if ($maximum -and $effective -lt $MinimumVersion) {
+        'the host-adjusted minimum'
+    } elseif ($MinimumVersion -eq $Baseline) {
+        'the default minimum'
+    } else {
+        'your minimum override'
+    }
 
     $status = 'Warning'
     if ('config.template' -in $VM.MissingPaths) {
@@ -73,14 +80,16 @@ function Get-VcfUpgradePrecheckVmHardwareDetail {
     } elseif ($version -lt $Baseline) {
         $status = 'Fail'
         $detail = "Below the ESX 9.1 minimum of vmx-$Baseline."
+    } elseif ($Placement.Ambiguous) {
+        $detail = 'vCenter returned conflicting records for this VM''s recorded ESX host. Its hardware limit is unverified.'
     } elseif ($maximum -and $version -gt $maximum) {
         $status = 'Fail'
         $detail = "The VM reports vmx-$version, above the vmx-$maximum limit for its recorded host on ESX $($Placement.Release). Verify the VM's placement and hardware version."
     } elseif ($Placement.BeyondCatalog) {
         $detail = if ($version -lt $effective) {
-            "Below the requested minimum of vmx-$effective."
+            "vmx-$version is below $minimumLabel of vmx-$effective."
         } else {
-            "Meets the requested minimum of vmx-$effective."
+            "vmx-$version meets $minimumLabel of vmx-$effective."
         }
         if ($version -notin $KnownVersions) { $detail = "$detail The catalog does not list vmx-$version." }
         $detail = "$detail The recorded host runs ESX $($Placement.Release), beyond the catalog's verified release range. Its hardware limit is unverified."
@@ -89,17 +98,17 @@ function Get-VcfUpgradePrecheckVmHardwareDetail {
     } elseif (-not $maximum) {
         $detail = "The ESX release for this VM could not be verified. The check could not confirm the host limit for vmx-$MinimumVersion."
     } elseif ($version -lt $effective) {
-        $detail = "Hardware version vmx-$version is below the minimum used for this VM (vmx-$effective)."
+        $detail = "vmx-$version is below $minimumLabel of vmx-$effective."
     } else {
         $status = 'Pass'
-        $detail = "Hardware version vmx-$version meets the minimum used for this VM (vmx-$effective)."
+        $detail = "vmx-$version meets $minimumLabel of vmx-$effective."
     }
     if ($VM.MissingPaths) {
         if ($status -eq 'Pass') { $status = 'Warning' }
         $detail = "$detail vCenter could not verify these VM properties: $($VM.MissingPaths -join ', ')."
     }
     if ($maximum -and $effective -lt $MinimumVersion) {
-        $detail = "$detail Requested vmx-$MinimumVersion requires ESX $RequiredRelease or later. ESX $($Placement.Release) supports up to vmx-$maximum, so the check used vmx-$effective."
+        $detail = "$detail The minimum override of vmx-$MinimumVersion requires ESX $RequiredRelease or later. The recorded host runs ESX $($Placement.Release) and supports up to vmx-$maximum."
     }
     return [PSCustomObject]@{
         HostName = $VM.Name
@@ -122,7 +131,7 @@ function Get-VcfUpgradePrecheckVmHardwareDomainOutcome {
         .SYNOPSIS
         Assesses VM compatibility levels for one vCenter.
         .DESCRIPTION
-        Streams VM inventory and compares each VM with a threshold capped at its host's maximum.
+        Excludes vCLS VMs and compares each in-scope VM with a threshold capped at its host's maximum.
         .PARAMETER Compatibility
         Bundled compatibility levels and their minimum ESX releases.
         .PARAMETER MinimumVersion
@@ -163,9 +172,19 @@ function Get-VcfUpgradePrecheckVmHardwareDomainOutcome {
     $hostById = @{}
     $maximumByRelease = @{}
     Get-View -ViewType HostSystem -Server $Server -Property Name, Parent, Summary.Config.Product.Version -ErrorAction Stop | ForEach-Object {
+        $hostId = [String]$_.MoRef.Value
+        if (-not $hostId) { return }
         $hostVersion = $null
         $release = [String]$_.Summary.Config.Product.Version
         if ($release -match '^\d+\.\d+$') { $release = "$release.0" }
+        $parentId = [String]$_.Parent.Value
+        if ($hostById.ContainsKey($hostId)) {
+            $existing = $hostById[$hostId]
+            if ($existing.Name -cne $_.Name -or $existing.Release -cne $release -or $existing.ParentId -cne $parentId) {
+                $hostById[$hostId] = [PSCustomObject]@{ Ambiguous = $true }
+            }
+            return
+        }
         $maximum = $null
         $parsed = [Version]::TryParse($release, [Ref]$hostVersion)
         $beyondCatalog = $parsed -and ([Version]::new($hostVersion.Major, $hostVersion.Minor) -gt $verifiedFamily)
@@ -175,23 +194,27 @@ function Get-VcfUpgradePrecheckVmHardwareDomainOutcome {
             }
             $maximum = $maximumByRelease[$release]
         }
-        $clusterId = [String]$_.Parent.Value
-        $hostById[$_.MoRef.Value] = [PSCustomObject]@{
+        $hostById[$hostId] = [PSCustomObject]@{
             Name = $_.Name
+            ParentId = $parentId
             Release = $release
             Maximum = $maximum
-            ClusterId = $(if ($clusterById.ContainsKey($clusterId)) { $clusterId })
-            Cluster = $clusterById[$clusterId]
+            ClusterId = $(if ($clusterById.ContainsKey($parentId)) { $parentId })
+            Cluster = $clusterById[$parentId]
             BeyondCatalog = $beyondCatalog
             OutsideScope = ($null -ne $hostVersion -and $hostVersion -lt $scanFloor)
         }
     }
 
-    $counts = @{ Fail = 0; Warning = 0; Capped = 0; OutsideScope = 0 }
+    $counts = @{ Fail = 0; Warning = 0; Capped = 0; OutsideScope = 0; Vcls = 0 }
     $details = [Collections.Generic.List[PSObject]]::new()
     $coverage = @{}
     Get-VcfUpgradePrecheckVmCompatibilityInventory -Context $Context -Coverage $coverage -Mode Hardware -Server $Server | ForEach-Object {
         $vm = $_
+        if ($vm.IsVcls) {
+            $counts.Vcls++
+            return
+        }
         $placement = $hostById[[String]$vm.HostId]
         if ($placement.OutsideScope) {
             $counts.OutsideScope++
@@ -211,19 +234,23 @@ function Get-VcfUpgradePrecheckVmHardwareDomainOutcome {
         $summary = 'vCenter returned no visible VMs other than templates.'
         if ($counts.OutsideScope) {
             $skipReasonTag = 'VM hosts outside scan scope'
-            $summary = "All visible VMs were on hosts older than ESX $scanFloor."
+            $summary = "All remaining VMs were on hosts older than ESX $scanFloor."
+        } elseif ($counts.Vcls) {
+            $skipReasonTag = 'Only vCLS VMs'
+            $summary = 'vCenter returned only vCLS VMs after excluding templates.'
         }
     }
-    if ($counts.Capped) { $summary = "$summary Used a lower minimum for $($counts.Capped) VMs based on their recorded ESX hosts." }
+    if ($counts.Capped) { $summary = "$summary Host limits lowered the check minimum for $($counts.Capped) VMs." }
     if ($counts.OutsideScope -and $details.Count) { $summary = "$summary Excluded $($counts.OutsideScope) VMs on hosts older than ESX $scanFloor." }
     if ($coverage.PageError) {
         $status = 'Error'
         $summary = "VM inventory was incomplete after a page request failed. $($coverage.PageError) Findings for the $($details.Count) collected VM(s) are shown."
     }
+    if ($status -eq 'Pass') { $summary = "$summary The check found no VM hardware issues." }
     $scanMinimum = if ($MinimumVersion -eq $baseline) {
-        "This scan uses the default minimum of vmx-$baseline."
+        "The default minimum is vmx-$baseline."
     } else {
-        "This scan uses a custom minimum of vmx-$MinimumVersion (default vmx-$baseline)."
+        "Your minimum override is vmx-$MinimumVersion (default vmx-$baseline)."
     }
     return [PSCustomObject]@{
         Status = $status

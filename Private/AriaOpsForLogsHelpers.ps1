@@ -362,23 +362,7 @@ function Resolve-VcfUpgradePrecheckAriaOpsForLogsEndpointCredential {
         [Parameter(Mandatory = $false)] [Object[]]$PreSuppliedCredentials = @()
     )
 
-    foreach ($endpoint in @($Endpoints)) {
-        if (-not $endpoint -or $Context.AriaOpsForLogsEndpointCredentials.ContainsKey($endpoint.Fqdn)) {
-            continue
-        }
-
-        $preSupplied = @($PreSuppliedCredentials) | Where-Object { $_ -and $_.Fqdn -eq $endpoint.Fqdn } | Select-Object -First 1
-        if ($preSupplied) {
-            $Context.AriaOpsForLogsEndpointCredentials[$endpoint.Fqdn] = [PSCredential]::new($endpoint.Username, $preSupplied.Password)
-            continue
-        }
-
-        $securePassword = Read-Host -Prompt "Enter the password for $($endpoint.Username)@$($endpoint.Fqdn) (Aria Operations for Logs - $($endpoint.Name))" -AsSecureString
-        if ($securePassword.Length -eq 0) {
-            throw [System.InvalidOperationException]::new("Password for Aria Operations for Logs endpoint `"$($endpoint.Fqdn)`" must not be empty.")
-        }
-        $Context.AriaOpsForLogsEndpointCredentials[$endpoint.Fqdn] = [PSCredential]::new($endpoint.Username, $securePassword)
-    }
+    Resolve-VcfUpgradePrecheckEndpointApiCredential -Component 'Aria Operations for Logs' -CredentialCache $Context.AriaOpsForLogsEndpointCredentials -Endpoints $Endpoints -PreSuppliedCredentials $PreSuppliedCredentials
 }
 function Get-VcfUpgradePrecheckAriaOpsForLogsTarget {
     <#

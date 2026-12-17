@@ -460,6 +460,32 @@ function Get-VcfUpgradePrecheckSnapshotCoverageResult {
         -ValidationCriteria 'API-discovered appliance identities should resolve to one owning VM across the scanned vCenters. An unmatched endpoint warns; ambiguous ownership or incomplete inventory collection fails. This result does not evaluate snapshot thresholds.' `
         -Remediation 'Review the API-discovered appliance inventory, hosting vCenter scope, and VM guest FQDN/IP evidence for unresolved endpoints. Resolve collection or ownership conflicts and rerun. Snapshot state remains unverified for unmatched appliances; use the per-vCenter findings for snapshot remediation.'
 }
+function Add-VcfUpgradePrecheckSnapshotIdentityClaim {
+    <#
+        .SYNOPSIS
+        Registers an appliance type for an address or short hostname.
+        .DESCRIPTION
+        A second appliance claim marks the key ambiguous, even when both appliances have the same type.
+        .PARAMETER Lookup
+        Address or short-name table for one management inventory.
+        .PARAMETER Key
+        Address or short hostname reported for one appliance.
+        .PARAMETER Type
+        Management appliance type.
+        .EXAMPLE
+        Add-VcfUpgradePrecheckSnapshotIdentityClaim -Lookup $addresses -Key '192.0.2.10' -Type 'vCenter'
+    #>
+
+    [CmdletBinding()]
+    Param (
+        [Parameter(Mandatory)] [Hashtable]$Lookup,
+        [Parameter(Mandatory)] [String]$Key,
+        [Parameter(Mandatory)] [String]$Type
+    )
+
+    if ($Lookup.ContainsKey($Key)) { $Lookup[$Key] = $null }
+    else { $Lookup[$Key] = $Type }
+}
 function Add-VcfUpgradePrecheckNsxManagerNodeToLookup {
 
     <#
@@ -507,9 +533,13 @@ function Add-VcfUpgradePrecheckNsxManagerNodeToLookup {
     }
 
     foreach ($node in $managerNodes) {
-        if (-not [String]::IsNullOrWhiteSpace($node.IpAddress)) { $IpTypes[$node.IpAddress] = 'NSX Manager' }
-        foreach ($name in @($node.Fqdn, $node.Name)) {
-            if (-not [String]::IsNullOrWhiteSpace($name)) { $HostnameTypes[($name -split '\.')[0]] = 'NSX Manager' }
+        if (-not [String]::IsNullOrWhiteSpace($node.IpAddress)) {
+            Add-VcfUpgradePrecheckSnapshotIdentityClaim -Lookup $IpTypes -Key $node.IpAddress -Type 'NSX Manager'
+        }
+        $labels = @($node.Fqdn, $node.Name) | Where-Object { -not [String]::IsNullOrWhiteSpace($_) } |
+            ForEach-Object { ($_.Trim() -split '\.')[0] } | Where-Object { $_ } | Sort-Object -Unique
+        foreach ($name in $labels) {
+            Add-VcfUpgradePrecheckSnapshotIdentityClaim -Lookup $HostnameTypes -Key $name -Type 'NSX Manager'
         }
     }
 }
@@ -531,7 +561,7 @@ function Get-VcfUpgradePrecheckManagementApplianceLookup {
 
         .OUTPUTS
         [PSCustomObject] with IpTypes and HostnameTypes hashtables mapping an IP address or short
-        hostname to the appliance type label.
+        hostname to the appliance type label. A null value records conflicting claims.
 
         .EXAMPLE
         $lookup = Get-VcfUpgradePrecheckManagementApplianceLookup -Context $Context
@@ -549,12 +579,12 @@ function Get-VcfUpgradePrecheckManagementApplianceLookup {
     Add-VcfUpgradePrecheckNsxManagerNodeToLookup -Context $Context -IpTypes $ipTypes -HostnameTypes $hostnameTypes
 
     if ($Context.Mode -eq 'vSphere') {
-        foreach ($vcenterFqdn in @($Context.AllVCenterFqdns)) {
-            $hostnameTypes[($vcenterFqdn -split '\.')[0]] = 'vCenter'
+        foreach ($vcenterFqdn in @($Context.AllVCenterFqdns | Where-Object { $_ } | Sort-Object -Unique)) {
+            Add-VcfUpgradePrecheckSnapshotIdentityClaim -Lookup $hostnameTypes -Key ($vcenterFqdn -split '\.')[0] -Type 'vCenter'
             try {
-                $resolved = [System.Net.Dns]::GetHostAddresses($vcenterFqdn) |
-                    Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1
-                if ($resolved) { $ipTypes[$resolved.IPAddressToString] = 'vCenter' }
+                foreach ($ip in @(Get-VcfApplianceHostAddress -Fqdn $vcenterFqdn | Sort-Object -Unique)) {
+                    Add-VcfUpgradePrecheckSnapshotIdentityClaim -Lookup $ipTypes -Key $ip -Type 'vCenter'
+                }
             } catch {
                 Write-LogMessage -Type DEBUG -Message "Could not resolve vCenter FQDN '$vcenterFqdn' to an IP address: $($_.Exception.Message)"
             }
@@ -568,9 +598,11 @@ function Get-VcfUpgradePrecheckManagementApplianceLookup {
         if (-not $sddcManager.Fqdn -and -not $sddcManager.IpAddress) {
             throw [IO.InvalidDataException]::new('Snapshot inventory contains an SDDC Manager without an appliance identity.')
         }
-        if (-not [String]::IsNullOrWhiteSpace($sddcManager.IpAddress)) { $ipTypes[$sddcManager.IpAddress] = 'SDDC Manager' }
+        if (-not [String]::IsNullOrWhiteSpace($sddcManager.IpAddress)) {
+            Add-VcfUpgradePrecheckSnapshotIdentityClaim -Lookup $ipTypes -Key $sddcManager.IpAddress -Type 'SDDC Manager'
+        }
         if (-not [String]::IsNullOrWhiteSpace($sddcManager.Fqdn)) {
-            $hostnameTypes[($sddcManager.Fqdn -split '\.')[0]] = 'SDDC Manager'
+            Add-VcfUpgradePrecheckSnapshotIdentityClaim -Lookup $hostnameTypes -Key ($sddcManager.Fqdn -split '\.')[0] -Type 'SDDC Manager'
         }
     }
     $vcenterPage = Invoke-VcfGetVcenters -ErrorAction Stop
@@ -579,22 +611,24 @@ function Get-VcfUpgradePrecheckManagementApplianceLookup {
         if (-not $vcenter.Fqdn -and -not $vcenter.IpAddress) {
             throw [IO.InvalidDataException]::new('Snapshot inventory contains a vCenter without an appliance identity.')
         }
-        if (-not [String]::IsNullOrWhiteSpace($vcenter.IpAddress)) { $ipTypes[$vcenter.IpAddress] = 'vCenter' }
+        if (-not [String]::IsNullOrWhiteSpace($vcenter.IpAddress)) {
+            Add-VcfUpgradePrecheckSnapshotIdentityClaim -Lookup $ipTypes -Key $vcenter.IpAddress -Type 'vCenter'
+        }
         if (-not [String]::IsNullOrWhiteSpace($vcenter.Fqdn)) {
-            $hostnameTypes[($vcenter.Fqdn -split '\.')[0]] = 'vCenter'
+            Add-VcfUpgradePrecheckSnapshotIdentityClaim -Lookup $hostnameTypes -Key ($vcenter.Fqdn -split '\.')[0] -Type 'vCenter'
         }
     }
 
     $vrslcmConnection = Get-VcfUpgradePrecheckVrslcmConnection -Context $Context
     if ($vrslcmConnection -and -not [String]::IsNullOrWhiteSpace($vrslcmConnection.Fqdn)) {
         try {
-            $resolved = [System.Net.Dns]::GetHostAddresses($vrslcmConnection.Fqdn) |
-                Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1
-            if ($resolved) { $ipTypes[$resolved.IPAddressToString] = 'VRSLCM' }
+            foreach ($ip in @(Get-VcfApplianceHostAddress -Fqdn $vrslcmConnection.Fqdn | Sort-Object -Unique)) {
+                Add-VcfUpgradePrecheckSnapshotIdentityClaim -Lookup $ipTypes -Key $ip -Type 'VRSLCM'
+            }
         } catch {
             Write-LogMessage -Type DEBUG -Message "Could not resolve VRSLCM FQDN '$($vrslcmConnection.Fqdn)' to an IP address: $($_.Exception.Message)"
         }
-        $hostnameTypes[($vrslcmConnection.Fqdn -split '\.')[0]] = 'VRSLCM'
+        Add-VcfUpgradePrecheckSnapshotIdentityClaim -Lookup $hostnameTypes -Key ($vrslcmConnection.Fqdn -split '\.')[0] -Type 'VRSLCM'
     }
 
     return [PSCustomObject]@{ IpTypes = $ipTypes; HostnameTypes = $hostnameTypes }
@@ -739,18 +773,10 @@ function Get-VcfUpgradePrecheckSnapshotVmResult {
     }
 
     $status = 'Pass'
-    $nextStep = ''
-    if ($maxSizeGb -gt $Thresholds.SizeCriticalGb -or $count -ge $Thresholds.CountCritical -or $maxAgeHours -ge $Thresholds.AgeCriticalHours) {
+    if ($unknown -or $maxSizeGb -gt $Thresholds.SizeCriticalGb -or $count -ge $Thresholds.CountCritical -or $maxAgeHours -ge $Thresholds.AgeCriticalHours) {
         $status = 'Fail'
-        $nextStep = 'Prioritize safe snapshot removal in an authorized maintenance window. Rerun before deciding whether to upgrade.'
     } elseif ($maxSizeGb -gt $Thresholds.SizeWarningGb -or $count -ge $Thresholds.CountWarning -or $maxAgeHours -ge $Thresholds.AgeWarningHours) {
         $status = 'Warning'
-        $nextStep = 'Check datastore headroom and schedule safe snapshot removal before the upgrade. Rerun after removal.'
-    }
-
-    if ($unknown) {
-        $status = 'Fail'
-        $nextStep = "$nextStep Verify snapshot sizes and creation times in vCenter and rerun before assessing readiness.".TrimStart()
     }
 
     $row = [PSCustomObject]@{
@@ -761,7 +787,6 @@ function Get-VcfUpgradePrecheckSnapshotVmResult {
         'Age (Oldest)' = $oldestAge
         Status = $status
         Detail = if ($unknown) { 'Snapshot size or creation-time evidence is incomplete or invalid; displayed values cover verified samples only.' } else { '' }
-        'Next step' = $nextStep
     }
     return [PSCustomObject]@{ Status = $status; Row = $row }
 }
@@ -877,6 +902,9 @@ function Get-VcfUpgradePrecheckSnapshotVcenterOutcome {
     if ($inventory.Coverage.UnverifiedNames) {
         $inventoryIssue = "$inventoryIssue Could not verify a unique inventory match for these management VM names: $($inventory.Coverage.UnverifiedNames -join ', ').".Trim()
     }
+    if ($inventory.Coverage.UnverifiedAddresses) {
+        $inventoryIssue = "$inventoryIssue Could not verify a unique appliance identity for these management IP addresses: $($inventory.Coverage.UnverifiedAddresses -join ', ').".Trim()
+    }
     if ($managementVms.Count -eq 0) {
         if ($inventoryIssue) { return [PSCustomObject]@{ Status = 'Error'; Detail = $inventoryIssue; Rows = @() } }
         return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'No management-appliance VMs were identified in this vCenter inventory - nothing to check.'; SkipReasonTag = 'no management appliance VMs'; Rows = @() }
@@ -898,7 +926,6 @@ function Get-VcfUpgradePrecheckSnapshotVcenterOutcome {
             $vmResult.Status = 'Fail'
             $vmResult.Row.Status = 'Fail'
             $vmResult.Row.Detail = 'Stable VM identity or snapshot owner identity is missing. Snapshot association could not be verified.'
-            $vmResult.Row.'Next step' = 'Verify VM identity and snapshot ownership in vCenter, then rerun before assessing snapshot readiness.'
         }
         if ($vmResult.Status -eq 'Fail') {
             $vcenterStatus = 'Fail'
@@ -911,9 +938,6 @@ function Get-VcfUpgradePrecheckSnapshotVcenterOutcome {
     $rows = @($rows | Sort-Object -Property Type, VM)
     if (-not ($rows | Where-Object -Property Detail | Select-Object -First 1)) {
         foreach ($row in $rows) { $row.PSObject.Properties.Remove('Detail') }
-    }
-    if ($vcenterStatus -eq 'Pass') {
-        foreach ($row in $rows) { $row.PSObject.Properties.Remove('Next step') }
     }
 
     $detail = "Checked $($managementVms.Count) management-appliance VM(s). Warning/critical limits: largest snapshot >$($Thresholds.SizeWarningGb)/>$($Thresholds.SizeCriticalGb) GB; count at least $($Thresholds.CountWarning)/$($Thresholds.CountCritical); oldest age at least $($Thresholds.AgeWarningHours)/$($Thresholds.AgeCriticalHours) hours."

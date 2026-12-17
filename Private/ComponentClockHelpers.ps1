@@ -118,7 +118,7 @@ VCF_COMPONENT_CLOCK
     $after = $Stopwatch.Elapsed.TotalMilliseconds
     if (-not $command.Success) {
         $failure = [System.InvalidOperationException]::new('Manager clock collection failed.')
-        $knownCategories = @('VmNotFound', 'ToolsNotRunning', 'NonZeroExitCode', 'GuestAuthenticationFailed', 'PermissionDenied', 'TlsConnectionFailed', 'Unknown')
+        $knownCategories = @('VmNotFound', 'VmAmbiguous', 'VmLookupFailed', 'ToolsNotRunning', 'NonZeroExitCode', 'GuestAuthenticationFailed', 'PermissionDenied', 'TlsConnectionFailed', 'Unknown')
         if ($command.ErrorCategory -in $knownCategories) { $failure.Data['ClockErrorCode'] = $command.ErrorCategory }
         if ($command.ErrorCategory -eq 'NonZeroExitCode' -and $command.ExitCode -is [Int]) { $failure.Data['ClockExitCode'] = $command.ExitCode }
         throw $failure
@@ -138,6 +138,7 @@ function Get-VcfUpgradePrecheckVsphereHostClockView {
         Resolves host clock views in bounded vCenter inventory batches.
         .DESCRIPTION
         Preserves inventory order. A failed batch leaves its hosts and subsequent batches unverified.
+        Hosts with conflicting inventory identities remain unverified.
         Live clock sampling stays with the caller so each request has its own timing interval.
         .PARAMETER Context
         Run context for host reachability.
@@ -161,13 +162,21 @@ function Get-VcfUpgradePrecheckVsphereHostClockView {
 
     $batchSize = 32
     $failed = $false
-    $seen = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+    $ambiguousNames = @{}
+    $ambiguousIds = @{}
+    foreach ($group in @($VMHost | Group-Object -Property Name)) {
+        if ($group.Count -gt 1) { $ambiguousNames[[String]$group.Name] = $true }
+    }
+    foreach ($group in @($VMHost | Where-Object Id | Group-Object -Property Id)) {
+        if ($group.Count -gt 1) { $ambiguousIds[[String]$group.Name] = $true }
+    }
     for ($offset = 0; $offset -lt $VMHost.Count; $offset += $batchSize) {
         $last = [Math]::Min($offset + $batchSize, $VMHost.Count) - 1
         $batch = @($VMHost[$offset..$last])
         $hostIds = @(
             foreach ($hostObject in $batch) {
-                if ($hostObject.Id -and $hostObject.Name -and $seen.Add([String]$hostObject.Name) -and
+                if ($hostObject.Id -and $hostObject.Name -and -not $ambiguousNames[[String]$hostObject.Name] -and
+                    -not $ambiguousIds[[String]$hostObject.Id] -and
                     (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -VMHost $hostObject)) { [String]$hostObject.Id }
             }
         )
@@ -175,20 +184,32 @@ function Get-VcfUpgradePrecheckVsphereHostClockView {
         $clockViews = @{}
         if (-not $failed -and $hostIds.Count) {
             try {
-                $uniqueIds = @($hostIds | Select-Object -Unique)
+                $seenHostIds = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
                 $references = @(
-                    foreach ($hostView in @(Get-View -Id $uniqueIds -Server $Server -Property ConfigManager.DateTimeSystem -ErrorAction Stop)) {
+                    foreach ($hostView in @(Get-View -Id $hostIds -Server $Server -Property ConfigManager.DateTimeSystem -ErrorAction Stop)) {
+                        $hostId = "HostSystem-$($hostView.MoRef.Value)"
+                        if ($hostId -notin $hostIds -or -not $seenHostIds.Add($hostId)) {
+                            throw [IO.InvalidDataException]::new('vCenter returned an unexpected or duplicate host clock reference.')
+                        }
                         $reference = $hostView.ConfigManager.DateTimeSystem
-                        if ($hostView.MoRef.Value -and $reference.Value) {
-                            $clockIdByHost["HostSystem-$($hostView.MoRef.Value)"] = [String]$reference.Value
+                        if ($reference.Value) {
+                            $clockIdByHost[$hostId] = [String]$reference.Value
                             $reference
                         }
                     }
                 )
                 if ($references.Count) {
                     $uniqueReferences = @($references | Sort-Object -Property Value -Unique)
+                    if ($uniqueReferences.Count -ne $references.Count) {
+                        throw [IO.InvalidDataException]::new('vCenter reported the same clock reference for multiple hosts in the batch.')
+                    }
+                    $referenceIds = @($uniqueReferences.Value)
                     foreach ($view in @(Get-View -Id $uniqueReferences -Server $Server -Property DateTimeInfo -ErrorAction Stop)) {
-                        if ($view.MoRef.Value) { $clockViews[[String]$view.MoRef.Value] = $view }
+                        $clockId = [String]$view.MoRef.Value
+                        if ($clockId -notin $referenceIds -or $clockViews.ContainsKey($clockId)) {
+                            throw [IO.InvalidDataException]::new('vCenter returned an unexpected or duplicate host clock view.')
+                        }
+                        $clockViews[$clockId] = $view
                     }
                 }
             } catch {
@@ -198,7 +219,10 @@ function Get-VcfUpgradePrecheckVsphereHostClockView {
         }
         foreach ($hostObject in $batch) {
             $clockId = [String]$clockIdByHost[[String]$hostObject.Id]
-            [PSCustomObject]@{ VMHost = $hostObject; View = $clockViews[$clockId] }
+            [PSCustomObject]@{
+                VMHost = $hostObject; View = $clockViews[$clockId]
+                Ambiguous = $ambiguousNames.ContainsKey([String]$hostObject.Name) -or $ambiguousIds.ContainsKey([String]$hostObject.Id)
+            }
         }
     }
 }
@@ -327,7 +351,7 @@ function New-VcfUpgradePrecheckComponentClockCollectionFailure {
 
     $exception = $ErrorRecord.Exception.GetBaseException()
     $code = $exception.GetType().Name
-    if ($exception.Data['ClockErrorCode'] -in @('VmNotFound', 'ToolsNotRunning', 'NonZeroExitCode', 'GuestAuthenticationFailed', 'PermissionDenied', 'TlsConnectionFailed', 'Unknown')) {
+    if ($exception.Data['ClockErrorCode'] -in @('VmNotFound', 'VmAmbiguous', 'VmLookupFailed', 'ToolsNotRunning', 'NonZeroExitCode', 'GuestAuthenticationFailed', 'PermissionDenied', 'TlsConnectionFailed', 'Unknown')) {
         $code = $exception.Data['ClockErrorCode']
     }
     if ($code -eq 'NonZeroExitCode' -and $exception.Data['ClockExitCode'] -is [Int]) {

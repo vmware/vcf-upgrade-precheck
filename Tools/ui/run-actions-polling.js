@@ -91,6 +91,7 @@
         document.getElementById("run-scan-section").classList.toggle("scan-running", running);
         button.classList.toggle("running", running);
         setScanCancelAction(running ? (runCancelPending ? "Cancelling..." : "Cancel") : null, "Cancel the scan.");
+        VcfUpgradePrecheckUI.refreshOneTimeChecks?.();
         if (running) {
             document.getElementById("scan-launch-actions").classList.remove("hidden");
             setScanPrerequisite();
@@ -126,6 +127,7 @@
         if (!running) {
             VcfUpgradePrecheckUI.previousRunByEnvironment = {};
             VcfUpgradePrecheckUI.skippedHostChecksByEnvironment = {};
+            VcfUpgradePrecheckUI.issueChecksByEnvironment = {};
             if (!deferRerunVisibility) VcfUpgradePrecheckUI.refreshRerunIssuesVisibility();
             document.getElementById("queue-strip").classList.add("hidden");
             // Collapsed, not hidden - the log stays reachable so the user can expand it
@@ -504,8 +506,7 @@
                         if (finalRequest !== VcfUpgradePrecheckUI.reportLoadRequest) return;
                         var finalReport = VcfUpgradePrecheckUI.currentReport;
                         if (finalReport && finalEnvironmentId) {
-                            VcfUpgradePrecheckUI.previousRunByEnvironment[finalEnvironmentId] = true;
-                            VcfUpgradePrecheckUI.skippedHostChecksByEnvironment[finalEnvironmentId] = finalReport.skippedHostCheckIds || [];
+                            VcfUpgradePrecheckUI.recordRerunReport(finalEnvironmentId, finalReport);
                         }
                         VcfUpgradePrecheckUI.renderEnvironmentReports();
                         if (singleReport) {
@@ -633,6 +634,7 @@
         }
         checksCard.classList.toggle("hidden", active);
         document.querySelector(".rerun-issues-field").classList.toggle("hidden", active || VcfUpgradePrecheckUI.isRunning);
+        VcfUpgradePrecheckUI.refreshOneTimeChecks?.();
     }
 
     function cancelCredentialCheck() {
@@ -653,33 +655,87 @@
         return credentialCheckRunning || VcfUpgradePrecheckUI.isRunning;
     };
 
+    function needsSelectedDomain(scopes) {
+        if (VcfUpgradePrecheckUI.skipAllChecks || !scopes.some(function (scope) { return scope.checks.length; })) return false;
+        if (!document.querySelector("#domain-checkboxes input[type=checkbox]:not(:checked)")) return false;
+        var managerScopes = VcfUpgradePrecheckUI.selectedDomainsByManager();
+        var canRun = false;
+        for (var scope of scopes) {
+            if (scope.excluded || !scope.environment || !scope.checks.length) continue;
+            if (!scope.isVcf9 || scope.checks.every(function (check) {
+                return (check.domainIndependentEnvironmentTypes || []).includes(scope.mode);
+            })) {
+                canRun = true;
+                continue;
+            }
+            var environment = scope.environment;
+            var managers = (environment.endpoints || {}).sddc_manager || [];
+            var excludedManagers = new Set(Object.entries(managerScopes[environment.id] || {}).filter(function (entry) {
+                return Array.isArray(entry[1]) && !entry[1].length;
+            }).map(function (entry) { return entry[0]; }));
+            if (managers.length && managers.every(function (manager) {
+                return excludedManagers.has(manager.fqdn.toLowerCase().replace(/\.$/, ""));
+            })) return true;
+            canRun = true;
+        }
+        return !canRun;
+    }
+
+    function rerunBlockMessage(scope) {
+        if (scope.rerunBlock === "missing-report") {
+            return 'No previous findings report is available for "' + scope.environment.name + '". Run a standard scan for this environment before rerunning issues.';
+        }
+        return 'No checks match the previous findings for "' + scope.environment.name + '". Turn off Rerun issues to run a standard scan.';
+    }
+
     VcfUpgradePrecheckUI.refreshScanActionAvailability = function () {
+        VcfUpgradePrecheckUI.refreshOneTimeChecks?.();
         if (VcfUpgradePrecheckUI.scanActionsBusy()) return;
         var noneSelected = environmentSelectionSignature() === "";
         var ready = !noneSelected && VcfUpgradePrecheckUI.initialLoadComplete;
         var selectedChecks = VcfUpgradePrecheckUI.checkedValues("check-checkboxes", ".chk-area-items ");
         var recommendedChecks = ready ? VcfUpgradePrecheckUI.recommendedScanCheckIds() : [];
-        var selectedMissing = ready ? VcfUpgradePrecheckUI.missingScanPasswords(selectedChecks) : [];
-        var recommendedMissing = ready ? VcfUpgradePrecheckUI.missingScanPasswords(recommendedChecks) : [];
+        var selectedScopes = ready ? VcfUpgradePrecheckUI.scanCheckScopes(selectedChecks) : [];
+        var recommendedScopes = ready ? VcfUpgradePrecheckUI.scanCheckScopes(recommendedChecks) : [];
+        var selectedMissing = ready ? VcfUpgradePrecheckUI.missingScanPasswords(selectedChecks, selectedScopes) : [];
+        var recommendedMissing = ready ? VcfUpgradePrecheckUI.missingScanPasswords(recommendedChecks, recommendedScopes) : [];
         var domains = document.getElementById("domain-checkboxes");
-        var noDomains = Boolean(domains.querySelector("input")) && !domains.querySelector("input:checked");
-        document.getElementById("health-check-button").disabled = !ready || noDomains || !selectedChecks.length || selectedMissing.length > 0;
-        document.getElementById("run-recommended-scan-button").disabled = !ready || noDomains || !recommendedChecks.length || recommendedMissing.length > 0;
+        var skipChecks = VcfUpgradePrecheckUI.skipAllChecks;
+        var canRunSelected = skipChecks || selectedChecks.length > 0;
+        var canRunRecommended = skipChecks || recommendedChecks.length > 0;
+        var rerunPending = ready && !skipChecks && document.getElementById("rerun-issues").checked && VcfUpgradePrecheckUI.rerunOptionsPending;
+        var selectedRerunBlocked = selectedScopes.find(function (scope) { return scope.rerunBlock; });
+        var recommendedRerunBlocked = recommendedScopes.find(function (scope) { return scope.rerunBlock; });
+        var selectedNeedsDomains = ready && needsSelectedDomain(selectedScopes);
+        var recommendedNeedsDomains = ready && needsSelectedDomain(recommendedScopes);
+        document.getElementById("health-check-button").disabled = !ready || rerunPending || !!selectedRerunBlocked ||
+            selectedNeedsDomains || !canRunSelected || selectedMissing.length > 0;
+        document.getElementById("run-recommended-scan-button").disabled = !ready || rerunPending || !!recommendedRerunBlocked ||
+            recommendedNeedsDomains || !canRunRecommended || recommendedMissing.length > 0;
         document.getElementById("scan-launch-actions").classList.toggle("hidden", noneSelected);
         if (noneSelected && VcfUpgradePrecheckUI.environments.length > 0) {
             setScanPrerequisite("Environment required", "Select an environment above to run a scan.",
                 "Go to environments", function () {
                     return document.querySelector("#run-scan-environment-list input[type=checkbox]");
                 });
-        } else if (ready && noDomains) {
-            setScanPrerequisite("Domain required", "Select at least one discovered domain to run a scan.",
+        } else if (rerunPending) {
+            setScanPrerequisite("Loading previous findings", "Checking which selected health checks can be rerun.");
+        } else if (selectedRerunBlocked || recommendedRerunBlocked) {
+            var blockedScope = selectedRerunBlocked || recommendedRerunBlocked;
+            var title = blockedScope.rerunBlock === "missing-report" ? "Previous findings required" : "No matching checks to rerun";
+            setScanPrerequisite(title, rerunBlockMessage(blockedScope),
+                "Go to rerun option", function () { return document.getElementById("rerun-issues"); });
+        } else if (selectedNeedsDomains || recommendedNeedsDomains) {
+            var domainAction = selectedNeedsDomains && recommendedNeedsDomains ? "run a scan" :
+                (selectedNeedsDomains ? "enable Run Selected Checks" : "enable Run Recommended Scan");
+            setScanPrerequisite("Domain required", "Select at least one discovered domain to " + domainAction + ".",
                 "Go to domains", function () { return domains.querySelector("input"); });
         } else if (selectedMissing.length || recommendedMissing.length) {
-            showScanPasswordPrerequisite(selectedMissing, recommendedMissing, selectedChecks.length > 0, recommendedChecks.length > 0);
-        } else if (ready && !selectedChecks.length) {
+            showScanPasswordPrerequisite(selectedMissing, recommendedMissing, canRunSelected, canRunRecommended);
+        } else if (ready && !canRunSelected) {
             setScanPrerequisite("Health check required", "Select at least one health check to enable Run Selected Checks.",
                 "Choose checks", openCheckPicker);
-        } else if (ready && !recommendedChecks.length) {
+        } else if (ready && !canRunRecommended) {
             setScanPrerequisite("Recommended checks unavailable", "No recommended checks apply to the selected environments. Use Run Selected Checks.");
         } else {
             setScanPrerequisite();
@@ -696,7 +752,13 @@
         var action = bothBlocked && hasSelectedChecks && hasRecommendedChecks ? "both scan buttons"
             : (recommendedMissing.length && hasRecommendedChecks ? "Run Recommended Scan" : "Run Selected Checks");
         var missing = selectedMissing.length >= recommendedMissing.length ? selectedMissing : recommendedMissing;
-        var type = bothBlocked ? "" : "SDDC Manager root ";
+        var guestOsDisabled = missing.find(function (entry) { return entry.guestOsDisabledFor; });
+        if (guestOsDisabled) {
+            setScanPrerequisite("Guest OS checks required",
+                'Enable Guest OS checks for "' + guestOsDisabled.guestOsDisabledFor + '" to enter its SDDC Manager root password.');
+            return;
+        }
+        var type = selectedMissing.concat(recommendedMissing).every(function (entry) { return entry.managerRoot; }) ? "SDDC Manager root " : "";
         var passwords = missing.length === 1 ? "the missing " + type + "password"
             : missing.length + " missing " + type + "passwords";
         var message = "Enter " + passwords + " to enable " + action + ".";
@@ -1009,11 +1071,13 @@
 
     // TEST-EXTRACT-VSPHEREPHASES-START
     // Phase names mirror Test-VcfUpgradePrecheckVSphereCredential, which reports them in this order.
-    function vSphereInitialPhases(runTarget) {
+    function vSphereInitialPhases(runTarget, rootPasswordProvided = true) {
         var phases = [
-            { name: 'vCenter Authentication (' + runTarget.fqdn + ')', status: 'pending', error: null },
-            { name: 'vCenter Root Authentication (' + runTarget.fqdn + ')', status: 'pending', error: null }
+            { name: 'vCenter Authentication (' + runTarget.fqdn + ')', status: 'pending', error: null }
         ];
+        if (rootPasswordProvided) {
+            phases.push({ name: 'vCenter Root Authentication (' + runTarget.fqdn + ')', status: 'pending', error: null });
+        }
         if (runTarget.nsxFqdn) {
             phases.push({ name: 'NSX Manager Authentication (' + runTarget.nsxFqdn + ')', status: 'pending', error: null });
         }
@@ -1081,20 +1145,35 @@
     }
     // TEST-EXTRACT-VSPHEREPHASES-END
 
-    function getCredentialValidationItems(items, checkIds) {
-        var partnerOnlyRoot = checkIds.some(function (id) { return id.indexOf("custom.") === 0; }) &&
-            !checkIds.some(function (id) { return VcfUpgradePrecheckUI.rootCredentialCheckIds.indexOf(id) !== -1; });
-        if (!partnerOnlyRoot) return items;
+    function getCredentialValidationItems(items, scopes) {
+        var partnerRootEnvironments = new Set(scopes.filter(function (scope) {
+            return scope.mode === "VCF5" &&
+                scope.checks.some(function (check) { return check.id.startsWith("custom."); }) &&
+                !scope.checks.some(function (check) {
+                    return !check.id.startsWith("custom.") && VcfUpgradePrecheckUI.sddcManagerRootCredentialCheckIds.includes(check.id);
+                });
+        }).map(function (scope) { return scope.row.dataset.environmentId; }));
         return items.map(function (item) {
-            var environment = VcfUpgradePrecheckUI.environments.filter(function (env) { return env.id === item.environmentId; })[0];
-            if (environment && ["VCF9", "VCF9.1"].indexOf(environment.environmentType) !== -1) return item;
-            var target = environment ? VcfUpgradePrecheckUI.environmentRunTarget(environment) : null;
-            if (target && target.isVSphere) return item;
-            return Object.assign({}, item, { rootPassword: "" });
+            return partnerRootEnvironments.has(item.environmentId) ? Object.assign({}, item, { rootPassword: "" }) : item;
         });
     }
 
-    function runCredentialValidation(items, forScan) {
+    function credentialPreflightDomains(item, managers) {
+        var authenticated = new Set((item.credentials || []).filter(function (entry) {
+            return entry.role === "sddc_manager";
+        }).map(function (entry) { return entry.fqdn.trim().toLowerCase().replace(/\.$/, ""); }));
+        var selected = Object.entries(managers || {}).filter(function (entry) {
+            return Array.isArray(entry[1]) && (entry[1].length || !authenticated.has(entry[0]));
+        });
+        if (!selected.length) return null;
+        var id = item.environmentId;
+        return {
+            domainsByManager: { [id]: VcfUpgradePrecheckUI.domainsByManager[id] },
+            selectedDomainsByManager: { [id]: Object.fromEntries(selected) }
+        };
+    }
+
+    function runCredentialValidation(items, forScan, scopes = []) {
         // Shared by the "Discover Workload Domains" button and Run Check's automatic pre-flight (below) -
         // same per-environment phase panel (Network Reachability -> SDDC Manager Authentication
         // -> ...), same live log, same domain-checkbox population, so a connectivity/auth problem
@@ -1103,6 +1182,26 @@
         // rather than throwing, so callers can inspect per-environment outcomes themselves.
         var testedDomains = [];
         var rediscoveredEnvironmentIds = {};
+        var selectedManagerDomains = forScan ? VcfUpgradePrecheckUI.selectedDomainsByManager() : {};
+        var selectedEnvironmentDomains = forScan ? VcfUpgradePrecheckUI.selectedDomainsByEnvironment() : {};
+        var credentialScopes = new Map(scopes.filter(function (scope) {
+            return scope.environment && (
+                scope.mode === "VCF5" || scope.isVcf9 || scope.omitRoot || scope.integrationAccess.size ||
+                scope.omitNsx && (scope.environment.endpoints?.nsx_manager || {}).fqdn ||
+                scope.integrationTypes && (scope.environment.integrations || []).some(function (integration) {
+                    return !scope.integrationTypes.has(integration.type);
+                })
+            );
+        }).map(function (scope) {
+            return [scope.environment.id, scope];
+        }));
+        var fullConnectionVerification = !forScan || items.map(function (item) { return item.environmentId; }).sort().join(",") ===
+            environmentSelectionSignature() && items.every(function (item) {
+                var row = document.querySelector(".run-scan-env-row[data-environment-id='" + CSS.escape(item.environmentId) + "']");
+                if (!row) return false;
+                return !credentialScopes.has(item.environmentId) &&
+                    row.querySelectorAll(".rs-integration-password").length === (item.integrationCredentials || []).length;
+            });
         clearRejectedCredentialInputs();
 
         var steps = items.map(function (item) {
@@ -1110,6 +1209,15 @@
             var rootPasswordProvided = item.rootPassword && item.rootPassword.trim().length > 0;
             var isVcf9Target = !!(environment && ["VCF9", "VCF9.1"].indexOf(environment.environmentType) !== -1);
             var runTarget = environment ? VcfUpgradePrecheckUI.environmentRunTarget(environment) : null;
+            var scope = credentialScopes.get(item.environmentId);
+            if (scope && scope.omitNsx && runTarget) runTarget = Object.assign({}, runTarget, { nsxFqdn: null });
+            var credentialEnvironment = scope && scope.integrationTypes ? Object.assign({}, environment, {
+                integrations: (environment.integrations || []).map(function (integration) {
+                    if (!scope.integrationTypes.has(integration.type)) return null;
+                    return scope.integrationAccess.get(integration.type) === "api" ?
+                        Object.assign({}, integration, {enableGuestOsChecks: false}) : integration;
+                })
+            }) : environment;
             var fqdn = isVcf9Target ? (environment.endpoints.vcf_ops || {}).fqdn : (runTarget ? runTarget.fqdn : item.fqdn || "SDDC Manager");
             var isVSphereTarget = !!(runTarget && runTarget.isVSphere);
             var initialPhases = isVcf9Target ? (item.credentials || []).map(function (credential) {
@@ -1121,7 +1229,7 @@
                 return credential.role === "sddc_manager" && credential.rootPassword;
             }).map(function (credential) {
                 return { name: "SDDC Manager Root (" + credential.fqdn + ")", status: "pending", error: null };
-            })) : (isVSphereTarget ? vSphereInitialPhases(runTarget) : [
+            })) : (isVSphereTarget ? vSphereInitialPhases(runTarget, rootPasswordProvided) : [
                 { name: 'SDDC Manager Network Reachability (' + fqdn + ')', status: 'pending', error: null },
                 { name: 'SDDC Manager Authentication (' + fqdn + ')', status: 'pending', error: null }
             ]);
@@ -1134,10 +1242,17 @@
             }
             if (!isVcf9Target) ariaInitialPhases(environment, item.integrationCredentials, VcfUpgradePrecheckUI.integrationTypeDisplayName).forEach(function (phase) { initialPhases.push(phase); });
             if (isVSphereTarget) {
-                ariaRootInitialPhases(environment, item.ariaVCenterCredentials).forEach(function (phase) { initialPhases.push(phase); });
+                ariaRootInitialPhases(credentialEnvironment, item.ariaVCenterCredentials).forEach(function (phase) { initialPhases.push(phase); });
             }
             return {
                 item: item,
+                preflightCheckIds: scope && !scope.skipChecks ? scope.checks.map(function (check) { return check.id; }) : null,
+                domainScope: forScan && isVcf9Target ? credentialPreflightDomains(item, selectedManagerDomains[item.environmentId]) : null,
+                vcf5Domains: scope && scope.mode === "VCF5" && !scope.skipChecks &&
+                    Array.isArray(selectedEnvironmentDomains[item.environmentId]) ? {
+                        domainsByEnvironment: { [item.environmentId]: VcfUpgradePrecheckUI.domainsByEnvironment[item.environmentId] },
+                        selectedDomainsByEnvironment: { [item.environmentId]: selectedEnvironmentDomains[item.environmentId] }
+                    } : null,
                 label: environment ? environment.name : item.environmentId,
                 status: "pending",
                 detail: null,
@@ -1192,12 +1307,19 @@
                     pollCredentialProgress(step, steps);
                 }, 800);
 
-                return VcfUpgradePrecheckUI.postJson("/api/validate-credentials", { items: [Object.assign({}, step.item, { credentialAttemptId: step.attemptId })] }, { signal: credentialCheckAbortController.signal }).then(function (data) {
+                return VcfUpgradePrecheckUI.postJson("/api/validate-credentials", {
+                    items: [Object.assign({}, step.item, { credentialAttemptId: step.attemptId })],
+                    forScan: forScan === true,
+                    ...(step.preflightCheckIds ? { checkIds: step.preflightCheckIds } : {}),
+                    ...step.domainScope,
+                    ...step.vcf5Domains
+                }, { signal: credentialCheckAbortController.signal }).then(function (data) {
                     if (credentialCheckCancelRequested) return;
                     var result = (data.results || [])[0] || {};
                     step.status = result.success ? "success" : "failed";
 
-                    (result.domains || []).forEach(function (domain) {
+                    var discoveredDomains = step.domainScope ? [] : (result.domains || []);
+                    discoveredDomains.forEach(function (domain) {
                         if (domain && domain.name) {
                             testedDomains.push({
                                 name: domain.name, type: domain.type || "",
@@ -1209,7 +1331,8 @@
                             });
                         }
                     });
-                    if (step.item.environmentId && result.success) {
+                    if (!step.domainScope && step.item.environmentId && result.success &&
+                        (!step.vcf5Domains || discoveredDomains.length > 0)) {
                         rediscoveredEnvironmentIds[step.item.environmentId] = true;
                         VcfUpgradePrecheckUI.recordEnvironmentDomains(step.item.environmentId, result.domains);
                     }
@@ -1271,7 +1394,7 @@
                 .forEach(function (domain) { domainMap[VcfUpgradePrecheckUI.domainKey(domain)] = domain; });
             testedDomains.forEach(function (domain) { domainMap[VcfUpgradePrecheckUI.domainKey(domain)] = domain; });
             VcfUpgradePrecheckUI.renderDomainCheckboxes(Object.keys(domainMap).map(function (key) { return domainMap[key]; }));
-            if (!wasCancelled && steps.every(function (step) { return step.status === "success"; })) {
+            if (fullConnectionVerification && !wasCancelled && steps.every(function (step) { return step.status === "success"; })) {
                 VcfUpgradePrecheckUI.discoveredDomainsSignature = environmentSelectionSignature();
             }
             VcfUpgradePrecheckUI.refreshDiscoverButtonState();
@@ -1298,7 +1421,7 @@
 
         var items;
         try {
-            items = VcfUpgradePrecheckUI.getSelectedEnvironmentItems();
+            items = VcfUpgradePrecheckUI.getSelectedEnvironmentItems({ forDiscovery: true });
         } catch (err) {
             setLauncherError(err.message);
             return;
@@ -1362,7 +1485,7 @@
                 // Wait 2 seconds then check status to see if run actually stopped
                 setTimeout(function () {
                     if (epoch !== runEpoch) return;
-                    VcfUpgradePrecheckUI.fetchJson("/api/run/status").then(function (status) {
+                    VcfUpgradePrecheckUI.fetchJson("/api/run/status", true, { retryIfBusy: true }).then(function (status) {
                         if (epoch !== runEpoch) return;
                         VcfUpgradePrecheckUI.activeScan = { runId: status.runId, batchId: status.batchId };
                         if (!status.running) {
@@ -1380,8 +1503,13 @@
                             button.textContent = originalText;
                             VcfUpgradePrecheckUI.resumePolling();
                         }
-                    }).catch(function () {
+                    }).catch(function (err) {
                         if (epoch !== runEpoch) return;
+                        if (err.status === 429 && !err.sessionRejected) {
+                            statusUnavailable = true;
+                        } else {
+                            VcfUpgradePrecheckUI.showErrorNotification(err.message, err.sessionRejected);
+                        }
                         setLauncherError("Cannot confirm that the scan stopped. Retrying status automatically; Cancel remains available.");
                         button.removeAttribute("aria-disabled");
                         button.textContent = originalText;
@@ -1428,12 +1556,40 @@
             return;
         }
 
+        var checkIds = VcfUpgradePrecheckUI.skipAllChecks ? [] : VcfUpgradePrecheckUI.checkedValues("check-checkboxes", ".chk-area-items ");
+        startScan(checkIds, false);
+    });
+
+    VcfUpgradePrecheckUI.runOneTimeChecks = function (checkIds) {
+        if (VcfUpgradePrecheckUI.scanActionsBusy() || VcfUpgradePrecheckUI.skipAllChecks) return;
+        startScan(checkIds, true);
+    };
+
+    function startScan(checkIds, oneTime) {
         setLauncherError(null);
         hideCredentialCheckPanel();
 
+        var skipChecks = VcfUpgradePrecheckUI.skipAllChecks;
+        var rerunIssues = !oneTime && !skipChecks && document.getElementById("rerun-issues").checked;
+        var rerunSkippedHosts = rerunIssues && document.getElementById("rerun-skipped-hosts").checked;
+        if (!skipChecks && checkIds.length === 0) {
+            setLauncherError("Select at least one health check.");
+            return;
+        }
+        var scopes = VcfUpgradePrecheckUI.scanCheckScopes(checkIds, false, oneTime);
+        var rerunBlocked = scopes.find(function (scope) { return scope.rerunBlock; });
+        if (rerunBlocked) {
+            setLauncherError(rerunBlockMessage(rerunBlocked));
+            return;
+        }
+        if (needsSelectedDomain(scopes)) {
+            setLauncherError("Select at least one domain.");
+            return;
+        }
+
         var items;
         try {
-            items = VcfUpgradePrecheckUI.getSelectedEnvironmentItems();
+            items = VcfUpgradePrecheckUI.getSelectedEnvironmentItems({ scopes: scopes });
         } catch (err) {
             setExtensionTestStage("Target/connection validation", "failed · " + err.message);
             setLauncherError(err.message);
@@ -1445,28 +1601,19 @@
             return;
         }
 
-        var rerunIssues = document.getElementById("rerun-issues").checked;
-        var rerunSkippedHosts = rerunIssues && document.getElementById("rerun-skipped-hosts").checked;
-        var checkIds = VcfUpgradePrecheckUI.checkedValues("check-checkboxes", ".chk-area-items ");
-        if (VcfUpgradePrecheckUI.extensionTestId && (items.length !== 1 || checkIds.length !== 1 || checkIds[0] !== VcfUpgradePrecheckUI.extensionTestId)) {
+        if (!oneTime && VcfUpgradePrecheckUI.extensionTestId && (items.length !== 1 || checkIds.length !== 1 || checkIds[0] !== VcfUpgradePrecheckUI.extensionTestId)) {
             VcfUpgradePrecheckUI.extensionTestId = null;
         }
-        if (checkIds.length === 0) {
-            setLauncherError("Select at least one health check.");
-            return;
-        }
 
-        // Only enforce a non-empty domain selection when domains are actually loaded - an empty
-        // selection with none loaded (Discover Workload Domains skipped or failed for every environment)
-        // just means "no domain filter", matching -CheckSet/-CheckId's own "empty means all".
         var selectedDomains = VcfUpgradePrecheckUI.checkedValues("domain-checkboxes");
-        var hasDomainCheckboxes = document.getElementById("domain-checkboxes").querySelector("input[type=checkbox]") !== null;
-        if (hasDomainCheckboxes && selectedDomains.length === 0) {
-            setLauncherError("Select at least one domain.");
-            return;
-        }
-
-        items = VcfUpgradePrecheckUI.withImportDestination(items, checkIds);
+        var domainsByEnvironment = Object.assign({}, VcfUpgradePrecheckUI.domainsByEnvironment);
+        var selectedDomainsByEnvironment = VcfUpgradePrecheckUI.selectedDomainsByEnvironment();
+        items.forEach(function (item) {
+            if (!(item.environmentId in selectedDomainsByEnvironment)) selectedDomainsByEnvironment[item.environmentId] = null;
+        });
+        var domainsByManager = Object.assign({}, VcfUpgradePrecheckUI.domainsByManager);
+        var selectedDomainsByManager = VcfUpgradePrecheckUI.selectedDomainsByManager();
+        if (!skipChecks) items = VcfUpgradePrecheckUI.withImportDestination(items, checkIds, scopes);
         function startTheRun(keepTranscript) {
             setExtensionTestStage("Target/connection validation", "complete");
             setExtensionTestStage("Check execution", "starting");
@@ -1483,11 +1630,15 @@
             // Use clearReportForNewScan to avoid showing "No runs found" during active scan.
             VcfUpgradePrecheckUI.clearReportForNewScan();
 
-            var runBody = { items: items, checkIds: checkIds, domains: selectedDomains, domainsByEnvironment: VcfUpgradePrecheckUI.domainsByEnvironment, selectedDomainsByEnvironment: VcfUpgradePrecheckUI.selectedDomainsByEnvironment(), domainsByManager: VcfUpgradePrecheckUI.domainsByManager, selectedDomainsByManager: VcfUpgradePrecheckUI.selectedDomainsByManager(), rerunIssues: rerunIssues, rerunSkippedHosts: rerunSkippedHosts };
-            if (VcfUpgradePrecheckUI.extensionTestId && VcfUpgradePrecheckUI.extensionTestTarget) {
+            var runBody = { items: items, checkIds: checkIds, domains: selectedDomains,
+                domainsByEnvironment: Object.assign({}, VcfUpgradePrecheckUI.domainsByEnvironment, domainsByEnvironment),
+                selectedDomainsByEnvironment: selectedDomainsByEnvironment, domainsByManager: domainsByManager,
+                selectedDomainsByManager: selectedDomainsByManager, rerunIssues: rerunIssues, rerunSkippedHosts: rerunSkippedHosts };
+            if (!oneTime && VcfUpgradePrecheckUI.extensionTestId && VcfUpgradePrecheckUI.extensionTestTarget) {
                 runBody.extensionTest = { endpointId: VcfUpgradePrecheckUI.extensionTestTarget, showEngineOutput: !!VcfUpgradePrecheckUI.extensionTestShowOutput };
             }
             VcfUpgradePrecheckUI.postJson("/api/run/start", runBody).then(function (scan) {
+                if (oneTime) VcfUpgradePrecheckUI.closeOneTimeChecks();
                 VcfUpgradePrecheckUI.activeScan = { runId: scan.runId, batchId: scan.batchId };
                 setExtensionTestStage("Check execution", "running");
                 // Only reset the shared Live Log/offset/elapsed-timer globals once the server
@@ -1534,7 +1685,7 @@
         // starting, running for a while, and only then reporting a per-check connection error.
         hideCompletedScanReport();
         VcfUpgradePrecheckUI.clearReportForNewScan();
-        runCredentialValidation(getCredentialValidationItems(items, checkIds), true).then(function (steps) {
+        runCredentialValidation(getCredentialValidationItems(items, scopes), true, scopes).then(function (steps) {
             if (credentialCheckWasCancelled) {
                 setLauncherError("Scan cancelled - connectivity verification was stopped before the scan started.");
                 return;
@@ -1560,7 +1711,7 @@
             setExtensionTestStage("Target/connection validation", "failed · " + err.message);
             setLauncherError(err.message || "Connectivity/credential check failed before the scan could start.");
         });
-    });
+    }
 
 
 })();

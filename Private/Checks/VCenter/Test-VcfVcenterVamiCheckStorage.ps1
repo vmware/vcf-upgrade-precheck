@@ -25,6 +25,54 @@
 # IN THE SOFTWARE.
 #
 # =============================================================================
+function Get-VcfUpgradePrecheckVamiStorageSamplePair {
+    <#
+        .SYNOPSIS
+        Selects comparable total and used filesystem samples for one partition.
+        .DESCRIPTION
+        Requires one named series per metric and matching time bounds, sampling interval,
+        aggregation function, and sample count. Uses the last sample from each aligned series.
+        .PARAMETER Series
+        Series returned by one appliance monitoring request.
+        .PARAMETER TotalName
+        Monitoring item ID for total capacity.
+        .PARAMETER UsedName
+        Monitoring item ID for used capacity.
+        .OUTPUTS
+        [PSCustomObject] with Total and Used samples when the series are comparable.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckVamiStorageSamplePair -Series $metrics -TotalName 'storage.totalsize.filesystem.root' -UsedName 'storage.used.filesystem.root'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [Object[]]$Series,
+        [Parameter(Mandatory)] [String]$TotalName,
+        [Parameter(Mandatory)] [String]$UsedName
+    )
+
+    $total = @($Series | Where-Object Name -ceq $TotalName)
+    $used = @($Series | Where-Object Name -ceq $UsedName)
+    if ($total.Count -ne 1 -or $used.Count -ne 1) { return $null }
+    $totalSeries = $total[0]
+    $usedSeries = $used[0]
+    if ($totalSeries.Interval -ne 'MINUTES30' -or $usedSeries.Interval -ne 'MINUTES30' -or
+        $totalSeries.Function -ne 'MAX' -or $usedSeries.Function -ne 'MAX' -or
+        $totalSeries.Data -isnot [Collections.IList] -or $usedSeries.Data -isnot [Collections.IList] -or
+        $totalSeries.Data.Count -eq 0 -or $totalSeries.Data.Count -ne $usedSeries.Data.Count) { return $null }
+
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $dateStyle = [Globalization.DateTimeStyles]::AssumeUniversal
+    $totalStart = $totalEnd = $usedStart = $usedEnd = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse(('{0:o}' -f $totalSeries.StartTime), $culture, $dateStyle, [Ref]$totalStart) -or
+        -not [DateTimeOffset]::TryParse(('{0:o}' -f $totalSeries.EndTime), $culture, $dateStyle, [Ref]$totalEnd) -or
+        -not [DateTimeOffset]::TryParse(('{0:o}' -f $usedSeries.StartTime), $culture, $dateStyle, [Ref]$usedStart) -or
+        -not [DateTimeOffset]::TryParse(('{0:o}' -f $usedSeries.EndTime), $culture, $dateStyle, [Ref]$usedEnd)) { return $null }
+    if ($totalStart -ne $usedStart -or $totalEnd -ne $usedEnd -or $totalEnd -le $totalStart) { return $null }
+
+    return [PSCustomObject]@{ Total = $totalSeries.Data[-1]; Used = $usedSeries.Data[-1] }
+}
 function Test-VcfVcenterVamiCheckStorage {
 
     <#
@@ -35,9 +83,9 @@ function Test-VcfVcenterVamiCheckStorage {
         Queries system storage partitions across all vCenter appliances attached to SDDC Manager using
         Get-VcfUpgradePrecheckApplianceSystemStorage, excluding non-disk pseudo-filesystems (such as 'none').
 
-        Retrieves filesystem total size and used metrics for each valid partition via Get-VcfUpgradePrecheckApplianceStorageUsage
+        Retrieves paired filesystem total and used series in one request per valid partition
         to compute sampled usage and free space in gigabytes. The shared query uses MAX
-        aggregation over30-minute intervals during the last hour; this is not instantaneous
+        aggregation over 30-minute intervals during the last hour; this is not instantaneous
         filesystem headroom or target-upgrade disk-space validation.
 
         Evaluation logic:
@@ -86,14 +134,14 @@ function Test-VcfVcenterVamiCheckStorage {
             $status = 'Unavailable'
 
             try {
-                $totalMetric = Get-VcfUpgradePrecheckApplianceStorageUsage -Server $VCenterFqdn -ItemName "storage.totalsize.filesystem.$partitionName"
-                $usedMetric = Get-VcfUpgradePrecheckApplianceStorageUsage -Server $VCenterFqdn -ItemName "storage.used.filesystem.$partitionName"
-                $total = ($totalMetric | Select-Object -First 1 -ExpandProperty Data -ErrorAction SilentlyContinue | Select-Object -Last 1)
-                $used = ($usedMetric | Select-Object -First 1 -ExpandProperty Data -ErrorAction SilentlyContinue | Select-Object -Last 1)
+                $totalName = "storage.totalsize.filesystem.$partitionName"
+                $usedName = "storage.used.filesystem.$partitionName"
+                $metrics = @(Get-VcfUpgradePrecheckApplianceStorageUsage -Server $VCenterFqdn -ItemName @($totalName, $usedName))
+                $samples = Get-VcfUpgradePrecheckVamiStorageSamplePair -Series $metrics -TotalName $totalName -UsedName $usedName
                 $totalValue = [Double]0
                 $usedValue = [Double]0
-                if ([Double]::TryParse([String]$total, $numericStyle, $culture, [Ref]$totalValue) -and
-                    [Double]::TryParse([String]$used, $numericStyle, $culture, [Ref]$usedValue) -and
+                if ([Double]::TryParse([String]$samples.Total, $numericStyle, $culture, [Ref]$totalValue) -and
+                    [Double]::TryParse([String]$samples.Used, $numericStyle, $culture, [Ref]$usedValue) -and
                     [Double]::IsFinite($totalValue) -and [Double]::IsFinite($usedValue) -and
                     $totalValue -gt 0 -and $usedValue -ge 0 -and $usedValue -le $totalValue) {
                     $usedPercentage = [Math]::Round(($usedValue / $totalValue) * 100, 2)

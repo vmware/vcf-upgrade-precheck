@@ -195,7 +195,9 @@ printf 'VCF_DATE_END: '; date +%F
         $command = Invoke-VcfApplianceCommand -VmName ($Context.SddcManagerFqdn -split '\.')[0] -Server $server -Credential $credential -ScriptText $scriptText
         if (-not $command.Success) {
             $reason = switch ($command.ErrorCategory) {
-                'VmNotFound' { 'VCF Upgrade PreCheck could not find a unique VM using the short SDDC Manager hostname. Verify the VM name in the management vCenter.' }
+                'VmNotFound' { 'VCF Upgrade PreCheck could not find the SDDC Manager VM. Verify the VM name in the management vCenter.' }
+                'VmAmbiguous' { 'Multiple VMs match the SDDC Manager appliance name. Verify its unique inventory name in the management vCenter.' }
+                'VmLookupFailed' { 'The management vCenter inventory lookup failed. Verify the vCenter connection and inventory permissions.' }
                 'ToolsNotRunning' { 'VCF Upgrade PreCheck could not reach VMware Tools on the SDDC Manager VM. Confirm VMware Tools is running, then rerun the check.' }
                 'GuestAuthenticationFailed' { 'SDDC Manager rejected the root login for the guest operation. Verify the root password for this appliance, then rerun the check.' }
                 'TlsConnectionFailed' { 'The secure connection to the ESX host running SDDC Manager failed. Check the engine log for the host and connection error.' }

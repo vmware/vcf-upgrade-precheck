@@ -28,6 +28,34 @@
 #region BomHelpers
 $Script:VcfUpgradePrecheckDefaultDestinationRelease = 'latest'
 
+function ConvertTo-VcfUpgradePrecheckReleaseBom {
+    <#
+        .SYNOPSIS
+        Indexes component versions from one unambiguous release record.
+        .PARAMETER Release
+        Release records returned for the requested version or domain.
+        .OUTPUTS
+        [Hashtable] Component versions, or null if no release was returned.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Hashtable])]
+    Param ([Parameter(Mandatory)] [AllowEmptyCollection()] [Object[]]$Release)
+
+    $releases = @($Release | Where-Object { $null -ne $_ })
+    if ($releases.Count -eq 0) { return $null }
+    if ($releases.Count -ne 1) { throw [IO.InvalidDataException]::new('The BOM release is ambiguous.') }
+    $bom = @{}
+    foreach ($entry in $releases[0].Bom) {
+        $name = [String]$entry.Name
+        if ([String]::IsNullOrWhiteSpace($name)) { continue }
+        if ($bom.ContainsKey($name) -and $bom[$name] -cne $entry.Version) {
+            throw [IO.InvalidDataException]::new("The BOM lists conflicting versions for '$name'.")
+        }
+        $bom[$name] = $entry.Version
+    }
+    return $bom
+}
 function Get-VcfUpgradePrecheckReleaseBom {
 
     <#
@@ -56,18 +84,7 @@ function Get-VcfUpgradePrecheckReleaseBom {
     )
 
     $releases = @((Invoke-VcfGetReleases -VersionEq $Version -ErrorAction Stop).Elements)
-    $release = $releases | Select-Object -First 1
-    if (-not $release) {
-        return $null
-    }
-
-    $bom = @{}
-    foreach ($entry in @($release.Bom)) {
-        if ($entry -and -not [String]::IsNullOrWhiteSpace($entry.Name)) {
-            $bom[$entry.Name] = $entry.Version
-        }
-    }
-    return $bom
+    return ConvertTo-VcfUpgradePrecheckReleaseBom -Release $releases
 }
 function Test-VcfUpgradePrecheckBomVersionMatch {
 
@@ -167,6 +184,9 @@ function New-VcfUpgradePrecheckBomComplianceRow {
         The destination VCF release version (e.g. '9.1.0.0'), required alongside
         InteropComponent for the shipped Interop Matrix snapshot lookup.
 
+        .PARAMETER UpgradeSteps
+        Optional reference that receives verified Aria Operations upgrade instructions separately.
+
         .OUTPUTS
         [PSObject] one Rows entry: Domain, Component, Target, InstalledVersion, MinimumVersion,
         ReadyforUpgrade, VerdictSource ('Interop Matrix' when a real per-pair verdict was found,
@@ -199,7 +219,8 @@ function New-VcfUpgradePrecheckBomComplianceRow {
         [Parameter(Mandatory = $false)] [AllowNull()] [AllowEmptyString()] [String]$InstalledVersion,
         [Parameter(Mandatory = $true)] [String]$MinimumVersion,
         [Parameter(Mandatory = $false)] [ValidateSet('SDDC_MANAGER', 'VCENTER', 'ESX', 'NSX', 'VRA', 'VROPS', 'VRNI', 'VRO', 'VRSLCM', 'VRLI', 'VIDM')] [String]$InteropComponent,
-        [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$DestinationVersion
+        [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$DestinationVersion,
+        [Parameter(Mandatory = $false)] [Ref]$UpgradeSteps
     )
 
     if ([String]::IsNullOrWhiteSpace($Domain)) {
@@ -236,7 +257,9 @@ function New-VcfUpgradePrecheckBomComplianceRow {
         $isCompliant = $false
     } elseif (-not $isCompliant) {
         if ($checkedAgainst -eq 'Interop Matrix') {
-            $failureReason = Get-VcfUpgradePrecheckInteropMatrixFailureReason -Component $InteropComponent -InstalledVersion $InstalledVersion -DestinationVersion $DestinationVersion
+            $reasonParameters = @{}
+            if ($null -ne $UpgradeSteps) { $reasonParameters.UpgradeSteps = $UpgradeSteps }
+            $failureReason = Get-VcfUpgradePrecheckInteropMatrixFailureReason -Component $InteropComponent -InstalledVersion $InstalledVersion -DestinationVersion $DestinationVersion @reasonParameters
             if (-not $failureReason) { $failureReason = "Incompatible - flagged by Broadcom's Interop Matrix, wait for a newer VCF 9.x release before upgrading" }
         } else {
             $failureReason = "Below Minimum Version Floor, unconfirmed - no Interop Matrix data for this pair (Installed: $InstalledVersion, Required: $MinimumVersion)"
@@ -323,6 +346,39 @@ function ConvertTo-VcfUpgradePrecheckSimpleVersion {
     }
 
     return [Version]::new($validParts[0], $validParts[1], $validParts[2], $validParts[3])
+}
+function Get-VcfUpgradePrecheckVcenter912GaTargetApplicability {
+
+    <#
+        .SYNOPSIS
+        Classifies a selected vCenter destination for rules specific to build 25946533.
+        .DESCRIPTION
+        Resolves release-family selections through the shipped component snapshot. A concrete
+        selection retains its explicit build, including when it names a different 9.1.2 build.
+        .PARAMETER VcfDestinationRelease
+        Selected destination, or an empty string when no destination was supplied.
+        .OUTPUTS
+        [String] Affected, Other, or Unknown.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckVcenter912GaTargetApplicability -VcfDestinationRelease '9.1.2.0.25946533'
+        .NOTES
+        The published vCenter release 9.1.2.0 corresponds to build 25946533.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory)] [AllowEmptyString()] [String]$VcfDestinationRelease
+    )
+
+    $destination = $VcfDestinationRelease.Trim()
+    if (!$destination) { return 'Other' }
+    if ($destination -eq 'latest' -or $destination -match '^9\.1\.2$') {
+        $destination = Resolve-VcfUpgradePrecheckInteropMatrixReleaseInFamily -Component VCENTER -Family $destination
+        if (!$destination) { return 'Unknown' }
+    }
+    if ($destination -match '^9\.1\.2(?:\.0+|(?:\.0+)?[.-]25946533)$') { return 'Affected' }
+    return 'Other'
 }
 function Get-VcfUpgradePrecheckHostsGroupedByCluster {
 

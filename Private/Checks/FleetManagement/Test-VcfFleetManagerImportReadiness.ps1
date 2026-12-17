@@ -175,7 +175,8 @@ function Test-VcfFleetManagerImportReadiness {
         return New-VcfUpgradePrecheckResult @resultArgs -Status Skipped -SkipReasonTag 'VCF 9.1 target required'
     }
     if ([String]$Connection.Version -notmatch '^9\.0(?:\.|$)') {
-        return New-VcfUpgradePrecheckResult @resultArgs -Status Error -Detail 'Could not verify the Fleet Manager 9.0 release.'
+        return New-VcfUpgradePrecheckResult @resultArgs -Status Warning -Detail 'Could not verify the Fleet Manager 9.0 release.' `
+            -Remediation 'Verify the installed Fleet Manager release, then rerun the check.'
     }
     try {
         $inventory = Get-VcfUpgradePrecheckFleetManagerInventory -Connection $Connection
@@ -202,7 +203,10 @@ function Test-VcfFleetManagerImportReadiness {
         $finding = 'Confirm registration in Fleet Lifecycle after deployment.'
         $transport = $null
         $credentialStatus = ''
-        if ([String]::IsNullOrWhiteSpace($endpoint) -or $identityCounts["$($product.Id)/$endpoint"] -gt 1) {
+        if ($product.ImportEndpointIssue) {
+            $state = 'Fail'
+            $finding = $product.ImportEndpointIssue
+        } elseif ([String]::IsNullOrWhiteSpace($endpoint) -or $identityCounts["$($product.Id)/$endpoint"] -gt 1) {
             $state = 'Fail'
             $finding = 'Correct the missing or repeated component identity in Fleet Manager. See [KB 441858](https://knowledge.broadcom.com/external/article/441858).'
         } elseif ($product.Id -eq 'vrli' -and $product.Version -match '^(?<release>9\.0\.\d+(?:\.\d+)?)(?:-\d+)?$' -and [Version]$Matches.release -lt $logsFixedRelease) {

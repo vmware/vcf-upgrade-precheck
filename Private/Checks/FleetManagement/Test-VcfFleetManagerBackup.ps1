@@ -89,22 +89,28 @@ function Test-VcfFleetManagerBackup {
     $rows = [System.Collections.Generic.List[Object]]::new()
     foreach ($productName in $components.Keys) {
         if ($null -ne $deployedIds -and $inventoryIds.ContainsKey($productName) -and $inventoryIds[$productName] -notin $deployedIds) { continue }
-        $schedule = $schedules | Where-Object { $_.productName -ceq $productName } | Select-Object -First 1
+        $matchingSchedules = @($schedules | Where-Object { $_.productName -ceq $productName })
+        $schedule = if ($matchingSchedules.Count -eq 1) { $matchingSchedules[0] }
         $last = Get-VcfUpgradePrecheckFleetLastBackup -ProductName $productName -Evidence $evidence
         if ($null -eq $schedule -or $schedule.scheduledBackupEnabled -isnot [Bool]) {
             $schedule = $null
             $message = "Fleet Manager returned no backup schedule state for $($components[$productName])."
             if ('Schedules' -in $evidence.Unread) { $message = 'The backup schedule could not be read.' }
+            if ($matchingSchedules.Count -gt 1) { $message = 'Fleet Manager returned multiple backup schedules for this component.' }
             $finding = [PSCustomObject]@{ Status = 'Fail'; Message = $message }
         } else {
             $finding = Get-VcfUpgradePrecheckFleetBackupFinding -Schedule $schedule -Location $location -Last $last -NowUtc $nowUtc -MaximumAgeHours $MaximumAgeHours
         }
         $sftpStatus = $null
-        $product = $null
         if ($inventoryIds.ContainsKey($productName) -and $null -ne $schedule -and $schedule.scheduledBackupEnabled -and -not $location.Problem) {
-            $product = $inventoryProducts | Where-Object { $_.Id -ieq $inventoryIds[$productName] -and -not [String]::IsNullOrWhiteSpace($_.EnvironmentId) } | Select-Object -First 1
+            $products = @($inventoryProducts | Where-Object { $_.Id -ieq $inventoryIds[$productName] })
+            if ($products.Count -eq 1 -and -not [String]::IsNullOrWhiteSpace($products[0].EnvironmentId)) {
+                $product = $products[0]
+                $sftpStatus = Get-VcfUpgradePrecheckFleetSftpStatus -Connection $Connection -EnvironmentId $product.EnvironmentId -ProductId $product.Id
+            } else {
+                $sftpStatus = [PSCustomObject]@{ Status = 'Warning'; Message = 'The live backup repository check requires a uniquely identified Fleet product and environment.' }
+            }
         }
-        if ($null -ne $product) { $sftpStatus = Get-VcfUpgradePrecheckFleetSftpStatus -Connection $Connection -EnvironmentId $product.EnvironmentId -ProductId $product.Id }
         $finding = Get-VcfUpgradePrecheckFleetRepositoryFinding -Finding $finding -HostProbe $hostProbe -SftpStatus $sftpStatus
         $repository = Get-VcfUpgradePrecheckFleetRepositoryLabel -HostProbe $hostProbe -SftpStatus $sftpStatus
         $rows.Add((ConvertTo-VcfUpgradePrecheckFleetBackupRow -Component $components[$productName] -Schedule $schedule -Last $last -Destination $location.Destination -Finding $finding -Repository $repository))

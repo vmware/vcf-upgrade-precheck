@@ -47,6 +47,9 @@
         --component-border: var(--border);
         --tone-pass-bg: #052e16; --tone-pass-fg: #86efac;
         --tone-fail-bg: #450a0a; --tone-fail-fg: #fca5a5;
+        --blocking-failure-bg: #8a171c;
+        --non-blocking-failure-bg: #743a3d;
+        --non-blocking-failure-fg: #fecaca;
         --tone-warn-bg: #422006; --tone-warn-fg: #fcd34d;
         --tone-error-bg: #2e1065; --tone-error-fg: #ddd6fe;
         --tone-neutral-bg: #1e293b; --tone-neutral-fg: #cbd5e1;
@@ -84,6 +87,9 @@
         --component-border: #9aa3b2;
         --tone-pass-bg: #dcfce7; --tone-pass-fg: #166534;
         --tone-fail-bg: #fee2e2; --tone-fail-fg: #991b1b;
+        --blocking-failure-bg: #991b1b;
+        --non-blocking-failure-bg: var(--tone-fail-bg);
+        --non-blocking-failure-fg: var(--tone-fail-fg);
         --tone-warn-bg: #fef3c7; --tone-warn-fg: #92400e;
         --tone-error-bg: #ede9fe; --tone-error-fg: #5b21b6;
         --tone-neutral-bg: #f1f5f9; --tone-neutral-fg: #334155;
@@ -137,6 +143,7 @@
     }
     #export-actions {
         display: flex;
+        flex-wrap: wrap;
         align-items: stretch;
         margin-right: var(--space-2);
         border: 1px solid var(--control-border);
@@ -149,8 +156,6 @@
         font-size: var(--fs-sm);
         font-weight: 700;
         color: var(--text);
-        text-transform: uppercase;
-        letter-spacing: .04em;
         padding: 0 var(--space-3);
         background: var(--border);
     }
@@ -160,6 +165,7 @@
         border-radius: 0;
         border-left: 1px solid var(--control-border);
     }
+    #export-actions button:focus-visible { outline-offset: -3px; }
     select, button {
         background: var(--panel);
         color: var(--text);
@@ -432,9 +438,12 @@
     .badge.Pass { background: var(--soft-pass); color: var(--pass-text); border-color: var(--pass); }
     .badge.Warning { background: var(--soft-warn); color: var(--warning-text); border-color: var(--warning); }
     .badge.Fail { background: var(--soft-fail); color: var(--fail); border-color: var(--fail); }
+    .result-summary > .badge.Fail { background: var(--non-blocking-failure-bg); color: var(--non-blocking-failure-fg); }
+    .result-summary > .badge.blocking-failure { background: var(--blocking-failure-bg); color: #ffffff; }
     .badge.Error { background: var(--soft-error); color: var(--error); border-color: var(--error); }
     .badge.Skipped { background: var(--soft-neutral); color: var(--skipped-text); border-color: var(--skipped); }
-    .result-skip-reason {
+    .result-skip-reason,
+    .result-upgrade-impact {
         display: inline-block;
         font-size: var(--fs-sm);
         font-weight: 500;
@@ -444,16 +453,16 @@
         color: var(--skipped-text);
         border: 1px solid var(--skipped);
         min-width: 0;
+    }
+    .result-skip-reason {
         white-space: nowrap;
     }
-    .blocking-tag {
-        font-size: var(--fs-sm);
-        font-weight: 700;
-        color: var(--fail);
-        border: 1px solid var(--fail);
-        border-radius: var(--radius-xl);
-        padding: var(--space-1) var(--space-3);
-        flex-shrink: 0;
+    .result-upgrade-impact {
+        background: #f8fafc;
+        color: #000000;
+        border-color: #fca5a5;
+        max-width: 100%;
+        overflow-wrap: anywhere;
     }
     .result-info-icon {
         flex-shrink: 0;
@@ -510,6 +519,13 @@
         color: var(--muted);
     }
     .result-detail.open { display: block; padding-top: var(--space-3); }
+    .check-note-action { display: none; align-items: center; justify-content: flex-end; padding-inline: var(--space-4); }
+    .result-row:has(> .result-detail.open) > .check-note-action { display: flex; }
+    .check-note-action + .result-detail.open { margin-top: 0; padding-top: var(--space-1); }
+    .check-note-help { align-items: center; justify-content: center; width: 24px; height: 24px; }
+    .check-note-help[data-tooltip]::after { left: auto; right: 0; }
+    button.check-note-shortcut { color: var(--accent); border-color: transparent; background: transparent; }
+    button.check-note-shortcut:hover { text-decoration: underline; }
     .result-detail dt { color: var(--text); font-weight: 600; margin-top: var(--space-2); }
     .result-detail dd { margin: var(--space-1) 0 0 0; white-space: pre-wrap; min-width: 0; overflow-wrap: anywhere; }
     .result-detail dd > .rows-table { min-width: 0; }
@@ -772,7 +788,7 @@
     .summary-show-all { color: var(--accent); background: transparent; border: 1px solid var(--control-border); padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); cursor: pointer; }
     .summary-filter-status { font-size: var(--fs-sm); color: var(--text); margin-left: var(--space-2); }
     .summary-show-all[hidden], .summary-filter-status[hidden] { display: none; }
-    .host-summary-bar > :is(.vm-tools-filter, .vm-tools-release-filter, .vm-hardware-filter) { margin-left: var(--space-2); max-width: 100%; }
+    .host-summary-bar > :is(.vm-tools-filter, .vm-tools-release-filter, .vm-hardware-filter, .vm-adapter-filter) { margin-left: var(--space-2); max-width: 100%; }
     :is(.host-summary-bar, .vm-adapter-filters) > .vm-summary-search { width: 18rem; max-width: 100%; }
     .host-summary-bar > .vm-summary-search { margin-left: var(--space-3); }
     .vm-adapter-filters { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0; }
@@ -1304,6 +1320,26 @@
     .scan-running > .chk-count { margin-bottom: 0; }
     .scan-launch-actions.scan-cancellable { display: flex; margin-top: var(--space-6); }
     .scan-cancellable #health-check-button { width: auto; min-width: 100px; min-height: 44px; }
+    .launcher-actions .one-time-checks-action {
+        grid-column: 1 / -1;
+        justify-self: start;
+        width: auto;
+        margin: 0;
+        padding: var(--space-2) 0;
+        border: none;
+        background: none;
+        color: var(--accent);
+        font-size: var(--fs-sm);
+        font-weight: 500;
+    }
+    #scan-launch-actions.scan-cancellable .one-time-checks-action { display: none; }
+    #one-time-checks-panel { scroll-margin-top: var(--space-4); }
+    #one-time-checks-panel h3 { margin: 0; }
+    #one-time-checks-list { max-height: min(40vh, 420px); }
+    #one-time-checks-panel .chk-subgroup-divider { margin-bottom: var(--space-2); }
+    #one-time-checks-panel .launcher-actions { align-items: center; justify-content: flex-end; }
+    #one-time-checks-panel .card-body { margin-top: 0; }
+    #one-time-checks-panel .chk-count { margin: 0; }
     .scan-action-hint { margin: 0; font-size: var(--fs-sm); color: var(--muted); line-height: 1.5; }
     .prerequisite-notice.prerequisite-active {
         display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
@@ -1890,7 +1926,7 @@
     @media print {
         body { zoom: 100% !important; }
         header, .launcher, #environment-report-download { display: none; }
-        .report-scope-filters::details-content, .readiness-backup::details-content { content-visibility: visible; block-size: auto; }
+        .report-scope-filters::details-content, .readiness-backup::details-content, .export-layout details.result-row::details-content { content-visibility: visible; block-size: auto; }
         .run-incomplete-banner button, .report-empty-state button { display: none; }
         .result-detail, .skip-group-body { display: block !important; padding-top: var(--space-3); }
         .result-row { break-inside: avoid; margin-bottom: var(--space-2); }
@@ -1902,50 +1938,51 @@
        built as a second, separately-maintained CSS string. */
     .export-layout { display: flex; align-items: flex-start; gap: var(--space-4); }
     .export-layout main { flex: 1; min-width: 0; }
-    .export-search-group { display: inline-flex; margin: 0 0 var(--space-3); }
+    .export-search-group { display: inline-flex; }
     .export-search-input, .vm-summary-search { box-sizing: border-box; width: 240px; padding: var(--space-1) var(--space-2); font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--control-border); border-radius: var(--radius-sm); }
     .report-search-hidden { display: none !important; }
-    .export-layout .result-summary { cursor: default; }
+    .export-layout details.result-row > .result-summary { list-style: none; }
+    .export-layout details.result-row > .result-summary::-webkit-details-marker { display: none; }
+    .export-layout details.result-row[open] > .result-summary > .result-chevron { transform: rotate(180deg); }
+    .export-layout details.skip-group > .skip-group-body { display: flex; flex-direction: column; padding-top: var(--space-3); }
+    .export-layout .skip-group[hidden] { display: none; }
     .export-filter-input { position: absolute; opacity: 0; width: 0; height: 0; }
     .export-filter-input:focus-visible + .filter-tile { outline: 2px solid var(--accent); outline-offset: 2px; }
     label.tile.filter-tile { color: var(--text); }
     .export-filter-input:not(:checked) + .filter-tile { background: var(--filter-off-bg); border-color: var(--control-border); }
     .export-filter-input:focus-visible + .filter-tile { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .export-layout:has(#export-filter-warning:not(:checked)) #results > .result-row[data-status="Warning"],
-    .export-layout:has(#export-filter-error:not(:checked)) #results > .result-row[data-status="Error"],
-    .export-layout:has(#export-filter-skipped:not(:checked)) #results > .result-row[data-status="Skipped"],
-    .export-layout:has(#export-filter-pass:not(:checked)) #results > .result-row[data-status="Pass"],
-    .export-layout:not(:has(#export-filter-blockingFailures:checked)):has(#export-filter-fail:not(:checked)) #results > .result-row[data-status="Fail"],
-    .export-layout:has(#export-filter-blockingFailures:checked) #results > .result-row:not([data-status="Fail"][data-blocking="true"]),
-    .export-layout:has(#export-area-aria-suite:not(:checked)) #results > .result-row[data-area="Aria Suite"],
-    .export-layout:has(#export-area-esx:not(:checked)) #results > .result-row[data-area="ESX"],
-    .export-layout:has(#export-area-vcf-management-services:not(:checked)) #results > .result-row[data-area="VCF Management Services"],
-    .export-layout:has(#export-area-nsx:not(:checked)) #results > .result-row[data-area="NSX"],
-    .export-layout:has(#export-area-sddc-manager:not(:checked)) #results > .result-row[data-area="SDDC Manager"],
-    .export-layout:has(#export-area-vcenter:not(:checked)) #results > .result-row[data-area="vCenter"],
-    .export-layout:has(#export-area-vsan:not(:checked)) #results > .result-row[data-area="vSAN"],
-    .export-layout:has(#export-area-custom:not(:checked)) #results > .result-row[data-area="Custom"] { display: none; }
+    .export-layout:has(#export-filter-warning:not(:checked)) #results .result-row[data-status="Warning"],
+    .export-layout:has(#export-filter-error:not(:checked)) #results .result-row[data-status="Error"],
+    .export-layout:has(#export-filter-skipped:not(:checked)) #results .result-row[data-status="Skipped"],
+    .export-layout:has(#export-filter-pass:not(:checked)) #results .result-row[data-status="Pass"],
+    .export-layout:not(:has(#export-filter-blockingFailures:checked)):has(#export-filter-fail:not(:checked)) #results .result-row[data-status="Fail"],
+    .export-layout:has(#export-filter-blockingFailures:checked) #results .result-row[data-status]:not([data-status="Fail"][data-blocking="true"]),
+    .export-layout:has(#export-area-aria-suite:not(:checked)) #results .result-row[data-area="Aria Suite"],
+    .export-layout:has(#export-area-esx:not(:checked)) #results .result-row[data-area="ESX"],
+    .export-layout:has(#export-area-vcf-management-services:not(:checked)) #results .result-row[data-area="VCF Management Services"],
+    .export-layout:has(#export-area-nsx:not(:checked)) #results .result-row[data-area="NSX"],
+    .export-layout:has(#export-area-sddc-manager:not(:checked)) #results .result-row[data-area="SDDC Manager"],
+    .export-layout:has(#export-area-vcenter:not(:checked)) #results .result-row[data-area="vCenter"],
+    .export-layout:has(#export-area-vsan:not(:checked)) #results .result-row[data-area="vSAN"],
+    .export-layout:has(#export-area-custom:not(:checked)) #results .result-row[data-area="Custom"] { --report-filtered-out: 1; display: none; }
     .export-layout > main > .tiles-section { margin-top: var(--space-4); }
-    table.run-meta { border-collapse: collapse; }
-    table.run-meta th, table.run-meta td { text-align: left; padding: var(--space-1) 0; vertical-align: top; }
-    table.run-meta th { padding-right: var(--space-6); white-space: nowrap; }
+    table.run-meta { border-collapse: collapse; max-width: 100%; }
+    table.run-meta th, table.run-meta td { text-align: left; padding: var(--space-1) 0; vertical-align: top; overflow-wrap: anywhere; }
+    table.run-meta th { padding-right: var(--space-6); }
     .export-layout h1:has(+ .report-environment) { margin-bottom: var(--space-2); }
     .report-environment { margin: 0 0 var(--space-4); font-size: var(--fs-md); font-weight: 600; overflow-wrap: anywhere; }
     .report-run-id { margin: var(--space-1) 0 var(--space-4); font-size: var(--fs-sm); color: var(--muted); }
-    .export-sort-group { display: inline-flex; margin: 0 var(--space-4) var(--space-3) 0; }
-    .export-layout #results { counter-reset: visible-checks; }
-    .export-layout #results > .result-row { counter-increment: visible-checks; }
+    .export-sort-group { display: inline-flex; }
     .results-showing { order: -1; margin: 0 0 var(--space-2); font-size: var(--fs-sm); color: var(--muted); }
-    .results-showing::before { content: "Showing " counter(visible-checks) " of " attr(data-total) " checks"; }
-    .export-layout:has(#export-expand-all:checked) #results > details.result-row::details-content { content-visibility: visible; block-size: auto; }
-    .export-layout:has(#export-expand-all:checked) #results > details.result-row > .result-summary > .result-chevron { transform: rotate(180deg); }
+    .export-layout:has(#export-expand-all:checked) #results details.result-row::details-content { content-visibility: visible; block-size: auto; }
+    .export-layout:has(#export-expand-all:checked) #results details.result-row > .result-summary > .result-chevron { transform: rotate(180deg); }
     .export-sort-input { position: absolute; opacity: 0; width: 0; height: 0; }
     .export-sort-group .result-sort-option { cursor: pointer; }
     .export-sort-input:checked + .result-sort-option { border-color: var(--accent); color: var(--accent); font-weight: 700; }
     .export-sort-input:focus-visible + .result-sort-option { outline: 2px solid var(--accent); outline-offset: 2px; }
     .export-layout #results { display: flex; flex-direction: column; }
-    .export-layout #results > .result-row { order: var(--sort-severity, 0); }
-    .export-layout:has(#export-sort-alphabetical:checked) #results > .result-row { order: var(--sort-alpha, 0); }
+    .export-layout :is(#results, .skip-group-body) > .result-row { order: var(--sort-severity, 0); }
+    .export-layout:has(#export-sort-alphabetical:checked) :is(#results, .skip-group-body) > .result-row { order: var(--sort-alpha, 0); }
     .tiles-section-label, #environment-form-wrap #environment-form-title,
     .host-details h4, .host-detail-field summary { text-transform: none; letter-spacing: normal; }
     @media (min-width: 601px) {
@@ -2035,6 +2072,37 @@
     .modal-box p, .modal-box li { font-size: var(--fs-sm); line-height: 1.6; color: var(--muted); }
     .modal-box ul { margin: var(--space-2) 0 var(--space-2) 1.3rem; padding: 0; }
     .modal-box .modal-actions { display: flex; gap: var(--space-2); justify-content: flex-end; flex-wrap: wrap; margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+    #environment-notebook { width: min(640px, calc(100% - 2rem)); max-width: none; max-height: calc(100vh - 2rem); }
+    #environment-notebook h3 { color: var(--text); }
+    #notebook-error { color: var(--fail); }
+    #notebook-text { width: 100%; resize: vertical; }
+    .notebook-heading { display: flex; gap: var(--space-3); align-items: baseline; justify-content: space-between; }
+    .notebook-entries { display: grid; gap: var(--space-3); }
+    .notebook-entry { padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); min-width: 0; overflow-wrap: anywhere; }
+    .notebook-entry p { margin: var(--space-2) 0; }
+    .notebook-entry .notebook-text { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .notebook-entry time { font-size: var(--fs-sm); color: var(--muted); }
+    .notebook-entry-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+    #environment-notebook-button { margin-bottom: var(--space-3); }
+    #check-note-composer { color: var(--text); margin: 0; width: min(21rem, calc(100% - 2rem)); padding: var(--space-4); overflow-wrap: anywhere; }
+    #check-note-composer h3 { color: var(--text); }
+    #check-note-context { margin: 0 0 var(--space-3); }
+    #check-note-text { width: 100%; resize: vertical; }
+    #check-note-status:empty, #check-note-error:empty { margin: 0; }
+    #check-note-draft-status:empty { margin: 0; }
+    #check-note-error { color: var(--fail); }
+    @media screen and (min-width: 75rem) {
+        #environment-report-panel:has(> #check-note-composer[open]) { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; column-gap: var(--space-4); }
+        #environment-report-panel:has(> #check-note-composer[open]) > :not(#environment-report-findings, #check-note-composer) { grid-column: 1 / -1; }
+        #check-note-composer { position: sticky; top: var(--space-3); align-self: start; width: 100%; max-height: calc(100vh - 2rem); }
+    }
+    @media screen and (max-width: 74.99rem) {
+        #environment-report-panel:has(> #check-note-composer[open]) > #environment-report-findings { max-height: 48vh; overflow: auto; }
+        #check-note-composer { position: static; width: 100%; max-height: 44vh; margin-top: var(--space-2); }
+    }
+    @media print {
+        #check-note-composer, .result-row > .check-note-action { display: none !important; }
+    }
 input[aria-invalid="true"] { border-color: var(--fail); }
 .scan-password-error { color: var(--fail); font-size: var(--fs-sm); margin-top: var(--space-2); }
 </style>
@@ -2081,6 +2149,30 @@ input[aria-invalid="true"] { border-color: var(--fail); }
         <button type="button" id="partner-trust-yes">Yes</button>
     </div>
 </dialog>
+<dialog id="environment-notebook" class="modal-box" aria-labelledby="notebook-title" aria-describedby="notebook-environment">
+    <div class="notebook-heading">
+        <div>
+            <h3 id="notebook-title" tabindex="-1">Notes</h3>
+            <p id="notebook-environment"></p>
+        </div>
+        <button type="button" id="notebook-close" class="secondary">Close</button>
+    </div>
+    <p id="notebook-status" role="status"></p>
+    <p id="notebook-error" role="alert"></p>
+    <button type="button" id="notebook-add" class="secondary" hidden>Add note</button>
+    <form id="notebook-form" hidden>
+        <div class="field">
+            <label for="notebook-text" id="notebook-text-label">Note</label>
+            <p id="notebook-check" hidden></p>
+            <textarea id="notebook-text" rows="5" maxlength="4000" required aria-describedby="notebook-check"></textarea>
+        </div>
+        <div class="modal-actions">
+            <button type="button" id="notebook-cancel" class="secondary">Cancel</button>
+            <button type="submit" id="notebook-save">Save note</button>
+        </div>
+    </form>
+    <div id="notebook-entries" class="notebook-entries"></div>
+</dialog>
 
 <header>
     <div class="header-title">
@@ -2088,8 +2180,8 @@ input[aria-invalid="true"] { border-color: var(--fail); }
         <span id="version-badge" class="version-badge"></span>
     </div>
     <div class="controls">
-        <div id="export-actions" class="hidden">
-            <span class="export-label">Export</span>
+        <div id="export-actions" class="hidden" role="group" aria-label="Export report">
+            <span class="export-label" aria-hidden="true">Export</span>
             <button type="button" id="export-html-button" title="Download this run as a standalone HTML file" disabled>HTML</button>
             <button type="button" id="export-pdf-button" title="Print this run (choose &quot;Save as PDF&quot; as the destination)" disabled>PDF</button>
             <button type="button" id="export-zip-button" class="busy-button" aria-label="ZIP" title="Download this run's JSON, CSV, and HTML bundled into one ZIP file" disabled>
@@ -2121,26 +2213,27 @@ input[aria-invalid="true"] { border-color: var(--fail); }
 </header>
 
 <div class="modal-overlay" id="logbundle-modal-overlay">
-    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="logbundle-modal-title" aria-describedby="logbundle-modal-description" tabindex="-1">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="logbundle-modal-title" aria-describedby="logbundle-modal-description logbundle-modal-risk" tabindex="-1">
         <h3 id="logbundle-modal-title" tabindex="-1">⚠ Security Advisory</h3>
-        <p id="logbundle-modal-description">This archive contains sensitive infrastructure data and shared logs from other environments. Review every file before sharing; residual secrets and identifiers may remain.</p>
+        <p id="logbundle-modal-description">Your browser will save the resulting ZIP file to this device.</p>
+        <p id="logbundle-modal-risk">The ZIP file will contain the following details:</p>
         <ul>
-            <li>Endpoint FQDNs and IP addresses, including SDDC Manager, vCenter, and NSX</li>
-            <li>Environment names and configuration topology</li>
+            <li>Endpoint names and IP addresses</li>
+            <li>Environment names and topology</li>
             <li>Service account usernames</li>
-            <li>Log contents, including errors that may reveal configuration details</li>
+            <li>Logs and error messages</li>
         </ul>
-        <p><strong style="color: var(--fail)">Share this archive only with Broadcom or an authorized Broadcom partner.</strong> Delete it after support review.</p>
+        <p>Please share the ZIP file in accordance with your company's InfoSec policies and only with Broadcom or an authorized Broadcom partner.</p>
         <label style="display: block; margin-top: 12px; font-size: var(--fs-sm);">
-            <input type="checkbox" id="logbundle-scrub-checkbox">
-            Scrub identifying environment details from this archive
+            <input type="checkbox" id="logbundle-scrub-checkbox" aria-describedby="logbundle-scrub-description">
+            Scrub identifying details in the ZIP
         </label>
-        <p style="margin: 2px 0 0 22px; font-size: var(--fs-sm); color: var(--muted);">Scrubbing replaces endpoint names and IP addresses in the archive. It does not change the original logs or findings. A private lookup is saved at <code id="logbundle-lookup-path" style="overflow-wrap: anywhere;"></code>; <code>scrub-info.json</code> in the archive identifies that file for support.</p>
-        <p>Use an authorized support case and protected transfer. Scrubbing is partial redaction and pseudonymization, not anonymity or permission to disclose. Keep lookup files separate.</p>
+        <p id="logbundle-scrub-description" style="margin: 2px 0 0 22px; font-size: var(--fs-sm); color: var(--muted);">Scrubbing replaces endpoint names and IP addresses with dummy values. This is a best effort and cannot guarantee full anonymization. Manual inspection of the resulting files is advised for higher confidence.</p>
+        <p><a id="logbundle-guide-link" href="/docs#collect-logs" target="_blank" rel="noopener">Log bundle guide (opens in a new tab)</a></p>
         <p id="logbundle-approval-error" role="alert"></p>
         <div class="modal-actions">
             <button type="button" id="logbundle-cancel-button">Cancel</button>
-            <button type="button" id="logbundle-proceed-button">I Understand, Proceed</button>
+            <button type="button" id="logbundle-proceed-button">Save ZIP to this device</button>
         </div>
     </div>
 </div>
@@ -2308,6 +2401,20 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                         </div>
                         </div>
                     </div>
+                    <div class="settings-group" role="group" aria-labelledby="report-export-settings-title">
+                        <div class="settings-group-title" id="report-export-settings-title">Report exports</div>
+                        <div class="settings-group-grid cols-2">
+                            <div class="field">
+                                <label for="report-export-notes-select">Notes in exported HTML</label>
+                                <select id="report-export-notes-select" aria-describedby="report-export-notes-hint">
+                                    <option value="all">All saved notes</option>
+                                    <option value="scan">Only notes from each exported scan</option>
+                                    <option value="none">No notes</option>
+                                </select>
+                                <div class="field-hint" id="report-export-notes-hint">Applies to HTML downloads and HTML reports inside ZIP files.</div>
+                            </div>
+                        </div>
+                    </div>
                     <details class="settings-group settings-group-collapsible" id="expiration-settings-group">
                         <summary class="settings-group-title">Expiration warnings<span class="settings-group-hint">days before expiration that trigger a warning</span><span class="settings-group-hint settings-group-state" id="expiration-settings-state"></span></summary>
                         <div class="settings-group-grid cols-3">
@@ -2326,7 +2433,7 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                         </div>
                     </details>
                     <details class="settings-group settings-group-collapsible" id="utilization-settings-group">
-                        <summary class="settings-group-title">Utilization thresholds<span class="settings-group-hint">host memory use and datastore free-space limits</span><span class="settings-group-hint settings-group-state" id="utilization-settings-state"></span></summary>
+                        <summary class="settings-group-title">Storage and memory thresholds<span class="settings-group-hint">host memory use, datastore free space, and VMFS version</span><span class="settings-group-hint settings-group-state" id="utilization-settings-state"></span></summary>
                         <div class="settings-group-grid cols-3">
                         <div class="field">
                             <label for="memory-warning-threshold-percent-input">ESX memory warning (%) <span class="result-info-icon" id="memory-warning-threshold-percent-info-icon" tabindex="0" data-tooltip="Memory utilization percentage at or above which the ESX Host Memory Utilization check flags a host as YELLOW and raises a Warning (default 80, must be lower than the critical value). Checks that use a custom value say so in their result."></span></label>
@@ -2343,6 +2450,13 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                         <div class="field">
                             <label for="vsan-datastore-free-threshold-percent-input">vSAN datastore minimum free (%) <span class="result-info-icon" tabindex="0" data-tooltip="Warn when a vSAN datastore has less free space than this percentage for re-use and standard operations (default 20%)."></span></label>
                             <input type="number" id="vsan-datastore-free-threshold-percent-input" min="1" max="100" step="1" value="20">
+                        </div>
+                        <div class="field">
+                            <label for="vmfs-minimum-version-input">Minimum VMFS version <span class="result-info-icon" id="vmfs-minimum-version-info-icon" tabindex="0" data-tooltip="The VMFS Datastore Version and Paths check flags datastores below this version."></span></label>
+                            <select id="vmfs-minimum-version-input">
+                                <option value="5">VMFS5 (default)</option>
+                                <option value="6">VMFS6</option>
+                            </select>
                         </div>
                         </div>
                     </details>
@@ -2401,7 +2515,7 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                                     <label for="warn-on-e1000-adapters-checkbox">Warn on E1000 and E1000e adapters</label>
                                     <a class="result-info-icon" id="e1000-adapter-support-info-link" href="https://knowledge.broadcom.com/external/article/447191" target="_blank" rel="noopener noreferrer" aria-label="E1000 and E1000e support (KB 447191)" title="E1000 and E1000e support (KB 447191)"></a>
                                 </div>
-                                <div class="field-help" id="vm-network-adapter-hint">Enable this option to flag VMs using E1000 or E1000e in the scan report. Consider switching those VMs to VMXNET3 for better network performance if the guest OS supports it. These warnings are advisory.</div>
+                                <div class="field-help" id="vm-network-adapter-hint">The check flags E1000 and E1000e adapters for performance review when you turn this setting on. These warnings are advisory.</div>
                             </div>
                         </fieldset>
                     </details>
@@ -2411,15 +2525,15 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                         <div class="settings-group-grid cols-3">
                             <div class="field">
                                 <label for="vmware-tools-minimum-11">VMware Tools 11.x</label>
-                                <select id="vmware-tools-minimum-11" aria-describedby="vmware-tools-minimum-help vmware-tools-minimum-status"><option value="">No minimum</option></select>
+                                <select id="vmware-tools-minimum-11" disabled aria-describedby="vmware-tools-minimum-help vmware-tools-minimum-status"><option value="">No minimum</option></select>
                             </div>
                             <div class="field">
                                 <label for="vmware-tools-minimum-12">VMware Tools 12.x</label>
-                                <select id="vmware-tools-minimum-12" aria-describedby="vmware-tools-minimum-help vmware-tools-minimum-status"><option value="">No minimum</option></select>
+                                <select id="vmware-tools-minimum-12" disabled aria-describedby="vmware-tools-minimum-help vmware-tools-minimum-status"><option value="">No minimum</option></select>
                             </div>
                             <div class="field">
                                 <label for="vmware-tools-minimum-13">VMware Tools 13.x</label>
-                                <select id="vmware-tools-minimum-13" aria-describedby="vmware-tools-minimum-help vmware-tools-minimum-status"><option value="">No minimum</option></select>
+                                <select id="vmware-tools-minimum-13" disabled aria-describedby="vmware-tools-minimum-help vmware-tools-minimum-status"><option value="">No minimum</option></select>
                             </div>
                         </div>
                         <p class="field-help" id="vmware-tools-minimum-status" role="status"></p>
@@ -2596,7 +2710,7 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                         </div>
                     </details>
                     <details class="settings-group settings-group-collapsible" id="privacy-settings-group">
-                        <summary class="settings-group-title">Usage &amp; overrides<span class="settings-group-hint">usage counts, skipping checks, and TLS status</span><span class="settings-group-hint settings-group-state" id="privacy-settings-state"></span></summary>
+                        <summary class="settings-group-title">Telemetry &amp; overrides<span class="settings-group-hint">telemetry, skipping checks, and TLS status</span><span class="settings-group-hint settings-group-state" id="privacy-settings-state"></span></summary>
                         <div class="settings-group-grid cols-2">
                         <div class="field col-span-all">
                             <div class="checkbox-row">
@@ -2802,7 +2916,7 @@ input[aria-invalid="true"] { border-color: var(--fail); }
         </details>
         <div class="field rerun-issues-field rerun-unavailable">
             <label class="rerun-issues-label"><input type="checkbox" id="rerun-issues" autocomplete="off" aria-describedby="rerun-issues-hint"> Rerun only previous errors, warnings, and failures</label>
-            <p class="rerun-issues-hint" id="rerun-issues-hint">Applies to both scan buttons. Runs only checks with previous issues within the chosen check set and selected environments.</p>
+            <p class="rerun-issues-hint" id="rerun-issues-hint">Applies to Run Recommended Scan and Run Selected Checks. Runs checks with previous issues within the chosen checks and environments.</p>
             <div id="rerun-skipped-hosts-field" class="rerun-issues-hint hidden">
                 <label class="rerun-issues-label"><input type="checkbox" id="rerun-skipped-hosts" autocomplete="off" aria-describedby="rerun-skipped-hosts-hint"> Also rerun checks that skipped unavailable hosts</label>
                 <p id="rerun-skipped-hosts-hint">Use after restoring host connectivity. Each included check runs again for all hosts in its selected scope, even if it previously passed.</p>
@@ -2821,7 +2935,27 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                 <button type="button" id="health-check-button" class="secondary" disabled aria-describedby="selected-scan-hint scan-environment-required" title="Verify credentials, then run only the health checks currently selected in Health checks.">Run Selected Checks (0)</button>
                 <p class="scan-action-hint" id="selected-scan-hint">Runs your current selection.</p>
             </div>
+            <button type="button" id="one-time-checks-open" class="chk-mini-link one-time-checks-action" aria-controls="one-time-checks-panel" aria-expanded="false" disabled>Choose checks for one run…</button>
         </div>
+        <section class="card hidden" id="one-time-checks-panel" aria-labelledby="one-time-checks-title">
+            <div class="card-body">
+                <h3 id="one-time-checks-title">Choose checks for one run</h3>
+                <p class="chk-count" id="one-time-checks-scope"></p>
+                <p class="chk-count hidden" id="one-time-checks-rerun">Previous findings filter is off for this run.</p>
+                <label class="search-label" for="one-time-checks-search">Search checks</label>
+                <div class="chk-search-row">
+                    <input type="search" class="search-input" id="one-time-checks-search" placeholder="Search by check name or component">
+                    <button type="button" class="filter-chip" id="one-time-checks-selected" aria-pressed="false">Show selected</button>
+                </div>
+                <div class="chk-list" id="one-time-checks-list"></div>
+                <p class="chk-count hidden" id="one-time-checks-empty" role="status"></p>
+                <div class="launcher-actions">
+                    <span class="chk-count" id="one-time-checks-count" role="status">0 selected</span>
+                    <button type="button" class="secondary" id="one-time-checks-cancel">Cancel</button>
+                    <button type="button" id="one-time-checks-run" disabled>Run checks once</button>
+                </div>
+            </div>
+        </section>
         <div id="launcher-status-box" class="status-box hidden">
             <div id="launcher-status-content">
                 <div class="status-progress-row">
@@ -3206,7 +3340,13 @@ input[aria-invalid="true"] { border-color: var(--fail); }
         <p class="run-incomplete-banner hidden" id="run-incomplete-banner"></p>
         <div class="status-box hidden" id="run-recovery-banner" role="status" aria-live="polite"></div>
         <div id="extension-attention-report" class="status-box hidden" role="status"></div>
+        <p id="check-note-draft-status" role="status"></p>
+        <details id="check-note-drafts" class="mb-4" hidden>
+            <summary>Check note drafts</summary>
+            <ul id="check-note-draft-list"></ul>
+        </details>
         <div id="environment-report-findings">
+            <button type="button" id="environment-notebook-button" class="secondary" hidden>Notes</button>
             <details class="timing-breakdown hidden" id="timing-breakdown">
                 <summary>Elapsed time per check</summary>
                 <table>
@@ -3239,9 +3379,9 @@ input[aria-invalid="true"] { border-color: var(--fail); }
             <p id="status-filter-summary" class="status-filter-summary" role="status"></p>
             <div class="results-toolbar">
                 <button type="button" class="chk-toggle-all-button hidden" id="toggle-all-tiles-button" title="Expand or collapse every check result below">Expand all</button>
-                <div class="result-sort-group" role="group" aria-label="Sort results by" title="Choose how check results are ordered. Severity lists the most serious statuses first (blocking failures, failures, warnings, and so on). Alphabetical orders results by check name.">
+                <div class="result-sort-group" role="group" aria-label="Sort results by" title="Choose how check results are ordered. Severity lists the most serious statuses first (blocking failures, non-blocking failures, warnings, and so on). Alphabetical orders results by check name.">
                     <span>Sort by:</span>
-                    <button type="button" class="result-sort-option" id="sort-severity-button" data-sort-mode="severity" aria-pressed="true" title="Most serious statuses first: blocking failures, failures, warnings, errors, skipped, then passes">Severity</button>
+                    <button type="button" class="result-sort-option" id="sort-severity-button" data-sort-mode="severity" aria-pressed="true" title="Most serious statuses first: blocking failures, non-blocking failures, warnings, errors, passed checks, then skipped checks">Severity</button>
                     <button type="button" class="result-sort-option" id="sort-alphabetical-button" data-sort-mode="alphabetical" aria-pressed="false" title="Order check results by check name, A to Z">Alphabetical</button>
                 </div>
                 <div class="result-search-group">
@@ -3259,6 +3399,23 @@ input[aria-invalid="true"] { border-color: var(--fail); }
             </div>
             <div id="results"></div>
         </div>
+        <dialog id="check-note-composer" class="modal-box" aria-labelledby="check-note-title" aria-describedby="check-note-context">
+            <h3 id="check-note-title">Add note</h3>
+            <p id="check-note-context"></p>
+            <form id="check-note-form">
+                <div class="field">
+                    <label for="check-note-text">Note</label>
+                    <textarea id="check-note-text" rows="5" maxlength="4000" required autofocus></textarea>
+                </div>
+                <p id="check-note-status" role="status"></p>
+                <p id="check-note-error" role="alert"></p>
+                <div class="modal-actions">
+                    <button type="button" id="check-note-discard" class="secondary" hidden>Discard draft</button>
+                    <button type="button" id="check-note-close" class="secondary">Close</button>
+                    <button type="submit" id="check-note-save">Save note</button>
+                </div>
+            </form>
+        </dialog>
     </div>
 </main>
 <script src="/ui/state.js"></script>

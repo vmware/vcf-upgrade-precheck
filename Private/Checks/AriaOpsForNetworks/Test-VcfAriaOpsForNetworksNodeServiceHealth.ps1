@@ -173,8 +173,8 @@ function Test-VcfAriaOpsForNetworksNodeServiceHealth {
         $resultParameters.TargetComponent = $target.Fqdn
         if ($targets.Count -gt 1 -and $DisplayName) { $resultParameters.DisplayName = "$DisplayName ($($target.Name))" }
         if ($target.ConnectError) {
-            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Remediation "Verify network access and the configured Networks credentials for $($target.Fqdn), then rerun the check." `
-                -Exception $target.ConnectError -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @resultParameters -Status Warning -Remediation "Verify network access and the configured Networks credentials for $($target.Fqdn), then rerun the check." `
+                -Detail 'Could not connect to Networks to verify node and service health.' -CompletedAt (Get-Date)
             continue
         }
         try {
@@ -222,8 +222,8 @@ function Test-VcfAriaOpsForNetworksNodeServiceHealth {
             if ($builds.Count -gt 1) {
                 $status = 'Fail'
                 $detail = 'Networks nodes report different software versions. Review all platform and collector builds before upgrading.'
-            } elseif ($knownVersions.Count -ne $rows.Count -and $status -ne 'Fail') {
-                $status = 'Error'
+            } elseif ($knownVersions.Count -ne $rows.Count -and $status -in 'Pass', 'Warning') {
+                $status = 'Warning'
                 $detail = 'Could not verify a software version for every Networks node.'
             }
         }
@@ -266,7 +266,8 @@ function Test-VcfAriaOpsForNetworksDataSourceHealth {
         $parameters.TargetComponent = $target.Fqdn
         if ($targets.Count -gt 1 -and $DisplayName) { $parameters.DisplayName = "$DisplayName ($($target.Name))" }
         if ($target.ConnectError) {
-            New-VcfUpgradePrecheckResult @parameters -Status Error -Exception $target.ConnectError -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @parameters -Status Warning -Detail 'Could not connect to Networks to verify data source health.' `
+                -Remediation "Verify network access and the configured Networks credentials for $($target.Fqdn), then rerun the check." -CompletedAt (Get-Date)
             continue
         }
         try {

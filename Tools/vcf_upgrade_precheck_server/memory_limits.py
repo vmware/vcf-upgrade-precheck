@@ -214,13 +214,18 @@ def _start_credential_writer(process, credential_input):
 
 def launch_scan_process(launcher_args, *, credential_input=None, env=None, on_admit=None, **kwargs):
     """Launch a PowerShell scan with named parameters passed in the environment."""
-    _, _, _, _, script, *script_args = launcher_args
+    executable, _, _, _, script, *script_args = launcher_args
     parameters = {}
     tokens = iter(script_args)
+    switches = {"-SkipAllChecks", "-DisableGuestOsChecks", "-WarnOnE1000Adapters", "-Production", "-AllowInsecureTls"}
     for name in tokens:
-        parameters[name.removeprefix("-")] = True if name in {"-SkipAllChecks", "-DisableGuestOsChecks"} else next(tokens)
+        value = True if name in switches else next(tokens, None)
+        if value is None:
+            raise ValueError(f"Missing value for PowerShell launcher parameter {name}")
+        parameters[name.removeprefix("-")] = value
     environment = powershell_script_env(env or os.environ, script, parameters)
-    return _launch_scan_command(POWERSHELL_SCRIPT_COMMAND, credential_input=credential_input, env=environment,
+    command = (executable, *POWERSHELL_SCRIPT_COMMAND[1:])
+    return _launch_scan_command(command, credential_input=credential_input, env=environment,
                                 on_admit=on_admit, **kwargs)
 
 

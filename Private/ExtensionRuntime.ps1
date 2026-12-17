@@ -382,13 +382,7 @@ function Get-VcfUpgradePrecheckExtensionVCenterCredential {
         [Parameter(Mandatory = $true)] [String]$Fqdn
     )
 
-    if ($Context.AriaOnlyVCenterFqdns.ContainsKey($Fqdn)) {
-        $ariaEndpoints = @($Context.AriaOpsEndpoints) + @($Context.AriaAutomationEndpoints) + @($Context.AriaOpsForLogsEndpoints) + @($Context.AriaOpsForNetworksEndpoints) + @($Context.VidmEndpoints)
-        $ariaEndpoint = $ariaEndpoints | Where-Object { $_.VCenterFqdn -ieq $Fqdn } | Select-Object -First 1
-        if ($null -eq $ariaEndpoint) { throw [System.InvalidOperationException]::new("No Aria component references vCenter '$Fqdn'.") }
-        return Get-VcfUpgradePrecheckAriaVCenterCredential -Context $Context -Fqdn $Fqdn -Username $ariaEndpoint.VCenterUsername
-    }
-    return Get-VcfUpgradePrecheckVCenterSsoCredential -Context $Context -Fqdn $Fqdn
+    return Get-VcfUpgradePrecheckVCenterCollectionCredential -Context $Context -Fqdn $Fqdn
 }
 function Get-VcfUpgradePrecheckVcenterVimSessionToken {
 
@@ -860,7 +854,7 @@ function Get-VcfUpgradePrecheckExtensionAriaGuestOsTarget {
         .PARAMETER Context
         Current check context.
         .PARAMETER Endpoint
-        Configured Aria Automation endpoint.
+        Configured Aria endpoint, including any additional hosting vCenters.
         .PARAMETER GuestOsEnabled
         Whether GuestOS-based checks are enabled for this run.
         .PARAMETER Username
@@ -879,29 +873,50 @@ function Get-VcfUpgradePrecheckExtensionAriaGuestOsTarget {
         [ValidateSet('root', 'support')] [String]$Username = 'root'
     )
 
-    $target = [PSCustomObject]@{ NodeNames = @(); Server = [String]$Endpoint.VCenterFqdn; Credentials = @{}; FailedNodes = @(); Error = '' }
+    $target = [PSCustomObject]@{ NodeNames = @(); Credentials = @{}; Servers = @{}; FailedNodes = @(); Error = '' }
     if (-not $GuestOsEnabled.IsPresent) { $target.Error = 'GuestOS-based checks are disabled for this environment.'; return $target }
-    if ([String]::IsNullOrWhiteSpace($target.Server)) { $target.Error = "No vCenter is configured for this $ComponentName endpoint."; return $target }
-    $nodeNames = @($Endpoint.VmNames | Where-Object { -not [String]::IsNullOrWhiteSpace([String]$_) } | Select-Object -Unique)
-    if ($nodeNames.Count -eq 0) { $target.Error = "No appliance VM names are configured for this $ComponentName endpoint."; return $target }
-    try {
-        Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $target.Server | Out-Null
-    } catch {
-        $target.Error = Protect-VcfUpgradePrecheckLogMessage -Message $_.Exception.Message
-        return $target
+    $groups = @(Get-VcfUpgradePrecheckAriaGuestVmGroup -Endpoint $Endpoint | Where-Object { $_.VmNames.Count -gt 0 })
+    if ($groups.Count -eq 0) { $target.Error = "No appliance VM names are configured for this $ComponentName endpoint."; return $target }
+    $inventory = @{}
+    $ambiguous = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($group in $groups) {
+        $server = ([String]$group.VCenterFqdn).TrimEnd('.')
+        foreach ($nodeName in $group.VmNames) {
+            if ($inventory.ContainsKey($nodeName) -and $inventory[$nodeName] -ne $server) { $null = $ambiguous.Add($nodeName) }
+            $inventory[$nodeName] = $server
+        }
     }
     $passed = [Collections.Generic.List[String]]::new()
     $failed = [Collections.Generic.List[String]]::new()
-    foreach ($nodeName in $nodeNames) {
+    foreach ($nodeName in $ambiguous) { $failed.Add("${nodeName}: VM name is configured on multiple vCenters. Use unique VM names for partner GuestOS checks.") }
+    $visited = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($group in $groups) {
+        $nodeNames = @($group.VmNames | Where-Object { -not $ambiguous.Contains($_) -and $visited.Add($_) })
+        if ($nodeNames.Count -eq 0) { continue }
+        $server = $group.VCenterFqdn
         try {
-            $credential = Get-VcfUpgradePrecheckAriaVCenterRootCredential -Context $Context -Fqdn $target.Server -VmName @($nodeName) -Username $Username
-            $probe = Test-VcfUpgradePrecheckApplianceGuestOsCredential -VmName $nodeName -VCenterFqdn $target.Server -Credential $credential
-            if (-not $probe.Success) { throw [System.InvalidOperationException]::new([String]$probe.ErrorMessage) }
-            $target.Credentials[$nodeName] = $credential
-            $passed.Add($nodeName)
+            if ([String]::IsNullOrWhiteSpace($server)) {
+                throw [InvalidOperationException]::new("No vCenter is configured for this $ComponentName endpoint.")
+            }
+            Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $server -AriaVCenterUsername $group.VCenterUsername | Out-Null
         } catch {
             $reason = Protect-VcfUpgradePrecheckLogMessage -Message $_.Exception.Message
-            $failed.Add("${nodeName}: $reason")
+            if ($groups.Count -eq 1 -and $failed.Count -eq 0) { $target.Error = $reason; return $target }
+            foreach ($nodeName in $nodeNames) { $failed.Add("${nodeName} ($server): $reason") }
+            continue
+        }
+        foreach ($nodeName in $nodeNames) {
+            try {
+                $credential = Get-VcfUpgradePrecheckAriaVCenterRootCredential -Context $Context -Fqdn $server -VmName $nodeName -Username $Username
+                $probe = Test-VcfUpgradePrecheckApplianceGuestOsCredential -VmName $nodeName -VCenterFqdn $server -Credential $credential
+                if (-not $probe.Success) { throw [InvalidOperationException]::new([String]$probe.ErrorMessage) }
+                $target.Credentials[$nodeName] = $credential
+                $target.Servers[$nodeName] = $server
+                $passed.Add($nodeName)
+            } catch {
+                $reason = Protect-VcfUpgradePrecheckLogMessage -Message $_.Exception.Message
+                $failed.Add("${nodeName}: $reason")
+            }
         }
     }
     $target.NodeNames = $passed.ToArray()
@@ -927,8 +942,13 @@ function Invoke-VcfUpgradePrecheckExtensionGuestOsCommand {
     }
     $credential = $active.Credential
     if ($null -ne $active.Credentials) { $credential = $active.Credentials[$NodeName] }
-    $result = Invoke-VcfApplianceCommand -VmName $NodeName -Server $active.Server -Fqdn $active.Address `
-        -Credential $credential -ScriptText $ScriptText
+    $server = $active.Server
+    $fqdn = $active.Address
+    if ($null -ne $active.Servers) {
+        $server = $active.Servers[$NodeName]
+        $fqdn = ''
+    }
+    $result = Invoke-VcfApplianceCommand -VmName $NodeName -Server $server -Fqdn $fqdn -Credential $credential -ScriptText $ScriptText
     $output = [String]$result.ScriptOutput
     if ([Text.Encoding]::UTF8.GetByteCount($output) -gt 1048576) {
         throw [System.InvalidOperationException]::new('GuestOS stdout exceeds the 1 MiB limit.')
@@ -1147,7 +1167,8 @@ function New-VcfUpgradePrecheckExtensionRestSession {
     } elseif ($Descriptor.targetType -ceq 'fleetManager') {
         $session = [PSCustomObject]@{ Fqdn = $Target.Fqdn; Port = 443; Credential = $Target.Credential; AllowInsecureTls = $Context.AllowInsecureTls }
     } elseif ($Descriptor.targetType -ceq 'nsxManager') {
-        $credential = Get-VcfUpgradePrecheckComponentCredential -Context $Context -ResourceType NSXT_MANAGER -AccountType SYSTEM -Fqdn $Target.Fqdn -Username 'admin'
+        $username = if ($Context.NsxManagerFqdn) { '' } else { 'admin' }
+        $credential = Get-VcfUpgradePrecheckComponentCredential -Context $Context -ResourceType NSXT_MANAGER -AccountType SYSTEM -Fqdn $Target.Fqdn -Username $username
         $session = [PSCustomObject]@{ Fqdn = $Target.Fqdn; Port = 443; Credential = $credential; AllowInsecureTls = $Context.AllowInsecureTls }
     } elseif ($Descriptor.targetType -ceq 'vCenter') {
         $session = [PSCustomObject]@{ Context = $Context; Fqdn = $Target.Fqdn }
@@ -1360,7 +1381,7 @@ function Invoke-VcfUpgradePrecheckExtensionPackage {
             $guestOsNodes = @($GuestOsTarget.NodeNames)
             $Script:VcfUpgradePrecheckExtensionGuestOsSession = [PSCustomObject]@{
                 EndpointId = $endpointId; NodeNames = $guestOsNodes; Address = $address
-                Server = $GuestOsTarget.Server; Credential = $GuestOsTarget.Credential; Credentials = $GuestOsTarget.Credentials
+                Server = $GuestOsTarget.Server; Credential = $GuestOsTarget.Credential; Credentials = $GuestOsTarget.Credentials; Servers = $GuestOsTarget.Servers
             }
         }
         $parameterValues = [PSCustomObject]@{}
@@ -1455,7 +1476,15 @@ function Invoke-VcfUpgradePrecheckAriaExtensionTarget {
             'ariaOperationsForNetworks' { $configuredEndpoints = @($Context.AriaOpsForNetworksEndpoints) }
             'vidm' { $configuredEndpoints = @($Context.VidmEndpoints) }
         }
-        $targets = @($configuredEndpoints | Where-Object { $_ -and (-not $EndpointId -or $_.Fqdn -ieq $EndpointId) } | ForEach-Object { [PSCustomObject]@{ Fqdn = $_.Fqdn; Name = $_.Name; ConnectError = '' } })
+        $targets = @($configuredEndpoints | Where-Object { $_ -and (-not $EndpointId -or $_.Fqdn -ieq $EndpointId) } |
+            Group-Object -Property Fqdn | ForEach-Object {
+                if ($_.Count -eq 1) {
+                    [PSCustomObject]@{ Fqdn = $_.Group[0].Fqdn; Name = $_.Group[0].Name; ConnectError = ''; Endpoint = $_.Group[0] }
+                } else {
+                    $fqdn = $_.Name.ToLowerInvariant()
+                    [PSCustomObject]@{ Fqdn = $fqdn; Name = $fqdn; ConnectError = 'Multiple appliance configurations reference this endpoint.'; Endpoint = $null }
+                }
+            })
     } elseif ($Descriptor.targetType -ceq 'ariaOperationsForNetworks') {
         $targets = @(Get-VcfUpgradePrecheckAriaOpsForNetworksTarget -Context $Context -EndpointId $EndpointId)
     } elseif ($Descriptor.targetType -ceq 'ariaOperationsForLogs') {
@@ -1485,8 +1514,13 @@ function Invoke-VcfUpgradePrecheckAriaExtensionTarget {
     foreach ($target in $targets) {
         $guestOsTarget = $null
         if ($Descriptor.engines[0] -ceq 'guestOs') {
-            $endpoint = @($configuredEndpoints | Where-Object { $_.Fqdn -ieq $target.Fqdn })[0]
-            $guestOsTarget = Get-VcfUpgradePrecheckExtensionAriaGuestOsTarget -ComponentName $componentName -Context $Context -Endpoint $endpoint -GuestOsEnabled:$GuestOsEnabled.IsPresent -Username $guestUsername
+            if ($target.ConnectError) {
+                $results.Add((New-VcfUpgradePrecheckResult -CheckId $Descriptor.id -Area Custom -DisplayName $Descriptor.displayName -Status Error `
+                    -Blocking:$Descriptor.blocking -Component $componentName -TargetComponent $target.Fqdn -TargetType $componentName `
+                    -Summary $target.ConnectError -ValidationCriteria $Descriptor.validationCriteria -StartedAt (Get-Date) -CompletedAt (Get-Date)))
+                continue
+            }
+            $guestOsTarget = Get-VcfUpgradePrecheckExtensionAriaGuestOsTarget -ComponentName $componentName -Context $Context -Endpoint $target.Endpoint -GuestOsEnabled:$GuestOsEnabled.IsPresent -Username $guestUsername
         }
         $results.Add((Invoke-VcfUpgradePrecheckExtensionPackage -Descriptor $Descriptor -Root $Root -Context $Context -SddcManagerAddress $SddcManagerAddress -Target $target -GuestOsTarget $guestOsTarget))
     }

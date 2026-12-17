@@ -101,6 +101,11 @@
 
     logbundleButton.addEventListener("click", exportLogBundle);
 
+    document.getElementById("logbundle-guide-link").addEventListener("click", function (event) {
+        event.preventDefault();
+        VcfUpgradePrecheckUI.openLocalPage(event.currentTarget.href);
+    });
+
     document.getElementById("documentation-button").addEventListener("click", function () {
         VcfUpgradePrecheckUI.openLocalPage("/docs");
     });

@@ -109,6 +109,16 @@ function Get-VcfUpgradePrecheckInstalledInteropManifest {
     } elseif ($moduleVersion -and $minAppVersion -gt $moduleVersion) {
         $problem = "it requires VCF Upgrade PreCheck $minAppVersion or later"
     } else {
+        $paths = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+        foreach ($entry in $manifest.files) {
+            $path = [String]$entry.path
+            if ([String]::IsNullOrWhiteSpace($path) -or -not $paths.Add($path)) {
+                $problem = 'its manifest contains a missing or duplicate dataset path'
+                break
+            }
+        }
+    }
+    if (-not $problem) {
         $shippedVersion = Get-VcfUpgradePrecheckShippedInteropVersion
         if ($shippedVersion -and [String]::CompareOrdinal($manifest.version, $shippedVersion) -le 0) { return $null }
         if (-not (Test-VcfUpgradePrecheckInstalledInteropContent -Manifest $manifest -ManifestPath $manifestPath)) { return $null }
@@ -213,8 +223,9 @@ function Resolve-VcfUpgradePrecheckInteropDataPath {
     if (-not $manifest) { return $shippedPath }
 
     $entryName = "datasets/$Dataset/$FileName"
-    $entry = @($manifest.files | Where-Object { $_.path -ceq $entryName }) | Select-Object -First 1
-    if (-not $entry) { return $shippedPath }
+    $entries = @($manifest.files | Where-Object { $_.path -ceq $entryName })
+    if ($entries.Count -ne 1) { return $shippedPath }
+    $entry = $entries[0]
 
     $contract = Get-VcfUpgradePrecheckInteropDataContract
     if (-not $contract) { return $shippedPath }
@@ -599,7 +610,7 @@ function Test-VcfUpgradePrecheckInteropMatrixTwoStepPath {
     [CmdletBinding()]
     [OutputType([Bool])]
     Param (
-        [Parameter(Mandatory = $true)] [ValidateSet('VRA', 'VROPS')] [String]$Component,
+        [Parameter(Mandatory = $true)] [ValidateSet('VRA', 'VROPS', 'VRNI')] [String]$Component,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$InstalledVersion,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$IntermediateVersion,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$DestinationVersion
@@ -637,6 +648,9 @@ function Get-VcfUpgradePrecheckInteropMatrixFailureReason {
         .PARAMETER DestinationVersion
         The destination VCF release version, e.g. '9.1.0.0'.
 
+        .PARAMETER UpgradeSteps
+        Optional reference that receives verified Aria Operations upgrade instructions separately.
+
         .OUTPUTS
         [String] the failure reason, or $null if the pair could not be resolved in the shipped
         snapshot (unknown - callers should fall back to their own minimum-version message) or the
@@ -654,7 +668,8 @@ function Get-VcfUpgradePrecheckInteropMatrixFailureReason {
     Param (
         [Parameter(Mandatory = $true)] [ValidateSet('SDDC_MANAGER', 'VCENTER', 'ESX', 'NSX', 'VRA', 'VROPS', 'VRNI', 'VRO', 'VRSLCM', 'VRLI', 'VIDM', 'VIDB')] [String]$Component,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$DestinationVersion,
-        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$InstalledVersion
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$InstalledVersion,
+        [Parameter(Mandatory = $false)] [Ref]$UpgradeSteps
     )
 
     $sourceProduct = Resolve-VcfUpgradePrecheckInteropMatrixSourceProduct -Component $Component -InstalledVersion $InstalledVersion
@@ -685,7 +700,12 @@ function Get-VcfUpgradePrecheckInteropMatrixFailureReason {
             if ($installed -and $minimum -and $installed -lt $minimum) {
                 if ($Component -eq 'VROPS') {
                     if (Test-VcfUpgradePrecheckInteropMatrixTwoStepPath -Component $Component -InstalledVersion $InstalledVersion -IntermediateVersion $minimumVersion -DestinationVersion $DestinationVersion) {
-                        return "$reason Upgrade to Aria Operations $minimumVersion first. Then upgrade to $targetProduct $DestinationVersion."
+                        $steps = "Upgrade to Aria Operations $minimumVersion first. Then upgrade to $targetProduct $DestinationVersion."
+                        if ($null -ne $UpgradeSteps) {
+                            $UpgradeSteps.Value = $steps
+                            return $reason
+                        }
+                        return "$reason $steps"
                     }
                     return "$reason Check the Broadcom Upgrade Path Matrix for a path through Aria Operations $minimumVersion or a later supported release."
                 }
@@ -797,10 +817,9 @@ function Get-VcfUpgradePrecheckInteropMatrixMinimumCompatibleVersion {
         the component's own actual installed version. That floor must itself come from the same
         shipped snapshot (Invoke-VcfUpgradePrecheckInteropMatrixUpgrade), never a hardcoded literal - a
         literal silently drifts out of sync with the matrix (e.g. VROPS 8.18.0-8.18.5 are flagged
-        Incompatible for VCF 9.1.1.0, with 8.18.6 the actual floor). This scans every
-        upgradeProducts entry, keeps the ones whose releases[] row for DestinationVersion has
-        status 1 or 3 (Compatible - see Get-VcfUpgradePrecheckInteropMatrixCompatibilityVerdict), and
-        returns the lowest such source version.
+        Incompatible for VCF 9.1.1.0, with 8.18.6 the actual floor). Excludes ambiguous source
+        identities using numeric version equality or the legacy ESX and vCenter marketing label,
+        then returns the lowest source whose destination status is 1 or 3.
 
         .PARAMETER Component
         'SDDC_MANAGER', 'VCENTER', 'ESX', 'NSX', 'VRA', 'VROPS', 'VRNI', 'VRO', 'VRSLCM', 'VRLI',
@@ -835,16 +854,22 @@ function Get-VcfUpgradePrecheckInteropMatrixMinimumCompatibleVersion {
     $destinationParsed = ConvertTo-VcfUpgradePrecheckSimpleVersion -VersionString $DestinationVersion
     if (-not $destinationParsed) { return $null }
 
-    $compatibleSources = [System.Collections.Generic.List[PSCustomObject]]::new()
+    $sourceByIdentity = @{}
+    $usesMarketingNames = $Component -in 'ESX', 'VCENTER'
     foreach ($upgradeProduct in @($response.upgradeProducts)) {
-        $releaseEntry = Resolve-VcfUpgradePrecheckInteropMatrixReleaseEntry -SourceProduct $upgradeProduct -DestinationVersion $destinationParsed
-        if (-not $releaseEntry -or $null -eq $releaseEntry.status -or [Int]$releaseEntry.status -notin @(1, 3)) { continue }
         $parsedSource = ConvertTo-VcfUpgradePrecheckSimpleVersion -VersionString $upgradeProduct.version
-        if ($parsedSource) { $compatibleSources.Add([PSCustomObject]@{ Raw = $upgradeProduct.version; Parsed = $parsedSource }) }
+        if (-not $parsedSource) { continue }
+        $rawVersion = [String]$upgradeProduct.version
+        $identity = if ($usesMarketingNames -and $parsedSource.Major -lt 9) { $rawVersion } else { $parsedSource.ToString() }
+        if ($sourceByIdentity.ContainsKey($identity)) { $sourceByIdentity[$identity] = $null }
+        else { $sourceByIdentity[$identity] = [PSCustomObject]@{ Source = $upgradeProduct; Parsed = $parsedSource; Raw = $rawVersion } }
     }
-    if ($compatibleSources.Count -eq 0) { return $null }
-
-    return ($compatibleSources | Sort-Object -Property Parsed | Select-Object -First 1).Raw
+    foreach ($candidate in ($sourceByIdentity.Values | Where-Object { $_ } | Sort-Object Parsed, Raw)) {
+        $releaseEntry = Resolve-VcfUpgradePrecheckInteropMatrixReleaseEntry -SourceProduct $candidate.Source -DestinationVersion $destinationParsed
+        if (-not $releaseEntry -or $null -eq $releaseEntry.status -or [Int]$releaseEntry.status -notin @(1, 3)) { continue }
+        return $candidate.Raw
+    }
+    return $null
 }
 function Resolve-VcfUpgradePrecheckInteropMatrixReleaseInFamily {
 
@@ -877,7 +902,8 @@ function Resolve-VcfUpgradePrecheckInteropMatrixReleaseInFamily {
 
         .OUTPUTS
         [String] the resolved concrete version string (e.g. '9.1.0.0300'), or $null if the
-        snapshot is unreachable/unparsable, or no release matches the requested family.
+        snapshot is unreachable/unparsable, no release matches the requested family, or multiple
+        distinct catalog versions tie for the newest release.
     #>
 
     [CmdletBinding()]
@@ -899,19 +925,18 @@ function Resolve-VcfUpgradePrecheckInteropMatrixReleaseInFamily {
     })
     if ($parsedCandidates.Count -eq 0) { return $null }
 
-    if ($Family -eq 'latest') {
-        return ($parsedCandidates | Sort-Object -Property Parsed -Descending | Select-Object -First 1).Raw
+    if ($Family -ne 'latest') {
+        $familyParsed = ConvertTo-VcfUpgradePrecheckSimpleVersion -VersionString $Family
+        if (-not $familyParsed) { return $null }
+        $parsedCandidates = @($parsedCandidates | Where-Object {
+            $_.Parsed.Major -eq $familyParsed.Major -and $_.Parsed.Minor -eq $familyParsed.Minor -and $_.Parsed.Build -eq $familyParsed.Build
+        })
     }
-
-    $familyParsed = ConvertTo-VcfUpgradePrecheckSimpleVersion -VersionString $Family
-    if (-not $familyParsed) { return $null }
-
-    $inFamily = @($parsedCandidates | Where-Object {
-        $_.Parsed.Major -eq $familyParsed.Major -and $_.Parsed.Minor -eq $familyParsed.Minor -and $_.Parsed.Build -eq $familyParsed.Build
-    })
-    if ($inFamily.Count -eq 0) { return $null }
-
-    return ($inFamily | Sort-Object -Property Parsed -Descending | Select-Object -First 1).Raw
+    if ($parsedCandidates.Count -eq 0) { return $null }
+    $newest = ($parsedCandidates | Sort-Object -Property Parsed -Descending)[0].Parsed
+    $matchesAtNewest = @($parsedCandidates | Where-Object Parsed -EQ $newest)
+    if ($matchesAtNewest.Count -eq 1) { return $matchesAtNewest[0].Raw }
+    return $null
 }
 function Get-VcfUpgradePrecheckSnapshotAgeText {
 

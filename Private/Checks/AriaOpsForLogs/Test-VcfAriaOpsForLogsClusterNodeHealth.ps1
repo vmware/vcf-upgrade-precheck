@@ -87,15 +87,18 @@ function Get-VcfUpgradePrecheckLogsConfiguredNodeAddress {
 
     <#
         .SYNOPSIS
-        Reads the configured UUID-to-address mapping from one Logs cluster appliance.
+        Resolves requested UUID-to-address mappings from Logs cluster configuration.
         .DESCRIPTION
         Uses existing guest access for a configured primary or worker VM. Broadcom KB
         405746 documents the distributed daemon entries in the highest numbered configuration.
-        Only node IDs and host values leave the guest.
+        Only node IDs and host values leave the guest. Continues while requested IDs remain
+        unresolved and leaves conflicting observations unverified.
         .PARAMETER Context
         The active scan context.
         .PARAMETER Fqdn
         The Logs endpoint for the cluster.
+        .PARAMETER NodeId
+        Unresolved cluster node IDs that need address evidence.
         .OUTPUTS
         [Hashtable] Configured addresses keyed by node UUID.
     #>
@@ -104,15 +107,18 @@ function Get-VcfUpgradePrecheckLogsConfiguredNodeAddress {
     [OutputType([Hashtable])]
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Context,
-        [Parameter(Mandatory = $true)] [String]$Fqdn
+        [Parameter(Mandatory = $true)] [String]$Fqdn,
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Guid[]]$NodeId
     )
 
-    $addresses = @{}
-    $endpoint = $Context.AriaOpsForLogsEndpoints | Where-Object Fqdn -EQ $Fqdn | Select-Object -First 1
-    if (-not $endpoint.VCenterFqdn) { return $addresses }
+    if ($NodeId.Count -eq 0) { return @{} }
+    $requestedIds = [Collections.Generic.HashSet[Guid]]::new($NodeId)
+    $endpoints = @($Context.AriaOpsForLogsEndpoints | Where-Object Fqdn -EQ $Fqdn)
+    if ($endpoints.Count -ne 1 -or -not $endpoints[0].VCenterFqdn) { return @{} }
+    $endpoint = $endpoints[0]
     $vCenter = $endpoint.VCenterFqdn
-    $vCenterKey = $vCenter.ToLowerInvariant()
-    $vmNames = @($endpoint.VmNamesPrimaryWorkerNodes | Where-Object { $_ })
+    $vCenterKey = $vCenter.TrimEnd('.').ToLowerInvariant()
+    $vmNames = @($endpoint.VmNamesPrimaryWorkerNodes | Where-Object { $_ } | Select-Object -Unique)
     $preferredVm = ($Fqdn -split '\.', 2)[0]
     if ($preferredVm -in $vmNames) { $vmNames = @($preferredVm) + @($vmNames | Where-Object { $_ -ne $preferredVm }) }
 
@@ -136,36 +142,48 @@ if configs:
 print(json.dumps(nodes))
 PY
 '@
+    $sharedCredential = Get-VcfUpgradePrecheckAriaSharedGuestCredential -Context $Context -Fqdn $vCenterKey -Username root
+    $connected = $false
+    $addresses = @{}
+    $ambiguous = [Collections.Generic.HashSet[Guid]]::new()
     foreach ($vmName in $vmNames) {
         $vmKey = "$vCenterKey|$($vmName.ToLowerInvariant())"
         $credential = $Context.AriaVmRootCredentials[$vmKey]
         if (-not $credential -and -not $Context.AriaRequiredVmRootCredentials[$vmKey]) {
-            $credential = $Context.AriaVCenterRootCredentials[$vCenterKey]
+            $credential = $sharedCredential
         }
-        if (-not $credential) { continue }
+        if (-not $credential -or $credential.UserName -ne 'root') { continue }
 
+        if (-not $connected) {
+            try {
+                Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vCenter -Quiet
+                $connected = $true
+            } catch {
+                Write-LogMessage -Type DEBUG -Message "Could not connect to $vCenter to read configured Logs cluster node addresses."
+                return @{}
+            }
+        }
         try {
-            Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vCenter -Quiet
             $result = Invoke-VcfApplianceCommand -Context $Context -VmName $vmName -Server $vCenter -Credential $credential -ScriptText $scriptText
-            if (-not $result.Success) { break }
+            if (-not $result.Success) { continue }
             $records = ConvertFrom-Json -InputObject $result.ScriptOutput -ErrorAction Stop
-            $duplicates = [Collections.Generic.HashSet[Guid]]::new()
+            $seen = [Collections.Generic.HashSet[Guid]]::new()
             foreach ($record in $records) {
                 $id = [Guid]::Empty
-                if (-not [Guid]::TryParse($record.id, [Ref]$id)) { continue }
+                if (-not [Guid]::TryParse([String]$record.id, [Ref]$id) -or -not $requestedIds.Contains($id)) { continue }
                 $address = ([String]$record.address).Trim()
                 if ([Uri]::CheckHostName($address) -eq [UriHostNameType]::Unknown) { continue }
-                if ($addresses.ContainsKey($id)) {
+                if (-not $seen.Add($id) -or ($addresses.ContainsKey($id) -and $addresses[$id] -ine $address)) {
                     $addresses.Remove($id)
-                    $null = $duplicates.Add($id)
-                } elseif (-not $duplicates.Contains($id)) {
+                    $null = $ambiguous.Add($id)
+                } elseif (-not $ambiguous.Contains($id)) {
                     $addresses[$id] = $address
                 }
             }
+            if ($addresses.Count + $ambiguous.Count -eq $requestedIds.Count) { break }
         } catch {
             Write-LogMessage -Type DEBUG -Message "Could not read configured Logs cluster node addresses from $vmName."
         }
-        break
     }
     return $addresses
 }
@@ -216,8 +234,8 @@ function Test-VcfAriaOpsForLogsClusterNodeHealth {
         $resultParameters.TargetComponent = $target.Fqdn
         if ($targets.Count -gt 1) { $resultParameters.DisplayName = "$DisplayName ($($target.Name))" }
         if ($target.ConnectError) {
-            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Remediation "Verify network access and the configured Logs credentials for $($target.Fqdn), then rerun the check." `
-                -Exception $target.ConnectError -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @resultParameters -Status Warning -Remediation "Verify network access and the configured Logs credentials for $($target.Fqdn), then rerun the check." `
+                -Detail 'Could not connect to Logs to verify the cluster nodes.' -CompletedAt (Get-Date)
             continue
         }
 
@@ -230,7 +248,8 @@ function Test-VcfAriaOpsForLogsClusterNodeHealth {
         }
 
         if ($response.nodes -isnot [Collections.IList] -or $response.nodes.Count -eq 0) {
-            New-VcfUpgradePrecheckResult @resultParameters -Status Error -Remediation "Verify that the scan account can read the cluster node inventory on $($target.Fqdn), then rerun the check." `
+            $status = if ($response.nodes -is [Collections.IList]) { 'Warning' } else { 'Error' }
+            New-VcfUpgradePrecheckResult @resultParameters -Status $status -Remediation "Verify that the scan account can read the cluster node inventory on $($target.Fqdn), then rerun the check." `
                 -Detail 'The appliance returned no cluster node inventory.' -CompletedAt (Get-Date)
             continue
         }
@@ -260,7 +279,11 @@ function Test-VcfAriaOpsForLogsClusterNodeHealth {
 
         $unresolved = @($rows | Where-Object { -not $_.Node -or [Uri]::CheckHostName($_.Node) -in @('IPv4', 'IPv6') })
         if ($unresolved.Count -gt 0) {
-            $configured = Get-VcfUpgradePrecheckLogsConfiguredNodeAddress -Context $Context -Fqdn $target.Fqdn
+            $unresolvedIds = @(foreach ($row in $unresolved) {
+                $uuid = [Guid]::Empty
+                if ([Guid]::TryParse($row.Id, [Ref]$uuid)) { $uuid }
+            })
+            $configured = Get-VcfUpgradePrecheckLogsConfiguredNodeAddress -Context $Context -Fqdn $target.Fqdn -NodeId $unresolvedIds
             foreach ($row in $unresolved) {
                 $uuid = [Guid]::Empty
                 if ([Guid]::TryParse($row.Id, [Ref]$uuid) -and $configured.ContainsKey($uuid)) {

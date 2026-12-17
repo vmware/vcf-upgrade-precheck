@@ -33,8 +33,8 @@ function Get-VcfUpgradePrecheckFleetManagerEndpoint {
         .SYNOPSIS
         Discovers the VCF 9.0 Fleet Manager FQDN from Operations CASA capabilities.
         .DESCRIPTION
-        Calls the CASA capabilities endpoint with the Operations credential and returns the
-        ops-lcm node FQDN or base URL host. The bare username is tried before the full name.
+        Calls the CASA capabilities endpoint with the Operations credential and requires one distinct
+        ops-lcm endpoint. Each capability uses its base URL host when it has no node FQDN.
         .PARAMETER AllowInsecureTls
         Allows an untrusted appliance certificate when explicitly selected.
         .PARAMETER Credential
@@ -66,27 +66,34 @@ function Get-VcfUpgradePrecheckFleetManagerEndpoint {
             -TimeoutSeconds $TimeoutSeconds -AllowInsecureTls:$AllowInsecureTls
         $capabilities = @($response)
         if ($null -ne $response.capabilities) { $capabilities = @($response.capabilities) }
+        $hosts = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($capability in $capabilities) {
             if ($capability.key -ine 'ops-lcm') { continue }
+            $nodeHosts = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
             foreach ($node in @($capability.nodes)) {
-                $address = @($node.addresses) | Where-Object { $_.type -ieq 'Fqdn' } | Select-Object -First 1
-                if (-not [String]::IsNullOrWhiteSpace($address.value)) {
-                    return ([String]$address.value).Trim().TrimEnd('.')
+                foreach ($address in @($node.addresses | Where-Object type -ieq 'Fqdn')) {
+                    $hostname = ([String]$address.value).Trim().TrimEnd('.')
+                    if ($hostname) { $null = $nodeHosts.Add($hostname.ToLowerInvariant()) }
                 }
             }
-            if (-not [String]::IsNullOrWhiteSpace($capability.baseUrl)) {
+            $hosts.UnionWith($nodeHosts)
+            if ($nodeHosts.Count -eq 0 -and -not [String]::IsNullOrWhiteSpace($capability.baseUrl)) {
                 $baseUrl = [String]$capability.baseUrl
                 if ($baseUrl -notmatch '^https?://') { $baseUrl = "https://$baseUrl" }
-                return ([Uri]$baseUrl).Host
+                $null = $hosts.Add(([Uri]$baseUrl).Host.TrimEnd('.'))
             }
         }
-        return $null
     } catch {
         if (-not $AllowInsecureTls -and $_.Exception.Message -match '(?i)certificate|SSL|TLS|trust') {
             throw [System.Security.Authentication.AuthenticationException]::new("VCF Operations CASA certificate is not trusted on '$Fqdn'. Trust its issuing CA or explicitly enable AllowInsecureTls for this connection.", $_.Exception)
         }
         throw [System.InvalidOperationException]::new("Could not read VCF Operations CASA capabilities on '$Fqdn'.", $_.Exception)
     }
+    if ($hosts.Count -gt 1) {
+        throw [IO.InvalidDataException]::new('VCF Operations CASA advertised multiple Fleet Manager endpoints.')
+    }
+    foreach ($hostname in $hosts) { return $hostname }
+    return $null
 }
 function Invoke-VcfUpgradePrecheckFleetManagerApi {
     <#
@@ -288,6 +295,7 @@ function Get-VcfUpgradePrecheckFleetImportEndpoint {
         Resolves the legacy address Fleet Lifecycle uses during the 9.1 import.
         .DESCRIPTION
         Uses the component-specific address priority documented by the KB 441858 remediation script.
+        Requires one distinct address at the selected priority.
         .PARAMETER Product
         A product from the VCF 9.0 Fleet environments response.
         .EXAMPLE
@@ -311,16 +319,23 @@ function Get-VcfUpgradePrecheckFleetImportEndpoint {
         'vrli' {
             $candidate = ([String]$Product.properties.clusterFqdn).Trim()
             if (-not $candidate) {
-                $node = $Product.nodes | Where-Object type -CEQ 'vrli-master' | Select-Object -First 1
-                $candidate = ([String]$node.properties.hostName).Trim()
+                $names = @($Product.nodes | Where-Object type -CEQ 'vrli-master' |
+                    ForEach-Object { ([String]$_.properties.hostName).Trim().TrimEnd('.').ToLowerInvariant() } |
+                    Where-Object { $_ } | Sort-Object -Unique)
+                if ($names.Count -gt 1) { throw [Reflection.AmbiguousMatchException]::new('Fleet Manager reported conflicting Logs primary-node import hostnames.') }
+                if ($names.Count -eq 1) { $candidate = $names[0] }
             }
         }
         'vrni' {
-            $node = $Product.nodes | Where-Object { $_.properties.hostName -ceq 'platform1' } | Select-Object -First 1
-            if (-not $node) { $node = $Product.nodes | Where-Object type -CEQ 'vrni-platform' | Select-Object -First 1 }
-            $address = $null
-            $candidate = ([String]$node.properties.platformIP).Trim()
-            if ([Net.IPAddress]::TryParse($candidate, [Ref]$address)) { return $address.ToString() }
+            $nodes = @($Product.nodes | Where-Object { $_.properties.hostName -ceq 'platform1' })
+            if ($nodes.Count -eq 0) { $nodes = @($Product.nodes | Where-Object type -CEQ 'vrni-platform') }
+            $addresses = @(foreach ($node in $nodes) {
+                $address = $null
+                if ([Net.IPAddress]::TryParse(([String]$node.properties.platformIP).Trim(), [Ref]$address)) { $address.ToString() }
+            })
+            $addresses = @($addresses | Sort-Object -Unique)
+            if ($addresses.Count -gt 1) { throw [Reflection.AmbiguousMatchException]::new('Fleet Manager reported conflicting Networks platform import IP addresses.') }
+            if ($addresses.Count -eq 1) { return $addresses[0] }
             return ''
         }
     }
@@ -378,13 +393,18 @@ function Get-VcfUpgradePrecheckFleetManagerInventory {
             $primaryVip = ''
             if ($productId -ieq 'vra') { $primaryVip = Get-VcfUpgradePrecheckAutomationPrimaryVip -Product $product }
             $productName = Get-VcfUpgradePrecheckFleetProductDisplayName -ProductId $productId
+            $importEndpoint = ''
+            $importEndpointIssue = ''
+            try { $importEndpoint = Get-VcfUpgradePrecheckFleetImportEndpoint -Product $product }
+            catch [Reflection.AmbiguousMatchException] { $importEndpointIssue = $_.Exception.Message }
             $products.Add([PSCustomObject]@{
                 Id              = $productId
                 Name            = $productName
                 Fqdn            = $fqdn
                 Address         = $address
                 PrimaryVip      = $primaryVip
-                ImportEndpoint  = Get-VcfUpgradePrecheckFleetImportEndpoint -Product $product
+                ImportEndpoint  = $importEndpoint
+                ImportEndpointIssue = $importEndpointIssue
                 Version         = [String]$product.version
                 EnvironmentStatus = [String]$environment.environmentStatus
                 EnvironmentId   = [String]$environment.environmentId

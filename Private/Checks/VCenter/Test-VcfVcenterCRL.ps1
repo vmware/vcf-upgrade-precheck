@@ -64,19 +64,18 @@ function Test-VcfVcenterCRL {
     )
 
     return Invoke-VcfUpgradePrecheckVCenterApplianceCliCheck -Context $Context -CheckId 'vcenter_CRL' -DisplayName $DisplayName `
-        -ScriptText '/usr/lib/vmware-vmafd/bin/vecs-cli entry list --store TRUSTED_ROOT_CRLS | grep "Number of entries"' `
+        -ScriptText 'set -o pipefail; /usr/lib/vmware-vmafd/bin/vecs-cli entry list --store TRUSTED_ROOT_CRLS | grep "Number of entries"' `
         -ParseOutcome {
             param($CommandResult)
 
-            $countLine = ($CommandResult.ScriptOutput -split "`n" | Where-Object { $_ -match 'Number of entries' } | Select-Object -First 1)
+            $countLines = @(($CommandResult.ScriptOutput -split "`n") | Where-Object { $_ -match '^\s*Number of entries\b' })
             $entryCount = 0
-            $parsed = $false
-            if ($countLine -and $countLine -match ':\s*(\d+)\s*$') {
-                $parsed = [Int32]::TryParse($Matches[1], [ref]$entryCount)
+            if ($countLines.Count -gt 1) {
+                return [PSCustomObject]@{ Status = 'Fail'; Detail = 'vecs-cli returned multiple entry counts for TRUSTED_ROOT_CRLS. The count could not be verified.'; Rows = @() }
             }
-
-            if (-not $parsed) {
-                return [PSCustomObject]@{ Status = 'Fail'; Detail = "Could not parse vecs-cli output: $($CommandResult.ScriptOutput)"; Rows = @() }
+            if ($countLines.Count -ne 1 -or $countLines[0] -notmatch '^\s*Number of entries\s*:\s*(\d+)\s*$' -or
+                -not [Int32]::TryParse($Matches[1], [ref]$entryCount)) {
+                return [PSCustomObject]@{ Status = 'Fail'; Detail = 'Could not parse vecs-cli output for the TRUSTED_ROOT_CRLS entry count.'; Rows = @() }
             }
 
             $rows = @([PSCustomObject]@{

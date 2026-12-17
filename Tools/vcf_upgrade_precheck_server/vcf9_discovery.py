@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 
 from vcf_upgrade_precheck_server.json_utils import _extract_json_object
+from vcf_upgrade_precheck_server.log_scrub import redact_credentials
 from vcf_upgrade_precheck_server.powershell import POWERSHELL_SCRIPT_COMMAND, powershell_script_env
 
 logger = logging.getLogger("VcfUpgradePrecheck-Server")
@@ -53,6 +54,7 @@ CONNECTION_ERROR_TERMS = (
 )
 REQUEST_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 DISCOVERY_TIMEOUT_SECONDS = 120
+_STDERR_LOG_LIMIT = 2000
 MAX_EARLY_CANCELLATIONS = 2048
 CHILD_ENV_NAMES = ("PATH", "PATHEXT", "PSModulePath", "HOME", "USERPROFILE", "USERNAME", "USERDOMAIN",
                    "APPDATA", "LOCALAPPDATA", "ProgramData", "TEMP", "TMP", "TMPDIR", "SystemRoot",
@@ -164,7 +166,7 @@ class Vcf9DiscoveryProcesses:
         try:
             process = subprocess.Popen(POWERSHELL_SCRIPT_COMMAND, env=child_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                        text=True, **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
-        except OSError:
+        except (OSError, ValueError):
             with self._lock:
                 self._processes.pop(body["requestId"], None)
             raise
@@ -179,7 +181,7 @@ class Vcf9DiscoveryProcesses:
                 process.communicate()
                 return {"success": False, "error": "Discovery cancelled."}
             credential_input = json.dumps({"VCF_UPGRADE_PRECHECK_DISCOVERY_PASSWORD": password}, ensure_ascii=True) + "\n"
-            stdout, _ = process.communicate(input=credential_input, timeout=DISCOVERY_TIMEOUT_SECONDS)
+            stdout, stderr = process.communicate(input=credential_input, timeout=DISCOVERY_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
             process.kill()
             process.communicate()
@@ -193,13 +195,18 @@ class Vcf9DiscoveryProcesses:
             return {"success": False, "error": "Discovery timed out after 120 seconds."}
         result = _extract_json_object(stdout, "success")
         if not isinstance(result, dict) or not isinstance(result.get("success"), bool):
-            return {"success": False, "error": "Discovery did not return a usable result."}
+            detail = stderr.replace(password, "<redacted>") if password else stderr
+            detail = redact_credentials(detail).strip()[:_STDERR_LOG_LIMIT]
+            logger.warning("%s discovery for %s returned no usable result (PowerShell exit code %s). stderr: %r",
+                           stage, body["fqdn"], process.returncode, detail or "no stderr output")
+            return {"success": False, "error": "Discovery did not return a usable result. Check the server log for details."}
         if not result.get("success"):
             return {"success": False, "error": _public_discovery_error(
                 stage, body["fqdn"], str(result.get("error") or ""), password, environment_type)}
         if process.returncode != 0:
-            logger.error("%s discovery process exited with code %s.", stage, process.returncode)
-            return {"success": False, "error": "Discovery did not complete successfully."}
+            status = f"exit code {process.returncode}" if process.returncode is not None else "no exit status"
+            logger.error("%s discovery process did not complete successfully (%s).", stage, status)
+            return {"success": False, "error": f"Discovery did not complete successfully (pwsh {status}). Check the server log for details."}
         payload = result.get("result")
         if not isinstance(payload, dict):
             return {"success": False, "error": "Discovery returned an invalid result."}

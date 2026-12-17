@@ -93,12 +93,11 @@ function Get-VcfSddcNsxComputeManagerStatus {
         Reads NSX compute-manager registration and connection health.
         .DESCRIPTION
         Queries the primary NSX Manager's compute managers and their statuses. Returns an
-        empty array when NSX cannot be queried, has no compute managers, or any status is
-        unavailable, so callers never act on partial evidence.
+        empty array when NSX has no compute managers. Query errors propagate to the caller.
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object.
         .OUTPUTS
-        [PSCustomObject[]] One record per compute manager with NsxFqdn, Server, Label, and Up.
+        [PSCustomObject[]] One record per compute manager with its reported registration and connection state.
         .EXAMPLE
         Get-VcfSddcNsxComputeManagerStatus -Context $context
         .NOTES
@@ -112,49 +111,23 @@ function Get-VcfSddcNsxComputeManagerStatus {
     )
 
     $statuses = [System.Collections.Generic.List[Object]]::new()
-    try {
-        $nsxFqdn = Get-VcfUpgradePrecheckPrimaryNsxManagerFqdn -Context $Context
-        $computeManagers = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $nsxFqdn -Path '/api/v1/fabric/compute-managers')
-        foreach ($computeManager in $computeManagers) {
-            $id = [Uri]::EscapeDataString([String]$computeManager.id)
-            $status = Invoke-VcfUpgradePrecheckNsxManagerApi -Context $Context -Fqdn $nsxFqdn -Path "/api/v1/fabric/compute-managers/$id/status"
-            $server = [String]$computeManager.server
-            $statuses.Add([PSCustomObject]@{
-                NsxFqdn = $nsxFqdn
-                Server = $server
-                Label = ($server -split '\.')[0].ToLowerInvariant()
-                Up = (([String]$status.registration_status).Trim() -ieq 'registered' -and ([String]$status.connection_status).Trim() -ieq 'up')
-            })
-        }
-    } catch {
-        return @()
+    $nsxFqdn = Get-VcfUpgradePrecheckPrimaryNsxManagerFqdn -Context $Context
+    $computeManagers = @(Get-VcfUpgradePrecheckNsxManagerPagedResult -Context $Context -Server $nsxFqdn -Path '/api/v1/fabric/compute-managers')
+    foreach ($computeManager in $computeManagers) {
+        $id = [Uri]::EscapeDataString([String]$computeManager.id)
+        $status = Invoke-VcfUpgradePrecheckNsxManagerApi -Context $Context -Fqdn $nsxFqdn -Path "/api/v1/fabric/compute-managers/$id/status"
+        $server = [String]$computeManager.server
+        $registration = ([String]$status.registration_status).Trim().ToLowerInvariant()
+        $connection = ([String]$status.connection_status).Trim().ToLowerInvariant()
+        $statuses.Add([PSCustomObject]@{
+            NsxFqdn = $nsxFqdn
+            Server = $server
+            Label = ($server -split '\.')[0].ToLowerInvariant()
+            Registration = $registration
+            Connection = $connection
+        })
     }
     return $statuses.ToArray()
-}
-function Get-VcfSddcNsxComputeManagerNote {
-
-    <#
-        .SYNOPSIS
-        Summarizes NSX compute-manager health as supporting context for unverified accounts.
-        .PARAMETER Statuses
-        Records returned by Get-VcfSddcNsxComputeManagerStatus.
-        .OUTPUTS
-        [String] A sentence for the check detail, or an empty string.
-        .EXAMPLE
-        Get-VcfSddcNsxComputeManagerNote -Statuses $statuses
-        .NOTES
-        The summary is not attributed to individual accounts.
-    #>
-
-    [CmdletBinding()]
-    [OutputType([String])]
-    Param (
-        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$Statuses
-    )
-
-    if ($Statuses.Count -eq 0) { return '' }
-    $healthy = @($Statuses | Where-Object { $_.Up }).Count
-    return " NSX Manager $($Statuses[0].NsxFqdn) reports $healthy of $($Statuses.Count) compute manager(s) registered and up."
 }
 function Set-VcfSddcUncachedAccountEvidence {
 
@@ -163,8 +136,7 @@ function Set-VcfSddcUncachedAccountEvidence {
         Replaces the status of uncached service accounts with NSX compute-manager evidence.
         .DESCRIPTION
         An account whose user name ends with the first label of a compute manager's vCenter
-        FQDN is reported with that compute manager's status. Other accounts are reported as
-        having no connectivity record.
+        FQDN is annotated only when the label matches exactly one compute manager.
         .PARAMETER Rows
         Result rows for accounts absent from the SDDC Manager connectivity cache.
         .PARAMETER Statuses
@@ -184,14 +156,15 @@ function Set-VcfSddcUncachedAccountEvidence {
 
     foreach ($row in $Rows) {
         $name = ([String]$row.Username -split '@')[0].ToLowerInvariant()
-        $match = @($Statuses | Where-Object { $_.Label -and $name.EndsWith("-$($_.Label)") }) | Select-Object -First 1
-        if ($null -eq $match) {
-            $row.ConnectivityStatus = 'No connectivity record'
-            continue
+        $matchesByLabel = @($Statuses | Where-Object { $_.Label -and $name.EndsWith("-$($_.Label)", [StringComparison]::OrdinalIgnoreCase) })
+        if ($matchesByLabel.Count -gt 1) {
+            $row.Detail = "$($row.Detail) Multiple NSX compute managers match this account name."
         }
-        $state = if ($match.Up) { 'up' } else { 'down' }
-        $row.ConnectivityStatus = "NSX compute manager $state"
-        $row.Detail = "SDDC Manager has no connectivity record for this account. NSX Manager $($match.NsxFqdn) reports compute manager $($match.Server) registered and $state; inferred from the account name, not a direct credential test."
+        if ($matchesByLabel.Count -ne 1) { continue }
+        $match = $matchesByLabel[0]
+        $registration = if ($match.Registration) { $match.Registration } else { 'unknown' }
+        $connection = if ($match.Connection) { $match.Connection } else { 'unknown' }
+        $row.Detail = "NSX Manager $($match.NsxFqdn) reports compute manager $($match.Server) with registration state '$registration' and connection state '$connection'. The account name suggests this match."
     }
 }
 function Get-VcfSddcServiceAccountRow {
@@ -236,7 +209,7 @@ function Get-VcfSddcServiceAccountRow {
         $detail = 'Multiple cached connectivity records have the same credential ID.'
         $action = $verifyAction
     } elseif (-not $ConnectivityById.ContainsKey($id)) {
-        $detail = 'SDDC Manager manages this credential but returned no connectivity record for it, so connectivity is unverified.'
+        $detail = 'SDDC Manager has no connectivity record for this account.'
     } elseif ([String]::IsNullOrWhiteSpace($connectivity)) {
         $detail = 'The cached credential record has no connectivity status.'
         $action = $verifyAction
@@ -281,7 +254,7 @@ function Test-VcfSddcDisconnectedServiceAccount {
         Test-VcfSddcDisconnectedServiceAccount -Context $context
         .NOTES
         Missing connectivity evidence cannot establish that an account is connected.
-        Warning results append NSX compute-manager health when it is available.
+        Warning rows can include NSX compute-manager evidence inferred from the account name.
     #>
 
     [CmdletBinding()]
@@ -322,8 +295,8 @@ function Test-VcfSddcDisconnectedServiceAccount {
             $row = Get-VcfSddcServiceAccountRow -Account $_ -ConnectivityById $connectivityById -DuplicateIds $duplicateIds
             $id = [String]$_.Id
             if (-not [String]::IsNullOrWhiteSpace($id) -and -not $connectivityById.ContainsKey($id)) {
-                $row.ConnectivityStatus = 'No connectivity record'
-                $row.Action = 'Confirm the stored credential signs in to the component by following KB 327195. Do not reset it only because the record is absent.'
+                $row.ConnectivityStatus = 'Account sign-in unverified'
+                $row.Action = 'Test sign-in on the component that uses this account. Retrieve the stored credential using KB 327195.'
                 $missingCacheRows.Add($row)
             }
             Write-LogMessage -Type DEBUG -Message "Service account '$($row.Username)' ($($row.CredentialType)) id '$id': connectivity '$($row.ConnectivityStatus)'."
@@ -357,12 +330,19 @@ function Test-VcfSddcDisconnectedServiceAccount {
     }
 
     if ($missingCacheRows.Count -gt 0) {
-        $nsxStatuses = @(Get-VcfSddcNsxComputeManagerStatus -Context $Context)
-        Set-VcfSddcUncachedAccountEvidence -Rows $missingCacheRows.ToArray() -Statuses $nsxStatuses
-        $nsxNote = Get-VcfSddcNsxComputeManagerNote -Statuses $nsxStatuses
+        try {
+            $nsxStatuses = @(Get-VcfSddcNsxComputeManagerStatus -Context $Context)
+            Set-VcfSddcUncachedAccountEvidence -Rows $missingCacheRows.ToArray() -Statuses $nsxStatuses
+        } catch {
+            Write-LogMessage -Type DEBUG -Message "Could not read NSX compute-manager evidence: $($_.Exception.Message)"
+        }
+        $detail = "SDDC Manager has no connectivity record for $($missingCacheRows.Count) service accounts. Their ability to sign in remains unverified."
+        if ($missingCacheRows.Count -eq 1) {
+            $detail = 'SDDC Manager has no connectivity record for 1 service account. Its ability to sign in remains unverified.'
+        }
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Warning -Blocking `
-            -TargetComponent $Context.SddcManagerFqdn -Detail "No cached connectivity evidence for $($missingCacheRows.Count) service account(s); connectivity is unverified.$nsxNote" `
-            -Remediation 'Confirm each account signs in to the component that consumes it. SDDC Manager manages these accounts but holds no connectivity record for them. Do not reset credentials only because a record is absent. To retrieve a stored credential for testing, see [KB 327195](https://knowledge.broadcom.com/external/article?articleId=327195).' `
+            -TargetComponent $Context.SddcManagerFqdn -Detail $detail `
+            -Remediation 'To confirm access, test each account on the component that uses it. Retrieve the stored credentials using [KB 327195](https://knowledge.broadcom.com/external/article?articleId=327195). Verify the cause of any sign-in failure before resetting a credential.' `
             -Rows $rows -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName -Component 'SDDC Manager'
     }
 

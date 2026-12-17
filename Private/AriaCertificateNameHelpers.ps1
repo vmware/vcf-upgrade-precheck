@@ -308,10 +308,12 @@ function Merge-VcfUpgradePrecheckAriaCertificateNameResult {
         $nameDetail = "Certificate name validation failed. $($problems -join '. ')."
         if ($NameResult.Missing.Count -gt 0) {
             $url = Get-VcfUpgradePrecheckAriaCertificateNameGuideUrl -Component $Component
-            $nameKinds = 'FQDN'
-            if ($Component -eq 'Aria Operations for Networks') { $nameKinds = 'FQDN and IP' }
-            $hostsWithMissingNames = ($NameResult.Missing.Host | Select-Object -Unique) -join ', '
-            $actions.Add("For $hostsWithMissingNames, install a certificate with every configured $nameKinds in the CN and SAN fields before the upgrade. See [Certificate names for $Component]($url).")
+            if ($Component -eq 'Aria Operations for Networks') {
+                $actions.Add("Before upgrading, install a replacement HTTPS certificate on each affected platform appliance in Results. Include the configured hostnames and IP addresses as SANs. See [Platform certificate requirements]($url).")
+            } else {
+                $hostsWithMissingNames = ($NameResult.Missing.Host | Select-Object -Unique) -join ', '
+                $actions.Add("For $hostsWithMissingNames, install a certificate with every configured FQDN in the CN and SAN fields before the upgrade. See [Certificate names for $Component]($url).")
+            }
             if ($NameResult.Unreadable.Count -gt 0) {
                 $unreadableHosts = ($NameResult.Unreadable.Host | Select-Object -Unique) -join ', '
                 $actions.Add("Verify HTTPS reachability and inspect the certificates served by $unreadableHosts. Rerun the check when the certificates can be read.")
@@ -503,9 +505,8 @@ function ConvertTo-VcfUpgradePrecheckAriaNodeCertificateReportRow {
         .SYNOPSIS
         Builds one certificate report row per node with a leading EntityName column.
         .DESCRIPTION
-        Pairs each expiry row with the name validation row of the same node, matching a VM name to a probed host by exact
-        name or by the host's first DNS label. Paired rows take the probed host as EntityName, the certificate identity from
-        the name row, and an OverallStatus that is Pass only when both statuses pass. Unpaired rows keep their own node name.
+        Pairs each expiry row with a unique exact name or short DNS label. Exact name matches take precedence.
+        Ambiguous expiry rows keep their own names and report unverified name evidence.
         .PARAMETER ExpiryRow
         Rows with NodeName, ExpiryDate, DaysRemaining, and ExpiryStatus.
         .PARAMETER NameRow
@@ -533,23 +534,40 @@ function ConvertTo-VcfUpgradePrecheckAriaNodeCertificateReportRow {
 
     $remainingNames = [System.Collections.Generic.List[PSObject]]::new()
     foreach ($entry in @($NameRow)) { if ($entry) { $remainingNames.Add($entry) } }
+    $expiryByName = (@($ExpiryRow) | Group-Object -Property { ([String]$_.NodeName).Trim().TrimEnd('.') } -AsHashTable -AsString) ?? @{}
+    $namesByName = ($remainingNames | Group-Object -Property { ([String]$_.NodeName).Trim().TrimEnd('.') } -AsHashTable -AsString) ?? @{}
+    $namesByLabel = ($remainingNames | Group-Object -Property { ([String]$_.NodeName).Trim().Split('.')[0] } -AsHashTable -AsString) ?? @{}
     $reportRows = [System.Collections.Generic.List[PSCustomObject]]::new()
     foreach ($row in @($ExpiryRow)) {
-        $nodeKey = ([String]$row.NodeName).Trim().ToLowerInvariant()
-        $match = $remainingNames | Where-Object { $hostKey = ([String]$_.NodeName).Trim().ToLowerInvariant(); $hostKey -eq $nodeKey -or $hostKey.Split('.')[0] -eq $nodeKey } | Select-Object -First 1
+        $nodeKey = ([String]$row.NodeName).Trim().TrimEnd('.')
+        $candidates = @($namesByName[$nodeKey] | Where-Object { $_ })
+        $ambiguous = $false
+        if ($nodeKey -and $candidates.Count -eq 0 -and $nodeKey -notlike '*.*') {
+            $candidates = @($namesByLabel[$nodeKey] | Where-Object { $_ })
+            if ($candidates.Count -eq 1 -and $expiryByName.ContainsKey(([String]$candidates[0].NodeName).Trim().TrimEnd('.'))) {
+                $candidates = @()
+                $ambiguous = $true
+            }
+        }
+        $match = $null
+        if ($nodeKey -and $candidates.Count -gt 0) {
+            if ($candidates.Count -eq 1 -and $expiryByName[$nodeKey].Count -eq 1) { $match = $candidates[0] }
+            else { $ambiguous = $true }
+        }
         $nodeName = $row.NodeName
         $issuedTo = $row.IssuedTo
         $namesStatus = 'Not applicable'
-        $entity = Get-VcfUpgradePrecheckAriaCertificateEntityLabel -HostName $nodeName -VipHost $VipHost
         if ($match) {
-                        [void]$remainingNames.Remove($match)
+            [void]$remainingNames.Remove($match)
             $nodeName = $match.NodeName
             $issuedTo = $match.IssuedTo
             $namesStatus = $match.ContainsNamesStatus
         }
+        $entity = Get-VcfUpgradePrecheckAriaCertificateEntityLabel -HostName $nodeName -VipHost $VipHost
+        if ($ambiguous) { $namesStatus = 'Unverified' }
         $overall = 'Pass'
         if (@($row.ExpiryStatus, $namesStatus) -contains 'Fail') { $overall = 'Fail' }
-        elseif (@($row.ExpiryStatus, $namesStatus) -contains 'Warning') { $overall = 'Warning' }
+        elseif ($ambiguous -or @($row.ExpiryStatus, $namesStatus) -contains 'Warning') { $overall = 'Warning' }
         $reportRow = [Ordered]@{ EntityName = $nodeName; EntityType = $entity; ExpiryDate = $row.ExpiryDate; DaysRemaining = $row.DaysRemaining; IssuedTo = $issuedTo; ExpiryStatus = $row.ExpiryStatus; ContainsNamesStatus = $namesStatus; OverallStatus = $overall }
         $reportRows.Add((Set-VcfUpgradePrecheckAriaCertificateReportRowLayout -Row $reportRow -VipHost $VipHost -EntityTypeFirst:$EntityTypeFirst))
     }

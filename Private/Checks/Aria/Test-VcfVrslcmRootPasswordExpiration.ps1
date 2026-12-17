@@ -132,6 +132,7 @@ function Get-VcfUpgradePrecheckChagePasswordVerdict {
         Helper for Resolve-VcfUpgradePrecheckChageResult. An expired password or a required immediate
         password change fails. A finite expiry within the warning window warns. A password that never
         expires, including the -1 and 99999 maximum-age settings, passes when chage reports no expiry.
+        Duplicate fields fail verification. Missing or malformed expiry evidence warns.
 
         .PARAMETER Fields
         Parsed chage fields from ConvertFrom-VcfUpgradePrecheckChageOutput.
@@ -164,11 +165,23 @@ function Get-VcfUpgradePrecheckChagePasswordVerdict {
     )
 
     $passwordSubject = if ($Username -eq 'root') { 'Root password' } else { "Password of account `"$Username`"" }
-    $maxDaysField = $Fields | Where-Object -FilterScript { $_.Name -eq 'Maximum number of days between password change' } | Select-Object -First 1
-    $expiresField = $Fields | Where-Object -FilterScript { $_.Name -eq 'Password expires' } | Select-Object -First 1
+    $maxDaysFields = @($Fields | Where-Object Name -eq 'Maximum number of days between password change')
+    $expiresFields = @($Fields | Where-Object Name -eq 'Password expires')
+    if ($maxDaysFields.Count -gt 1 -or $expiresFields.Count -gt 1) {
+        return [PSCustomObject]@{
+            Status = 'Fail'
+            Detail = "$passwordSubject for $Product on `"$Label`" could not be verified because chage reported duplicate password expiration fields."
+            ExpirationDate = 'Unknown'
+            DaysRemaining = 'N/A'
+        }
+    }
+    $maxDaysField = $maxDaysFields[0]
+    $expiresField = $expiresFields[0]
     $maxDays = 0
-    $expirationDate = 'Never'
+    $expirationDate = 'Unknown'
     $daysRemainingDisplay = 'N/A'
+    $hasValidMaxDays = $maxDaysField -and [Int32]::TryParse($maxDaysField.Value, [Ref]$maxDays) -and $maxDays -ge -1
+    $neverByPolicy = $hasValidMaxDays -and $maxDays -in -1, 99999
     $expiresDate = if ($expiresField -and $expiresField.Value -ne 'never') { ConvertTo-VcfUpgradePrecheckParsedExpiryDate -Value $expiresField.Value } else { $null }
     if ($expiresField -and $expiresField.Value -eq 'password must be changed') {
         $status = 'Fail'
@@ -189,7 +202,7 @@ function Get-VcfUpgradePrecheckChagePasswordVerdict {
             $status = 'Pass'
             $detail = "$passwordSubject for $Product on `"$Label`" expires on $($expiresField.Value) ($daysRemaining day(s) remaining) - more than $WarningThresholdDays day(s) away."
         }
-    } elseif ($maxDaysField -and [Int32]::TryParse($maxDaysField.Value, [ref]$maxDays) -and $maxDays -ne -1 -and $maxDays -lt 99999) {
+    } elseif ($hasValidMaxDays -and $maxDays -ge 0 -and $maxDays -lt 99999) {
         $expirationDate = "$maxDays day(s) after last change"
         $daysRemainingDisplay = $maxDays
         if ($maxDays -lt $WarningThresholdDays) {
@@ -199,13 +212,18 @@ function Get-VcfUpgradePrecheckChagePasswordVerdict {
             $status = 'Pass'
             $detail = "$passwordSubject for $Product on `"$Label`" is set to expire after $maxDays day(s) - more than $WarningThresholdDays day(s) away."
         }
-    } elseif ($expiresField -and $expiresField.Value -ne 'never') {
+    } elseif (-not [String]::IsNullOrWhiteSpace($expiresField.Value) -and $expiresField.Value -ne 'never') {
         $status = 'Warning'
         $expirationDate = $expiresField.Value
         $detail = "$passwordSubject for $Product on `"$Label`" expires on $($expiresField.Value)."
-    } else {
+    } elseif (($expiresField.Value -eq 'never' -and -not $maxDaysField) -or
+        ($neverByPolicy -and ($expiresField.Value -eq 'never' -or -not $expiresField))) {
         $status = 'Pass'
+        $expirationDate = 'Never'
         $detail = "$passwordSubject for $Product on `"$Label`" does not expire."
+    } else {
+        $status = 'Warning'
+        $detail = "$passwordSubject expiration for $Product on `"$Label`" could not be verified from the reported chage fields."
     }
 
     return [PSCustomObject]@{

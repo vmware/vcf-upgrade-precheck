@@ -151,7 +151,7 @@ function Test-VcfSddcManifestTargetRelease {
         .SYNOPSIS
         Checks that the active manifest lists the selected SDDC Manager target release.
         .DESCRIPTION
-        Passes when a manifest release carries an SDDC Manager build whose first three version segments match the selected VCF target release. Warns when a readable manifest lacks the selected target. Unreadable manifests and unresolvable targets report Fail. Reports the manifest publication date and age as background columns that never change the status. Uses one read-only request bound to the current SDDC Manager.
+        Lists all manifest builds whose first three SDDC Manager version segments match the selected VCF target release. Warns when a readable manifest lacks the selected target. Unreadable manifests and unresolvable targets report Fail. Reports the manifest publication date and age as background columns that never change the status. Uses one read-only request bound to the current SDDC Manager.
         .PARAMETER Context
         Current manager identity and SDK connection.
         .PARAMETER DisplayName
@@ -184,18 +184,28 @@ function Test-VcfSddcManifestTargetRelease {
         $manifests = @(Get-VcfUpgradePrecheckSddcManifest -Connection $Context.SddcManagerConnection)
         if ($manifests.Count -ne 1) { throw [System.InvalidOperationException]::new('Expected exactly one active manifest.') }
         $published = @(Get-VcfUpgradePrecheckManifestSddcManagerRelease -Manifest $manifests[0])
-        $match = $published | Where-Object { $_.Family -ceq $family } | Select-Object -Last 1
+        $matchingBuilds = @($published | Where-Object { $_.Family -ceq $family } |
+            Sort-Object -Property SddcManagerVersion, VcfRelease -Unique)
         $age = Get-VcfUpgradePrecheckManifestAge -Manifest $manifests[0] -Now (Get-Date)
-        $row = [PSCustomObject]@{
-            Component = 'SDDC Manager'; TargetRelease = $family; ManifestVcfRelease = [String]$match.VcfRelease
-            ManifestSddcManagerVersion = [String]$match.SddcManagerVersion; ManifestSequence = [String]$manifests[0].SequenceNumber
-            ManifestPublishedUtc = $age.PublishedUtc; ManifestAgeDays = $age.AgeDays
-            Status = $(if ($match) { 'Pass' } else { 'Warning' })
+        $status = if ($matchingBuilds.Count) { 'Pass' } else { 'Warning' }
+        $rowBuilds = $matchingBuilds
+        if ($rowBuilds.Count -eq 0) { $rowBuilds = @($null) }
+        $sequence = [String]$manifests[0].SequenceNumber
+        $rows = foreach ($build in $rowBuilds) {
+            [PSCustomObject]@{
+                Component = 'SDDC Manager'; TargetRelease = $family; ManifestVcfRelease = [String]$build.VcfRelease
+                ManifestSddcManagerVersion = [String]$build.SddcManagerVersion; ManifestSequence = $sequence
+                ManifestPublishedUtc = $age.PublishedUtc; ManifestAgeDays = $age.AgeDays; Status = $status
+            }
         }
-        $detail = "The active manifest lists SDDC Manager release $($match.SddcManagerVersion) for target $family."
+        $detail = if ($matchingBuilds.Count -eq 1) {
+            "The active manifest lists SDDC Manager release $($matchingBuilds[0].SddcManagerVersion) for target $family."
+        } else {
+            "The active manifest lists $($matchingBuilds.Count) release records for target $family. The table shows their SDDC Manager and VCF versions."
+        }
         if ($age.PublishedUtc) { $detail += " The manifest was published $($age.PublishedUtc) ($($age.AgeDays) days ago)." }
-        if (-not $match) { $detail = "The active manifest does not list an SDDC Manager release for target $family. Refresh the manifest and rerun." }
-        return New-VcfUpgradePrecheckResult @arguments -Status $row.Status -Rows @($row) -Detail $detail -Destination $family -CompletedAt (Get-Date)
+        if ($matchingBuilds.Count -eq 0) { $detail = "The active manifest does not list an SDDC Manager release for target $family. Refresh the manifest and rerun." }
+        return New-VcfUpgradePrecheckResult @arguments -Status $status -Rows @($rows) -Detail $detail -Destination $family -CompletedAt (Get-Date)
     } catch {
         return New-VcfUpgradePrecheckResult @arguments -Status Fail -Exception 'Could not read one active manifest from this SDDC Manager. Verify its API connection, permissions, and manifest availability.' -CompletedAt (Get-Date)
     }
@@ -271,7 +281,8 @@ function Test-VcfSddcStaleManagementDomainTarget {
             $detail = "The saved target $targetText matches or exceeds the installed VCF release $sourceText."
             if ($targetVersion -lt $sourceVersion) {
                 $status = 'Fail'
-                $detail = "The saved target $targetText is older than the installed release $sourceText. A stale target can disable management domain upgrades and plan actions."
+                $result.BlockedUpgradeSteps = @('vCenter', 'NSX')
+                $detail = "The saved target $targetText is older than the installed release $sourceText. A stale target can disable plan actions and prevent management domain vCenter and NSX upgrades from starting."
             }
         } elseif ($targetText -or $target.TargetSddcManagerVersion -or $target.Patches -or $target.IsCustomizedBom -ne $false) {
             throw [IO.InvalidDataException]::new('SDDC Manager did not return a comparable target version or an empty target record.')

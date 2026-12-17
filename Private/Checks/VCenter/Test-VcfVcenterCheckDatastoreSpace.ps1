@@ -315,7 +315,11 @@ function Test-VcfVcenterCheckDatastoreSpace {
         $datastores = @(Get-VcfUpgradePrecheckDatastoreCapacityInventory -Server $VCenterFqdn -Coverage $coverage)
 
         if ($datastores.Count -eq 0 -and -not $coverage.PageError) {
-            return [PSCustomObject]@{ Status = 'Error'; Detail = "Datastore capacity could not be verified: vCenter '$VCenterFqdn' returned no visible datastores. Verify the scan account's datastore inventory permissions and vCenter session, then rerun this check. No free-space or accessibility verdict was established."; Rows = @() }
+            return [PSCustomObject]@{
+                Status = 'Warning'; Rows = @()
+                Detail = "Datastore capacity could not be verified: vCenter '$VCenterFqdn' returned no visible datastores. Verify the scan account's datastore inventory permissions and vCenter session, then rerun this check. No free-space or accessibility verdict was established."
+                Remediation = 'Verify the scan account can list datastores in the owning vCenter, then rerun the check.'
+            }
         }
 
         $groups = @($datastores | Group-Object -CaseSensitive -Property { if ($_.Id) { $_.Id } else { $_.Name } })

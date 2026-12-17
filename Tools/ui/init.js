@@ -41,6 +41,7 @@
     VcfUpgradePrecheckUI.setInlineSvg(document.getElementById("license-warning-threshold-days-info-icon"), VcfUpgradePrecheckUI._INFO_ICON);
     VcfUpgradePrecheckUI.setInlineSvg(document.getElementById("memory-warning-threshold-percent-info-icon"), VcfUpgradePrecheckUI._INFO_ICON);
     VcfUpgradePrecheckUI.setInlineSvg(document.getElementById("memory-critical-threshold-percent-info-icon"), VcfUpgradePrecheckUI._INFO_ICON);
+    VcfUpgradePrecheckUI.setInlineSvg(document.getElementById("vmfs-minimum-version-info-icon"), VcfUpgradePrecheckUI._INFO_ICON);
     VcfUpgradePrecheckUI.setInlineSvg(document.getElementById("powercli-tls-status-info-icon"), VcfUpgradePrecheckUI._INFO_ICON);
     VcfUpgradePrecheckUI.setInlineSvg(document.getElementById("env-form-root-checks-info-icon"), VcfUpgradePrecheckUI._INFO_ICON);
     VcfUpgradePrecheckUI.setInlineSvg(document.getElementById("skip-all-checks-info-icon"), VcfUpgradePrecheckUI._INFO_ICON);

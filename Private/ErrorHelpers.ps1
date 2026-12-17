@@ -125,6 +125,8 @@ function Invoke-VcfUpgradePrecheckHttpRequestWithRetry {
         Allows gateway errors to be retried when the operation is safe to replay.
         .PARAMETER Request
         Sends exactly one request and throws on failure. The caller controls its timeout and TLS policy.
+        .PARAMETER RetryTlsHandshake
+        Allows one retry when establishing TLS fails before HTTP and the exception has no certificate validation evidence.
         .EXAMPLE
         Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation 'Fleet system details' -ReadOnly -Request {
             Invoke-RestMethod -Uri $uri -Method Get -ErrorAction Stop
@@ -140,7 +142,8 @@ function Invoke-VcfUpgradePrecheckHttpRequestWithRetry {
     Param (
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Operation,
         [Parameter()] [Switch]$ReadOnly,
-        [Parameter(Mandatory = $true)] [ScriptBlock]$Request
+        [Parameter(Mandatory = $true)] [ScriptBlock]$Request,
+        [Parameter()] [Switch]$RetryTlsHandshake
     )
 
     $httpMaxRetryDelaySeconds = 5
@@ -154,10 +157,18 @@ function Invoke-VcfUpgradePrecheckHttpRequestWithRetry {
         } catch {
             $httpElapsedMs = $httpAttemptTimer.ElapsedMilliseconds
             $httpStatusCode = (Get-VcfExceptionDetail -ErrorRecord $_).HttpStatusCode
-            $httpCanRetry = $httpStatusCode -in $httpRetryableStatuses
+            $tlsFailureKind = $null
+            if ($RetryTlsHandshake -and $null -eq $httpStatusCode -and
+                $_.Exception -is [Net.Http.HttpRequestException] -and
+                $_.Exception.HttpRequestError -eq [Net.Http.HttpRequestError]::SecureConnectionError) {
+                $tlsFailureKind = Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_
+            }
+            $retryHandshake = $tlsFailureKind -in @('ConnectionDropped', 'TlsHandshakeFailed')
+            $httpCanRetry = $httpStatusCode -in $httpRetryableStatuses -or $retryHandshake
             if ($httpCanRetry -or $httpAttempt -eq 2) {
                 $httpFailure = 'without an HTTP status'
                 if ($null -ne $httpStatusCode) { $httpFailure = "with HTTP $httpStatusCode" }
+                elseif ($retryHandshake) { $httpFailure = "during TLS negotiation ($tlsFailureKind)" }
                 Write-LogMessage -Type DEBUG -FileOnly -Message "$Operation failed on attempt $httpAttempt after ${httpElapsedMs}ms $httpFailure."
             }
             if (-not $httpCanRetry -or $httpAttempt -eq 2) { throw }

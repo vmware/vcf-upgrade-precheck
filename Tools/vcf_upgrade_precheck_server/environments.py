@@ -34,9 +34,11 @@ import re
 import sys
 import uuid
 import threading
-from collections import Counter, OrderedDict, defaultdict
+from collections import OrderedDict, defaultdict
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from http import HTTPStatus
 from itertools import chain, count
 from pathlib import Path
 
@@ -132,7 +134,14 @@ def _load_environments_locked(base_directory: Path) -> list:
             {_ENVIRONMENT_FIELD_NAMES.get(key.casefold(), key): value for key, value in environment.items()}
             for environment in environments
         ]
+        seen_ids = set()
         for environment in environments:
+            identifier = environment.get("id")
+            if isinstance(identifier, str) and identifier:
+                normalized_id = identifier.casefold()
+                if normalized_id in seen_ids:
+                    raise ValueError(f"Multiple saved environments use ID '{identifier}'.")
+                seen_ids.add(normalized_id)
             _restore_discovered_networks_endpoints(environment)
         return environments
 
@@ -190,6 +199,65 @@ def _discovered_domains_path(base_directory: Path) -> Path:
     return _config_dir(base_directory) / "discovered-domains.json"
 
 
+def environment_notes_response(base_directory: Path, environment_id: str, *, body=None, write=False):
+    with environments_transaction(base_directory):
+        environment = next((env for env in _load_environments_locked(base_directory) if env["id"] == environment_id), None)
+        if environment is None:
+            return HTTPStatus.NOT_FOUND, {"error": "This environment no longer exists."}
+        path = _config_dir(base_directory) / "environment-notes" / f"{environment_id}.json"
+        try:
+            notes = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            notes = []
+        if not isinstance(notes, list):
+            raise ValueError("The environment notes file has an invalid format.")
+        if not write:
+            return HTTPStatus.OK, {"notes": notes}
+        error = _apply_environment_note_change(notes, body)
+        if error is not None:
+            return error
+        _write_config_json_atomically(base_directory, path, notes)
+        return HTTPStatus.OK, {"notes": notes}
+
+
+def _apply_environment_note_change(notes: list, body):
+    if not isinstance(body, dict) or body.get("action") not in ("add", "edit", "delete"):
+        return HTTPStatus.BAD_REQUEST, {"error": "Choose an action for this note."}
+    action = body["action"]
+    if action != "add":
+        existing = next((note for note in notes if note["id"] == body.get("id")), None)
+        if not existing or existing["updatedAt"] != body.get("updatedAt"):
+            return HTTPStatus.CONFLICT, {"error": "This note changed. Reopen Notes to see the latest version."}
+        if action == "delete":
+            notes.remove(existing)
+            return None
+
+    content = body.get("text")
+    if not isinstance(content, str) or not content.strip() or len(content) > 4000 or "\0" in content:
+        return HTTPStatus.BAD_REQUEST, {"error": "Enter a note between 1 and 4,000 characters."}
+    now = datetime.now(timezone.utc).isoformat()
+    if action == "edit":
+        existing.update(text=content.strip(), updatedAt=now)
+        return None
+
+    link = {}
+    for key in ("checkId", "checkName", "checkScope", "finding"):
+        value = body.get(key, "")
+        if not isinstance(value, str) or len(value) > 500 or "\0" in value:
+            return HTTPStatus.BAD_REQUEST, {"error": "The check reference is invalid."}
+        if value.strip():
+            link[key] = value.strip()
+    run_id = body.get("runId", "")
+    if not isinstance(run_id, str) or (run_id and not re.fullmatch(r"[0-9A-Za-z_-]{1,64}", run_id)):
+        return HTTPStatus.BAD_REQUEST, {"error": "The source scan is invalid."}
+    if run_id:
+        link["runId"] = run_id
+    if len(notes) >= 200:
+        return HTTPStatus.BAD_REQUEST, {"error": "This notebook has 200 notes. Delete a note before adding another."}
+    notes.insert(0, {"id": uuid.uuid4().hex, "text": content.strip(), "createdAt": now, "updatedAt": now, **link})
+    return None
+
+
 def _vcf9_manager_names(environment: dict) -> dict:
     """Lower-cased SDDC Manager FQDN -> display name for a VCF 9 environment's saved managers."""
     entries = ((environment.get("endpoints") or {}).get("sddc_manager")) or []
@@ -235,7 +303,8 @@ def _next_discovery_sequence() -> int:
 
 
 def _store_discovered_domains(
-    base_directory: Path, environment: dict, domains: list, discovery_sequence: int | None = None
+    base_directory: Path, environment: dict, domains: list, discovery_sequence: int | None = None,
+    *, publish: bool = True,
 ) -> bool:
     """Publish discovery for the current environment unless a newer request already published."""
     if discovery_sequence is None:
@@ -258,6 +327,8 @@ def _store_discovered_domains(
             and previous["discoverySequence"] > discovery_sequence
         ):
             return False
+        if not publish:
+            return True
         cache[environment["id"]] = {
             "sddcManagerFqdn": target,
             "discoveredAt": datetime.now(timezone.utc).isoformat(),
@@ -490,14 +561,14 @@ def _skipped_host_check_ids(report: dict) -> list[str]:
     results = report.get("results")
     if not isinstance(results, list):
         return []
-    return list(dict.fromkeys(
-        result["CheckId"] for result in results
-        if isinstance(result, dict) and isinstance(result.get("CheckId"), str) and _has_skipped_host_evidence(result)
-    ))
+    return _current_check_ids([
+        check_id for result in results
+        if (check_id := result_check_id(result)) is not None and _has_skipped_host_evidence(result)
+    ])
 
 
-def _issue_check_ids(report: dict, candidate_ids: list[str], include_skipped_hosts: bool = False) -> list[str]:
-    """Select issue checks and, optionally, checks that skipped unavailable hosts."""
+def _rerun_eligible_check_ids(report: dict, include_skipped_hosts: bool = False) -> list[str]:
+    """Identify issue checks and, optionally, checks that skipped unavailable hosts."""
     if not isinstance(report, dict) or not isinstance(report.get("results"), list):
         raise ValueError("No usable previous findings report. Run a normal scan first.")
     retry_ids = set()
@@ -511,7 +582,11 @@ def _issue_check_ids(report: dict, candidate_ids: list[str], include_skipped_hos
             raise ValueError("The previous findings report contains an invalid check ID or status.")
         if status in retry_statuses or (include_skipped_hosts and _has_skipped_host_evidence(result)):
             retry_ids.add(check_id)
-    current_retry_ids = set(_current_check_ids(list(retry_ids)))
+    return _current_check_ids(sorted(retry_ids))
+
+
+def _issue_check_ids(report: dict, candidate_ids: list[str], include_skipped_hosts: bool = False) -> list[str]:
+    current_retry_ids = set(_rerun_eligible_check_ids(report, include_skipped_hosts))
     return [check_id for check_id in _current_check_ids(candidate_ids) if check_id in current_retry_ids]
 
 
@@ -522,23 +597,32 @@ def _delta_result_key(result: dict) -> tuple:
     return tuple(str(result.get(field) or "") for field in ("CheckId", "Domain", "TargetComponent", "InstanceName", "Component"))
 
 
+@dataclass(slots=True)
+class _DeltaScopeCounts:
+    valid: int = 0
+    invalid: int = 0
+    issues: int = 0
+    blocking: int = 0
+    passes: int = 0
+
+
 def _delta_counts_by_scope(report: dict) -> dict:
     results = report.get("results") if isinstance(report, dict) else None
-    counts_by_scope = defaultdict(Counter)
+    counts_by_scope = defaultdict(_DeltaScopeCounts)
     for result in results if isinstance(results, list) else ():
         if result_check_id(result) is None:
             continue
         counts = counts_by_scope[_delta_result_key(result)]
         verdict = result_verdict(result)
         if verdict is None:
-            counts["invalid"] += 1
+            counts.invalid += 1
             continue
-        counts["valid"] += 1
+        counts.valid += 1
         if verdict in _DELTA_ISSUE_STATUSES:
-            counts["issues"] += 1
-            counts["blocking"] += int(is_blocking_failure(result))
+            counts.issues += 1
+            counts.blocking += verdict == "fail" and is_blocking_failure(result)
         elif verdict == "pass":
-            counts["passes"] += 1
+            counts.passes += 1
     return counts_by_scope
 
 
@@ -592,21 +676,21 @@ def _compute_run_delta(current: dict, previous: dict) -> dict:
     """
     current_results = _delta_counts_by_scope(current)
     previous_results = _delta_counts_by_scope(previous)
-    shared_ids = ({key[0] for key, counts in current_results.items() if counts["valid"]}
-                  & {key[0] for key, counts in previous_results.items() if counts["valid"]})
+    shared_ids = ({key[0] for key, counts in current_results.items() if counts.valid}
+                  & {key[0] for key, counts in previous_results.items() if counts.valid})
     delta = {"previousRunId": previous.get("runId"), "previousCompletedAt": previous.get("completedAt"),
              "comparedChecks": len(shared_ids), "resolved": 0, "new": 0, "blockingResolved": 0, "blockingNew": 0}
-    empty = Counter()
+    empty = _DeltaScopeCounts()
     for key in chain(current_results, (key for key in previous_results if key not in current_results)):
         if key[0] not in shared_ids:
             continue
         now = current_results.get(key, empty)
         before = previous_results.get(key, empty)
-        if before["invalid"] and not before["valid"]:
+        if before.invalid and not before.valid:
             continue
-        issue_change = now["issues"] - before["issues"]
-        blocking_change = now["blocking"] - before["blocking"]
-        resolved = min(max(0, -issue_change), max(0, now["passes"] - before["passes"]))
+        issue_change = now.issues - before.issues
+        blocking_change = now.blocking - before.blocking
+        resolved = min(max(0, -issue_change), max(0, now.passes - before.passes))
         other_issue_decrease = max(0, blocking_change - issue_change)
         delta["resolved"] += resolved
         delta["blockingResolved"] += max(0, resolved - other_issue_decrease)
@@ -627,8 +711,8 @@ def _vcf9_manager_domains(selection: dict, environment_id: str) -> dict:
     """Return {manager fqdn: domain names to scope to, or None for unfiltered} for one VCF 9
     environment. A manager absent from the selection runs unfiltered; names the manager does not own
     raise ValueError."""
-    owned = {key.lower(): names for key, names in (selection.get("domains_by_manager", {}).get(environment_id) or {}).items()}
-    chosen = {key.lower(): names for key, names in (selection.get("selected_domains_by_manager", {}).get(environment_id) or {}).items()}
+    owned = {key.strip().rstrip(".").lower(): names for key, names in (selection.get("domains_by_manager", {}).get(environment_id) or {}).items()}
+    chosen = {key.strip().rstrip(".").lower(): names for key, names in (selection.get("selected_domains_by_manager", {}).get(environment_id) or {}).items()}
     scoped = {}
     for manager_key, names in chosen.items():
         if names is None or manager_key not in owned:

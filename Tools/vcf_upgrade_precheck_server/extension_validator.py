@@ -32,6 +32,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from vcf_upgrade_precheck_server.log_scrub import redact_credentials
 from vcf_upgrade_precheck_server.paths import _MODULE_PSD1, _NO_WINDOW_KWARGS
 
 logger = logging.getLogger("VcfUpgradePrecheck-Server")
@@ -59,11 +60,13 @@ def validate_extensions(base_directory: Path, operation: str, **fields) -> dict:
             env=environment,
             **_NO_WINDOW_KWARGS,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ExtensionValidatorError("Partner extension validator could not start or complete.") from exc
+    except (OSError, subprocess.TimeoutExpired, UnicodeError) as exc:
+        detail = redact_credentials(str(exc))[:_STDERR_LOG_LIMIT]
+        logger.error("Partner extension validator could not start or complete (%s). Details: %r", type(exc).__name__, detail)
+        raise ExtensionValidatorError("Partner extension validator could not start or complete. Check the server log for details.") from exc
     if completed.returncode != 0:
-        detail = (completed.stderr or "").strip()[:_STDERR_LOG_LIMIT] or "no stderr output"
-        logger.error("Partner extension validator exited with code %s: %s", completed.returncode, detail)
+        detail = redact_credentials(completed.stderr or "").strip()[:_STDERR_LOG_LIMIT] or "no stderr output"
+        logger.error("Partner extension validator exited with code %s. stderr: %r", completed.returncode, detail)
         raise ExtensionValidatorError("Partner extension validator failed; check the server log.")
     try:
         response = json.loads(completed.stdout)

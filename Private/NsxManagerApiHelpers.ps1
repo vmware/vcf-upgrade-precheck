@@ -71,7 +71,8 @@ function Invoke-VcfUpgradePrecheckNsxManagerApi {
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Path
     )
 
-    $credential = Get-VcfUpgradePrecheckComponentCredential -Context $Context -ResourceType NSXT_MANAGER -AccountType SYSTEM -Fqdn $Fqdn -Username 'admin'
+    $username = if ($Context.NsxManagerFqdn) { '' } else { 'admin' }
+    $credential = Get-VcfUpgradePrecheckComponentCredential -Context $Context -ResourceType NSXT_MANAGER -AccountType SYSTEM -Fqdn $Fqdn -Username $username
 
     try {
         return Invoke-RestMethod -Uri "https://$Fqdn$Path" -Method Get -Credential $credential -Authentication Basic `

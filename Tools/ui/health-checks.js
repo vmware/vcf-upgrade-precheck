@@ -15,6 +15,11 @@
                     return check.id !== "fleet91_patch_readiness";
                 });
             });
+            oneTimeEnvironmentKey = null;
+            var currentChecks = new Set(Object.values(scanChecksByArea).flat().map(function (check) { return check.id; }));
+            oneTimeCheckIds.forEach(function (checkId) {
+                if (!currentChecks.has(checkId)) oneTimeCheckIds.delete(checkId);
+            });
             VcfUpgradePrecheckUI.rootCredentialCheckIds = data.rootCredentialCheckIds || [];
             VcfUpgradePrecheckUI.sddcManagerRootCredentialCheckIds = data.sddcManagerRootCredentialCheckIds || [];
             VcfUpgradePrecheckUI.renderRunScanEnvironmentList();
@@ -145,6 +150,10 @@
         return ["VCF9", "VCF9.1"].indexOf(domain.environmentType) !== -1 && !!domain.sddcManagerFqdn;
     }
 
+    function domainManagerKey(domain) {
+        return domain.sddcManagerFqdn.trim().toLowerCase().replace(/\.$/, "");
+    }
+
     var domainRevision = 0;
     var domainLoad = 0;
 
@@ -156,7 +165,7 @@
         named.forEach(function (domain) {
             if (VcfUpgradePrecheckUI.isManagerScopedDomain(domain)) {
                 var managers = VcfUpgradePrecheckUI.domainsByManager[environmentId] = VcfUpgradePrecheckUI.domainsByManager[environmentId] || {};
-                var managerKey = domain.sddcManagerFqdn.toLowerCase();
+                var managerKey = domainManagerKey(domain);
                 managers[managerKey] = (managers[managerKey] || []).concat(domain.name);
             } else {
                 VcfUpgradePrecheckUI.domainsByEnvironment[environmentId] = (VcfUpgradePrecheckUI.domainsByEnvironment[environmentId] || []).concat(domain.name);
@@ -207,7 +216,7 @@
                 input.type = "checkbox";
                 input.value = domain.name;
                 input.dataset.environmentId = domain.environmentId || "";
-                input.dataset.managerFqdn = VcfUpgradePrecheckUI.isManagerScopedDomain(domain) ? domain.sddcManagerFqdn.toLowerCase() : "";
+                input.dataset.managerFqdn = VcfUpgradePrecheckUI.isManagerScopedDomain(domain) ? domainManagerKey(domain) : "";
                 input.dataset.domainKey = VcfUpgradePrecheckUI.domainKey(domain);
                 input.checked = !uncheckedKeys[VcfUpgradePrecheckUI.domainKey(domain)];
                 if (domain.sddcManagerFqdn) item.title = "SDDC Manager: " + domain.sddcManagerFqdn;
@@ -287,7 +296,7 @@
     }
 
     VcfUpgradePrecheckUI.domainGroupKey = function (domain) {
-        return (domain.environmentId || "") + (VcfUpgradePrecheckUI.isManagerScopedDomain(domain) ? "\u0001" + domain.sddcManagerFqdn.toLowerCase() : "");
+        return (domain.environmentId || "") + (VcfUpgradePrecheckUI.isManagerScopedDomain(domain) ? "\u0001" + domainManagerKey(domain) : "");
     }
 
     VcfUpgradePrecheckUI.domainKey = function (domain) {
@@ -324,12 +333,15 @@
     VcfUpgradePrecheckUI.checkSelectionState = VcfUpgradePrecheckUI.checkSelectionState || {};
     var blockingOnlySelectionState = null; // checkbox states captured when "Select Blocking Only Checks" is turned on, restored when turned off
 
-    function selectedRunEnvironmentTypes() {
+    function selectedRunEnvironments() {
         var selectedIds = Array.prototype.slice.call(document.querySelectorAll(".run-scan-env-row"))
             .filter(function (row) { return row.querySelector("input[type=checkbox]").checked; })
             .map(function (row) { return row.dataset.environmentId; });
-        return VcfUpgradePrecheckUI.environments.filter(function (environment) { return selectedIds.indexOf(environment.id) !== -1; })
-            .map(function (environment) { return environment.environmentType || "VCF5"; });
+        return VcfUpgradePrecheckUI.environments.filter(function (environment) { return selectedIds.indexOf(environment.id) !== -1; });
+    }
+
+    function selectedRunEnvironmentTypes() {
+        return selectedRunEnvironments().map(function (environment) { return environment.environmentType || "VCF5"; });
     }
 
     var ENVIRONMENT_TYPE_LABELS = { VCF5: "VCF 5.2", VCF9: "VCF 9.0", "VCF9.1": "VCF 9.1", vSphere: "vSphere 8.0" };
@@ -382,7 +394,7 @@
         var tags = VcfUpgradePrecheckUI.el("span", "chk-item-tags");
         if (check.blocking) {
             var blockingTag = VcfUpgradePrecheckUI.el("span", "chk-tag chk-tag-blocking chk-tag-labeled", "Blocking");
-            blockingTag.title = "Blocking: a failure blocks the VCF upgrade from proceeding until resolved.";
+            blockingTag.title = "A failed check blocks an upgrade step.";
             tags.appendChild(blockingTag);
         }
         if (check.optionalDiagnostic) {
@@ -551,6 +563,13 @@
                 row.appendChild(item);
                 if (input.disabled) row.appendChild(VcfUpgradePrecheckUI.el("span", "chk-item-description", input.title));
                 row.appendChild(buildCheckTags(check, requiresRoot));
+                if (check.blocking && Array.isArray(check.blockingComponent) && check.blockingComponent.length) {
+                    var upgradeTargets = VcfUpgradePrecheckUI.formatUpgradeTargets(check.blockingComponent);
+                    var impact = VcfUpgradePrecheckUI.el("span", "chk-item-description", "Blocks " + upgradeTargets + " if this check fails");
+                    impact.id = "check-impact-" + check.id;
+                    input.setAttribute("aria-describedby", impact.id);
+                    row.appendChild(impact);
+                }
                 if (check.description) {
                     var descriptionSpan = VcfUpgradePrecheckUI.el("span", "chk-item-description", check.description);
                     descriptionSpan.title = check.description;
@@ -617,12 +636,7 @@
         var summary = selected + " selected · " + available + " applicable · " + notApplicable + " not applicable";
         if (cannotRun) summary += " · " + cannotRun + " cannot run in this tool";
         document.getElementById("checks-card-summary").textContent = summary;
-        var placementSelected = allInputs.some(function (input) {
-            return input.value === "vcenter_adoption_appliance_placement" && input.checked && !input.disabled;
-        });
-        document.getElementById("run-scan-environment-list").querySelectorAll(".run-scan-import-destination").forEach(function (group) {
-            group.classList.toggle("hidden", !placementSelected);
-        });
+        updatePlacementFields();
         VcfUpgradePrecheckUI.refreshScanActionPriority();
         VcfUpgradePrecheckUI.refreshScanActionAvailability();
         VcfUpgradePrecheckUI.selectedChecksRunLabel = "Run Selected Checks (" + selected + ")";
@@ -651,6 +665,171 @@
             if (selectAllInput) selectAllInput.checked = groupInputs.length > 0 && groupSelected === groupInputs.length;
         });
     }
+
+    var oneTimeOpenButton = document.getElementById("one-time-checks-open");
+    var oneTimePanel = document.getElementById("one-time-checks-panel");
+    var oneTimeSearch = document.getElementById("one-time-checks-search");
+    var oneTimeList = document.getElementById("one-time-checks-list");
+    var oneTimeSelectedButton = document.getElementById("one-time-checks-selected");
+    var oneTimeRunButton = document.getElementById("one-time-checks-run");
+    var oneTimeCheckIds = new Set();
+    var oneTimeOpen = false;
+    var oneTimeEnvironmentKey = null;
+
+    function updatePlacementFields() {
+        var placementId = "vcenter_adoption_appliance_placement";
+        var regular = document.getElementById("check-checkboxes").querySelector('input[value="' + placementId + '"]:checked');
+        var placementSelected = (regular && !regular.disabled) || (oneTimeOpen && oneTimeCheckIds.has(placementId));
+        document.getElementById("run-scan-environment-list").querySelectorAll(".run-scan-import-destination").forEach(function (group) {
+            group.classList.toggle("hidden", !placementSelected);
+        });
+    }
+
+    function filterOneTimeChecks() {
+        var search = oneTimeSearch.value.trim().toLowerCase();
+        var selectedOnly = oneTimeSelectedButton.getAttribute("aria-pressed") === "true";
+        var hasResults = false;
+        oneTimeList.querySelectorAll(".chk-area-group").forEach(function (group) {
+            var visible = false;
+            group.querySelectorAll(".chk-item-row").forEach(function (row) {
+                var input = row.querySelector("input");
+                var matches = row.dataset.searchText.includes(search) && (!selectedOnly || input.checked);
+                row.classList.toggle("hidden", !matches);
+                visible = visible || matches;
+            });
+            group.classList.toggle("hidden", !visible);
+            hasResults = hasResults || visible;
+        });
+        var empty = document.getElementById("one-time-checks-empty");
+        empty.textContent = hasResults ? "" : (selectedOnly && !search ? "No checks selected." : "No checks match your search.");
+        empty.classList.toggle("hidden", hasResults);
+        oneTimeList.classList.toggle("hidden", !hasResults);
+        var count = oneTimeCheckIds.size;
+        document.getElementById("one-time-checks-count").textContent = count + " selected";
+        oneTimeRunButton.disabled = count === 0;
+        oneTimeRunButton.textContent = count ? "Run " + count + (count === 1 ? " check once" : " checks once") : "Run checks once";
+    }
+
+    function oneTimeCheckRow(check, area, modes, guestModes) {
+        var name = check.displayName || check.id;
+        var requiresRoot = VcfUpgradePrecheckUI.rootCredentialCheckIds.includes(check.id);
+        var reason = "";
+        if (check.executionAvailable === false) reason = "Unavailable in VCF Upgrade PreCheck";
+        else if (!supportsSelectedVcf9Modes(check, modes)) reason = "Doesn’t apply to the selected environments";
+        else if (requiresRoot && (!guestModes.length || !supportsSelectedVcf9Modes(check, guestModes))) {
+            reason = "Enable Guest OS checks in an applicable environment";
+        }
+        var row = VcfUpgradePrecheckUI.el("div", "chk-item-row");
+        row.dataset.searchText = [name, area, check.subArea || "", check.description || "", check.id].join(" ").toLowerCase();
+        var label = VcfUpgradePrecheckUI.el("label", "checkbox-group-item");
+        var input = document.createElement("input");
+        input.type = "checkbox";
+        input.value = check.id;
+        input.disabled = Boolean(reason);
+        if (input.disabled) oneTimeCheckIds.delete(check.id);
+        input.checked = oneTimeCheckIds.has(check.id);
+        label.appendChild(input);
+        label.appendChild(document.createTextNode(name));
+        row.appendChild(label);
+        var detail = reason || partialEnvironmentLabel(check, modes);
+        if (detail) {
+            var description = VcfUpgradePrecheckUI.el("span", "chk-scope-note", detail);
+            description.id = "one-time-check-detail-" + check.id;
+            input.setAttribute("aria-describedby", description.id);
+            row.appendChild(description);
+        }
+        return row;
+    }
+
+    function renderOneTimeChecks(environments) {
+        var modes = environments.map(function (env) { return env.environmentType || "VCF5"; });
+        var guestModes = environments.filter(function (env) { return env.enableRootCredentialChecks; })
+            .map(function (env) { return env.environmentType || "VCF5"; });
+        var groups = Object.keys(scanChecksByArea).sort().map(function (area) {
+            var group = VcfUpgradePrecheckUI.el("div", "chk-area-group");
+            group.appendChild(VcfUpgradePrecheckUI.el("h4", "chk-subgroup-divider", area));
+            scanChecksByArea[area].slice().sort(function (a, b) {
+                return (a.displayName || a.id).localeCompare(b.displayName || b.id);
+            }).forEach(function (check) {
+                group.appendChild(oneTimeCheckRow(check, area, modes, guestModes));
+            });
+            return group;
+        });
+        oneTimeList.replaceChildren(...groups);
+        filterOneTimeChecks();
+        updatePlacementFields();
+    }
+
+    VcfUpgradePrecheckUI.refreshOneTimeChecks = function () {
+        var environments = selectedRunEnvironments();
+        var canOpen = VcfUpgradePrecheckUI.initialLoadComplete && environments.length > 0 && !VcfUpgradePrecheckUI.skipAllChecks;
+        var busy = VcfUpgradePrecheckUI.scanActionsBusy();
+        var visible = canOpen && oneTimeOpen && !busy;
+        oneTimeOpenButton.disabled = !canOpen || busy;
+        oneTimeOpenButton.classList.toggle("hidden", Boolean(VcfUpgradePrecheckUI.skipAllChecks) || visible);
+        oneTimeOpenButton.setAttribute("aria-expanded", String(visible));
+        oneTimePanel.classList.toggle("hidden", !visible);
+        if (!visible) return;
+        var environmentKey = JSON.stringify(environments.map(function (env) {
+            return [env.id, env.name, env.environmentType, env.enableRootCredentialChecks];
+        }));
+        if (environmentKey !== oneTimeEnvironmentKey) {
+            oneTimeEnvironmentKey = environmentKey;
+            renderOneTimeChecks(environments);
+        }
+        var scope = environments.map(function (env) { return env.name; }).join(", ");
+        if (VcfUpgradePrecheckUI.hasSelectedDomainEnvironment()) {
+            var domainScope = document.getElementById("domain-scope-label").textContent.replace(/^Scope: /, "");
+            scope += " · " + (domainScope || "All domains");
+        }
+        document.getElementById("one-time-checks-scope").textContent = scope;
+        document.getElementById("one-time-checks-rerun").classList.toggle("hidden", !document.getElementById("rerun-issues").checked);
+    };
+
+    VcfUpgradePrecheckUI.closeOneTimeChecks = function () {
+        oneTimeOpen = false;
+        oneTimeCheckIds.clear();
+        oneTimeEnvironmentKey = null;
+        oneTimeSearch.value = "";
+        oneTimeSelectedButton.setAttribute("aria-pressed", "false");
+        oneTimeSelectedButton.classList.remove("active");
+        oneTimeList.replaceChildren();
+        VcfUpgradePrecheckUI.refreshOneTimeChecks();
+        updatePlacementFields();
+    };
+
+    oneTimeOpenButton.addEventListener("click", function () {
+        oneTimeOpen = true;
+        VcfUpgradePrecheckUI.refreshOneTimeChecks();
+        oneTimePanel.scrollIntoView({ block: "start" });
+        oneTimeSearch.focus({ preventScroll: true });
+    });
+    document.getElementById("one-time-checks-cancel").addEventListener("click", function () {
+        VcfUpgradePrecheckUI.closeOneTimeChecks();
+        oneTimeOpenButton.focus();
+    });
+    oneTimeSearch.addEventListener("input", filterOneTimeChecks);
+    oneTimeSelectedButton.addEventListener("click", function () {
+        var active = this.getAttribute("aria-pressed") !== "true";
+        this.setAttribute("aria-pressed", String(active));
+        this.classList.toggle("active", active);
+        if (active) oneTimeSearch.value = "";
+        filterOneTimeChecks();
+    });
+    oneTimeList.addEventListener("change", function (event) {
+        var input = event.target;
+        if (input.checked) oneTimeCheckIds.add(input.value);
+        else oneTimeCheckIds.delete(input.value);
+        filterOneTimeChecks();
+        if (input.closest(".hidden")) oneTimeSelectedButton.focus();
+        updatePlacementFields();
+    });
+    oneTimeRunButton.addEventListener("click", function () {
+        VcfUpgradePrecheckUI.runOneTimeChecks(Array.from(oneTimeCheckIds));
+        if (VcfUpgradePrecheckUI.scanActionsBusy()) {
+            document.getElementById("health-check-button").focus();
+        }
+    });
 
     function applyCheckFilter() {
         var term = document.getElementById("check-search-input").value.trim().toLowerCase();
@@ -776,7 +955,7 @@
     document.getElementById("run-recommended-scan-button").addEventListener("click", function () {
         if (VcfUpgradePrecheckUI.isRunning) return;
         var wasFocused = this === document.activeElement;
-        clearFiltersAndSelectAll();
+        if (!VcfUpgradePrecheckUI.skipAllChecks) clearFiltersAndSelectAll();
         var scanButton = document.getElementById("health-check-button");
         if (wasFocused) scanButton.focus({ preventScroll: true });
         scanButton.click();

@@ -225,10 +225,10 @@ function Get-VcfUpgradePrecheckNetworksCollectorGuestCertificate {
     $vmName = $collectorTargets[0].VmName
     $hostingGroup = $collectorTargets[0].Group
     $server = $hostingGroup.VCenterFqdn
-    $vCenterKey = $server.ToLowerInvariant()
+    $vCenterKey = $server.TrimEnd('.').ToLowerInvariant()
     $vmKey = "$vCenterKey|$($vmName.ToLowerInvariant())"
-    $sharedCredential = $Context.AriaVCenterRootCredentials[$vCenterKey]
-    if (-not $Context.AriaVmRootCredentials.ContainsKey($vmKey) -and (-not $sharedCredential -or $sharedCredential.UserName -ne 'support')) {
+    $sharedCredential = Get-VcfUpgradePrecheckAriaSharedGuestCredential -Context $Context -Fqdn $server -Username support
+    if (-not $Context.AriaVmRootCredentials.ContainsKey($vmKey) -and -not $sharedCredential) {
         throw [System.InvalidOperationException]::new("Supply the shell credential for collector VM '$vmName' to verify its installed certificate.")
     }
     $credential = Get-VcfUpgradePrecheckAriaVCenterRootCredential -Context $Context -Fqdn $server -VmName $vmName -Username support
@@ -309,7 +309,10 @@ function Get-VcfUpgradePrecheckNetworksNodeSanResult {
             $transportError = $_.Exception.GetBaseException()
             if ($transportError -is [TimeoutException] -or
                 ($transportError -is [Net.Sockets.SocketException] -and $transportError.SocketErrorCode -eq [Net.Sockets.SocketError]::ConnectionRefused)) {
+                $row.Status = 'Not assessed'
                 $row.HttpsDetail = 'Collector HTTPS is unavailable. TCP 443 is disabled by default. [Broadcom KB 459579](https://knowledge.broadcom.com/external/article/459579).'
+                $row.Detail = ''
+                return $row
             }
             if (-not $Endpoint.VCenterFqdn) {
                 $row.Detail = 'Configure collector guest access to verify the installed certificate.'
@@ -355,8 +358,9 @@ function Get-VcfAriaOpsForNetworksFleetCertificateAssessment {
         .SYNOPSIS
         Checks the DNS and IP SANs needed to register a Networks endpoint in VCF 9.1 Fleet Lifecycle.
         .DESCRIPTION
-        Uses the configured platform and DNS if the API lists only collectors. Reads the
-        installed collector certificate through guest operations when HTTPS is unavailable.
+        Uses the configured platform and DNS if the API lists only collectors. A collector
+        with a timed-out or refused HTTPS connection remains unassessed. Other collector
+        HTTPS errors can fall back to the installed certificate through guest operations.
         .OUTPUTS
         [PSCustomObject] Assessment status, detail, and per-node SAN evidence.
     #>
@@ -403,11 +407,14 @@ function Get-VcfAriaOpsForNetworksFleetCertificateAssessment {
 
     $result.Rows = @(foreach ($node in $nodes) { Get-VcfUpgradePrecheckNetworksNodeSanResult -Context $Context -Endpoint $Endpoint -Node $node })
     $failed = @($result.Rows | Where-Object Status -eq 'Fail').Count
-    if ($failed -eq 0) {
+    if ($failed -gt 0) {
+        $result.Detail = "Could not confirm the DNS and IP SANs required for Fleet registration on $failed of $($result.Rows.Count) nodes."
+    } elseif ('Not assessed' -in $result.Rows.Status) {
+        $result.Status = 'Warning'
+        $result.Detail = 'Collector SANs remain unassessed where HTTPS is unavailable.'
+    } else {
         $result.Status = 'Pass'
         $result.Detail = 'All nodes have the DNS and IP SANs required for Fleet registration.'
-    } else {
-        $result.Detail = "Could not confirm the DNS and IP SANs required for Fleet registration on $failed of $($result.Rows.Count) nodes."
     }
     return $result
 }

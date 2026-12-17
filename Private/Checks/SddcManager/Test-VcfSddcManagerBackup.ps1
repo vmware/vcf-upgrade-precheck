@@ -176,8 +176,8 @@ function Get-VcfSddcManagerBackupConfigurationStatus {
         .SYNOPSIS
         Evaluates scheduled backups and destination isolation from the backup configuration.
         .DESCRIPTION
-        Unscheduled backups fail. An unconfigured location and a destination that matches the
-        current SDDC Manager by name or IP address both warn.
+        Unscheduled backups fail. Missing or ambiguous configuration and a destination that
+        matches the current SDDC Manager by name or IP address warn.
         .PARAMETER Config
         The BackupConfiguration, or null when unavailable.
         .PARAMETER Context
@@ -195,21 +195,28 @@ function Get-VcfSddcManagerBackupConfigurationStatus {
         [Parameter(Mandatory = $true)] [PSObject]$Context
     )
 
-    $location = @($Config.BackupLocations)[0]
+    $locations = @($Config.BackupLocations | Where-Object { $null -ne $_ })
+    $schedules = @($Config.BackupSchedules | Where-Object { $_.ResourceType -eq 'SDDC_MANAGER' })
     $target = 'Not configured'
-    if ($location -and -not [String]::IsNullOrWhiteSpace($location.Server)) {
+    $destination = [PSCustomObject]@{ Status = 'Warning'; Detail = 'No backup location is configured.' }
+    if ($null -eq $Config -or $locations.Count -gt 1) {
+        $target = 'Unverified'
+        $destination.Detail = 'The backup configuration did not establish a unique destination.'
+    } elseif ($locations.Count -eq 1 -and -not [String]::IsNullOrWhiteSpace($locations[0].Server)) {
+        $location = $locations[0]
         $target = "$($location.Server):$($location.Port)$($location.DirectoryPath)"
+        $destination = Get-VcfUpgradePrecheckNsxBackupDestinationStatus -Context $Context -Server $location.Server
     }
-    $schedule = @($Config.BackupSchedules | Where-Object { $_.ResourceType -eq 'SDDC_MANAGER' })[0]
-    $scheduled = [Bool]($schedule -and $schedule.TakeScheduledBackups -eq $true)
     $scheduleRow = [PSCustomObject]@{
         Name = 'Automated backups'; 'Last Backup Date' = ''; 'Backup Target' = $target
-        Status = if ($scheduled) { 'Pass' } else { 'Fail' }
-        Detail = if ($scheduled) { 'Scheduled backups are enabled.' } else { 'Scheduled backups are not enabled.' }
+        Status = 'Fail'; Detail = 'Scheduled backups are not enabled.'
     }
-    $destination = [PSCustomObject]@{ Status = 'Warning'; Detail = 'No backup location is configured.' }
-    if ($target -ne 'Not configured') {
-        $destination = Get-VcfUpgradePrecheckNsxBackupDestinationStatus -Context $Context -Server $location.Server
+    if ($null -eq $Config -or $schedules.Count -gt 1 -or ($schedules.Count -eq 1 -and $schedules[0].TakeScheduledBackups -isnot [Bool])) {
+        $scheduleRow.Status = 'Warning'
+        $scheduleRow.Detail = 'Could not verify a unique SDDC Manager backup schedule.'
+    } elseif ($schedules.Count -eq 1 -and $schedules[0].TakeScheduledBackups) {
+        $scheduleRow.Status = 'Pass'
+        $scheduleRow.Detail = 'Scheduled backups are enabled.'
     }
     $destinationRow = [PSCustomObject]@{
         Name = 'Backup destination'; 'Last Backup Date' = ''; 'Backup Target' = $target
@@ -258,7 +265,11 @@ function Get-VcfSddcManagerBackupFreshnessStatus {
         $date = $latest.Time.ToString('o')
         $ageHours = ($Now - $latest.Time).TotalHours
         $status = 'Pass'; $detail = 'The last backup succeeded within 24 hours.'
-        if ($latest.Status -imatch 'failed') { $status = 'Fail'; $detail = 'The most recent backup task failed.' }
+        $latestStatuses = @($completed | Where-Object Time -EQ $latest.Time | Select-Object -ExpandProperty Status -Unique)
+        if ('Failed' -in $latestStatuses -and 'Successful' -in $latestStatuses) {
+            $status = 'Fail'; $detail = 'Backup tasks with the latest completion time report both success and failure.'
+        }
+        elseif ($latest.Status -imatch 'failed') { $status = 'Fail'; $detail = 'The most recent backup task failed.' }
         elseif ($ageHours -gt 48) { $status = 'Fail'; $detail = 'The last successful backup is more than 48 hours old.' }
         elseif ($ageHours -gt 24) { $status = 'Warning'; $detail = 'The last successful backup is more than 24 hours old.' }
     }

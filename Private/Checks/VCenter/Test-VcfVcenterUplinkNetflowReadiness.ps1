@@ -75,9 +75,11 @@ function Test-VcfVcenterUplinkNetflowReadiness {
         Optional result display name.
         .EXAMPLE
         Test-VcfVcenterUplinkNetflowReadiness -Context $context
+        .OUTPUTS
+        [PSCustomObject[]] One finding per vCenter.
     #>
     [CmdletBinding()]
-    [OutputType([PSObject[]])]
+    [OutputType([PSCustomObject[]])]
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Context,
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$DisplayName = ''
@@ -96,10 +98,16 @@ FROM (
 ) matches;
 '@
     $scriptText = New-VcfUpgradePrecheckReadOnlyVcdbScript -Query $sql
-    return Invoke-VcfUpgradePrecheckVCenterApplianceCliCheck -Context $Context -CheckId 'vcenter_uplink_netflow_readiness' -DisplayName $DisplayName `
+    $results = Invoke-VcfUpgradePrecheckVCenterApplianceCliCheck -Context $Context -CheckId 'vcenter_uplink_netflow_readiness' -DisplayName $DisplayName `
         -ScriptText $scriptText -ParseOutcome {
             param($CommandResult)
             return Get-VcfUpgradePrecheckUplinkNetflowOutcome -Output ([String]$CommandResult.ScriptOutput)
         }
+    foreach ($result in $results) {
+        if ($result.Blocking -and $result.Status -eq 'Fail' -and $result.Rows.Count -gt 0) {
+            $result.BlockedUpgradeSteps = @('vCenter upgrade')
+        }
+        $result
+    }
 }
 #endregion

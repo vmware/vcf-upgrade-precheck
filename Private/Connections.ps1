@@ -752,9 +752,8 @@ function Get-VcfUpgradePrecheckComponentCredential {
         a default SDDC Manager session.
 
         A single resource can return more than one account under the same AccountType (e.g. NSX
-        Manager's SYSTEM accounts include admin/audit/root) - pass -Username to disambiguate;
-        without it, the first match is used, which is only safe when exactly one account of
-        that AccountType is expected.
+        Manager's SYSTEM accounts include admin/audit/root). Pass -Username to disambiguate.
+        The credentials inventory must identify exactly one matching account.
 
         Does NOT support PSC - a vCenter's PSC/SYSTEM (SSO) credential is registered in SDDC
         Manager against its owning SSO domain's name, not the vCenter's own FQDN, so filtering
@@ -771,7 +770,7 @@ function Get-VcfUpgradePrecheckComponentCredential {
         $Context.VCenterRootCredential is set, returns that credential directly, since a directly
         connected vCenter has no SDDC Manager registration to query.
 
-        For an NSXT_MANAGER lookup when $Context.NsxManagerFqdn is set, returns
+        For an NSXT_MANAGER SYSTEM lookup for the directly configured manager, returns
         $Context.NsxManagerCredential directly instead of calling SDDC Manager, since a directly
         supplied NSX Manager has no SDDC Manager to broker the credential.
 
@@ -820,14 +819,23 @@ function Get-VcfUpgradePrecheckComponentCredential {
         return $credential
     }
 
-    if ($ResourceType -eq 'VCENTER' -and $AccountType -eq 'USER' -and $Context.VCenterRootCredential -and $Fqdn -eq $Context.ManagementVCenterFqdn) {
+    if ($ResourceType -eq 'VCENTER' -and $AccountType -eq 'USER' -and $Context.VCenterRootCredential -and $Fqdn.TrimEnd('.') -eq ([String]$Context.ManagementVCenterFqdn).TrimEnd('.')) {
+        if ($Username -and $Username -ne $Context.VCenterRootCredential.UserName) {
+            throw [InvalidOperationException]::new("The configured vCenter guest credential for `"$Fqdn`" does not match the requested account `"$Username`".")
+        }
         $Context.ComponentCredentialCache[$cacheKey] = $Context.VCenterRootCredential
         return $Context.VCenterRootCredential
     }
 
     if ($ResourceType -eq 'NSXT_MANAGER' -and $Context.NsxManagerFqdn) {
+        if ($Fqdn.TrimEnd('.') -ine $Context.NsxManagerFqdn.TrimEnd('.') -or $AccountType -ne 'SYSTEM') {
+            throw [System.InvalidOperationException]::new("The configured NSX Manager credential does not apply to the requested $AccountType account on `"$Fqdn`".")
+        }
         if (-not $Context.NsxManagerCredential) {
             throw [System.InvalidOperationException]::new('The context has an NSX Manager FQDN but no NSX Manager credential configured.')
+        }
+        if ($Username -and $Username -ne $Context.NsxManagerCredential.UserName) {
+            throw [InvalidOperationException]::new("The configured NSX Manager credential for `"$Fqdn`" does not match the requested account `"$Username`".")
         }
         $Context.ComponentCredentialCache[$cacheKey] = $Context.NsxManagerCredential
         return $Context.NsxManagerCredential
@@ -838,26 +846,37 @@ function Get-VcfUpgradePrecheckComponentCredential {
     $lookup.ResourceName = $Fqdn
     $lookup.ResourceType = $ResourceType
     $lookup.AccountType = $AccountType
+    $lookup.PageSize = 0
     try {
         $response = Invoke-VcfGetCredentials @lookup
     } catch {
         throw [System.InvalidOperationException]::new("Failed to retrieve credentials for `"$Fqdn`" from SDDC Manager. Verify the SDDC Manager connection and that the component is properly registered.")
     }
 
-    $candidates = @($response.Elements)
-    if (-not [String]::IsNullOrWhiteSpace($Username)) {
-        $candidates = @($candidates | Where-Object { $_.Username -eq $Username })
-    }
-    $match = $candidates | Select-Object -First 1
+    $entries = @($response.Elements)
+    if ($null -ne $response.PageMetadata) { $entries = @(Get-VcfUpgradePrecheckCredentialInventoryRecord -Page $response) }
+    $normalizedFqdn = $Fqdn.TrimEnd('.')
+    $hasUsername = -not [String]::IsNullOrWhiteSpace($Username)
+    $candidates = @($entries | Where-Object {
+        $null -ne $_ -and
+        (-not $_.Resource.ResourceType -or $_.Resource.ResourceType -eq $ResourceType) -and
+        (-not $_.Resource.ResourceName -or ([String]$_.Resource.ResourceName).TrimEnd('.') -ieq $normalizedFqdn) -and
+        (-not $_.AccountType -or $_.AccountType -eq $AccountType) -and
+        (-not $hasUsername -or $_.Username -eq $Username)
+    })
 
-    if (-not $match) {
+    if ($candidates.Count -eq 0) {
         $usernameNote = if ($Username) { " username `"$Username`"" } else { '' }
         throw [System.InvalidOperationException]::new("SDDC Manager returned no $ResourceType/$AccountType credential for `"$Fqdn`"$usernameNote.")
     }
+    if ($candidates.Count -gt 1) {
+        throw [System.InvalidOperationException]::new("SDDC Manager returned multiple $ResourceType/$AccountType credentials for `"$Fqdn`". Specify the expected username when available and resolve duplicate account records.")
+    }
 
+    $match = $candidates[0]
     $secure = ConvertTo-SecureStringForCredential -PlainText $match.Password
     $credential = [PSCredential]::new($match.Username, $secure)
-    Remove-Variable -Name match, candidates, response -ErrorAction SilentlyContinue
+    Remove-Variable -Name match, candidates, entries, response -ErrorAction SilentlyContinue
 
     $Context.ComponentCredentialCache[$cacheKey] = $credential
     return $credential
@@ -913,6 +932,62 @@ function Get-VcfUpgradePrecheckSddcManagerRootCredential {
     $Context.SddcManagerRootCredential = $credential
     return $credential
 }
+function Resolve-VcfUpgradePrecheckEndpointApiCredential {
+    <#
+        .SYNOPSIS
+        Resolves credentials for independently configured product endpoints.
+        .DESCRIPTION
+        Rejects duplicate supplied credentials for a hostname and continues with other endpoints.
+        An endpoint without supplied credentials reuses its cache entry or prompts for a password.
+        .PARAMETER Component
+        Product display name used in diagnostics and prompts.
+        .PARAMETER CredentialCache
+        Run-scoped credential cache for the product.
+        .PARAMETER Endpoints
+        Configured endpoints and their API usernames.
+        .PARAMETER PreSuppliedCredentials
+        Caller-supplied endpoint hostnames and SecureString passwords.
+    #>
+
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'PreSuppliedCredentials', Justification = 'Each supplied password is a SecureString.')]
+    Param (
+        [Parameter(Mandatory)] [String]$Component,
+        [Parameter(Mandatory)] [Hashtable]$CredentialCache,
+        [Parameter(Mandatory)] [Object[]]$Endpoints,
+        [Parameter()] [Object[]]$PreSuppliedCredentials = @()
+    )
+
+    $supplied = @{}
+    foreach ($entry in $PreSuppliedCredentials) {
+        $key = ([String]$entry.Fqdn).Trim().TrimEnd('.')
+        if (-not $key) { continue }
+        if ($supplied.ContainsKey($key)) { $supplied[$key] = $null }
+        else { $supplied[$key] = $entry }
+    }
+    foreach ($endpoint in $Endpoints) {
+        if (-not $endpoint) { continue }
+        $fqdn = [String]$endpoint.Fqdn
+        $key = $fqdn.Trim().TrimEnd('.')
+        if ($supplied.ContainsKey($key) -and $null -eq $supplied[$key]) {
+            $CredentialCache.Remove($fqdn)
+            Write-LogMessage -Type WARNING -Message "Multiple credentials were supplied for $Component endpoint `"$fqdn`". Supply one credential for this endpoint."
+            continue
+        }
+        if ($CredentialCache.ContainsKey($fqdn)) { continue }
+
+        $entry = $supplied[$key]
+        if ($entry) {
+            $CredentialCache[$fqdn] = [PSCredential]::new($endpoint.Username, $entry.Password)
+            continue
+        }
+        $securePassword = Read-Host -Prompt "Enter the password for $($endpoint.Username)@$fqdn ($Component - $($endpoint.Name))" -AsSecureString
+        if ($securePassword.Length -eq 0) {
+            throw [InvalidOperationException]::new("Password for $Component endpoint `"$fqdn`" must not be empty.")
+        }
+        $CredentialCache[$fqdn] = [PSCredential]::new($endpoint.Username, $securePassword)
+    }
+}
 function Get-VcfUpgradePrecheckAriaVCenterCredential {
 
     <#
@@ -952,9 +1027,14 @@ function Get-VcfUpgradePrecheckAriaVCenterCredential {
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Username
     )
 
-    $cacheKey = $Fqdn.ToLowerInvariant()
+    $cacheKey = $Fqdn.TrimEnd('.').ToLowerInvariant()
     if ($Context.AriaVCenterEndpointCredentials.ContainsKey($cacheKey)) {
-        return $Context.AriaVCenterEndpointCredentials[$cacheKey]
+        $cached = $Context.AriaVCenterEndpointCredentials[$cacheKey]
+        $accountPattern = '^([^\\]+)\\([^\\]+)$'
+        if (($cached.UserName -replace $accountPattern, '$2@$1') -ine ($Username -replace $accountPattern, '$2@$1')) {
+            throw [System.InvalidOperationException]::new("The configured credential for Aria vCenter `"$Fqdn`" belongs to another account. Verify the vCenter username in the Aria configuration.")
+        }
+        return $cached
     }
 
     $securePassword = Read-Host -Prompt "Enter the password for `"$Username`" on Aria component vCenter `"$Fqdn`"" -AsSecureString
@@ -965,6 +1045,80 @@ function Get-VcfUpgradePrecheckAriaVCenterCredential {
     $credential = [PSCredential]::new($Username, $securePassword)
     $Context.AriaVCenterEndpointCredentials[$cacheKey] = $credential
     return $credential
+}
+function Get-VcfUpgradePrecheckAriaSharedGuestCredential {
+
+    <#
+        .SYNOPSIS
+        Looks up a shared Aria shell credential for the requested vCenter and account.
+        .DESCRIPTION
+        Supports the original vCenter-only cache entry when its account matches.
+        .PARAMETER Context
+        Scan context holding the shared Aria shell credentials.
+        .PARAMETER Fqdn
+        Hosting vCenter FQDN.
+        .PARAMETER Username
+        Guest OS account to look up.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckAriaSharedGuestCredential -Context $context -Fqdn 'vc.example.com' -Username support
+        .NOTES
+        Returns no credential when the cache has no matching account.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCredential])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Fqdn,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Username
+    )
+
+    $cacheKey = $Fqdn.TrimEnd('.').ToLowerInvariant()
+    $credential = $Context.AriaVCenterRootCredentials["$cacheKey|$($Username.ToLowerInvariant())"]
+    if ($credential -and $credential.UserName -eq $Username) { return $credential }
+    $credential = $Context.AriaVCenterRootCredentials[$cacheKey]
+    if ($credential -and $credential.UserName -eq $Username) { return $credential }
+}
+function Get-VcfUpgradePrecheckAriaVmGuestCredential {
+    <#
+        .SYNOPSIS
+        Resolves a registered shell credential for one appliance and account.
+        .DESCRIPTION
+        Rejects missing required credentials and mappings for the wrong guest account.
+        .PARAMETER Context
+        Scan context containing the registered credentials and required mappings.
+        .PARAMETER Fqdn
+        Hosting vCenter FQDN.
+        .PARAMETER Username
+        Required shell account.
+        .PARAMETER VmName
+        Appliance inventory VM name.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckAriaVmGuestCredential -Context $context -Fqdn 'vc.example.com' -Username support -VmName 'collector'
+        .NOTES
+        An unmapped appliance with no required override can use a shared credential.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCredential])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Context,
+        [Parameter(Mandatory)] [String]$Fqdn,
+        [Parameter(Mandatory)] [String]$Username,
+        [Parameter(Mandatory)] [String]$VmName
+    )
+
+    $vmKey = "$($Fqdn.TrimEnd('.').ToLowerInvariant())|$($VmName.ToLowerInvariant())"
+    $credential = $Context.AriaVmRootCredentials[$vmKey]
+    if ($credential) {
+        if ($credential.UserName -ne $Username) {
+            throw [InvalidOperationException]::new("Shell credential for appliance `"$VmName`" on `"$Fqdn`" does not match the required account `"$Username`".")
+        }
+        return $credential
+    }
+    if ($Context.AriaRequiredVmRootCredentials -and $Context.AriaRequiredVmRootCredentials.ContainsKey($vmKey)) {
+        throw [InvalidOperationException]::new("Shell credential missing for appliance `"$VmName`". Re-enter its password.")
+    }
 }
 function Get-VcfUpgradePrecheckAriaVCenterRootCredential {
 
@@ -978,8 +1132,8 @@ function Get-VcfUpgradePrecheckAriaVCenterRootCredential {
         OS root account used by guestOS-based checks (Invoke-VcfUpgradePrecheckGuestCommand-style calls
         via Private/ApplianceCommand.ps1), mirroring Get-VcfUpgradePrecheckSddcManagerRootCredential's
         pattern but keyed per Aria-vCenter FQDN instead of a single SDDC Manager appliance.
-        Cached in $Context.AriaVCenterRootCredentials keyed by a lowercased FQDN so a vCenter
-        shared across multiple Aria components is only prompted for once.
+        Shared credentials are cached by vCenter and guest account so each required account
+        is prompted for once.
 
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object.
@@ -988,16 +1142,16 @@ function Get-VcfUpgradePrecheckAriaVCenterRootCredential {
         The Aria component's vCenter FQDN.
 
         .PARAMETER VmName
-        Appliance VM name(s) the credential will be used against. Each Aria component supplies
-        its own root password, so when a credential was registered for one of these VMs in
-        $Context.AriaVmRootCredentials it is returned in preference to the per-vCenter cache,
-        which several components on the same vCenter would otherwise overwrite.
+        Appliance VM names for the guest operations. A single scoped credential is returned
+        for its node. Multi-node callers use the returned shared credential only for nodes
+        without their own mapping and resolve the other credentials per node.
 
         .PARAMETER Username
-        GuestOS username to pair with the prompted password. Defaults to 'root'.
+        GuestOS username for the shared credential lookup or prompt. Defaults to 'root'.
 
         .OUTPUTS
-        [PSCredential]
+        [PSCredential] Scoped or shared credential. PSCredential.Empty signals that each node
+        in a multi-node request already has its own mapped credential.
 
         .EXAMPLE
         $rootCred = Get-VcfUpgradePrecheckAriaVCenterRootCredential -Context $Context -Fqdn 'aria-vc01.example.com' -VmName 'automation01a'
@@ -1012,37 +1166,33 @@ function Get-VcfUpgradePrecheckAriaVCenterRootCredential {
         [Parameter(Mandatory = $false)] [ValidateNotNullOrEmpty()] [String]$Username = 'root'
     )
 
-    $cacheKey = $Fqdn.ToLowerInvariant()
-    if ($Context.AriaRequiredVmRootCredentials) {
-        foreach ($requiredVmName in @($VmName | Where-Object { $_ })) {
-            $vmCacheKey = "$cacheKey|$($requiredVmName.ToLowerInvariant())"
-            if ($Context.AriaRequiredVmRootCredentials.ContainsKey($vmCacheKey) -and -not $Context.AriaVmRootCredentials.ContainsKey($vmCacheKey)) {
-                throw [System.InvalidOperationException]::new("Shell credential missing for appliance `"$requiredVmName`". Re-enter its password.")
-            }
-        }
+    $cacheKey = $Fqdn.TrimEnd('.').ToLowerInvariant()
+    $nodes = @($VmName | Where-Object { $_ } | Sort-Object -Unique)
+    $unmapped = [System.Collections.Generic.List[String]]::new()
+    $scopedCredential = $null
+    foreach ($node in $nodes) {
+        $scopedCredential = Get-VcfUpgradePrecheckAriaVmGuestCredential -Context $Context -Fqdn $Fqdn -Username $Username -VmName $node
+        if (-not $scopedCredential) { $unmapped.Add($node) }
     }
-    foreach ($candidateVmName in @($VmName | Where-Object { $_ })) {
-        $vmCacheKey = "$cacheKey|$($candidateVmName.ToLowerInvariant())"
-        if ($Context.AriaVmRootCredentials.ContainsKey($vmCacheKey)) {
-            return $Context.AriaVmRootCredentials[$vmCacheKey]
-        }
+    if ($nodes.Count -gt 0 -and $unmapped.Count -eq 0) {
+        if ($nodes.Count -eq 1) { return $scopedCredential }
+        return [PSCredential]::Empty
     }
-    if ($Context.AriaVCenterRootCredentials.ContainsKey($cacheKey)) {
-        return $Context.AriaVCenterRootCredentials[$cacheKey]
-    }
+    $sharedCredential = Get-VcfUpgradePrecheckAriaSharedGuestCredential -Context $Context -Fqdn $Fqdn -Username $Username
+    if ($sharedCredential) { return $sharedCredential }
 
     try {
         $securePassword = Read-Host -Prompt "Enter the $Username password for Aria component vCenter appliance `"$Fqdn`" (guestOS checks)" -AsSecureString
     } catch {
-        throw [System.InvalidOperationException]::new("GuestOS root credential for Aria component vCenter appliance `"$Fqdn`" was not supplied and this session cannot prompt interactively.")
+        throw [System.InvalidOperationException]::new("GuestOS $Username credential for Aria component vCenter appliance `"$Fqdn`" was not supplied and this session cannot prompt interactively.")
     }
     if ($securePassword.Length -eq 0) {
-        throw [System.InvalidOperationException]::new("GuestOS root password for Aria component vCenter `"$Fqdn`" must not be empty.")
+        throw [System.InvalidOperationException]::new("GuestOS $Username password for Aria component vCenter `"$Fqdn`" must not be empty.")
     }
 
     $credential = [PSCredential]::new($Username, $securePassword)
-    $Context.AriaVCenterRootCredentials[$cacheKey] = $credential
-    Test-VcfUpgradePrecheckAriaVCenterRootCredentialAllNode -Context $Context -Fqdn $Fqdn -Credential $credential -VmName $VmName
+    $Context.AriaVCenterRootCredentials["$cacheKey|$($Username.ToLowerInvariant())"] = $credential
+    Test-VcfUpgradePrecheckAriaVCenterRootCredentialAllNode -Context $Context -Fqdn $Fqdn -Credential $credential -VmName $unmapped.ToArray()
     return $credential
 }
 function Test-VcfUpgradePrecheckAriaVCenterRootCredentialAllNode {
@@ -1053,12 +1203,8 @@ function Test-VcfUpgradePrecheckAriaVCenterRootCredentialAllNode {
         it was requested for, instead of assuming one node's password speaks for all of them.
 
         .DESCRIPTION
-        Get-VcfUpgradePrecheckAriaVCenterRootCredential caches one root credential per vCenter FQDN, and
-        every guestOS-based Aria check (SSH server status, disk space, NTP, etc.) reuses that
-        cached credential across every VM name on its endpoint - an assumption that does not
-        always hold, since appliance nodes are sometimes provisioned with different root
-        passwords. Rather than waiting for a functional check to stumble into a mismatched node,
-        this runs immediately after the credential is first resolved: it probes only the VM
+        Appliances without VM-scoped credentials can share a credential for the same account
+        on a vCenter. This runs immediately after prompting for that credential: it probes only the VM
         names the credential was requested for (-VmName), so one password is never replayed
         against nodes that belong to other components. Each VM name is probed in parallel via
         Test-VcfUpgradePrecheckApplianceGuestOsCredential. Deliberately does not throw on a per-node
@@ -1081,7 +1227,7 @@ function Test-VcfUpgradePrecheckAriaVCenterRootCredentialAllNode {
 
         .OUTPUTS
         None. Logs an INFO line per node that authenticates and a WARNING per node that does
-        not; runs once per vCenter FQDN per session via
+        not; runs once per vCenter and account per session via
         $Context.AriaVCenterRootCredentialValidatedFqdns.
 
         .EXAMPLE
@@ -1097,7 +1243,8 @@ function Test-VcfUpgradePrecheckAriaVCenterRootCredentialAllNode {
         [Parameter(Mandatory = $false)] [String[]]$VmName = @()
     )
 
-    $cacheKey = $Fqdn.ToLowerInvariant()
+    $username = $Credential.UserName
+    $cacheKey = "$($Fqdn.TrimEnd('.').ToLowerInvariant())|$($username.ToLowerInvariant())"
     if ($Context.AriaVCenterRootCredentialValidatedFqdns.ContainsKey($cacheKey)) {
         return
     }
@@ -1110,14 +1257,14 @@ function Test-VcfUpgradePrecheckAriaVCenterRootCredentialAllNode {
         return
     }
 
-    Write-LogMessage -Type DEBUG -Message "Probing guestOS root credential against $($vmNames.Count) Aria appliance node(s) on `"$Fqdn`" in parallel..."
+    Write-LogMessage -Type DEBUG -Message "Probing guestOS $username credential against $($vmNames.Count) Aria appliance node(s) on `"$Fqdn`" in parallel..."
     $probeResults = Invoke-VcfUpgradePrecheckApplianceGuestOsCredentialProbe -VmNames $vmNames -VCenterFqdn $Fqdn -Credential $Credential
 
     foreach ($probeResult in $probeResults) {
         if ($probeResult.Success) {
-            Write-LogMessage -Type INFO -Message "Authentication successful: Aria appliance node `"$($probeResult.VmName)`" as `"root`" via vCenter `"$Fqdn`"."
+            Write-LogMessage -Type INFO -Message "Authentication successful: Aria appliance node `"$($probeResult.VmName)`" as `"$username`" via vCenter `"$Fqdn`"."
         } else {
-            $mismatchNote = if ($probeResult.ErrorCategory -eq 'GuestAuthenticationFailed') { ' This node likely uses a different root password than the others on this vCenter.' } else { '' }
+            $mismatchNote = if ($probeResult.ErrorCategory -eq 'GuestAuthenticationFailed') { " This node likely uses a different $username password than the others on this vCenter." } else { '' }
             $probeErrorText = $probeResult.ErrorMessage
             if ($probeResult.ErrorCategory -eq 'TlsConnectionFailed') { $probeErrorText = Get-VcfUpgradePrecheckGuestOpsTlsFailureMessage -Detail $probeResult.ErrorMessage }
             Write-LogMessage -Type WARNING -Message "GuestOS credential check failed for Aria appliance node `"$($probeResult.VmName)`" via `"$Fqdn`" (account `"$($probeResult.UserName)`") - [$($probeResult.ErrorCategory)] $probeErrorText$mismatchNote"
@@ -1172,6 +1319,10 @@ function Invoke-VcfUpgradePrecheckApplianceGuestOsCredentialProbe {
         directory" whenever VcfUpgradePrecheck was instead imported from a dev checkout path, which is how
         every non-installed session runs it.
 
+        Retries failed VM lookups once in the calling runspace after the parallel probes finish,
+        using its existing vCenter connection and reporting the final result for each retried node.
+        Worker lookup diagnostics are written to the caller's log file when logging is initialized.
+
         .EXAMPLE
         Invoke-VcfUpgradePrecheckApplianceGuestOsCredentialProbe -VmNames @('node1', 'node2') -VCenterFqdn 'vc01.example.com' -Credential $rootCred
     #>
@@ -1185,16 +1336,21 @@ function Invoke-VcfUpgradePrecheckApplianceGuestOsCredentialProbe {
         [Parameter(Mandatory = $false)] [ScriptBlock]$OnResult
     )
 
-    $moduleManifestPath = Get-VcfUpgradePrecheckModuleManifestPath
+    $moduleName = Get-VcfUpgradePrecheckModuleManifestPath
+    if (-not $moduleName) { $moduleName = 'VcfUpgradePrecheck' }
+    $logFilePath = $Script:VcfUpgradePrecheckLogFilePath
     $probeResults = [System.Collections.Generic.List[Object]]::new()
+    $lookupRetries = [System.Collections.Generic.List[Object]]::new()
 
     $VmNames | ForEach-Object -ThrottleLimit 5 -Parallel {
         $probeVmName = $_
         try {
-            if ($using:moduleManifestPath) {
-                Import-Module -Name $using:moduleManifestPath -ErrorAction Stop
-            } else {
-                Import-Module -Name 'VcfUpgradePrecheck' -ErrorAction Stop
+            $probeModule = Import-Module -Name $using:moduleName -PassThru -ErrorAction Stop
+            if ($using:logFilePath) {
+                & $probeModule {
+                    Param ($Path)
+                    $Script:VcfUpgradePrecheckLogFilePath = $Path
+                } $using:logFilePath
             }
             Test-VcfUpgradePrecheckApplianceGuestOsCredential -VmName $probeVmName -VCenterFqdn $using:VCenterFqdn -Credential $using:Credential
         } catch {
@@ -1208,8 +1364,26 @@ function Invoke-VcfUpgradePrecheckApplianceGuestOsCredentialProbe {
             }
         }
     } | ForEach-Object {
+        if ($_.ErrorCategory -in 'VmNotFound', 'VmLookupFailed') {
+            $lookupRetries.Add($_)
+            return
+        }
         $probeResults.Add($_)
         if ($OnResult) { $null = & $OnResult $_ $probeResults.Count $VmNames.Count }
+    }
+
+    foreach ($retry in $lookupRetries) {
+        Write-LogMessage -Type DEBUG -Message "Retrying appliance VM lookup for `"$($retry.VmName)`" on `"$VCenterFqdn`" in the connected runspace after [$($retry.ErrorCategory)]."
+        try {
+            $result = Test-VcfUpgradePrecheckApplianceGuestOsCredential -VmName $retry.VmName -VCenterFqdn $VCenterFqdn -Credential $Credential
+        } catch {
+            $retry.ErrorCategory = 'ProbeException'
+            $retry.ErrorMessage = $_.Exception.Message
+            $result = $retry
+        }
+        if ($null -eq $result) { $result = $retry }
+        $probeResults.Add($result)
+        if ($OnResult) { $null = & $OnResult $result $probeResults.Count $VmNames.Count }
     }
 
     $missingVmNames = @($VmNames | Where-Object { $_ -notin @($probeResults | ForEach-Object { $_.VmName }) })
@@ -1283,7 +1457,7 @@ function Get-VcfUpgradePrecheckPrimaryVCenterFqdn {
         Resolves and caches the management domain's vCenter FQDN.
 
         .DESCRIPTION
-        Wraps Invoke-VcfGetDomains -Type 'MANAGEMENT'. Needed because appliance-command checks
+        Uses the single management domain reported by SDDC Manager. Appliance-command checks
         that target the SDDC Manager VM itself (e.g. sddc_lock_table) must call Invoke-VMScript
         against the vCenter that manages that VM, and the SDDC Manager appliance always lives in
         the management domain - confirmed against a live lab (VCenters.Fqdn on the management
@@ -1316,19 +1490,16 @@ function Get-VcfUpgradePrecheckPrimaryVCenterFqdn {
         return $Context.ManagementVCenterFqdn
     }
 
-    $domains = Get-VcfUpgradePrecheckDomain -Type 'MANAGEMENT'
-    $managementDomain = $domains | Select-Object -First 1
-    if (-not $managementDomain) {
-        throw [System.InvalidOperationException]::new('SDDC Manager did not return a management domain.')
-    }
-
-    $fqdn = $managementDomain.VCenters.Fqdn | Select-Object -First 1
-    if ([String]::IsNullOrWhiteSpace($fqdn)) {
+    $managementDomain = Get-VcfUpgradePrecheckManagementDomain -Context $Context
+    $vcenters = @($managementDomain.VCenters.Fqdn | Where-Object { -not [String]::IsNullOrWhiteSpace($_) })
+    if ($vcenters.Count -eq 0) {
         throw [System.InvalidOperationException]::new('The management domain has no vCenter FQDN.')
     }
-
-    $Context.ManagementVCenterFqdn = $fqdn
-    return $fqdn
+    if ($vcenters.Count -ne 1) {
+        throw [System.InvalidOperationException]::new('The management domain returned multiple vCenter records. Verify the management vCenter in SDDC Manager.')
+    }
+    $Context.ManagementVCenterFqdn = $vcenters[0]
+    return $Context.ManagementVCenterFqdn
 }
 function Get-VcfUpgradePrecheckAllVCenterFqdn {
 
@@ -1378,23 +1549,36 @@ function Get-VcfUpgradePrecheckAllVCenterFqdn {
     }
 
     $fqdns = [System.Collections.Generic.List[String]]::new()
+    $domainsByName = @{}
+    $ownersByVCenter = @{}
+    $typesByVCenter = @{}
     foreach ($domain in $domains) {
         if (-not [String]::IsNullOrWhiteSpace($domain.Name)) {
-            $Context.DomainsByName[$domain.Name] = $domain
+            if ($domainsByName.ContainsKey($domain.Name)) {
+                throw [System.InvalidOperationException]::new("SDDC Manager returned multiple domains named `"$($domain.Name)`".")
+            }
+            $domainsByName[$domain.Name] = $domain
         }
         foreach ($vcenterRef in @($domain.VCenters)) {
             if ([String]::IsNullOrWhiteSpace($vcenterRef.Fqdn)) {
                 continue
             }
+            $hostKey = ([String]$vcenterRef.Fqdn).TrimEnd('.')
+            if ($ownersByVCenter.ContainsKey($hostKey)) {
+                if ($ownersByVCenter[$hostKey] -ne $domain.Name -or [String]::IsNullOrWhiteSpace($domain.Name)) {
+                    throw [System.InvalidOperationException]::new("SDDC Manager returned conflicting domain owners for vCenter `"$hostKey`".")
+                }
+                continue
+            }
             $fqdns.Add($vcenterRef.Fqdn)
-            $Context.VCenterDomainsByFqdn[$vcenterRef.Fqdn] = $domain.Name
-            $Context.VCenterDomainTypesByFqdn[$vcenterRef.Fqdn] = $domain.Type
+            $ownersByVCenter[$hostKey] = $domain.Name
+            $typesByVCenter[$hostKey] = $domain.Type
         }
     }
 
     $sddcManagedFqdnsLower = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($fqdn in $fqdns) {
-        $null = $sddcManagedFqdnsLower.Add($fqdn)
+        $null = $sddcManagedFqdnsLower.Add($fqdn.TrimEnd('.'))
     }
 
     $ariaEndpoints = @($Context.AriaOpsEndpoints) + @($Context.AriaAutomationEndpoints) + @($Context.AriaOpsForLogsEndpoints) + @($Context.AriaOpsForNetworksEndpoints) + @($Context.VidmEndpoints)
@@ -1403,10 +1587,7 @@ function Get-VcfUpgradePrecheckAllVCenterFqdn {
         if ([String]::IsNullOrWhiteSpace($ariaFqdn)) {
             continue
         }
-        if ($sddcManagedFqdnsLower.Contains($ariaFqdn)) {
-            continue
-        }
-        $null = $sddcManagedFqdnsLower.Add($ariaFqdn)
+        if (-not $sddcManagedFqdnsLower.Add($ariaFqdn.TrimEnd('.'))) { continue }
         $fqdns.Add($ariaFqdn)
         $Context.AriaOnlyVCenterFqdns[$ariaFqdn] = $true
     }
@@ -1416,6 +1597,14 @@ function Get-VcfUpgradePrecheckAllVCenterFqdn {
         throw [System.InvalidOperationException]::new('SDDC Manager returned no vCenters.')
     }
 
+    foreach ($name in $domainsByName.Keys) { $Context.DomainsByName[$name] = $domainsByName[$name] }
+    foreach ($fqdn in $fqdns) {
+        $hostKey = $fqdn.TrimEnd('.')
+        if ($ownersByVCenter.ContainsKey($hostKey)) {
+            $Context.VCenterDomainsByFqdn[$fqdn] = $ownersByVCenter[$hostKey]
+            $Context.VCenterDomainTypesByFqdn[$fqdn] = $typesByVCenter[$hostKey]
+        }
+    }
     $Context.AllVCenterFqdns = $fqdns
     return $fqdns
 }
@@ -1857,6 +2046,7 @@ function New-VcfUpgradePrecheckPerDomainResult {
         if ($outcome.HostDetailsLabel) { $resultParams['HostDetailsLabel'] = $outcome.HostDetailsLabel }
         if ($outcome.Status -eq 'Skipped' -and $outcome.SkipReasonTag) { $resultParams['SkipReasonTag'] = $outcome.SkipReasonTag }
         if ($outcome.Blocking) { $resultParams['Blocking'] = $true }
+        if ($outcome.BlockedUpgradeSteps) { $resultParams['BlockedUpgradeSteps'] = @($outcome.BlockedUpgradeSteps) }
         if ($outcome.Exception) { $resultParams['Exception'] = $outcome.Exception }
         if ($PSBoundParameters.ContainsKey('Area')) { $resultParams['Area'] = $Area }
         if ($PSBoundParameters.ContainsKey('DisplayName')) { $resultParams['DisplayName'] = $DisplayName }
@@ -2465,6 +2655,9 @@ function Get-VcfUpgradePrecheckVCenterCollectionFailure {
         }
     }
     $collectionAction = "Review the collection error for $Evidence on $Target. Verify that the scan account can read the required data, then rerun the check."
+    if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $Failure) {
+        return [PSCustomObject]@{ Status = 'Warning'; Detail = "Could not verify $Evidence on $Target."; Remediation = $collectionAction }
+    }
     return [PSCustomObject]@{ Status = 'Error'; Detail = $Failure.Exception.Message; Remediation = $collectionAction }
 }
 function Invoke-VcfUpgradePrecheckVCenterRead {
@@ -2539,10 +2732,10 @@ function Invoke-VcfUpgradePrecheckPerVCenterCheck {
 
         -Body is invoked once per vCenter FQDN, after Connect-VcfUpgradePrecheckVCenter has already
         connected to it, as `& $Body $Context $vcenterFqdn`. It must return a PSCustomObject
-        with Status and Detail (Rows, HostDetails, and SkipReasonTag are optional and passed
+        with Status and Detail (Rows, HostDetails, BlockedUpgradeSteps, and SkipReasonTag are optional and passed
         through untouched - SkipReasonTag only matters when Status is Skipped). VCenterFqdn and
-        Blocking are stamped onto the returned outcome by this function so -Body does not need to
-        reference either.
+        the catalog's default Blocking are added by this function. An outcome can explicitly
+        identify a blocking condition and the affected upgrade steps.
 
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object. Must already be connected to SDDC Manager.
@@ -2605,7 +2798,7 @@ function Invoke-VcfUpgradePrecheckPerVCenterCheck {
             $connected = $true
             $bodyResult = Invoke-VcfUpgradePrecheckVCenterRead -Context $Context -Server $vcenterFqdn -Request { & $Body $Context $vcenterFqdn }
             $bodyResult | Add-Member -NotePropertyName VCenterFqdn -NotePropertyValue $vcenterFqdn -Force
-            $bodyResult | Add-Member -NotePropertyName Blocking -NotePropertyValue $blocking -Force
+            $bodyResult | Add-Member -NotePropertyName Blocking -NotePropertyValue ($blocking -or $bodyResult.Blocking -eq $true) -Force
             $bodyResult
         } catch {
             $failure = Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_ -Target $vcenterFqdn -Evidence $resolvedDisplayName
@@ -2630,7 +2823,7 @@ function Get-VcfUpgradePrecheckManagementDomain {
         Resolves and caches the management domain object.
 
         .DESCRIPTION
-        Queries Invoke-VcfGetDomains with -Type 'MANAGEMENT' and returns the full domain object
+        Queries Invoke-VcfGetDomains with -Type 'MANAGEMENT' and requires exactly one domain object
         (with Id, Name, and other properties). Used to get domain-wide information. Filters on
         domain Type, not -IsManagementSsoDomain - see Get-VcfUpgradePrecheckPrimaryVCenterFqdn for why
         that flag does not identify the management domain.
@@ -2652,14 +2845,15 @@ function Get-VcfUpgradePrecheckManagementDomain {
         return $Context.ManagementDomainObject
     }
 
-    $domains = Get-VcfUpgradePrecheckDomain -Type 'MANAGEMENT'
-    $managementDomain = $domains | Select-Object -First 1
-    if (-not $managementDomain) {
+    $domains = @(Get-VcfUpgradePrecheckDomain -Type 'MANAGEMENT' | Where-Object { $null -ne $_ -and (-not $_.Type -or $_.Type -eq 'MANAGEMENT') })
+    if ($domains.Count -eq 0) {
         throw [System.InvalidOperationException]::new('SDDC Manager did not return a management domain.')
     }
-
-    $Context.ManagementDomainObject = $managementDomain
-    return $managementDomain
+    if ($domains.Count -ne 1) {
+        throw [System.InvalidOperationException]::new('SDDC Manager returned multiple management domains. Verify the domain inventory.')
+    }
+    $Context.ManagementDomainObject = $domains[0]
+    return $Context.ManagementDomainObject
 }
 function Get-VcfUpgradePrecheckManagementDomainId {
 
@@ -2668,9 +2862,7 @@ function Get-VcfUpgradePrecheckManagementDomainId {
         Resolves and caches the management domain's SDDC Manager domain ID.
 
         .DESCRIPTION
-        Wraps Invoke-VcfGetDomains -Type 'MANAGEMENT', mirroring
-        Get-VcfUpgradePrecheckPrimaryVCenterFqdn's resolution/caching pattern but returning the
-        domain ID itself - needed by domain-scoped inventory calls (e.g. Invoke-VcfGetVcenters
+        Reads the ID from the resolved management domain for domain-scoped inventory calls (e.g. Invoke-VcfGetVcenters
         -DomainId, Invoke-VcfGetNsxUpgradeResources -DomainId).
 
         .PARAMETER Context
@@ -2690,9 +2882,8 @@ function Get-VcfUpgradePrecheckManagementDomainId {
         return $Context.ManagementDomainId
     }
 
-    $domains = Get-VcfUpgradePrecheckDomain -Type 'MANAGEMENT'
-    $managementDomain = $domains | Select-Object -First 1
-    if (-not $managementDomain -or [String]::IsNullOrWhiteSpace($managementDomain.Id)) {
+    $managementDomain = Get-VcfUpgradePrecheckManagementDomain -Context $Context
+    if ([String]::IsNullOrWhiteSpace($managementDomain.Id)) {
         throw [System.InvalidOperationException]::new('SDDC Manager did not return a management domain ID.')
     }
 
@@ -2730,14 +2921,17 @@ function Get-VcfUpgradePrecheckVcfVersion {
     try {
         $discoveryClock = [Diagnostics.Stopwatch]::StartNew()
         Write-LogMessage -Type DEBUG -Message 'Resolving management domain for SDDC Manager version discovery...'
-        $managementDomain = Get-VcfUpgradePrecheckManagementDomain -Context $Context
+        $managementDomainId = Get-VcfUpgradePrecheckManagementDomainId -Context $Context
         Write-LogMessage -Type DEBUG -Message "Management domain resolved in $([Math]::Round($discoveryClock.Elapsed.TotalSeconds, 2)) second(s)."
         $discoveryClock.Restart()
         Write-LogMessage -Type DEBUG -Message 'Retrieving SDDC Manager version inventory...'
-        $response = Invoke-VcfGetSddcManagers
+        $response = Invoke-VcfGetSddcManagers -ErrorAction Stop
         Write-LogMessage -Type DEBUG -Message "SDDC Manager version inventory retrieved in $([Math]::Round($discoveryClock.Elapsed.TotalSeconds, 2)) second(s)."
-        $sddcManager = $response.Elements | Where-Object { $_.Domain.Id -eq $managementDomain.Id } | Select-Object -First 1
-        $version = $sddcManager.Version
+        $managers = @($response.Elements | Where-Object { $_.Domain.Id -eq $managementDomainId })
+        if ($managers.Count -gt 1) {
+            throw [System.InvalidOperationException]::new('Multiple SDDC Manager version records match the management domain.')
+        }
+        $version = if ($managers.Count -eq 1) { $managers[0].Version }
 
         if ([String]::IsNullOrWhiteSpace($version)) {
             throw [System.InvalidOperationException]::new("SDDC Manager did not return a version string.")
@@ -2895,14 +3089,21 @@ function Get-VcfUpgradePrecheckVCenterSsoCredential {
     }
 
     Write-LogMessage -Type DEBUG -Message "Retrieving PSC/SYSTEM credential for domain `"$ssoDomainName`" (vCenter `"$Fqdn`")."
+    $lookup = Get-VcfUpgradePrecheckSddcManagerRequestParameter -Context $Context
     try {
-        $response = Invoke-VcfGetCredentials -ResourceType PSC -AccountType SYSTEM -DomainName $ssoDomainName -ErrorAction Stop
+        $response = Invoke-VcfGetCredentials @lookup -ResourceType PSC -AccountType SYSTEM -DomainName $ssoDomainName -PageSize 0
     } catch {
         throw [System.InvalidOperationException]::new("Failed to retrieve the PSC/SYSTEM credential for domain `"$ssoDomainName`" from SDDC Manager. Verify the SDDC Manager connection and that the domain is properly registered.")
     }
 
-    $match = $response.Elements | Select-Object -First 1
-    if (-not $match) {
+    $entries = @($response.Elements)
+    if ($null -ne $response.PageMetadata) { $entries = @(Get-VcfUpgradePrecheckCredentialInventoryRecord -Page $response) }
+    $candidates = @($entries | Where-Object {
+        $null -ne $_ -and (-not $_.AccountType -or $_.AccountType -eq 'SYSTEM') -and
+        (-not $_.Resource.ResourceType -or $_.Resource.ResourceType -eq 'PSC') -and
+        (-not $_.Resource.DomainName -or $_.Resource.DomainName -eq $ssoDomainName)
+    })
+    if ($candidates.Count -eq 0) {
         $domainName = Get-VcfUpgradePrecheckVCenterDomainName -Context $Context -Fqdn $Fqdn
         $domain = $Context.DomainsByName[$domainName]
         $diagnosis = if ($domain -and $domain.IsManagementSsoDomain) {
@@ -2912,10 +3113,14 @@ function Get-VcfUpgradePrecheckVCenterSsoCredential {
         }
         throw [System.InvalidOperationException]::new("SDDC Manager returned no PSC/SYSTEM credential for domain `"$ssoDomainName`" (vCenter `"$Fqdn`"). $diagnosis")
     }
+    if ($candidates.Count -gt 1) {
+        throw [System.InvalidOperationException]::new("SDDC Manager returned multiple PSC/SYSTEM credentials for domain `"$ssoDomainName`" (vCenter `"$Fqdn`"). Resolve the ambiguous credential records and rerun.")
+    }
 
+    $match = $candidates[0]
     $secure = ConvertTo-SecureStringForCredential -PlainText $match.Password
     $credential = [PSCredential]::new($match.Username, $secure)
-    Remove-Variable -Name match, response -ErrorAction SilentlyContinue
+    Remove-Variable -Name match, candidates, entries, response -ErrorAction SilentlyContinue
 
     $Context.ComponentCredentialCache[$cacheKey] = $credential
     return $credential
@@ -3053,6 +3258,40 @@ function Get-VcfUpgradePrecheckConnectionFailureKind {
     }
     return 'Unknown'
 }
+function Test-VcfUpgradePrecheckRemoteEvidenceUnavailable {
+    <#
+        .SYNOPSIS
+        Identifies recognized remote access failures that leave check evidence unverified.
+        .PARAMETER Failure
+        The terminating error from a remote connection or read.
+        .EXAMPLE
+        Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_
+        .OUTPUTS
+        [Bool] True when the failure identifies a permissions, transport, or service problem.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Bool])]
+    Param (
+        [Parameter(Mandatory = $true)] [System.Management.Automation.ErrorRecord]$Failure
+    )
+
+    if ($Failure.CategoryInfo.Category -in 'PermissionDenied', 'SecurityError', 'ConnectionError', 'OperationTimeout', 'ResourceUnavailable') { return $true }
+    for ($exception = $Failure.Exception; $null -ne $exception; $exception = $exception.InnerException) {
+        if ($exception -is [IO.InvalidDataException] -or $exception -is [FormatException] -or $exception -is [ArgumentException] -or
+            $exception -is [System.Management.Automation.CommandNotFoundException]) { return $false }
+        if ($exception -is [Net.Sockets.SocketException] -or $exception -is [TimeoutException] -or $exception -is [Security.Authentication.AuthenticationException]) { return $true }
+        $status = $null
+        if ($exception -is [Microsoft.PowerShell.Commands.HttpResponseException]) { $status = $exception.Response.StatusCode }
+        if ($exception -is [Net.Http.HttpRequestException]) {
+            $status = $exception.StatusCode
+            if ($null -eq $status) { return $true }
+        }
+        if ([Int]$status -in 401, 403, 408, 429, 500, 502, 503, 504) { return $true }
+        if ($exception.Message -match '(?i)\bauthentication (failed|failure)\b|\binvalid credentials\b|\blogin rejected\b|\bHTTP\s*\(?\s*(401|403|408|429|50[0234])\b') { return $true }
+    }
+    return (Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $Failure) -ne 'Unknown'
+}
 function Connect-VcfUpgradePrecheckVIServerWithRetry {
 
     <#
@@ -3121,8 +3360,8 @@ function Get-VcfUpgradePrecheckVCenterRelease {
         Returns the release of a vCenter this run is already connected to.
 
         .DESCRIPTION
-        Reads the version and build from the open PowerCLI session for the vCenter. Opens no
-        connection, so it returns an empty string when the vCenter was never reached.
+        Reads the version and available build from connected PowerCLI sessions for the vCenter.
+        Returns an empty string when release evidence is unavailable or sessions disagree.
 
         .PARAMETER Fqdn
         vCenter FQDN.
@@ -3137,10 +3376,16 @@ function Get-VcfUpgradePrecheckVCenterRelease {
         [Parameter(Mandatory = $true)] [AllowEmptyString()] [String]$Fqdn
     )
 
-    $server = @($global:DefaultVIServers | Where-Object { $_.Name -eq $Fqdn -and $_.IsConnected }) | Select-Object -First 1
-    if ($null -eq $server -or [String]::IsNullOrWhiteSpace([String]$server.Version)) { return '' }
-    if ([String]::IsNullOrWhiteSpace([String]$server.Build)) { return [String]$server.Version }
-    return "$($server.Version) build $($server.Build)"
+    $sessions = @($global:DefaultVIServers | Where-Object { $_.Name -eq $Fqdn -and $_.IsConnected -and $_.Version })
+    if ($sessions.Count -eq 0) { return '' }
+    $versions = @($sessions.Version | Sort-Object -Unique)
+    $builds = @($sessions.Build | Where-Object { $_ } | Sort-Object -Unique)
+    if ($versions.Count -gt 1 -or $builds.Count -gt 1) {
+        Write-LogMessage -Type DEBUG -Message "Connected sessions report conflicting release information for vCenter '$Fqdn'."
+        return ''
+    }
+    if ($builds.Count -eq 0) { return [String]$versions[0] }
+    return "$($versions[0]) build $($builds[0])"
 }
 function Get-VcfUpgradePrecheckVCenterMinimumVersionFailure {
 
@@ -3199,9 +3444,15 @@ function Get-VcfUpgradePrecheckVCenterCollectionCredential {
         return Get-VcfUpgradePrecheckVCenterSsoCredential -Context $Context -Fqdn $Fqdn
     }
     $endpoints = @($Context.AriaOpsEndpoints) + @($Context.AriaAutomationEndpoints) + @($Context.AriaOpsForLogsEndpoints) + @($Context.AriaOpsForNetworksEndpoints) + @($Context.VidmEndpoints)
-    $endpoint = $endpoints | Where-Object { $_.VCenterFqdn -eq $Fqdn } | Select-Object -First 1
-    if (-not $endpoint) { throw [InvalidOperationException]::new("No Aria component references vCenter '$Fqdn'.") }
-    return Get-VcfUpgradePrecheckAriaVCenterCredential -Context $Context -Fqdn $Fqdn -Username $endpoint.VCenterUsername
+    $references = @($endpoints | Where-Object { $_.VCenterFqdn -eq $Fqdn })
+    if ($references.Count -eq 0) { throw [InvalidOperationException]::new("No Aria component references vCenter '$Fqdn'.") }
+    $accountPattern = '^([^\\]+)\\([^\\]+)$'
+    $configuredNames = @($references.VCenterUsername | Where-Object { -not [String]::IsNullOrWhiteSpace($_) })
+    $usernames = @($configuredNames | ForEach-Object { $_ -replace $accountPattern, '$2@$1' } | Sort-Object -Unique)
+    if ($usernames.Count -ne 1) {
+        throw [InvalidOperationException]::new("Configure one unique vCenter username for Aria components referencing '$Fqdn'.")
+    }
+    return Get-VcfUpgradePrecheckAriaVCenterCredential -Context $Context -Fqdn $Fqdn -Username $configuredNames[0]
 }
 function Connect-VcfUpgradePrecheckVCenter {
 
@@ -3317,15 +3568,8 @@ function Connect-VcfUpgradePrecheckVCenter {
 
     if ($AriaVCenterUsername) {
         $credential = Get-VcfUpgradePrecheckAriaVCenterCredential -Context $Context -Fqdn $Fqdn -Username $AriaVCenterUsername
-    } elseif ($Context.AriaOnlyVCenterFqdns.ContainsKey($Fqdn)) {
-        $ariaEndpoints = @($Context.AriaOpsEndpoints) + @($Context.AriaAutomationEndpoints) + @($Context.AriaOpsForLogsEndpoints) + @($Context.AriaOpsForNetworksEndpoints) + @($Context.VidmEndpoints)
-        $ariaEndpoint = $ariaEndpoints | Where-Object { $_.VCenterFqdn -eq $Fqdn } | Select-Object -First 1
-        if (-not $ariaEndpoint) {
-            throw [System.InvalidOperationException]::new("No Aria component references vCenter `"$Fqdn`" - it was previously deduped into AllVCenterFqdns but the referencing Aria endpoint config is now missing.")
-        }
-        $credential = Get-VcfUpgradePrecheckAriaVCenterCredential -Context $Context -Fqdn $Fqdn -Username $ariaEndpoint.VCenterUsername
     } else {
-        $credential = Get-VcfUpgradePrecheckVCenterSsoCredential -Context $Context -Fqdn $Fqdn
+        $credential = Get-VcfUpgradePrecheckVCenterCollectionCredential -Context $Context -Fqdn $Fqdn
     }
     $webOperationTimeoutSeconds = (Get-PowerCLIConfiguration -Scope Session).WebOperationTimeoutSeconds
     $connectMessage = "Connecting to vCenter `"$Fqdn`"..."
@@ -3423,7 +3667,7 @@ function Test-VcfUpgradePrecheckEsxHostConnectivity {
         try { $vmMatches = @(Get-VcfUpgradePrecheckVM -VmName $VmName -Server $VcenterFqdn) }
         catch { $lookupError = $_ }
         if ($vmMatches.Count -eq 0 -and -not [String]::IsNullOrWhiteSpace($Fqdn)) {
-            $resolved = (Resolve-VcfUpgradePrecheckApplianceVm -VmName $VmName -Server $VcenterFqdn -Fqdn $Fqdn -Context $Context).Vm
+            $resolved = (Resolve-VcfUpgradePrecheckApplianceVm -VmName $VmName -Server $VcenterFqdn -Fqdn $Fqdn).Vm
             if ($resolved) {
                 $vmMatches = @($resolved)
                 $VmName = $resolved.Name
@@ -3649,8 +3893,7 @@ function Get-VcfUpgradePrecheckPrimaryNsxManagerFqdn {
         Resolves and caches the management domain's NSX Manager cluster VIP FQDN.
 
         .DESCRIPTION
-        Wraps Invoke-VcfGetDomains -Type 'MANAGEMENT', mirroring
-        Get-VcfUpgradePrecheckPrimaryVCenterFqdn - confirmed via reflection that the Domain model's
+        Uses the resolved management domain. The Domain model's
         NsxtCluster.VipFqdn field is the NSX Manager cluster VIP for that domain.
 
         When $Context.NsxManagerFqdn is set, returns it instead - a directly supplied NSX Manager
@@ -3680,11 +3923,7 @@ function Get-VcfUpgradePrecheckPrimaryNsxManagerFqdn {
         return $Context.ManagementNsxManagerFqdn
     }
 
-    $domains = Get-VcfUpgradePrecheckDomain -Type 'MANAGEMENT'
-    $managementDomain = $domains | Select-Object -First 1
-    if (-not $managementDomain) {
-        throw [System.InvalidOperationException]::new('SDDC Manager did not return a management domain.')
-    }
+    $managementDomain = Get-VcfUpgradePrecheckManagementDomain -Context $Context
 
     $fqdn = $managementDomain.NsxtCluster.VipFqdn
     if ([String]::IsNullOrWhiteSpace($fqdn)) {
@@ -3735,7 +3974,8 @@ function Connect-VcfUpgradePrecheckNsxManager {
         return
     }
 
-    $credential = Get-VcfUpgradePrecheckComponentCredential -Context $Context -ResourceType NSXT_MANAGER -AccountType SYSTEM -Fqdn $Fqdn -Username 'admin'
+    $username = if ($Context.NsxManagerFqdn) { '' } else { 'admin' }
+    $credential = Get-VcfUpgradePrecheckComponentCredential -Context $Context -ResourceType NSXT_MANAGER -AccountType SYSTEM -Fqdn $Fqdn -Username $username
     Write-LogMessage -Type INFO -NoNewline -Message "Connecting to NSX Manager `"$Fqdn`"..."
     try {
         $null = Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "NSX Manager login at $Fqdn" -Request {
@@ -3813,7 +4053,6 @@ function Disconnect-VcfUpgradePrecheckComponent {
     }
 
     if ($null -ne $Context.AriaOpsCollectorIdentityCache) { $null = $Context.AriaOpsCollectorIdentityCache.TryRemove($Fqdn, [Ref]$null) }
-    if ($null -ne $Context.ApplianceVmResolutionCache) { $null = $Context.ApplianceVmResolutionCache.TryRemove($Fqdn, [Ref]$null) }
 
     if ($Context.PSObject.Properties['InventorySnapshotCache']) {
         foreach ($key in @($Context.InventorySnapshotCache.Keys | Where-Object { ($_ -split '\|', 3)[1] -ieq $Fqdn })) {
@@ -3896,7 +4135,7 @@ function Disconnect-VcfUpgradePrecheckAll {
     }
 
     $inventoryCaches = @(
-        'AriaOpsCollectorIdentityCache', 'ApplianceVmResolutionCache', 'InventorySnapshotCache',
+        'AriaOpsCollectorIdentityCache', 'InventorySnapshotCache',
         'EsxHostHardwareDetailCache', 'HardwareInventoryScopes', 'VsanHclCacheInitializationLocks', 'VsanDiskGroupInventoryCache',
         'VsanInUseDeviceNameCache', 'VsanEsaMemberDiskNameCache', 'VsanClusterArchitectureCache',
         'VsanFullMigrationPlanCache', 'VmCompatibilityInventory'

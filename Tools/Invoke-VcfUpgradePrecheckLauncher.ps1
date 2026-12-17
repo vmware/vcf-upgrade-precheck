@@ -43,7 +43,7 @@
     Exit codes:
     - 0: The scan completed with no blocking failures.
     - 1: The scan completed with one or more blocking failures.
-    - 2: The scan ended early due to an unhandled exception.
+    - 2: Startup failed or the scan ended early due to an unhandled exception.
 
     .PARAMETER EnvironmentType
     'VCF5' (default) or 'vSphere'. Forwarded to `Invoke-VcfUpgradePrecheck`.
@@ -73,7 +73,7 @@
 
     .PARAMETER CheckId
     Comma-separated string of check IDs to execute. Defined as a single string to ensure consistent
-    command-line argument binding across subprocess invocations.
+    command-line argument binding across subprocess invocations. Required unless SkipAllChecks is set.
 
     .PARAMETER Domain
     Optional comma-separated string of VCF workload domain names to scope execution.
@@ -128,6 +128,8 @@
 
     .PARAMETER VsanDatastoreFreeThresholdPercent
     Minimum free percentage for vSAN datastores (default 20).
+    .PARAMETER VmfsMinimumVersion
+    Minimum VMFS major version. Specify 6 to require VMFS6. The default is 5.
 
     .PARAMETER MemoryWarningThresholdPercent
     Forwarded to Invoke-VcfUpgradePrecheck's own -MemoryWarningThresholdPercent. 0 (default) leaves the
@@ -184,7 +186,7 @@ Param (
     [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$SsoDomain = '',
     [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$NsxManagerFqdn = '',
     [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$NsxManagerUser = '',
-    [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$CheckId,
+    [Parameter()] [AllowEmptyString()] [String]$CheckId = '',
     [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$Domain = '',
     [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$RunId = '',
     [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$EnvironmentName = '',
@@ -200,6 +202,7 @@ Param (
     [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [ValidateScript({ $_ -eq 0 -or $_ -ge 90 })] [Int]$LicenseWarningThresholdDays = 0,
     [Parameter(Mandatory = $false)] [ValidateRange(1, 100)] [Int]$DatastoreFreeThresholdPercent = 10,
     [Parameter(Mandatory = $false)] [ValidateRange(1, 100)] [Int]$VsanDatastoreFreeThresholdPercent = 20,
+    [Parameter()] [ValidateRange(5, 6)] [Int]$VmfsMinimumVersion = 5,
     [Parameter(Mandatory = $false)] [Int]$MemoryWarningThresholdPercent = 0,
     [Parameter(Mandatory = $false)] [Int]$MemoryCriticalThresholdPercent = 0,
     [Parameter(Mandatory = $false)] [ValidateRange(1, 999)] [Int]$SnapshotSizeWarningGb = 5,
@@ -222,83 +225,76 @@ if ($env:VCF_UPGRADE_PRECHECK_MEMORY_JOB_GATE) {
     $env:VCF_UPGRADE_PRECHECK_MEMORY_JOB_GATE = $null
 }
 
-. (Join-Path -Path $PSScriptRoot -ChildPath 'Read-VcfUpgradePrecheckLauncherCredentialInput.ps1')
-$browserLaunch = $env:VCF_UPGRADE_PRECHECK_CREDENTIAL_STDIN -ceq '1'
-$launcherSecrets = Read-VcfUpgradePrecheckLauncherCredentialInput -Name @(
-    'VCF_UPGRADE_PRECHECK_ARIAAUTOMATION_CREDENTIALS_JSON',
-    'VCF_UPGRADE_PRECHECK_ARIAOPSFORLOGS_CREDENTIALS_JSON',
-    'VCF_UPGRADE_PRECHECK_ARIAOPSFORNETWORKS_CREDENTIALS_JSON',
-    'VCF_UPGRADE_PRECHECK_ARIAOPS_CREDENTIALS_JSON',
-    'VCF_UPGRADE_PRECHECK_ARIAVCENTER_CREDENTIALS_JSON',
-    'VCF_UPGRADE_PRECHECK_NSX_PASSWORD',
-    'VCF_UPGRADE_PRECHECK_ROOT_PASSWORD',
-    'VCF_UPGRADE_PRECHECK_SDDC_PASSWORD',
-    'VCF_UPGRADE_PRECHECK_VCENTER_PASSWORD',
-    'VCF_UPGRADE_PRECHECK_VIDM_CREDENTIALS_JSON'
-)
-
-$checkIds = @($CheckId -split ',' | Where-Object { -not [String]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
-if ($checkIds.Count -eq 0) {
-    Write-Host 'ERROR: -CheckId did not contain any non-empty check ids after splitting on commas.' -ForegroundColor Red
-    exit 1
-}
-
-$isVSphereRun = $EnvironmentType -eq 'vSphere'
-$requiredLauncherValues = if ($isVSphereRun) {
-    [Ordered]@{ '-VCenterFqdn' = $VCenterFqdn; '-VCenterUser' = $VCenterUser }
-} else {
-    [Ordered]@{ '-SddcManagerFqdn' = $SddcManagerFqdn; '-SddcManagerUser' = $SddcManagerUser }
-}
-foreach ($requiredName in $requiredLauncherValues.Keys) {
-    if ([String]::IsNullOrWhiteSpace($requiredLauncherValues[$requiredName])) {
-        Write-Host "ERROR: $requiredName is required for -EnvironmentType $EnvironmentType." -ForegroundColor Red
-        exit 1
-    }
-}
-
-$domains = @($Domain -split ',' | Where-Object { -not [String]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
-
 # Suppress PSStyle ANSI escape codes so captured output remains plain text.
 if ($null -ne $PSStyle) { $PSStyle.OutputRendering = 'PlainText' }
 
-if ([String]::IsNullOrWhiteSpace($env:VcfUpgradePrecheckBaseDirectory) -and [String]::IsNullOrWhiteSpace($OutputPath)) {
-    Write-Host 'ERROR: VcfUpgradePrecheckBaseDirectory is not set and -OutputPath was not provided. Run Initialize-VcfUpgradePrecheck first.' -ForegroundColor Red
-    exit 1
-}
-
-# Resolve module manifest location via environment override or relative path fallback.
-$envModulePsd1 = ([String]$env:VCF_UPGRADE_PRECHECK_MODULE_PSD1).Trim()
-if (-not [String]::IsNullOrWhiteSpace($envModulePsd1) -and (Test-Path -LiteralPath $envModulePsd1 -PathType Leaf)) {
-    $modulePath = $envModulePsd1
-} else {
-    $modulePath = Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'VcfUpgradePrecheck.psd1'
-}
 try {
+    . (Join-Path -Path $PSScriptRoot -ChildPath 'Read-VcfUpgradePrecheckLauncherCredentialInput.ps1')
+    $browserLaunch = $env:VCF_UPGRADE_PRECHECK_CREDENTIAL_STDIN -ceq '1'
+    $launcherSecrets = Read-VcfUpgradePrecheckLauncherCredentialInput -Name @(
+        'VCF_UPGRADE_PRECHECK_ARIAAUTOMATION_CREDENTIALS_JSON',
+        'VCF_UPGRADE_PRECHECK_ARIAOPSFORLOGS_CREDENTIALS_JSON',
+        'VCF_UPGRADE_PRECHECK_ARIAOPSFORNETWORKS_CREDENTIALS_JSON',
+        'VCF_UPGRADE_PRECHECK_ARIAOPS_CREDENTIALS_JSON',
+        'VCF_UPGRADE_PRECHECK_ARIAVCENTER_CREDENTIALS_JSON',
+        'VCF_UPGRADE_PRECHECK_NSX_PASSWORD',
+        'VCF_UPGRADE_PRECHECK_ROOT_PASSWORD',
+        'VCF_UPGRADE_PRECHECK_SDDC_PASSWORD',
+        'VCF_UPGRADE_PRECHECK_VCENTER_PASSWORD',
+        'VCF_UPGRADE_PRECHECK_VIDM_CREDENTIALS_JSON'
+    )
+
+    $checkIds = @($CheckId -split ',' | Where-Object { -not [String]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
+    if ($checkIds.Count -eq 0 -and -not $SkipAllChecks.IsPresent) {
+        throw [ArgumentException]::new('At least one check ID is required.')
+    }
+
+    $isVSphereRun = $EnvironmentType -eq 'vSphere'
+    $requiredLauncherValues = if ($isVSphereRun) {
+        [Ordered]@{ '-VCenterFqdn' = $VCenterFqdn; '-VCenterUser' = $VCenterUser }
+    } else {
+        [Ordered]@{ '-SddcManagerFqdn' = $SddcManagerFqdn; '-SddcManagerUser' = $SddcManagerUser }
+    }
+    foreach ($requiredName in $requiredLauncherValues.Keys) {
+        if ([String]::IsNullOrWhiteSpace($requiredLauncherValues[$requiredName])) {
+            throw [ArgumentException]::new("$requiredName is required for -EnvironmentType $EnvironmentType.")
+        }
+    }
+
+    $domains = @($Domain -split ',' | Where-Object { -not [String]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
+    if ([String]::IsNullOrWhiteSpace($env:VcfUpgradePrecheckBaseDirectory) -and [String]::IsNullOrWhiteSpace($OutputPath)) {
+        throw [InvalidOperationException]::new('VcfUpgradePrecheckBaseDirectory is not set and -OutputPath was not provided. Run Initialize-VcfUpgradePrecheck first.')
+    }
+
+    $envModulePsd1 = ([String]$env:VCF_UPGRADE_PRECHECK_MODULE_PSD1).Trim()
+    if (-not [String]::IsNullOrWhiteSpace($envModulePsd1) -and (Test-Path -LiteralPath $envModulePsd1 -PathType Leaf)) {
+        $modulePath = $envModulePsd1
+    } else {
+        $modulePath = Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'VcfUpgradePrecheck.psd1'
+    }
     Import-Module -Name $modulePath -Force -ErrorAction Stop
     Initialize-VcfUpgradePrecheckLauncherCertificatePolicy -BrowserLaunch:$browserLaunch
+
+    if ($RunId -and -not $SkipAllChecks.IsPresent -and $env:VCF_UPGRADE_PRECHECK_DOMAIN_RENDER -ceq $RunId) {
+        & (Get-Module -Name VcfUpgradePrecheck) {
+            Param ($OutputPath, $RunId)
+            Export-VcfUpgradePrecheckCompletedDomainReport -OutputPath $OutputPath -RunId $RunId
+        } $OutputPath $RunId
+        exit 0
+    }
+    $viServerMode = & (Get-Module -Name 'VcfUpgradePrecheck') { Get-VcfUpgradePrecheckPersistedVIServerMode }
+    if ($viServerMode -ne 'Multiple') {
+        throw [InvalidOperationException]::new("PowerCLI DefaultVIServerMode is `"$viServerMode`" at User/AllUsers scope. Scans require Multiple at one of those scopes. Run Set-PowerCLIConfiguration -Scope User -DefaultVIServerMode Multiple.")
+    }
+
+    $primaryPasswordVariable = if ($isVSphereRun) { 'VCF_UPGRADE_PRECHECK_VCENTER_PASSWORD' } else { 'VCF_UPGRADE_PRECHECK_SDDC_PASSWORD' }
+    $sddcPasswordPlainText = $launcherSecrets[$primaryPasswordVariable]
+    if ([String]::IsNullOrEmpty($sddcPasswordPlainText)) {
+        throw [ArgumentException]::new("$primaryPasswordVariable credential input is missing.")
+    }
 } catch {
-    Write-Host "ERROR: Could not initialize VcfUpgradePrecheck from `"$modulePath`": $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
-}
-
-if ($env:VCF_UPGRADE_PRECHECK_DOMAIN_RENDER -ceq $RunId) {
-    & (Get-Module -Name VcfUpgradePrecheck) {
-        Param ($OutputPath, $RunId)
-        Export-VcfUpgradePrecheckCompletedDomainReport -OutputPath $OutputPath -RunId $RunId
-    } $OutputPath $RunId
-    exit 0
-}
-$viServerMode = & (Get-Module -Name 'VcfUpgradePrecheck') { Get-VcfUpgradePrecheckPersistedVIServerMode }
-if ($viServerMode -ne 'Multiple') {
-    Write-Host "ERROR: PowerCLI DefaultVIServerMode is `"$viServerMode`" at User/AllUsers scope, not `"Multiple`". Scans read only those saved scopes; a Session-scope value does not apply. Connecting to a second vCenter would stop at an interactive prompt this non-interactive process cannot answer. Run: Set-PowerCLIConfiguration -Scope User -DefaultVIServerMode Multiple" -ForegroundColor Red
-    exit 1
-}
-
-$primaryPasswordVariable = if ($isVSphereRun) { 'VCF_UPGRADE_PRECHECK_VCENTER_PASSWORD' } else { 'VCF_UPGRADE_PRECHECK_SDDC_PASSWORD' }
-$sddcPasswordPlainText = $launcherSecrets[$primaryPasswordVariable]
-if ([String]::IsNullOrEmpty($sddcPasswordPlainText)) {
-    Write-Host "ERROR: $primaryPasswordVariable credential input is missing." -ForegroundColor Red
-    exit 1
+    Write-Output "VCF_UPGRADE_PRECHECK_FAILURE_REASON: $EnvironmentType scan could not start. $($_.Exception.Message -replace '\s+', ' ')"
+    exit 2
 }
 
 $sddcPassword = $null
@@ -482,6 +478,7 @@ try {
     }
     $invokeParams['DatastoreFreeThresholdPercent'] = $DatastoreFreeThresholdPercent
     $invokeParams['VsanDatastoreFreeThresholdPercent'] = $VsanDatastoreFreeThresholdPercent
+    $invokeParams['VmfsMinimumVersion'] = $VmfsMinimumVersion
     if ($MemoryWarningThresholdPercent -gt 0) {
         $invokeParams['MemoryWarningThresholdPercent'] = $MemoryWarningThresholdPercent
     }
@@ -519,7 +516,7 @@ try {
         $invokeParams['AriaVCenterCredentials'] = $ariaVCenterCredentials
     }
 
-    if ($env:VCF_UPGRADE_PRECHECK_DOMAIN_DISCOVERY -ceq $RunId) {
+    if ($RunId -and -not $SkipAllChecks.IsPresent -and $env:VCF_UPGRADE_PRECHECK_DOMAIN_DISCOVERY -ceq $RunId) {
         $integrationVCenters = @((@($ariaOpsEndpointCredentials) + @($ariaAutomationEndpointCredentials) + @($ariaOpsForLogsEndpointCredentials) + @($ariaOpsForNetworksEndpointCredentials) + @($vidmEndpointCredentials)) | ForEach-Object { $_.VCenterFqdn } | Where-Object { $_ } | Sort-Object -Unique)
         $manager = [PSCustomObject]@{ Fqdn=$SddcManagerFqdn; Username=$SddcManagerUser; Password=$sddcPassword; Domains=$domains; IntegrationVCenters=$integrationVCenters }
         & (Get-Module -Name VcfUpgradePrecheck) {

@@ -498,6 +498,13 @@ function Get-VcfUpgradePrecheckOperationsPackageHealthRow {
                 -TimeoutSec 30 -SkipCertificateCheck:$AllowInsecureTls -ErrorAction Stop
             $analytics = @($sizing.lduinfos | ForEach-Object { $_.analyticsInfos } | Where-Object { $null -ne $_ })
             if ($analytics.Count -eq 0) { throw [IO.InvalidDataException]::new('No analytics resource counts were returned.') }
+            $seen = [Collections.Generic.HashSet[Guid]]::new()
+            foreach ($entry in $analytics) {
+                $id = [Guid]::Empty
+                if (-not [Guid]::TryParse([String]$entry.instanceId, [Ref]$id) -or $id -eq [Guid]::Empty -or -not $seen.Add($id)) {
+                    throw [IO.InvalidDataException]::new('Analytics node inventory contains a missing or repeated identity.')
+                }
+            }
             $ha = Invoke-VcfUpgradePrecheckOperationsCasaGet @CasaParameter -Path '/casa/config/cluster/ha'
             if ($ha.ha_state -notin @('ENABLED', 'DISABLED') -or ($ha.ha_state -eq 'ENABLED' -and $analytics.Count -lt 2)) {
                 throw [IO.InvalidDataException]::new('Analytics node count and HA state could not be verified.')
@@ -507,18 +514,20 @@ function Get-VcfUpgradePrecheckOperationsPackageHealthRow {
                 $limit = if ($ha.ha_state -eq 'ENABLED') { 44000 } else { 88000 }
             }
             $addressById = @{}
-            foreach ($inventoryNode in $Node) { $addressById[[Guid]$inventoryNode.slice_uuid] = $inventoryNode.slice_address }
-            $seen = [System.Collections.Generic.HashSet[Guid]]::new()
+            foreach ($inventoryNode in $Node) {
+                $id = [Guid]$inventoryNode.slice_uuid
+                if ($addressById.ContainsKey($id) -and $addressById[$id] -ne $inventoryNode.slice_address) { $addressById[$id] = '' }
+                else { $addressById[$id] = $inventoryNode.slice_address }
+            }
             foreach ($entry in $analytics) {
-                $id = [Guid]::Empty
+                $id = [Guid]$entry.instanceId
                 $count = 0
-                if (-not [Guid]::TryParse([String]$entry.instanceId, [Ref]$id) -or $id -eq [Guid]::Empty -or -not $seen.Add($id) -or
-                    -not [Int]::TryParse([String]$entry.localResourceCount, [Ref]$count) -or $count -lt 0) {
+                if (-not [Int]::TryParse([String]$entry.localResourceCount, [Ref]$count) -or $count -lt 0) {
                     [PSCustomObject]@{ Node = 'Analytics node'; Check = 'Analytics resource count'; State = 'Unverified'; Status = 'Warning' }
                     continue
                 }
                 $status = if ($count -gt $limit) { 'Warning' } else { 'Pass' }
-                $label = if ($addressById.ContainsKey($id)) { $addressById[$id] } else { $id.ToString() }
+                $label = if ($addressById[$id]) { $addressById[$id] } else { $id.ToString() }
                 [PSCustomObject]@{ Node = $label; Check = 'Analytics resource count'; State = "$count resources; limit $limit"; Status = $status }
             }
         } catch {

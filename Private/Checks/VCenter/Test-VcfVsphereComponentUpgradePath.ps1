@@ -197,9 +197,15 @@ function Test-VcfVsphereComponentUpgradePath {
         [Parameter(Mandatory = $false)] [ValidateNotNullOrEmpty()] [String]$VcfDestinationRelease = $Script:VcfUpgradePrecheckDefaultDestinationRelease
     )
 
-    return Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'vsphere_component_upgrade_path' -Area 'vCenter' -DisplayName $DisplayName -Body {
+    $results = Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'vsphere_component_upgrade_path' -Area 'vCenter' -DisplayName $DisplayName -Body {
         Param ($Context, $VCenterFqdn)
         Get-VcfUpgradePrecheckVsphereUpgradePathOutcome -Context $Context -Server $VCenterFqdn -VcfDestinationRelease $VcfDestinationRelease
+    }
+    foreach ($result in $results) {
+        if ($result.Blocking -and $result.Status -eq 'Fail') {
+            $result.BlockedUpgradeSteps = @($result.HostDetails | Where-Object Status -eq 'Fail' | Select-Object -ExpandProperty Component -Unique | ForEach-Object { "$_ upgrade" })
+        }
+        $result
     }
 }
 #endregion

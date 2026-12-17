@@ -260,25 +260,33 @@ function Get-VcfAriaOpsForNetworksGuestCertificateResult {
     }
     try {
         Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $Endpoint.VCenterFqdn
-        $credential = Get-VcfUpgradePrecheckAriaVCenterRootCredential -Context $Context -Fqdn $Endpoint.VCenterFqdn -VmName $vmNames -Username support
     } catch {
         return [PSCustomObject]@{ Status = 'Fail'; Detail = "Cannot prepare platform appliance GuestOS certificate check: $($_.Exception.Message)"; Rows = @() }
     }
     $certificates = [System.Collections.Generic.List[PSCustomObject]]::new()
     $failedNodes = [System.Collections.Generic.List[String]]::new()
-    $command = 'sudo openssl x509 -noout -enddate -subject -in /etc/nginx/ssl/vnera.com.crt'
-    $vCenterCacheKey = $Endpoint.VCenterFqdn.ToLowerInvariant()
+    $credentials = @{}
+    $unmapped = [Collections.Generic.List[String]]::new()
     foreach ($vmName in $vmNames) {
-        $vmCacheKey = "$vCenterCacheKey|$($vmName.ToLowerInvariant())"
-        if ($Context.AriaRequiredVmRootCredentials.ContainsKey($vmCacheKey) -and -not $Context.AriaVmRootCredentials.ContainsKey($vmCacheKey)) {
-            $failedNodes.Add("${vmName}: shell credential missing; re-enter its password.")
-            continue
+        try {
+            $scopedCredential = Get-VcfUpgradePrecheckAriaVmGuestCredential -Context $Context -Fqdn $Endpoint.VCenterFqdn -Username support -VmName $vmName
+            if ($scopedCredential) { $credentials[$vmName] = $scopedCredential } else { $unmapped.Add($vmName) }
+        } catch {
+            $failedNodes.Add($_.Exception.Message)
         }
-        $nodeCredential = $credential
-        if ($Context.AriaVmRootCredentials.ContainsKey($vmCacheKey)) {
-            $nodeCredential = $Context.AriaVmRootCredentials[$vmCacheKey]
+    }
+    if ($unmapped.Count -gt 0) {
+        try {
+            $sharedCredential = Get-VcfUpgradePrecheckAriaVCenterRootCredential -Context $Context -Fqdn $Endpoint.VCenterFqdn -VmName $unmapped.ToArray() -Username support
+            foreach ($vmName in $unmapped) { $credentials[$vmName] = $sharedCredential }
+        } catch {
+            $failedNodes.Add("$($unmapped -join ', '): $($_.Exception.Message)")
         }
-        $result = Invoke-VcfApplianceCommand -VmName $vmName -Server $Endpoint.VCenterFqdn -Credential $nodeCredential -ScriptText $command
+    }
+    $command = 'sudo openssl x509 -noout -enddate -subject -in /etc/nginx/ssl/vnera.com.crt'
+    foreach ($vmName in $vmNames) {
+        if (-not $credentials.ContainsKey($vmName)) { continue }
+        $result = Invoke-VcfApplianceCommand -VmName $vmName -Server $Endpoint.VCenterFqdn -Credential $credentials[$vmName] -ScriptText $command
         if (-not $result.Success) {
             $failedNodes.Add("${vmName}: $($result.ErrorMessage)")
             continue
@@ -401,14 +409,16 @@ function Get-VcfAriaOpsForNetworksPlatformCertificateAssessment {
         [PSCustomObject]@{ NodeName = $_.Node; ExpiryDate = $_.ExpiryDate; DaysRemaining = $_.DaysRemaining; IssuedTo = $_.Node; ExpiryStatus = $_.Status }
     })
     $reportRows = @(ConvertTo-VcfUpgradePrecheckAriaNodeCertificateReportRow -ExpiryRow $expiryRows -NameRow @($outcome.Rows))
+    if ('Unverified' -in $reportRows.ContainsNamesStatus) {
+        if ($outcome.Status -eq 'Pass') { $outcome.Status = 'Warning' }
+        $outcome.Detail += ' Expiry and name evidence could not be paired for one or more nodes with ambiguous names.'
+    }
     if ($Inventory) {
-        $nameDetails = @{}
-        foreach ($nameRow in $outcome.Rows) {
-            if ($nameRow.NameDetail) { $nameDetails[$nameRow.NodeName] = $nameRow.NameDetail }
-        }
+        $namesByHost = (@($outcome.Rows) | Group-Object -Property { ([String]$_.NodeName).Trim().TrimEnd('.') } -AsHashTable -AsString) ?? @{}
         foreach ($reportRow in $reportRows) {
-            if ($reportRow.EntityName -and $nameDetails.ContainsKey($reportRow.EntityName)) {
-                $reportRow | Add-Member -NotePropertyName NameDetail -NotePropertyValue $nameDetails[$reportRow.EntityName]
+            $nameRows = $namesByHost[([String]$reportRow.EntityName).Trim().TrimEnd('.')]
+            if ($reportRow.ContainsNamesStatus -ne 'Unverified' -and $nameRows.Count -eq 1 -and $nameRows[0].NameDetail) {
+                $reportRow | Add-Member -NotePropertyName NameDetail -NotePropertyValue $nameRows[0].NameDetail
             }
         }
         $collectionError = $evaluation.ReadError
@@ -468,6 +478,7 @@ function ConvertTo-VcfAriaOpsForNetworksCertificateReportRow {
         $fleet = $pair.Fleet
         $status = if ($fleet.Status -eq 'Fail' -or $platform.OverallStatus -eq 'Fail') { 'Fail' }
         elseif ($platform.OverallStatus -eq 'Warning') { 'Warning' }
+        elseif ($fleet.Status -eq 'Not assessed') { 'Not assessed' }
         else { 'Pass' }
         [PSCustomObject]@{
             Node = if ($fleet.Fqdn) { $fleet.Fqdn } elseif ($fleet) { $fleet.Node } else { $platform.EntityName }
@@ -492,7 +503,8 @@ function Test-VcfAriaOpsForNetworksCertificateExpiration {
         Checks Networks platform certificate readiness and VCF 9.1 Fleet registration SANs.
         .DESCRIPTION
         Checks platform HTTPS certificate expiration and configured endpoint identities.
-        For VCF 9.1, also verifies DNS and IP SANs on platform and collector certificates.
+        For VCF 9.1, also verifies DNS and IP SANs. Collectors whose HTTPS connections
+        time out or refuse the connection remain unassessed.
         .PARAMETER VcfDestinationRelease
         Upgrade target. A 9.1 target or latest enables Fleet registration SAN validation.
         .PARAMETER WarningThresholdDays
@@ -536,13 +548,15 @@ function Test-VcfAriaOpsForNetworksCertificateExpiration {
         }
 
         $rows = @(ConvertTo-VcfAriaOpsForNetworksCertificateReportRow -FleetRow @($fleet.Rows) -PlatformRow @($platform.Rows))
-        $status = if ($fleet.Status -eq 'Fail') { 'Fail' } else { $platform.Status }
+        $status = if ($fleet.Status -eq 'Fail') { 'Fail' }
+        elseif ($fleet.Status -eq 'Warning' -and $platform.Status -eq 'Pass') { 'Warning' }
+        else { $platform.Status }
         $platformFindings = @(
             if ($platform.Exception) { 'Could not verify all platform certificates.' }
             if (@($platform.Rows | Where-Object { $_.ExpiryStatus -in 'Fail', 'Warning' -and ($_.ExpiryDate -or $_.DaysRemaining -is [ValueType]) }).Count -gt 0) {
                 'Platform certificate expiry needs attention.'
             }
-            if ($platform.Rows.ContainsNamesStatus -contains 'Fail') { 'Platform certificate name check failed.' }
+            if ($platform.Rows.ContainsNamesStatus -contains 'Fail') { 'Platform certificate names failed validation.' }
         )
         if ($platformFindings.Count -eq 0 -and $platform.Status -ne 'Pass') {
             $platformFindings = @($platform.Detail)
@@ -552,11 +566,12 @@ function Test-VcfAriaOpsForNetworksCertificateExpiration {
             if ($fleet.Status -eq 'Fail') {
                 if ($fleet.Rows.Count -gt 0) {
                     $failed = @($fleet.Rows | Where-Object Status -eq 'Fail').Count
-                    "Fleet SAN check failed on $failed of $($fleet.Rows.Count) nodes."
+                    "Could not verify Fleet SANs on $failed of $($fleet.Rows.Count) nodes."
                 } else {
                     'Could not verify Fleet registration SANs.'
                 }
             }
+            if ('Not assessed' -in $fleet.Rows.Status) { 'Collector SANs remain unassessed where HTTPS is unavailable.' }
         )
         $detail = if ($findings.Count -gt 0) { $findings -join ' ' } else { 'Platform certificate and Fleet SAN checks passed.' }
         $exception = $platform.Exception
@@ -571,6 +586,8 @@ function Test-VcfAriaOpsForNetworksCertificateExpiration {
             if ($platform.Status -ne 'Pass' -and $platform.Rows.Count -gt 0 -and $platform.Remediation) {
                 $remediationParams.Remediation = "$($remediationParams.Remediation) $($platform.Remediation)"
             }
+        } elseif ($fleet.Status -eq 'Warning' -and $platform.Status -eq 'Pass') {
+            $remediationParams.Remediation = 'If the collector serves HTTPS, verify access from the scan host and rerun the check.'
         } elseif ($platform.Status -ne 'Pass' -and $platform.Remediation) {
             if ($fleet.Status -eq 'Fail') {
                 $fleetRemediation = Get-VcfUpgradePrecheckRemediation -CatalogEntry (Get-VcfUpgradePrecheckCatalog)[$checkId] -EnvironmentType $Context.Mode

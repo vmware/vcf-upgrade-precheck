@@ -177,6 +177,35 @@ function Get-VcfUpgradePrecheckX509CertificateHealth {
     }
     return $row
 }
+function Copy-VcfUpgradePrecheckPresentedCertificate {
+
+    <#
+        .SYNOPSIS
+        Copies a presented certificate into a caller-owned leaf.
+        .DESCRIPTION
+        Keeps the leaf usable after the TLS stream is disposed and reports an absent certificate with its endpoint.
+        .PARAMETER Certificate
+        Certificate held by the TLS stream, or null when none was presented.
+        .PARAMETER HostName
+        Endpoint that presented the certificate.
+        .EXAMPLE
+        Copy-VcfUpgradePrecheckPresentedCertificate -Certificate $stream.RemoteCertificate -HostName 'ops.example.com'
+        .NOTES
+        The caller disposes the returned certificate.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([System.Security.Cryptography.X509Certificates.X509Certificate2])]
+    Param (
+        [Parameter(Mandatory = $true)] [AllowNull()] [System.Security.Cryptography.X509Certificates.X509Certificate]$Certificate,
+        [Parameter(Mandatory = $true)] [String]$HostName
+    )
+
+    if ($null -eq $Certificate) {
+        throw [System.InvalidOperationException]::new("No HTTPS certificate was presented by $HostName.")
+    }
+    return [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($Certificate)
+}
 function Get-VcfUpgradePrecheckPresentedHttpsCertificate {
 
     <#
@@ -223,10 +252,7 @@ function Get-VcfUpgradePrecheckPresentedHttpsCertificate {
         $stream = [System.Net.Security.SslStream]::new($client.GetStream(), $false, { $true })
         try {
             $stream.AuthenticateAsClient($HostName)
-            if (-not $stream.RemoteCertificate) {
-                throw [System.InvalidOperationException]::new("No HTTPS certificate was presented by $HostName.")
-            }
-            return [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($stream.RemoteCertificate)
+            return Copy-VcfUpgradePrecheckPresentedCertificate -Certificate $stream.RemoteCertificate -HostName $HostName
         } finally {
             $stream.Dispose()
         }

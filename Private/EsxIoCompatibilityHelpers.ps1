@@ -89,8 +89,15 @@ function ConvertTo-VcfUpgradePrecheckEsxIoSnapshotEntry {
     )
 
     $ids = @{}
-    foreach ($item in @($Row.hoverData)) { $ids[[String]$item.displayName] = ([String]$item.value).Trim().ToLowerInvariant() }
-    if (@('VID', 'DID', 'SVID', 'SSID') | Where-Object { [String]::IsNullOrWhiteSpace($ids[$_]) }) { return $null }
+    $pciFields = @('VID', 'DID', 'SVID', 'SSID')
+    foreach ($item in @($Row.hoverData)) {
+        $field = [String]$item.displayName
+        if ($field -notin $pciFields) { continue }
+        $value = ([String]$item.value).Trim().ToLowerInvariant()
+        if ($ids.ContainsKey($field) -and $ids[$field] -cne $value) { return $null }
+        $ids[$field] = $value
+    }
+    if ($pciFields | Where-Object { [String]::IsNullOrWhiteSpace($ids[$_]) }) { return $null }
 
     $supported = @(@($Row.supportedReleases) | ForEach-Object { [Regex]::Match([String]$_.name, '^ESXi ((?:9|[1-9]\d+)\.\d+)$').Groups[1].Value } | Where-Object { $_ } | Sort-Object -Unique)
     if ($supported.Count -eq 0) { return $null }
@@ -105,7 +112,8 @@ function ConvertTo-VcfUpgradePrecheckEsxIoSnapshotEntry {
         $releases[$family].Add([PSCustomObject]@{ Driver = [String]$tableRow.driverName; Version = [String]$tableRow.driverVersion; Firmware = $firmware })
     }
 
-    $restrictedUrl = @(@($Row.'_') | ForEach-Object { [String]$_.url } | Where-Object { $_ }) | Select-Object -First 1
+    $restrictedUrls = @($Row.'_' | ForEach-Object { [String]$_.url } | Where-Object { $_ } | Sort-Object -Unique)
+    $models = @($Row.model | ForEach-Object { [String]$_.name } | Where-Object { $_ } | Sort-Object -Unique)
     return [PSCustomObject]@{
         Uuid         = [String]$Row.uuid
         Vid          = $ids['VID']
@@ -113,10 +121,10 @@ function ConvertTo-VcfUpgradePrecheckEsxIoSnapshotEntry {
         Svid         = $ids['SVID']
         Ssid         = $ids['SSID']
         Brand        = [String]$Row.brandName
-        Model        = [String]@($Row.model)[0].name
+        Model        = $models -join ', '
         DeviceType   = (@($Row.deviceType) -join ',')
         SupportedEsx = $supported
-        Restricted   = [String]$restrictedUrl
+        Restricted   = $restrictedUrls -join '; '
         Releases     = [PSCustomObject]$releases
     }
 }
@@ -358,7 +366,8 @@ function Get-VcfUpgradePrecheckEsxIoUpgradePlan {
     )
 
     $currentFamily = ConvertTo-VcfUpgradePrecheckVsanHclReleaseKey -EsxVersion $CurrentEsxVersion
-    $source = @($Entry.Releases.$currentFamily | Where-Object { $_ -and $_.Driver -and $_.Version })
+    $source = @()
+    if ($currentFamily) { $source = @($Entry.Releases.$currentFamily | Where-Object { $_ -and $_.Driver -and $_.Version }) }
     $sourceHasFirmware = @($source.Firmware | Where-Object { -not [String]::IsNullOrWhiteSpace($_) }).Count -gt 0
     $target = @($Entry.Releases.$EsxFamily | Where-Object { $_ -and $_.Driver -and $_.Version })
     $installedFirmware = ConvertTo-VcfUpgradePrecheckEsxIoNicFirmware -DriverName $DriverName -FirmwareVersion $FirmwareVersion
@@ -366,31 +375,47 @@ function Get-VcfUpgradePrecheckEsxIoUpgradePlan {
         $driverMatch = $row.Driver -ieq $DriverName -and (Test-VcfUpgradePrecheckVsanHclDriverVersionMatch -HostVersion $DriverVersion -HclVersion $row.Version -DeviceKind Network)
         foreach ($firmware in @($row.Firmware | Where-Object { -not [String]::IsNullOrWhiteSpace($_) })) {
             $sourceRows = @($source | Where-Object { @($_.Firmware | ForEach-Object { ([String]$_).Trim() }) -contains $firmware.Trim() })
-            $exactSource = $sourceRows | Where-Object { $_.Driver -ieq $row.Driver -and $_.Version -ieq $row.Version } | Select-Object -First 1
-            $sourceRow = $exactSource
-            if ($null -eq $sourceRow) {
-                $sourceRow = $sourceRows | Sort-Object -Stable -Property @{ Expression = { $_.Driver -ieq $DriverName -and (Test-VcfUpgradePrecheckVsanHclDriverVersionMatch -HostVersion $DriverVersion -HclVersion $_.Version -DeviceKind Network) }; Descending = $true } | Select-Object -First 1
+            $exactSources = @($sourceRows | Where-Object { $_.Driver -ieq $row.Driver -and $_.Version -ieq $row.Version })
+            $preferredSources = $exactSources
+            if ($preferredSources.Count -eq 0) {
+                $preferredSources = @($sourceRows | Where-Object { $_.Driver -ieq $DriverName -and (Test-VcfUpgradePrecheckVsanHclDriverVersionMatch -HostVersion $DriverVersion -HclVersion $_.Version -DeviceKind Network) })
+                if ($preferredSources.Count -eq 0) { $preferredSources = $sourceRows }
             }
             [PSCustomObject]@{
                 Text = "$($row.Driver) $($row.Version) / firmware $($firmware.Trim())"
                 Driver = "$($row.Driver) $($row.Version)"
                 Firmware = $firmware.Trim()
-                Source = $sourceRow
-                SamePair = ($null -ne $exactSource)
+                SourceDrivers = @($preferredSources | ForEach-Object { "$($_.Driver) $($_.Version)" } | Sort-Object -Unique)
+                SamePair = ($exactSources.Count -gt 0)
                 Common = ($sourceRows.Count -gt 0)
                 FirmwareMatch = ($firmware.Trim() -ieq $installedFirmware)
                 DriverMatch = $driverMatch
             }
         }
     })
-    $best = $pairs | Sort-Object -Stable -Property @{ Expression = 'SamePair'; Descending = $true }, @{ Expression = 'Common'; Descending = $true }, @{ Expression = 'FirmwareMatch'; Descending = $true }, @{ Expression = 'DriverMatch'; Descending = $true } | Select-Object -First 1
+    $ranked = @($pairs | Sort-Object -Property SamePair, Common, FirmwareMatch, DriverMatch -Descending)
+    $best = $ranked[0]
+    $topPairs = @($ranked | Where-Object {
+        $_.SamePair -eq $best.SamePair -and $_.Common -eq $best.Common -and
+        $_.FirmwareMatch -eq $best.FirmwareMatch -and $_.DriverMatch -eq $best.DriverMatch
+    } | Sort-Object -Property Text -Unique)
     $sourceLabel = if ($currentFamily) { "ESX $CurrentEsxVersion" } else { 'the installed ESX release' }
     $recommendation = 'No explicit driver/firmware pair is listed; confirm firmware with the device vendor.'
     $currentPairing = 'Unverified'
     $currentDriver = ''
-    if ($null -ne $best) {
+    if ($topPairs.Count -gt 1) {
+        $best = $null
+        $recommendation = "$($topPairs.Count) driver and firmware combinations are equally ranked for ESX $EsxFamily."
+        if (-not $sourceHasFirmware) {
+            $recommendation += " Cannot verify $sourceLabel support from this snapshot."
+        } elseif (-not $topPairs[0].Common) {
+            $currentPairing = 'NoSharedFirmware'
+            $recommendation += " No shared firmware is listed for ESX $currentFamily and $EsxFamily."
+        }
+        $recommendation += ' Review the listed combinations and confirm the update sequence with the vendor.'
+    } elseif ($null -ne $best) {
         if ($best.Common) {
-            $currentDriver = "$($best.Source.Driver) $($best.Source.Version)"
+            $currentDriver = $best.SourceDrivers -join ' or '
             $currentPairing = if ($best.SamePair) { 'SamePair' } else { 'SharedFirmware' }
             $recommendation = "Proposed combination for ESX ${EsxFamily}: $($best.Text). Also certified on ESX $currentFamily with $currentDriver."
         } elseif (-not $sourceHasFirmware) {
@@ -408,7 +433,7 @@ function Get-VcfUpgradePrecheckEsxIoUpgradePlan {
     } elseif ($currentPairing -eq 'SharedFirmware') {
         $reason = "This firmware is also listed for ESX $currentFamily with $currentDriver. Applying it before the ESX upgrade requires confirming the source-release driver and vendor procedure."
     }
-    return [PSCustomObject]@{ Recommendation = $recommendation; Alternatives = @($pairs.Text | Select-Object -Unique)
+    return [PSCustomObject]@{ Recommendation = $recommendation; Alternatives = @($pairs.Text | Sort-Object -Unique)
         SelectedDriver = [String]$best.Driver; SelectedFirmware = [String]$best.Firmware; SelectionReason = $reason
         CurrentRelease = $currentFamily; CurrentDriver = $currentDriver; CurrentPairing = $currentPairing }
 }
@@ -421,7 +446,8 @@ function Resolve-VcfUpgradePrecheckEsxIoDeviceCompatibility {
         .DESCRIPTION
         Matches the exact (vid, did, svid, ssid) tuple and falls back to svid/ssid '0000', the same fallback the vSAN HCL
         resolver uses. Missing NICs can use an exact rdmanic tuple from the vSAN NIC HCL feed. When several entries share the tuple, every one is evaluated and the best verdict wins (Certified, then
-        FirmwareNotCertified, NotCertifiedForRelease, Unknown; the first entry wins a tie). Host HBA
+        FirmwareNotCertified, NotCertifiedForRelease, Unknown). Tied entries retain certified
+        options and restrictions without selecting one entry's upgrade plan. Host HBA
         firmware is not collected, so Controller verdicts never evaluate firmware.
 
         .PARAMETER CurrentEsxVersion
@@ -510,7 +536,14 @@ function Resolve-VcfUpgradePrecheckEsxIoDeviceCompatibility {
         }
         $verdict
     })
-    return $verdicts | Sort-Object -Property @{ Expression = { $rank[$_.Status] } } -Stable | Select-Object -First 1
+    $bestRank = ($verdicts | ForEach-Object { $rank[$_.Status] } | Measure-Object -Minimum).Minimum
+    $best = @($verdicts | Where-Object { $rank[$_.Status] -eq $bestRank })
+    if ($best.Count -eq 1) { return $best[0] }
+    $restrictions = @($best.Restricted | Where-Object { $_ } | Sort-Object -Unique)
+    return New-VcfUpgradePrecheckEsxIoVerdict -Status $best[0].Status -Restricted ($restrictions -join '; ') `
+        -SupportedDriver @($best.SupportedDriver | Sort-Object -Unique) `
+        -SupportedFirmware @($best.SupportedFirmware | Sort-Object -Unique) `
+        -FirmwareEvaluated ($false -notin $best.FirmwareEvaluated)
 }
 
 #endregion

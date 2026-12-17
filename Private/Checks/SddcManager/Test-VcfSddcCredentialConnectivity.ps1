@@ -302,10 +302,19 @@ function Test-VcfSddcCredentialConnectivity {
     try {
         $accounts = @(Get-VcfUpgradePrecheckManagedCredentialConnectivity -Context $Context)
         if ($accounts.Count -eq 0) {
-            throw [System.InvalidOperationException]::new('SDDC Manager returned no managed credentials.')
+            return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Warning -TargetComponent $Context.SddcManagerFqdn `
+                -Detail 'SDDC Manager returned no managed credentials. Connectivity could not be verified.' `
+                -Remediation 'Verify that the scan account can read managed credentials in SDDC Manager, then rerun the check.' `
+                -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
         }
         $rows = @($accounts | ForEach-Object { ConvertTo-VcfUpgradePrecheckCredentialConnectivityRow -Account $_ })
     } catch {
+        if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_) {
+            return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Warning -TargetComponent $Context.SddcManagerFqdn `
+                -Detail 'Could not read managed credential connectivity from SDDC Manager.' `
+                -Remediation 'Restore SDDC Manager API access, then rerun the check.' `
+                -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
+        }
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Error -Blocking `
             -TargetComponent $Context.SddcManagerFqdn -Exception $_.Exception.Message `
             -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName

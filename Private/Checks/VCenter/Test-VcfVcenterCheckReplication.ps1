@@ -312,7 +312,7 @@ function Get-VcfVcenterReplicationOutcome {
         if ($result.Success -isnot [Bool] -or -not $result.Success -or $null -eq $result.ExitCode -or $result.ExitCode -ne 0) {
             if ($result.ErrorCategory -eq 'ToolsNotRunning') { return [PSCustomObject]@{Status='Skipped';Detail='VMware Tools is not running on the target appliance.';SkipReasonTag='VMware Tools not running';Rows=@()} }
             $category = 'Unknown'
-            if ($result.ErrorCategory -in @('VmNotFound','GuestAuthenticationFailed','TlsConnectionFailed','NonZeroExitCode')) { $category = $result.ErrorCategory }
+            if ($result.ErrorCategory -in @('VmNotFound','VmAmbiguous','VmLookupFailed','GuestAuthenticationFailed','TlsConnectionFailed','NonZeroExitCode')) { $category = $result.ErrorCategory }
             $exitCode = 0
             $exitDetail = 'unavailable'
             if ([Int]::TryParse([String]$result.ExitCode, [Ref]$exitCode)) { $exitDetail = [String]$exitCode }

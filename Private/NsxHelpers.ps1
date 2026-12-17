@@ -121,6 +121,12 @@ function Invoke-VcfUpgradePrecheckNsxtCheck {
     try {
         $outcome = & $Body $Context $nsxFqdn
     } catch {
+        if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_) {
+            return New-VcfUpgradePrecheckResult -CheckId $CheckId -Status Warning -TargetComponent $nsxFqdn `
+                -Detail "Could not verify $resolvedDisplayName on NSX Manager $nsxFqdn." `
+                -Remediation 'Restore network and API read access to NSX Manager, then rerun the check.' `
+                -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resolvedDisplayName
+        }
         return New-VcfUpgradePrecheckResult -CheckId $CheckId -Status Error `
             -TargetComponent $nsxFqdn -Exception $_.Exception.Message `
             -Remediation "Review the collection error for $resolvedDisplayName on NSX Manager $nsxFqdn. Verify that the scan account can read the required data, then rerun the check." `
@@ -179,7 +185,7 @@ function Get-VcfUpgradePrecheckNsxBackupHistory {
     $response = Invoke-VcfUpgradePrecheckNsxManagerApi -Context $Context -Fqdn $Server -Path '/api/v1/cluster/backups/overview'
     $toStatus = {
         param($Item)
-        [PSCustomObject]@{ Success = [Bool]$Item.success; EndTime = $Item.end_time; ErrorCode = $Item.error_code }
+        [PSCustomObject]@{ Success = $Item.success; EndTime = $Item.end_time; ErrorCode = $Item.error_code }
     }
     return [PSCustomObject]@{
         ClusterBackupStatuses   = @($response.cluster_backup_statuses | Where-Object { $null -ne $_ } | ForEach-Object { & $toStatus $_ })

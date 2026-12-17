@@ -41,7 +41,7 @@ function New-VcfUpgradePrecheckLifecycleRow {
         .EXAMPLE
         New-VcfUpgradePrecheckLifecycleRow -Cluster 'cluster-01' -Management 'vLCM Image Managed' -Status Pass
         .NOTES
-        Only the cluster name and observed management mode are projected.
+        Returns the cluster name, observed management mode, and status.
     #>
 
     [CmdletBinding()]
@@ -60,10 +60,12 @@ function Get-VcfUpgradePrecheckLifecycleDomainOutcome {
         Evaluates image or baseline (VUM) management for every cluster that has one or more hosts.
         .DESCRIPTION
         Reads cluster inventory once and omits clusters with no hosts. A failed enablement read for one cluster cannot discard other cluster findings.
+        .PARAMETER EsxTargetVersion
+        Resolved ESX destination, or an empty string when unavailable.
         .PARAMETER Server
         Explicit owning vCenter.
         .EXAMPLE
-        Get-VcfUpgradePrecheckLifecycleDomainOutcome -Server 'vc.example.com'
+        Get-VcfUpgradePrecheckLifecycleDomainOutcome -Server 'vc.example.com' -EsxTargetVersion '9.1.0'
         .NOTES
         Native enablement is a per-cluster operation; the installed API has no bulk enablement read.
     #>
@@ -71,6 +73,7 @@ function Get-VcfUpgradePrecheckLifecycleDomainOutcome {
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     Param (
+        [Parameter()] [AllowEmptyString()] [String]$EsxTargetVersion = '',
         [Parameter(Mandatory = $true)] [String]$Server
     )
 
@@ -78,17 +81,20 @@ function Get-VcfUpgradePrecheckLifecycleDomainOutcome {
     if ($clusters.Count -eq 0) { return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'No clusters found.'; SkipReasonTag = 'no clusters'; Rows = @() } }
     $rows = [Collections.Generic.List[Object]]::new()
     $groups = @($clusters | Group-Object { [String]$_.ExtensionData.MoRef.Value })
+    $baselineManagement = 'vLCM Baseline (VUM) Managed'
+    $baselineStatus = if ($EsxTargetVersion -match '^9\.') { 'Fail' } else { 'Warning' }
     foreach ($group in $groups) {
         $cluster = $group.Group[0]
         $clusterName = [String]$cluster.Name
         if ([String]::IsNullOrWhiteSpace($clusterName)) { $clusterName = 'Unidentified cluster' }
-        $row = New-VcfUpgradePrecheckLifecycleRow -Cluster $clusterName -Management 'Cluster managed object identifier is missing or duplicated; resolve inventory identity before rerunning.' -Status Fail
+        $row = New-VcfUpgradePrecheckLifecycleRow -Cluster $clusterName -Management 'The cluster identifier is missing or duplicated. Resolve the inventory issue and rerun the check.' -Status Warning
         if ($group.Count -eq 1 -and $group.Name -match '^domain-c.+') {
             try {
                 if (@(Get-VcfUpgradePrecheckClusterVMHostInventory -Server $Server -Cluster $cluster).Count -eq 0) { continue }
                 $enablement = Get-VcfUpgradePrecheckClusterEnablementSoftware -Server $Server -Cluster $group.Name
                 if ($enablement.Enabled -isnot [Bool]) { throw [IO.InvalidDataException]::new('Missing Boolean image-management state.') }
-                $row.Management = 'vLCM Baseline (VUM) Managed'; $row.Status = 'Warning'
+                $row.Management = $baselineManagement
+                $row.Status = $baselineStatus
                 if ($enablement.Enabled) { $row.Management = 'vLCM Image Managed'; $row.Status = 'Pass' }
             } catch { $row.Management = 'Could not verify host membership or Boolean image-management state. Restore owning-vCenter API access and rerun.' }
         }
@@ -97,20 +103,37 @@ function Get-VcfUpgradePrecheckLifecycleDomainOutcome {
     if ($rows.Count -eq 0) { return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'No clusters with hosts found.'; SkipReasonTag = 'no clusters with hosts'; Rows = @() } }
     $status = 'Skipped'
     foreach ($candidate in @('Fail','Warning','Pass')) { if ($candidate -in $rows.Status) { $status = $candidate; break } }
-    $baselineCount = @($rows | Where-Object Management -EQ 'vLCM Baseline (VUM) Managed').Count
-    return [PSCustomObject]@{ Status = $status; Detail = "Checked $($rows.Count) cluster(s); $baselineCount of $($rows.Count) cluster(s) use baselines. Review each cluster row for its management mode."; Rows = @($rows | Sort-Object Cluster) }
+    $baselineCount = @($rows | Where-Object Management -EQ $baselineManagement).Count
+    $detail = "Baseline-managed clusters: $baselineCount of $($rows.Count)."
+    $blocking = $status -eq 'Fail'
+    $blockedUpgradeSteps = @()
+    if ($blocking) {
+        $detail = "$detail Follow the applicable transition procedure for these clusters before starting the standard ESX $EsxTargetVersion upgrade."
+        $blockedUpgradeSteps = @('ESX upgrade')
+    } elseif ($baselineCount -gt 0 -and -not $EsxTargetVersion) {
+        $detail = "$detail The check could not verify the ESX upgrade target."
+    }
+    return [PSCustomObject]@{
+        Status = $status
+        Detail = $detail
+        Blocking = $blocking
+        BlockedUpgradeSteps = $blockedUpgradeSteps
+        Rows = @($rows | Sort-Object Cluster)
+    }
 }
 function Test-VcfSddcCheckVlcmVum {
     <#
         .SYNOPSIS
         Checks whether each cluster uses vLCM image or baseline (VUM) management.
         .DESCRIPTION
-        Reports Pass for image-managed clusters and Warning for baseline-managed (VUM) clusters.
+        Image-managed clusters pass. Baseline-managed clusters block the standard ESX 9.x upgrade.
         The same vCenter read-only path runs in every environment mode.
         .PARAMETER Context
         Current manager and selected-domain context.
         .PARAMETER DisplayName
         Optional friendly display name.
+        .PARAMETER VcfDestinationRelease
+        Selected VCF destination used to resolve the target ESX release.
         .EXAMPLE
         Test-VcfSddcCheckVlcmVum -Context $context
         .NOTES
@@ -121,12 +144,21 @@ function Test-VcfSddcCheckVlcmVum {
     [OutputType([PSObject[]])]
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Context,
-        [Parameter()] [String]$DisplayName = ''
+        [Parameter()] [String]$DisplayName = '',
+        [Parameter()] [AllowEmptyString()] [String]$VcfDestinationRelease = $Script:VcfUpgradePrecheckDefaultDestinationRelease
     )
 
-    return Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'sddc_check_vlcm_vum' -Area vCenter -DisplayName $DisplayName -Body {
-        Param ($Context, $VCenterFqdn)
-        return Get-VcfUpgradePrecheckLifecycleDomainOutcome -Server $VCenterFqdn
+    $esxTargetVersion = ''
+    if (-not [String]::IsNullOrWhiteSpace($VcfDestinationRelease)) {
+        $esxTargetVersion = Resolve-VcfUpgradePrecheckEsxBootStorageTarget -Context $Context -Destination $VcfDestinationRelease -EsxVersion $VcfDestinationRelease
     }
+    $results = Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'sddc_check_vlcm_vum' -Area vCenter -DisplayName $DisplayName -Body {
+        Param ($Context, $VCenterFqdn)
+        return Get-VcfUpgradePrecheckLifecycleDomainOutcome -Server $VCenterFqdn -EsxTargetVersion $esxTargetVersion
+    }
+    foreach ($result in $results) {
+        $result.Blocking = 'ESX upgrade' -in $result.BlockedUpgradeSteps
+    }
+    return $results
 }
 #endregion

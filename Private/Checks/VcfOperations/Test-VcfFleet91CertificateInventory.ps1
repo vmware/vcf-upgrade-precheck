@@ -111,8 +111,9 @@ function ConvertTo-VcfFleet91CertificateInventoryRow {
         $row.Status = 'Fail'
         $row.Finding = 'Fleet reports that the certificate has expired.'
     } elseif (-not $hasDays) {
-        $row.Status = 'Error'
+        $row.Status = 'Warning'
         $row.Finding = 'Fleet did not report a valid days-to-expiry value.'
+        $row.'Next step' = 'Verify the certificate expiry in Fleet Management, then rerun the check.'
     } elseif ($days -le 30) {
         $row.Status = 'Fail'
         $row.Finding = 'Fleet reports 30 whole days or fewer remaining.'
@@ -215,6 +216,7 @@ function Test-VcfFleet91CertificateInventory {
 
     $startedAt = Get-Date
     $rows = [Collections.Generic.List[Object]]::new()
+    $inventoryStatus = $null
     try {
         $reader = {
             Param ($Page, $Size, $OperationsSession, $InsecureTls)
@@ -229,15 +231,20 @@ function Test-VcfFleet91CertificateInventory {
         foreach ($record in $records) {
             $rows.Add((ConvertTo-VcfFleet91CertificateInventoryRow -Certificate $record -WarningThresholdDays $WarningThresholdDays))
         }
-        if (-not $coverage.Complete -or $records.Count -eq 0) {
-            throw [IO.InvalidDataException]::new('Fleet certificate collection is empty or incomplete.')
+        if ($coverage.RemoteFailure -or ($coverage.Complete -and $records.Count -eq 0)) {
+            $inventoryStatus = 'Warning'
+        } elseif (-not $coverage.Complete) {
+            $inventoryStatus = 'Error'
         }
     } catch {
+        $inventoryStatus = if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_) { 'Warning' } else { 'Error' }
+    }
+    if ($inventoryStatus) {
         $rows.Add([PSCustomObject]@{
             Component = 'VCF Management Services'; Endpoint = $Fqdn; IssuedTo = ''; 'Certificate Type' = ''
             Evidence = 'Fleet certificate inventory'; ExpiryDate = $null; DaysRemaining = $null; AutoRenewal = ''
             Finding = 'Fleet certificate inventory is empty or incomplete. The report retains findings from validated pages. Verify inventory registration, Operations permissions, and API access.'
-            Status = 'Error'; 'Next step' = ''
+            Status = $inventoryStatus; 'Next step' = ''
         })
     }
     $served = Get-VcfFleet91AutomationServedCertificateRow -Endpoint $Endpoint -Now $startedAt.ToUniversalTime() -WarningThresholdDays $WarningThresholdDays
@@ -246,10 +253,12 @@ function Test-VcfFleet91CertificateInventory {
     if ('Fail' -in $rows.Status) { $status = 'Fail' }
     elseif ('Error' -in $rows.Status) { $status = 'Error' }
     elseif ('Warning' -in $rows.Status) { $status = 'Warning' }
+    $blocking = $served.Status -eq 'Fail'
+    $blockedUpgradeSteps = @(if ($blocking) { "$($served.Component) ($($served.Endpoint))" })
     $result = @{
         CheckId = 'fleet91_certificate_inventory'; Component = 'VCF Management Services'; TargetComponent = $Fqdn
         TargetType = 'VCF Operations'; EnvironmentType = 'VCF9.1'; Status = $status; Rows = $rows.ToArray()
-        Blocking = ($served.Status -eq 'Fail')
+        Blocking = $blocking; BlockedUpgradeSteps = $blockedUpgradeSteps
         StartedAt = $startedAt; CompletedAt = Get-Date
     }
     return New-VcfUpgradePrecheckResult @result

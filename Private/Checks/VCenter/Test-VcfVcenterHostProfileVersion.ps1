@@ -111,7 +111,74 @@ function Get-VcfUpgradePrecheckHostProfileInventory {
         foreach ($entity in $attached) { if (-not $entities.ContainsKey($entity.Value)) { $entities[$entity.Value] = $entity } }
     }
     $compliance = Get-VcfUpgradePrecheckHostProfileCompliance -Server $Server -ComplianceManager $service[0].Content.ComplianceManager -ProfileReference @($attachedProfiles) -EntityReference @($entities.Values)
-    return [PSCustomObject]@{ ExpectedIds = @($ids); Profiles = $profiles; EntityNames = $compliance.EntityNames; ComplianceResults = $compliance.ComplianceResults }
+    $clusters = @()
+    $clusterInventoryIncomplete = $false
+    try {
+        $clusters = @(Get-View -ViewType ClusterComputeResource -Server $Server -Property Name,Host,ConfigManagerEnabled -ErrorAction Stop)
+    } catch {
+        $clusterInventoryIncomplete = $true
+    }
+    return [PSCustomObject]@{
+        ExpectedIds = @($ids); Profiles = $profiles; EntityNames = $compliance.EntityNames; ComplianceResults = $compliance.ComplianceResults
+        Clusters = $clusters; ClusterInventoryIncomplete = $clusterInventoryIncomplete
+    }
+}
+function Get-VcfUpgradePrecheckHostProfileAdditionalClusterRow {
+    <#
+        .SYNOPSIS
+        Reports configuration management for clusters without a directly attached Host Profile.
+        .DESCRIPTION
+        A Host Profile on a member host warns. Incomplete Host Profile inventory leaves
+        attachment status unverified for otherwise passing clusters.
+        .PARAMETER Cluster
+        Cluster views with configuration management and host membership.
+        .PARAMETER Attachment
+        Verified Host Profile attachment rows.
+        .PARAMETER AttachmentIncomplete
+        Indicates whether any Host Profile attachment data is missing.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckHostProfileAdditionalClusterRow -Cluster $clusters -Attachment $rows
+        .NOTES
+        Uses the cluster's configuration management flag without reading profile contents.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter()] [Object[]]$Cluster,
+        [Parameter()] [Object[]]$Attachment,
+        [Parameter()] [Switch]$AttachmentIncomplete
+    )
+
+    $attachedClusters = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+    $attachedHosts = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+    foreach ($row in $Attachment) {
+        if ($row.EntityType -eq 'Cluster') { $null = $attachedClusters.Add($row.EntityId) }
+        else { $null = $attachedHosts.Add($row.EntityId) }
+    }
+    foreach ($view in $Cluster) {
+        $id = [String]$view.MoRef.Value
+        if (-not $id -or $attachedClusters.Contains($id)) { continue }
+
+        $status = 'Pass'
+        $configuration = if ($view.ConfigManagerEnabled) { 'vSphere Configuration Profiles' } else { 'None' }
+        $profiledHost = $view.Host | Where-Object { $attachedHosts.Contains([String]$_.Value) } | Select-Object -First 1
+        if ($profiledHost) {
+            $status = 'Warning'
+            $configuration = if ($view.ConfigManagerEnabled) {
+                'vSphere Configuration Profiles and Host Profile on a member host'
+            } else {
+                'Host Profile on a member host'
+            }
+        } elseif ($AttachmentIncomplete) {
+            $status = 'Fail'
+            $configuration = 'Unverified'
+        }
+        [PSCustomObject]@{
+            Entity = $view.Name; EntityType = 'Cluster'; EntityId = $id; Configuration = $configuration
+            Profile = ''; ProfileId = ''; ComplianceStatus = ''; LastComplianceCheck = ''; Status = $status; Detail = ''
+        }
+    }
 }
 function Get-VcfUpgradePrecheckHostProfileOutcome {
     <#
@@ -120,7 +187,8 @@ function Get-VcfUpgradePrecheckHostProfileOutcome {
         .DESCRIPTION
         A profile is in use when its Entity list holds at least one cluster or host; each
         profile and entity pair is one Warning row. Unattached profiles are counted in the
-        summary. Incomplete profile views fail the check and preserve verified attachment rows.
+        summary. The report also shows how clusters without an attached profile are managed.
+        Incomplete inventory fails the check and preserves verified attachment rows.
         The cached compliance status and last check time of each pair
         are reported as information and never change the result.
         .PARAMETER Inventory
@@ -149,6 +217,10 @@ function Get-VcfUpgradePrecheckHostProfileOutcome {
     foreach ($result in @($Inventory.ComplianceResults)) {
         if ($null -ne $result -and $null -ne $result.Profile -and $null -ne $result.Entity) { $cached["$($result.Profile.Value)|$($result.Entity.Value)"] = $result }
     }
+    $clusterNames = @{}
+    foreach ($cluster in $Inventory.Clusters) {
+        $clusterNames[[String]$cluster.MoRef.Value] = $cluster.Name
+    }
     $entityTypes = @{ ClusterComputeResource = 'Cluster'; HostSystem = 'Host' }
     $rows = [Collections.Generic.List[Object]]::new()
     $attachedProfileCount = 0
@@ -164,28 +236,37 @@ function Get-VcfUpgradePrecheckHostProfileOutcome {
         $name = ''
         if ($views[$id].Name -is [String]) { $name = $views[$id].Name }
         foreach ($entity in $attached) {
-            $entityName = ''
-            if ($Inventory.EntityNames.ContainsKey([String]$entity.Value)) { $entityName = $Inventory.EntityNames[[String]$entity.Value] }
+            $entityId = [String]$entity.Value
+            $entityName = $Inventory.EntityNames[$entityId] ?? $clusterNames[$entityId] ?? ''
             $compliance = 'unknown'
             $checked = ''
             $entry = $cached["$id|$($entity.Value)"]
             if ($null -ne $entry -and $entry.ComplianceStatus -is [String] -and -not [String]::IsNullOrWhiteSpace($entry.ComplianceStatus)) { $compliance = $entry.ComplianceStatus }
             if ($null -ne $entry -and $null -ne $entry.CheckTime) { $checked = ([DateTime]$entry.CheckTime).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
-            $rows.Add([PSCustomObject]@{ Profile = $name; ProfileId = $id; EntityType = $entityTypes[[String]$entity.Type]; Entity = $entityName; EntityId = [String]$entity.Value; ComplianceStatus = $compliance; LastComplianceCheck = $checked; Status = 'Warning'; Detail = $deprecationDetail })
+            $rows.Add([PSCustomObject]@{
+                Entity = $entityName; EntityType = $entityTypes[[String]$entity.Type]; EntityId = $entityId; Configuration = 'Host Profile'
+                Profile = $name; ProfileId = $id; ComplianceStatus = $compliance; LastComplianceCheck = $checked; Status = 'Warning'; Detail = $deprecationDetail
+            })
         }
     }
+    $attachmentCount = $rows.Count
+    $rows.AddRange(@(Get-VcfUpgradePrecheckHostProfileAdditionalClusterRow -Cluster $Inventory.Clusters -Attachment $rows.ToArray() -AttachmentIncomplete:($missingProfileCount -gt 0)))
+    $orderedRows = @($rows | Sort-Object EntityType, Entity, EntityId, ProfileId)
     if ($missingProfileCount -gt 0) {
         return [PSCustomObject]@{
             Status = 'Fail'
             Detail = "Could not verify attachment for $missingProfileCount Host Profile(s) listed by the owning vCenter. Verify inventory-read permissions and rerun."
-            Rows = @($rows.ToArray() | Sort-Object ProfileId, EntityType, EntityId)
+            Rows = $orderedRows
         }
     }
-    $unattached = @($Inventory.ExpectedIds).Count - $attachedProfileCount
-    if ($rows.Count -eq 0) {
-        return [PSCustomObject]@{ Status = 'Pass'; Detail = "No Host Profile is attached to a cluster or host on the owning vCenter ($unattached unattached profile(s) found). There is nothing to migrate to vSphere Configuration Profiles (VCP)."; Rows = @() }
+    if ($Inventory.ClusterInventoryIncomplete) {
+        return [PSCustomObject]@{ Status = 'Fail'; Detail = 'Could not read cluster configuration management from vCenter. Verified Host Profile attachments are shown.'; Rows = $orderedRows }
     }
-    return [PSCustomObject]@{ Status = 'Warning'; Detail = "$deprecationDetail $attachedProfileCount Host Profile(s) are attached to $($rows.Count) cluster(s) or host(s)."; Rows = @($rows.ToArray() | Sort-Object ProfileId, EntityType, EntityId) }
+    $unattached = @($Inventory.ExpectedIds).Count - $attachedProfileCount
+    if ($attachmentCount -eq 0) {
+        return [PSCustomObject]@{ Status = 'Pass'; Detail = "No Host Profile is attached to a cluster or host on this vCenter ($unattached unattached profiles)."; Rows = $orderedRows }
+    }
+    return [PSCustomObject]@{ Status = 'Warning'; Detail = "$deprecationDetail $attachedProfileCount Host Profile(s) are attached to $attachmentCount cluster(s) or host(s)."; Rows = $orderedRows }
 }
 function Test-VcfVcenterHostProfileVersion {
     <#

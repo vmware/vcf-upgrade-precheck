@@ -282,22 +282,22 @@ function Get-VcfUpgradePrecheckEsxImageTargetScope {
     )
 
     if ($Report.Status -eq 'Not applicable') {
-        return [PSCustomObject]@{ Status = 'Skipped'; Scope = 'Clusters managed with vSphere Lifecycle Manager baselines are outside the scope of target image assessment.' }
+        return [PSCustomObject]@{ Status = 'Skipped'; Scope = 'Clusters that use vSphere Lifecycle Manager baselines have no desired cluster image to compare.' }
     }
     if (-not $DestinationRequested) { return [PSCustomObject]@{ Status = 'Informational'; Scope = 'Historical result' } }
     $targetVersion = $null
     if (-not [Version]::TryParse($TargetRelease, [Ref]$targetVersion) -or $targetVersion.Major -lt 8) {
-        return [PSCustomObject]@{ Status = 'Error'; Scope = 'Unverified: target ESX release unavailable' }
+        return [PSCustomObject]@{ Status = 'Warning'; Scope = 'Unverified: target ESX release unavailable' }
     }
     if ($targetVersion.Major -ne 9) {
         return [PSCustomObject]@{ Status = 'Skipped'; Scope = "The selected ESX release is $TargetRelease. Target image assessment applies only to ESX 9.x." }
     }
     if ($targetVersion.Revision -lt 0) {
-        return [PSCustomObject]@{ Status = 'Error'; Scope = 'Unverified: exact target ESX release unavailable' }
+        return [PSCustomObject]@{ Status = 'Warning'; Scope = 'Unverified: exact target ESX release unavailable' }
     }
     $desiredRelease = ConvertTo-VcfUpgradePrecheckEsxBaseImageRelease -ImageId $DesiredBaseImage
     if ($null -eq $desiredRelease) {
-        return [PSCustomObject]@{ Status = 'Error'; Scope = 'Unverified: desired ESX base image unavailable' }
+        return [PSCustomObject]@{ Status = 'Warning'; Scope = 'Unverified: desired ESX base image unavailable' }
     }
     if ($desiredRelease -ne $targetVersion) {
         return [PSCustomObject]@{ Status = 'Warning'; Scope = 'Desired base image differs from the target release' }
@@ -533,7 +533,7 @@ function Test-VcfEsxImageProfile {
 
         Reports a warning when a cluster's desired base image differs from the selected ESX 9.x
         release. Unavailable target evidence or a saved precheck whose image and policy cannot be
-        confirmed reports Error. Baseline clusters are outside selected-image assessment. Without
+        confirmed also warns. Baseline clusters are outside selected-image assessment. Without
         a selected destination, a Pass records successful inventory collection.
 
         Iterates through every vCenter in scope and delegates output generation to
@@ -622,11 +622,19 @@ function Test-VcfEsxImageProfile {
                     elseif ('Warning' -in $imageStatuses) { $status = 'Warning' }
                 }
                 $detail = $reviewDetail
+                $skipReasonTag = ''
                 if ($status -eq 'Skipped') {
-                    $skipReasons = $rows.PrecheckScope | Select-Object -Unique
-                    $detail = "Target image assessment was skipped. $($skipReasons -join ' ') Installed image inventory is shown below."
+                    $skipReasons = @($rows.PrecheckScope | Select-Object -Unique)
+                    $skipReasonTag = if ($skipReasons.Count -gt 1) {
+                        'Target image out of scope'
+                    } elseif ('Not applicable' -in $rows.RemediationPrecheck) {
+                        'Baseline-managed clusters'
+                    } else {
+                        'Target outside ESX 9.x'
+                    }
+                    $detail = "$($skipReasons -join ' ') Results show the installed images."
                 }
-                [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $status; Rows = $rows; Detail = $detail }
+                [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $status; Rows = $rows; Detail = $detail; SkipReasonTag = $skipReasonTag }
             }
         } catch {
             [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Error'; Detail = (ConvertTo-VcfUpgradePrecheckFriendlyVCenterError -Server $vcenterFqdn -ErrorMessage $_.Exception.Message); Rows = @() }

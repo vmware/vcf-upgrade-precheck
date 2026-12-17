@@ -45,7 +45,8 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
         .PARAMETER TargetFqdn
         Endpoint FQDN for the result row.
         .OUTPUTS
-        [PSCustomObject] with Status, Detail, and Row.
+        [PSCustomObject] with Status, Detail, and Row. UpgradeSteps carries verified
+        upgrade instructions for remediation when available.
         .EXAMPLE
         Get-VcfUpgradePrecheckAriaLifecycleVerdict -Component 'Aria Operations' -DestinationVersion '9.1.0.0' -InstalledVersion '8.18.0' -InteropComponent 'VROPS' -TargetFqdn 'ops.example.com'
         .NOTES
@@ -62,6 +63,7 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$TargetFqdn
     )
 
+    $upgradeSteps = $null
     $isAutomationMigration = $InteropComponent -eq 'VRA' -and $DestinationVersion -match '^9\.1\.'
     if ($isAutomationMigration) {
         $source = $null
@@ -71,12 +73,12 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
             if (-not $validSource) {
                 $reason = 'VCF Upgrade PreCheck could not verify the installed Aria Automation version. Verify the installed release and rerun the check.'
             } elseif ($source.Major -eq 8 -and (Test-VcfUpgradePrecheckInteropMatrixTwoStepPath -Component VRA -InstalledVersion $InstalledVersion -IntermediateVersion '8.18.1' -DestinationVersion $DestinationVersion)) {
-                $reason += " Upgrade to Aria Automation 8.18.1 first. Then upgrade to VCF Automation $DestinationVersion."
+                $upgradeSteps = "Upgrade to Aria Automation 8.18.1 first. Then upgrade to VCF Automation $DestinationVersion."
             } else {
                 $reason += ' This upgrade requires Aria Automation 8.18.1 or a later 8.x release. Check the Broadcom Upgrade Path Matrix for a supported path.'
             }
             return [PSCustomObject]@{
-                Status = 'Fail'; Detail = $reason
+                Status = 'Fail'; Detail = $reason; UpgradeSteps = $upgradeSteps
                 Row = [PSCustomObject]@{ Component = $Component; Target = $TargetFqdn; InstalledVersion = $InstalledVersion; MinimumDirectUpgradeVersion = '8.18.1'; ReadyforUpgrade = $false; FailureReason = $reason }
             }
         }
@@ -104,18 +106,18 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
         if ($isReady) {
             $status = 'Pass'
             $reason = "You can upgrade directly from $Component $InstalledVersion to $DestinationVersion. Use Fleet Lifecycle in VCF Operations."
-        } elseif (-not $interopVerdict -and $resolvedFloor -and $resolvedFloor -ne $InstalledVersion) {
+        } elseif ($resolvedFloor -and $resolvedFloor -ne $InstalledVersion) {
             try {
-                $intermediateVerdict = Get-VcfUpgradePrecheckInteropMatrixCompatibilityVerdict -Component VRNI -InstalledVersion $InstalledVersion -DestinationVersion $resolvedFloor -ErrorAction Stop
-                if ($intermediateVerdict -eq 'Compatible') {
-                    $reason = "$unverifiedPath Upgrade to $resolvedFloor first. Then use Fleet Lifecycle in VCF Operations to upgrade to $DestinationVersion."
+                if (Test-VcfUpgradePrecheckInteropMatrixTwoStepPath -Component VRNI -InstalledVersion $InstalledVersion -IntermediateVersion $resolvedFloor -DestinationVersion $DestinationVersion -ErrorAction Stop) {
+                    if (-not $interopVerdict) { $reason = $unverifiedPath }
+                    $upgradeSteps = "Upgrade to Aria Operations for Networks $resolvedFloor first. Then use Fleet Lifecycle in VCF Operations to upgrade to $DestinationVersion."
                 }
             } catch {
-                Write-LogMessage -Type WARNING -Message "Interop Matrix compatibility lookup failed for $Component ($InstalledVersion -> $resolvedFloor): $($_.Exception.Message)"
+                Write-LogMessage -Type WARNING -Message "Interop Matrix compatibility lookup failed for $Component ($InstalledVersion -> $resolvedFloor -> $DestinationVersion): $($_.Exception.Message)"
             }
         }
         return [PSCustomObject]@{
-            Status = $status; Detail = $reason
+            Status = $status; Detail = $reason; UpgradeSteps = $upgradeSteps
             Row = [PSCustomObject]@{
                 Component = $Component; Target = $TargetFqdn; InstalledVersion = $InstalledVersion
                 DestinationVersion = $DestinationVersion
@@ -128,7 +130,7 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
         $reason = "$unverifiedPath $verifyPath"
         $displayFloor = if ($resolvedFloor) { $resolvedFloor } else { 'Unknown' }
         return [PSCustomObject]@{
-            Status = 'Fail'; Detail = $reason
+            Status = 'Fail'; Detail = $reason; UpgradeSteps = $null
             Row = [PSCustomObject]@{ Component = $Component; Target = $TargetFqdn; InstalledVersion = $InstalledVersion; MinimumDirectUpgradeVersion = $displayFloor; ReadyforUpgrade = $false; FailureReason = $reason }
         }
     }
@@ -137,7 +139,7 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
         if ($InteropComponent -eq 'VRA' -and ($DestinationVersion -match '^9\.1\.' -or $DestinationVersion -eq 'latest')) {
             $reason = "$unverifiedPath $verifyPath"
             return [PSCustomObject]@{
-                Status = 'Fail'; Detail = $reason
+                Status = 'Fail'; Detail = $reason; UpgradeSteps = $null
                 Row = [PSCustomObject]@{ Component = $Component; Target = $TargetFqdn; InstalledVersion = $InstalledVersion; MinimumDirectUpgradeVersion = 'Unknown'; ReadyforUpgrade = $false; FailureReason = $reason }
             }
         }
@@ -151,13 +153,16 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
             Status = 'Pass'
             Detail = "$unverifiedPath $verifyPath"
             Row = $row
+            UpgradeSteps = $null
         }
     }
 
     $minVersionStr = if ($resolvedFloor) { $resolvedFloor } else { $InstalledVersion }
+    $rowParameters = @{}
+    if ($InteropComponent -eq 'VROPS') { $rowParameters.UpgradeSteps = [Ref]$upgradeSteps }
     $complianceRow = New-VcfUpgradePrecheckBomComplianceRow -Component $Component -Target $TargetFqdn `
         -InstalledVersion $InstalledVersion -MinimumVersion $minVersionStr `
-        -InteropComponent $InteropComponent -DestinationVersion $DestinationVersion
+        -InteropComponent $InteropComponent -DestinationVersion $DestinationVersion @rowParameters
     $failureReason = $complianceRow.FailureReason
     if (-not $complianceRow.ReadyforUpgrade -and $complianceRow.VerdictSource -ne 'Interop Matrix') {
         $failureReason = "$unverifiedPath $verifyPath"
@@ -183,7 +188,37 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
     } else {
         "$Component $InstalledVersion meets the minimum version requirement for $DestinationVersion. $unverifiedPath"
     }
-    return [PSCustomObject]@{ Status = $status; Detail = $detail; Row = $row }
+    return [PSCustomObject]@{ Status = $status; Detail = $detail; Row = $row; UpgradeSteps = $upgradeSteps }
+}
+function Get-VcfUpgradePrecheckAriaUpgradeRemediation {
+    <#
+        .SYNOPSIS
+        Combines Aria upgrade or migration guidance with the check's references.
+        .PARAMETER DestinationVersion
+        The selected destination release.
+        .PARAMETER References
+        The result's catalog remediation text and links.
+        .PARAMETER UpgradeSteps
+        Verified upgrade steps or documented migration instructions, when available.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckAriaUpgradeRemediation -DestinationVersion '9.1.2.0' -References ''
+        .OUTPUTS
+        [String] The remediation text for the result.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$DestinationVersion,
+        [Parameter(Mandatory = $true)] [AllowEmptyString()] [String]$References,
+        [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$UpgradeSteps
+    )
+
+    if (-not $UpgradeSteps) {
+        $destination = if ($DestinationVersion -eq 'latest') { 'the selected target release' } else { "version $DestinationVersion" }
+        $UpgradeSteps = "Check the upgrade matrix for a supported interim upgrade before moving to $destination."
+    }
+    return "$UpgradeSteps $References".Trim()
 }
 function Invoke-VcfUpgradePrecheckAriaLifecycleStatus {
     <#
@@ -240,6 +275,7 @@ function Invoke-VcfUpgradePrecheckAriaLifecycleStatus {
         if ($resolvedRelease) { $destinationVersion = $resolvedRelease }
     }
 
+    $isAriaOps910Target = $InteropComponent -eq 'VROPS' -and $VcfDestinationRelease -match '^9\.1\.0(?:\.\d+)?$'
     $results = foreach ($target in $Targets) {
         $resultDisplayName = if ($Targets.Count -gt 1) { "$DisplayName ($($target.Name))" } else { $DisplayName }
         if ($target.ConnectError) {
@@ -261,9 +297,18 @@ function Invoke-VcfUpgradePrecheckAriaLifecycleStatus {
 
         $verdict = Get-VcfUpgradePrecheckAriaLifecycleVerdict -Component $Component -DestinationVersion $destinationVersion `
             -InstalledVersion $installedVersion -InteropComponent $InteropComponent -TargetFqdn $target.Fqdn
-        New-VcfUpgradePrecheckResult -CheckId $CheckId -Status $verdict.Status `
+        $result = New-VcfUpgradePrecheckResult -CheckId $CheckId -Status $verdict.Status `
             -TargetComponent $target.Fqdn -Detail $verdict.Detail -Rows @($verdict.Row) `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $Component
+        if ($verdict.Status -eq 'Fail') {
+            $references = $result.Remediation
+            if ($isAriaOps910Target -and $installedVersion -eq '8.18.7') {
+                $references = "$references `u{00B7} [8.18.7 upgrade path](https://knowledge.broadcom.com/external/article/455088)"
+            }
+            $result.Remediation = Get-VcfUpgradePrecheckAriaUpgradeRemediation -DestinationVersion $destinationVersion `
+                -UpgradeSteps $verdict.UpgradeSteps -References $references
+        }
+        $result
     }
     return @($results)
 }

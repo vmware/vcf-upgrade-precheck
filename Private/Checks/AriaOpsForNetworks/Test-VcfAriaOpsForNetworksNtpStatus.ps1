@@ -108,7 +108,7 @@ function Get-VcfUpgradePrecheckNtpUnselectedReason {
         Peer objects from ConvertFrom-VcfUpgradePrecheckNtpqPeerOutput.
 
         .PARAMETER OffsetFailMilliseconds
-        Offset spread between peers at which the time servers are reported as disagreeing.
+        Optional offset spread at which the time servers are reported as disagreeing.
 
         .OUTPUTS
         [String] The explanation, appended to the not-synchronized failure reason.
@@ -118,7 +118,7 @@ function Get-VcfUpgradePrecheckNtpUnselectedReason {
     [OutputType([String])]
     Param (
         [Parameter(Mandatory = $true)] [Object[]]$Peer,
-        [Parameter(Mandatory = $true)] [Double]$OffsetFailMilliseconds
+        [Parameter(Mandatory = $false)] [Nullable[Double]]$OffsetFailMilliseconds
     )
 
     $tallyDescriptions = @{ 'x' = 'rejected as a falseticker'; '.' = 'excluded as too distant'; '-' = 'discarded as an outlier'; '+' = 'a candidate'; '#' = 'a candidate not selected' }
@@ -127,10 +127,12 @@ function Get-VcfUpgradePrecheckNtpUnselectedReason {
             "$($_.Remote) $state (offset $($_.OffsetMilliseconds) ms)"
         })
     $reason = $descriptions -join '; '
-    $offsets = @($Peer | ForEach-Object { $_.OffsetMilliseconds })
-    $spread = ($offsets | Measure-Object -Maximum).Maximum - ($offsets | Measure-Object -Minimum).Minimum
-    if ($Peer.Count -gt 1 -and $spread -ge $OffsetFailMilliseconds) {
-        $reason += ". The time servers disagree with each other by $([Math]::Round($spread, 1)) ms; verify that they are synchronized to the same source"
+    if ($null -ne $OffsetFailMilliseconds -and $Peer.Count -gt 1) {
+        $bounds = $Peer | Measure-Object -Property OffsetMilliseconds -Minimum -Maximum
+        $spread = $bounds.Maximum - $bounds.Minimum
+        if ($spread -ge $OffsetFailMilliseconds) {
+            $reason += ". The time servers disagree with each other by $([Math]::Round($spread, 1)) ms; verify that they are synchronized to the same source"
+        }
     }
 
     return $reason
@@ -143,8 +145,8 @@ function Get-VcfUpgradePrecheckAriaOpsForNetworksNtpVerdict {
 
         .DESCRIPTION
         Helper for Test-VcfUpgradePrecheckAriaOpsForNetworksNodeNtpStatus. A node is healthy when an NTP
-        service unit is active, ntpd has selected a system peer (`*` or `o`), and that peer's
-        offset is below the thresholds. Peers that answered none of the last eight polls raise a
+        service unit is active, ntpd reports exactly one selected system peer (`*` or `o`), and that peer's
+        offset is below any supplied thresholds. Peers that answered none of the last eight polls raise a
         Warning while the node is otherwise synchronized.
 
         .PARAMETER VmName
@@ -157,10 +159,10 @@ function Get-VcfUpgradePrecheckAriaOpsForNetworksNtpVerdict {
         Peer objects from ConvertFrom-VcfUpgradePrecheckNtpqPeerOutput.
 
         .PARAMETER OffsetWarningMilliseconds
-        Absolute system-peer offset at which a Warning is raised.
+        Optional absolute system-peer offset at which a Warning is raised.
 
         .PARAMETER OffsetFailMilliseconds
-        Absolute system-peer offset at which a Fail is raised.
+        Optional absolute system-peer offset at which a Fail is raised.
 
         .OUTPUTS
         [PSCustomObject] with HostName, Status ('Pass'/'Warning'/'Fail'), ActiveSource,
@@ -173,16 +175,17 @@ function Get-VcfUpgradePrecheckAriaOpsForNetworksNtpVerdict {
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$VmName,
         [Parameter(Mandatory = $true)] [Bool]$ServiceActive,
         [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$Peer,
-        [Parameter(Mandatory = $true)] [Double]$OffsetWarningMilliseconds,
-        [Parameter(Mandatory = $true)] [Double]$OffsetFailMilliseconds
+        [Parameter(Mandatory = $false)] [Nullable[Double]]$OffsetWarningMilliseconds,
+        [Parameter(Mandatory = $false)] [Nullable[Double]]$OffsetFailMilliseconds
     )
 
-    $systemPeer = $Peer | Where-Object { $_.IsSystemPeer } | Select-Object -First 1
+    $selectedPeers = @($Peer | Where-Object { $_.IsSystemPeer })
+    $systemPeer = if ($selectedPeers.Count -eq 1) { $selectedPeers[0] }
     $reachablePeers = @($Peer | Where-Object { $_.Reachable }).Count
     $row = [ordered]@{
         HostName           = $VmName
         Status             = 'Pass'
-        ActiveSource       = if ($systemPeer) { $systemPeer.Remote } else { 'None' }
+        ActiveSource       = if ($systemPeer) { $systemPeer.Remote } elseif ($selectedPeers.Count -gt 1) { 'Unverified' } else { 'None' }
         OffsetMilliseconds = if ($systemPeer) { $systemPeer.OffsetMilliseconds } else { 'N/A' }
         FailureReasons     = 'N/A'
     }
@@ -193,15 +196,18 @@ function Get-VcfUpgradePrecheckAriaOpsForNetworksNtpVerdict {
     } elseif ($Peer.Count -eq 0) {
         $row.Status = 'Fail'
         $row.FailureReasons = 'ntpq returned no NTP peers; the output could not be parsed.'
+    } elseif ($selectedPeers.Count -gt 1) {
+        $row.Status = 'Fail'
+        $row.FailureReasons = 'ntpq reported multiple selected system peers. The active source and offset could not be verified.'
     } elseif (-not $systemPeer) {
         $row.Status = 'Fail'
         $row.FailureReasons = "The NTP service is running but not synchronized to any server ($reachablePeers of $($Peer.Count) reachable): $(Get-VcfUpgradePrecheckNtpUnselectedReason -Peer $Peer -OffsetFailMilliseconds $OffsetFailMilliseconds)."
     } else {
         $absoluteOffset = [Math]::Abs($systemPeer.OffsetMilliseconds)
-        if ($absoluteOffset -ge $OffsetFailMilliseconds) {
+        if ($null -ne $OffsetFailMilliseconds -and $absoluteOffset -ge $OffsetFailMilliseconds) {
             $row.Status = 'Fail'
             $row.FailureReasons = "Offset exceeds $OffsetFailMilliseconds ms."
-        } elseif ($absoluteOffset -ge $OffsetWarningMilliseconds) {
+        } elseif ($null -ne $OffsetWarningMilliseconds -and $absoluteOffset -ge $OffsetWarningMilliseconds) {
             $row.Status = 'Warning'
             $row.FailureReasons = "Offset exceeds $OffsetWarningMilliseconds ms."
         } elseif ($reachablePeers -lt $Peer.Count) {
@@ -234,12 +240,6 @@ function Test-VcfUpgradePrecheckAriaOpsForNetworksNodeNtpStatus {
         .PARAMETER Credential
         GuestOS support credential to authenticate the guest operation.
 
-        .PARAMETER OffsetWarningMilliseconds
-        Absolute system-peer offset at which a Warning is raised. Default 100.
-
-        .PARAMETER OffsetFailMilliseconds
-        Absolute system-peer offset at which a Fail is raised. Default 1000.
-
         .OUTPUTS
         [PSCustomObject] as returned by Get-VcfUpgradePrecheckAriaOpsForNetworksNtpVerdict.
     #>
@@ -247,11 +247,9 @@ function Test-VcfUpgradePrecheckAriaOpsForNetworksNodeNtpStatus {
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     Param (
-        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$VmName,
-        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$VCenterFqdn,
         [Parameter(Mandatory = $true)] [PSCredential]$Credential,
-        [Parameter(Mandatory = $false)] [ValidateRange(1, 3600000)] [Double]$OffsetWarningMilliseconds = 100,
-        [Parameter(Mandatory = $false)] [ValidateRange(1, 3600000)] [Double]$OffsetFailMilliseconds = 1000
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$VCenterFqdn,
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$VmName
     )
 
     $ntpCommand = 'echo "NTP_SERVICE: $(systemctl is-active ntpsec ntp ntpd 2>&1 | tr "\n" " ")"; ntpq -pn 2>&1; true'
@@ -281,15 +279,13 @@ function Test-VcfUpgradePrecheckAriaOpsForNetworksNodeNtpStatus {
     }
 
     $peers = @(ConvertFrom-VcfUpgradePrecheckNtpqPeerOutput -Text $output)
-    return Get-VcfUpgradePrecheckAriaOpsForNetworksNtpVerdict -VmName $VmName -ServiceActive ($serviceStates -contains 'active') -Peer $peers `
-        -OffsetWarningMilliseconds $OffsetWarningMilliseconds -OffsetFailMilliseconds $OffsetFailMilliseconds
+    return Get-VcfUpgradePrecheckAriaOpsForNetworksNtpVerdict -VmName $VmName -ServiceActive ($serviceStates -contains 'active') -Peer $peers
 }
 function Test-VcfAriaOpsForNetworksNtpStatus {
 
     <#
         .SYNOPSIS
-        Checks that every Aria Operations for Networks node runs NTP and is synchronized to
-        a time server within the offset thresholds.
+        Checks NTP synchronization on every configured Aria Operations for Networks node.
 
         .DESCRIPTION
         Calls Get-VcfUpgradePrecheckAriaOpsForNetworksTarget to connect to every known Aria Operations for
@@ -306,24 +302,16 @@ function Test-VcfAriaOpsForNetworksNtpStatus {
           endpoint), or if no VM name is configured.
         - Fail: A target's connection failed, the guestOS vCenter connection or credential
           could not be established, or a guestOS command failed or returned no parseable NTP data.
-        - Fail: The NTP service is not active, no time server is selected, or the offset is at or
-          above OffsetFailMilliseconds.
-        - Warning: The offset is at or above OffsetWarningMilliseconds, or a configured time server
-          is unreachable.
-        - Pass: Every node is synchronized with all servers reachable and an offset below
-          OffsetWarningMilliseconds.
+        - Fail: The NTP service is not active or no time server is selected.
+        - Warning: A reported time server is unreachable.
+        - Pass: Every node has a selected peer and all reported time servers are reachable.
+        The selected-peer offset is reported for troubleshooting.
 
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object.
 
         .PARAMETER DisplayName
         Optional friendly display name for the check result.
-
-        .PARAMETER OffsetWarningMilliseconds
-        Absolute system-peer offset at which a Warning is raised. Default 100.
-
-        .PARAMETER OffsetFailMilliseconds
-        Absolute system-peer offset at which a Fail is raised. Default 1000.
 
         .OUTPUTS
         [Object[]] One VcfUpgradePrecheck.Result object per known Aria Operations for Networks instance.
@@ -333,9 +321,7 @@ function Test-VcfAriaOpsForNetworksNtpStatus {
     [OutputType([Object[]])]
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Context,
-        [Parameter(Mandatory = $false)] [String]$DisplayName = '',
-        [Parameter(Mandatory = $false)] [ValidateRange(1, 3600000)] [Double]$OffsetWarningMilliseconds = 100,
-        [Parameter(Mandatory = $false)] [ValidateRange(1, 3600000)] [Double]$OffsetFailMilliseconds = 1000
+        [Parameter(Mandatory = $false)] [String]$DisplayName = ''
     )
 
     $startedAt = Get-Date
@@ -366,7 +352,7 @@ function Test-VcfAriaOpsForNetworksNtpStatus {
 
         $hostDetails = @(Invoke-VcfUpgradePrecheckAriaGuestOsNode -Component $component -Context $Context `
             -Credential $supportCredential -Endpoint $endpoint -NodeCommand 'Test-VcfUpgradePrecheckAriaOpsForNetworksNodeNtpStatus' `
-            -NodeNames $nodeNames -NodeParameters @{ OffsetWarningMilliseconds = $OffsetWarningMilliseconds; OffsetFailMilliseconds = $OffsetFailMilliseconds })
+            -NodeNames $nodeNames)
         Remove-Variable -Name supportCredential -ErrorAction SilentlyContinue
 
         New-VcfUpgradePrecheckAriaGuestOsNodeResult -CheckId $checkId -Component $component `

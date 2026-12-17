@@ -532,7 +532,7 @@ function Test-VcfSddcManagerToolsDiskReporting {
 
     $managerFqdn = ([String]$Context.SddcManagerFqdn).TrimEnd('.')
     $result = @{
-        CheckId = 'sddc_manager_tools_disk_reporting'; TargetComponent = $managerFqdn
+        CheckId = 'sddc_manager_tools_disk_reporting'; TargetComponent = $managerFqdn; TargetType = 'SDDC Manager'
         EnvironmentType = 'VCF9.1'; StartedAt = Get-Date
     }
     $target = $VcfDestinationRelease.Replace('-', '.')
@@ -582,6 +582,7 @@ function Test-VcfSddcManagerToolsDiskReporting {
         if ($rows.Count -eq 0) {
             $rows = @([PSCustomObject]@{ VMwareTools = $finding.ToolsStatus; PowerState = $finding.PowerState })
         }
+        if ($finding.Status -eq 'Fail') { $result.BlockedUpgradeSteps = @('SDDC Manager') }
         return New-VcfUpgradePrecheckResult @result -Status $finding.Status -Detail $finding.Detail -Rows $rows -Destination $target -CompletedAt (Get-Date)
     } catch {
         Write-LogMessage -Type DEBUG -Message "Could not verify SDDC Manager guest disk reporting ($($_.Exception.GetType().Name))."

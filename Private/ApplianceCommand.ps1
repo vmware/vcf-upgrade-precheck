@@ -73,133 +73,6 @@ function Get-VcfApplianceHostAddress {
     )
     return @([System.Net.Dns]::GetHostAddresses($Fqdn) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | ForEach-Object { $_.IPAddressToString })
 }
-function Get-VcfUpgradePrecheckApplianceVmLookupLease {
-
-    <#
-        .SYNOPSIS
-        Locates a run-owned lookup cache and its current vCenter connection.
-        .DESCRIPTION
-        Caching requires an opted-in context and one unambiguous connected server reference.
-        .PARAMETER Context
-        Optional run context containing ApplianceVmResolutionCache.
-        .PARAMETER Server
-        Owning vCenter FQDN.
-        .OUTPUTS
-        [PSCustomObject] Cache entry and connection, or null when caching is unavailable.
-        .EXAMPLE
-        Get-VcfUpgradePrecheckApplianceVmLookupLease -Context $context -Server $server
-        .NOTES
-        Cached identities contain no guest credentials or command results.
-    #>
-
-    [CmdletBinding()]
-    [OutputType([PSCustomObject])]
-    Param (
-        [Parameter()] [AllowNull()] [PSObject]$Context,
-        [Parameter(Mandatory = $true)] [String]$Server
-    )
-
-    if ($null -eq $Context -or $Context.ApplianceVmResolutionCache -isnot [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]) { return $null }
-    $connections = @($global:DefaultVIServers | Where-Object { $_.Name -ieq $Server -and $_.IsConnected })
-    if ($connections.Count -ne 1) { return $null }
-    $entry = $Context.ApplianceVmResolutionCache.GetOrAdd($Server, [PSCustomObject]@{
-        SyncRoot = [Object]::new(); Connection = $null
-        ByFqdn = [System.Collections.Generic.Dictionary[String, Object]]::new([StringComparer]::OrdinalIgnoreCase)
-        ByIp = [System.Collections.Generic.Dictionary[String, Object]]::new([StringComparer]::OrdinalIgnoreCase)
-    })
-    return [PSCustomObject]@{ Entry = $entry; Connection = $connections[0] }
-}
-function New-VcfUpgradePrecheckApplianceGuestIpIndex {
-
-    <#
-        .SYNOPSIS
-        Indexes guest IP addresses using scalar VM identity descriptors.
-        .DESCRIPTION
-        Retains inventory order and ambiguous addresses. Incomplete identities are not reusable;
-        unreadable inventory metadata disables index reuse.
-        .PARAMETER VM
-        Fresh inventory from the owning vCenter.
-        .OUTPUTS
-        [System.Collections.Generic.Dictionary[String, Object]] Descriptor lists keyed by IP.
-        .EXAMPLE
-        New-VcfUpgradePrecheckApplianceGuestIpIndex -VM $vms
-        .NOTES
-        SDK VM objects and their changing Tools state are not retained.
-    #>
-
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseOutputTypeCorrectly', '', Justification = 'Comma operator prevents dictionary enumeration; the emitted object is the Dictionary.')]
-    [CmdletBinding()]
-    [OutputType([System.Collections.Generic.Dictionary[String, Object]])]
-    Param (
-        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$VM
-    )
-
-    $index = [System.Collections.Generic.Dictionary[String, Object]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($item in $VM) {
-        try {
-            $name = [String]$item.Name
-            $id = [String]$item.Id
-            $addresses = @($item.Guest.IPAddress)
-        } catch { return ,([System.Collections.Generic.Dictionary[String, Object]]::new([StringComparer]::OrdinalIgnoreCase)) }
-        if ([String]::IsNullOrEmpty($name) -or [String]::IsNullOrEmpty($id)) {
-            return ,([System.Collections.Generic.Dictionary[String, Object]]::new([StringComparer]::OrdinalIgnoreCase))
-        }
-        $descriptor = [PSCustomObject]@{ Name = $name; Id = $id }
-        $seen = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
-        foreach ($address in $addresses) {
-            $ip = [String]$address
-            if ([String]::IsNullOrWhiteSpace($ip) -or -not $seen.Add($ip)) { continue }
-            if (-not $index.ContainsKey($ip)) { $index[$ip] = [System.Collections.Generic.List[Object]]::new() }
-            $index[$ip].Add($descriptor)
-        }
-    }
-    return ,$index
-}
-function Get-VcfUpgradePrecheckCachedApplianceVm {
-
-    <#
-        .SYNOPSIS
-        Validates a cached fallback identity against a fresh VM read and DNS answer.
-        .DESCRIPTION
-        Requires one matching current name, unchanged VM ID, and a current guest-IP match.
-        Missing, ambiguous, changed or unreadable candidates require normal inventory resolution.
-        .PARAMETER Entry
-        Locked run-owned lookup entry.
-        .PARAMETER Key
-        Normalized appliance FQDN.
-        .PARAMETER IpAddress
-        Fresh DNS result selected by the existing resolver.
-        .PARAMETER Server
-        Owning vCenter FQDN.
-        .OUTPUTS
-        [PSObject] Fresh VM object, or null if full resolution is required.
-        .EXAMPLE
-        Get-VcfUpgradePrecheckCachedApplianceVm -Entry $entry -Key $fqdn -IpAddress $ip -Server $server
-        .NOTES
-        The caller holds Entry.SyncRoot. Tools status is checked on the returned fresh VM.
-    #>
-
-    [CmdletBinding()]
-    [OutputType([PSObject])]
-    Param (
-        [Parameter(Mandatory = $true)] [PSObject]$Entry,
-        [Parameter(Mandatory = $true)] [String]$Key,
-        [Parameter(Mandatory = $true)] [String]$IpAddress,
-        [Parameter(Mandatory = $true)] [String]$Server
-    )
-
-    $descriptor = $null
-    if ($Entry.ByFqdn.ContainsKey($Key)) { $descriptor = $Entry.ByFqdn[$Key] }
-    elseif ($Entry.ByIp.ContainsKey($IpAddress) -and $Entry.ByIp[$IpAddress].Count -eq 1) { $descriptor = $Entry.ByIp[$IpAddress][0] }
-    if ($null -eq $descriptor -or [String]::IsNullOrEmpty($descriptor.Name) -or [String]::IsNullOrEmpty($descriptor.Id)) { return $null }
-    try { $candidates = @(Get-VcfUpgradePrecheckVM -VmName $descriptor.Name -Server $Server) }
-    catch { return $null }
-    if ($candidates.Count -ne 1) { return $null }
-    $candidate = $candidates[0]
-    if ($candidate.Id -cne $descriptor.Id -or $candidate.Name -cne $descriptor.Name -or @($candidate.Guest.IPAddress) -notcontains $IpAddress) { return $null }
-    $Entry.ByFqdn[$Key] = $descriptor
-    return $candidate
-}
 function Find-VcfUpgradePrecheckVMByToolsIpAddress {
 
     <#
@@ -208,14 +81,14 @@ function Find-VcfUpgradePrecheckVMByToolsIpAddress {
         name lookup fails.
 
         .DESCRIPTION
-        Helper for Invoke-VcfApplianceCommand. Resolves -Fqdn to an IPv4 address via DNS, then
-        scans every VM on -Server for a VMware Tools guest IP matching it - covers the case where
+        Helper for Invoke-VcfApplianceCommand. Resolves -Fqdn to IPv4 addresses via DNS, then
+        finds a unique VM on -Server reporting any of those addresses. This covers cases where
         an appliance is registered in SDDC Manager under an FQDN whose hostname label does not
         match the VM's inventory display name (confirmed live: a WSA/Workspace ONE Access node
         with no vCenter VM named after its FQDN's short hostname).
 
-        .PARAMETER Context
-        Optional run context enabling validated fallback-identity reuse.
+        .PARAMETER Inventory
+        Optional reference that receives the inventory read for this resolution.
 
         .PARAMETER Fqdn
         Appliance FQDN to resolve to an IP address.
@@ -225,10 +98,9 @@ function Find-VcfUpgradePrecheckVMByToolsIpAddress {
 
         .OUTPUTS
         The matching VM object, or $null if DNS resolution fails or no VM's guest IP matches.
+        Inventory read failures and ambiguous IP matches raise an exception for the resolver.
         .EXAMPLE
-        Find-VcfUpgradePrecheckVMByToolsIpAddress -Fqdn $fqdn -Server $server -Context $context
-        .NOTES
-        DNS and candidate VM state remain fresh. Without Context, every call reads full inventory.
+        Find-VcfUpgradePrecheckVMByToolsIpAddress -Fqdn $fqdn -Server $server
     #>
 
     [CmdletBinding()]
@@ -236,56 +108,27 @@ function Find-VcfUpgradePrecheckVMByToolsIpAddress {
     Param (
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Fqdn,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Server,
-        [Parameter()] [AllowNull()] [PSObject]$Context
+        [Parameter()] [Ref]$Inventory
     )
 
     try {
-        $ipAddress = Get-VcfApplianceHostAddress -Fqdn $Fqdn | Select-Object -First 1
+        $ipAddresses = @(Get-VcfApplianceHostAddress -Fqdn $Fqdn | Select-Object -Unique)
     } catch {
         Write-LogMessage -Type DEBUG -Message "DNS resolution failed for `"$Fqdn`": $($_.Exception.Message)"
         return $null
     }
-    if (-not $ipAddress) {
-        return $null
-    }
+    if ($ipAddresses.Count -eq 0) { return $null }
 
-    $lease = Get-VcfUpgradePrecheckApplianceVmLookupLease -Context $Context -Server $Server
-    $entry = $null
-    if ($lease) { $entry = $lease.Entry }
-    $key = $Fqdn.TrimEnd('.').ToLowerInvariant()
-    $match = $null
-    if ($entry) { [System.Threading.Monitor]::Enter($entry.SyncRoot) }
-    try {
-        if ($entry) {
-            if (-not [Object]::ReferenceEquals($entry.Connection, $lease.Connection)) {
-                $entry.ByFqdn.Clear()
-                $entry.ByIp.Clear()
-                $entry.Connection = $lease.Connection
-            }
-            $match = Get-VcfUpgradePrecheckCachedApplianceVm -Entry $entry -Key $key -IpAddress $ipAddress -Server $Server
-        }
-        if (-not $match) {
-            try { $vms = @(Get-VcfUpgradePrecheckVMsByServer -Server $Server) }
-            catch { return $null }
-            $match = $vms | Where-Object { @($_.Guest.IPAddress) -contains $ipAddress } | Select-Object -First 1
-            if ($entry) {
-                $entry.ByIp = New-VcfUpgradePrecheckApplianceGuestIpIndex -VM $vms
-                $entry.ByFqdn.Clear()
-                if ($match -and $entry.ByIp.ContainsKey($ipAddress) -and $entry.ByIp[$ipAddress].Count -eq 1) {
-                    $descriptor = $entry.ByIp[$ipAddress][0]
-                    if (-not [String]::IsNullOrEmpty($descriptor.Id) -and $descriptor.Id -ceq $match.Id -and $descriptor.Name -ceq $match.Name) {
-                        $entry.ByFqdn[$key] = $descriptor
-                    }
-                }
-            }
-        }
-    } finally {
-        if ($entry) { [System.Threading.Monitor]::Exit($entry.SyncRoot) }
+    $vms = @(Get-VcfUpgradePrecheckVMsByServer -Server $Server -ErrorAction Stop)
+    if ($null -ne $Inventory) { $Inventory.Value = $vms }
+    $dnsAddresses = [System.Collections.Generic.HashSet[String]]::new([String[]]$ipAddresses, [StringComparer]::OrdinalIgnoreCase)
+    $ipMatches = @($vms | Where-Object -ErrorAction Stop -FilterScript { $dnsAddresses.Overlaps([String[]]@($_.Guest.IPAddress)) })
+    if ($ipMatches.Count -gt 1) {
+        throw [System.Reflection.AmbiguousMatchException]::new("$($ipMatches.Count) VMs report VMware Tools IP addresses matching $($ipAddresses -join ', ') on `"$Server`".")
     }
-
-    if ($match) {
-        Write-LogMessage -Type DEBUG -Message "Resolved `"$Fqdn`" to IP `"$ipAddress`" and matched VM `"$($match.Name)`" by VMware Tools guest IP."
-    }
+    if ($ipMatches.Count -eq 0) { return $null }
+    $match = $ipMatches[0]
+    Write-LogMessage -Type DEBUG -Message "Resolved `"$Fqdn`" to $($ipAddresses -join ', ') and matched VM `"$($match.Name)`" by VMware Tools guest IP."
     return $match
 }
 function Find-VcfUpgradePrecheckVMByToolsHostName {
@@ -304,12 +147,15 @@ function Find-VcfUpgradePrecheckVMByToolsHostName {
         .PARAMETER HostName
         Hostname to compare against each VM's Tools-reported hostname.
 
+        .PARAMETER Inventory
+        Inventory already read by the IP fallback during this resolution, when available.
+
         .PARAMETER Server
         FQDN of the already-connected vCenter to search.
 
         .OUTPUTS
-        The single matching VM object, or $null if inventory cannot be read or zero or multiple
-        VMs report the hostname.
+        The single matching VM object, or $null when no VM reports the hostname. Inventory
+        read failures and ambiguous hostnames raise an exception for the resolver.
         .EXAMPLE
         Find-VcfUpgradePrecheckVMByToolsHostName -HostName 'sddcman01.example.com' -Server 'vc01.example.com'
     #>
@@ -318,22 +164,17 @@ function Find-VcfUpgradePrecheckVMByToolsHostName {
     [OutputType([PSObject])]
     Param (
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$HostName,
-        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Server
+        [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Server,
+        [Parameter()] [AllowNull()] [AllowEmptyCollection()] [Object[]]$Inventory
     )
 
-    try { $vms = @(Get-VcfUpgradePrecheckVMsByServer -Server $Server) }
-    catch {
-        Write-LogMessage -Type DEBUG -Message "Could not list VMs on `"$Server`" for hostname lookup: $($_.Exception.Message)"
-        return $null
-    }
+    if ($null -eq $Inventory) { $Inventory = @(Get-VcfUpgradePrecheckVMsByServer -Server $Server -ErrorAction Stop) }
     $target = $HostName.TrimEnd('.')
-    $hostMatches = @($vms | Where-Object { -not [String]::IsNullOrWhiteSpace($_.Guest.HostName) -and $_.Guest.HostName.TrimEnd('.') -ieq $target })
-    if ($hostMatches.Count -ne 1) {
-        if ($hostMatches.Count -gt 1) {
-            Write-LogMessage -Type WARNING -Message "$($hostMatches.Count) VMs on `"$Server`" report VMware Tools hostname `"$HostName`" - not selecting one."
-        }
-        return $null
+    $hostMatches = @($Inventory | Where-Object -ErrorAction Stop -FilterScript { -not [String]::IsNullOrWhiteSpace($_.Guest.HostName) -and $_.Guest.HostName.TrimEnd('.') -ieq $target })
+    if ($hostMatches.Count -gt 1) {
+        throw [System.Reflection.AmbiguousMatchException]::new("$($hostMatches.Count) VMs report VMware Tools hostname `"$HostName`" on `"$Server`".")
     }
+    if ($hostMatches.Count -eq 0) { return $null }
     Write-LogMessage -Type DEBUG -Message "Matched VM `"$($hostMatches[0].Name)`" to `"$HostName`" by VMware Tools guest hostname."
     return $hostMatches[0]
 }
@@ -345,11 +186,11 @@ function Resolve-VcfUpgradePrecheckApplianceVm {
 
         .DESCRIPTION
         Helper for Invoke-VcfApplianceCommand. Attempts, in order: inventory name (short),
-        inventory name (FQDN), the VMware Tools guest IP address that -Fqdn resolves to (served
-        by the run-scoped cache when available, so repeat commands avoid an inventory read), and
-        the VMware Tools hostname equal to -Fqdn. A short VMware Tools hostname is never matched,
+        inventory name (FQDN), the VMware Tools guest IP addresses that -Fqdn resolves to,
+        and the VMware Tools hostname equal to -Fqdn. Both Tools fallbacks use the same current
+        inventory when the IP lookup obtained it. A short VMware Tools hostname is never matched,
         since it cannot distinguish same-named appliances in different domains. The FQDN and later
-        attempts are skipped when -Fqdn is empty. The first match wins. Every attempt is logged at
+        attempts are skipped when -Fqdn is empty. The first unique match wins. Every attempt is logged at
         DEBUG; a fallback success or total failure logs the full list of attempts.
 
         .PARAMETER VmName
@@ -361,12 +202,10 @@ function Resolve-VcfUpgradePrecheckApplianceVm {
         .PARAMETER Fqdn
         Optional appliance FQDN enabling the fallback attempts.
 
-        .PARAMETER Context
-        Optional run context for validated Tools-IP fallback identity reuse.
-
         .OUTPUTS
         [PSCustomObject] with Vm (the VM object or $null) and Attempts (string array describing
-        each attempt made).
+        each attempt made), and LookupFailed (Boolean, true if an inventory query failed and
+        no fallback resolved the VM).
         .EXAMPLE
         Resolve-VcfUpgradePrecheckApplianceVm -VmName 'sddcman01' -Server 'vc01.example.com' -Fqdn 'sddcman01.example.com'
     #>
@@ -376,23 +215,37 @@ function Resolve-VcfUpgradePrecheckApplianceVm {
     Param (
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$VmName,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Server,
-        [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$Fqdn = '',
-        [Parameter()] [AllowNull()] [PSObject]$Context
+        [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$Fqdn = ''
     )
 
     $attempts = [System.Collections.Generic.List[String]]::new()
+    $lookupFailed = $false
+    $inventory = $null
     $hasFqdn = -not [String]::IsNullOrWhiteSpace($Fqdn)
     $steps = [System.Collections.Generic.List[Object]]::new()
     $steps.Add(@{ Label = "VM name (short) `"$VmName`""; Lookup = { Get-VcfUpgradePrecheckVM -VmName $VmName -Server $Server } })
     if ($hasFqdn) {
         $steps.Add(@{ Label = "VM name (FQDN) `"$Fqdn`""; Lookup = { Get-VcfUpgradePrecheckVM -VmName $Fqdn -Server $Server } })
-        $steps.Add(@{ Label = "VMware Tools IP address of `"$Fqdn`""; Lookup = { Find-VcfUpgradePrecheckVMByToolsIpAddress -Fqdn $Fqdn -Server $Server -Context $Context } })
-        $steps.Add(@{ Label = "VMware Tools hostname (FQDN) `"$Fqdn`""; Lookup = { Find-VcfUpgradePrecheckVMByToolsHostName -HostName $Fqdn -Server $Server } })
+        $steps.Add(@{ Label = "VMware Tools IP address of `"$Fqdn`""; Lookup = { Find-VcfUpgradePrecheckVMByToolsIpAddress -Fqdn $Fqdn -Server $Server -Inventory ([Ref]$inventory) } })
+        $steps.Add(@{ Label = "VMware Tools hostname (FQDN) `"$Fqdn`""; Lookup = { Find-VcfUpgradePrecheckVMByToolsHostName -HostName $Fqdn -Server $Server -Inventory $inventory } })
     }
 
     foreach ($step in $steps) {
-        try { $found = @(& $step.Lookup) }
-        catch { $found = @() }
+        try {
+            $found = @(& $step.Lookup)
+        } catch [System.Reflection.AmbiguousMatchException] {
+            $attempts.Add("$($step.Label): ambiguous ($($_.Exception.Message))")
+            Write-LogMessage -Type DEBUG -Message $_.Exception.Message
+            continue
+        } catch {
+            if ($_.FullyQualifiedErrorId -notmatch '^Core_OutputHelper_WriteNotFoundError(?:,|$)') {
+                $lookupFailed = $true
+                $attempts.Add("$($step.Label): lookup failed")
+                Write-LogMessage -Type DEBUG -Message "Appliance VM lookup on `"$Server`" - $($step.Label) failed [$($_.FullyQualifiedErrorId)]: $($_.Exception.Message)"
+                continue
+            }
+            $found = @()
+        }
         if ($found.Count -gt 1) {
             $attempts.Add("$($step.Label): ambiguous ($($found.Count) VMs)")
             Write-LogMessage -Type DEBUG -Message "Appliance VM lookup on `"$Server`" - $($step.Label): $($found.Count) VMs matched, not selecting one."
@@ -404,15 +257,15 @@ function Resolve-VcfUpgradePrecheckApplianceVm {
                 $attempts.Add("$($step.Label): found `"$($vm.Name)`"")
                 Write-LogMessage -Type INFO -Message "Resolved appliance VM on `"$Server`" via fallback. Attempts: $($attempts -join '; ')."
             }
-            return [PSCustomObject]@{ Vm = $vm; Attempts = $attempts.ToArray() }
+            return [PSCustomObject]@{ Vm = $vm; Attempts = $attempts.ToArray(); LookupFailed = $false }
         }
         $attempts.Add("$($step.Label): not found")
         Write-LogMessage -Type DEBUG -Message "Appliance VM lookup on `"$Server`" - $($step.Label): not found."
     }
     if ($attempts.Count -gt 1) {
-        Write-LogMessage -Type WARNING -Message "No VM found for `"$VmName`" on `"$Server`". Attempts: $($attempts -join '; ')."
+        Write-LogMessage -Type WARNING -Message "Could not resolve appliance VM `"$VmName`" on `"$Server`". Attempts: $($attempts -join '; ')."
     }
-    return [PSCustomObject]@{ Vm = $null; Attempts = $attempts.ToArray() }
+    return [PSCustomObject]@{ Vm = $null; Attempts = $attempts.ToArray(); LookupFailed = $lookupFailed }
 }
 function Invoke-VcfUpgradePrecheckVMScript {
     <#
@@ -504,7 +357,8 @@ function New-VcfUpgradePrecheckApplianceCommandResult {
         The captured output from the guest command (null if not applicable).
 
         .PARAMETER ErrorCategory
-        One of VmNotFound, VmAmbiguous, GuestAuthenticationFailed, ToolsNotRunning, TlsConnectionFailed, NonZeroExitCode, or Unknown.
+        One of VmNotFound, VmLookupFailed, VmAmbiguous, GuestAuthenticationFailed, ToolsNotRunning,
+        TlsConnectionFailed, NonZeroExitCode, or Unknown.
 
         .PARAMETER ErrorMessage
         Human-readable error message (populated only on failure).
@@ -997,7 +851,7 @@ function Invoke-VcfApplianceCommand {
         not change its outcome).
 
         .PARAMETER Context
-        Optional run context for validated Tools-IP fallback identity reuse.
+        Optional context accepted from existing callers.
 
         .PARAMETER VmName
         Display name of the target VM in vCenter inventory (e.g. the short hostname).
@@ -1010,7 +864,8 @@ function Invoke-VcfApplianceCommand {
         vCenter inventory (see Resolve-VcfUpgradePrecheckApplianceVm for the order).
 
         .PARAMETER Credential
-        Guest OS credential (e.g. root) to authenticate the guest operation.
+        Guest OS credential (e.g. root) to authenticate the guest operation. A missing credential
+        returns a GuestAuthenticationFailed result before VM lookup.
 
         .PARAMETER ScriptText
         Bash command/script to run inside the guest. ScriptType is intentionally left at its
@@ -1044,7 +899,7 @@ function Invoke-VcfApplianceCommand {
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$VmName,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$Server,
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$Fqdn = '',
-        [Parameter(Mandatory = $true)] [PSCredential]$Credential,
+        [Parameter(Mandatory = $false)] [AllowNull()] [PSCredential]$Credential,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$ScriptText,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 300)] [Int]$ToolsWaitSecs = 30,
         [Parameter(Mandatory = $false)] [ScriptBlock]$OnToolsRunning,
@@ -1052,12 +907,21 @@ function Invoke-VcfApplianceCommand {
         [Parameter()] [Switch]$SensitiveScript
     )
 
-    $resolution = Resolve-VcfUpgradePrecheckApplianceVm -VmName $VmName -Server $Server -Fqdn $Fqdn -Context $Context
+    if ($null -eq $Credential -or $null -eq $Credential.Password) {
+        return New-VcfUpgradePrecheckApplianceCommandResult -Success $false -ErrorCategory 'GuestAuthenticationFailed' `
+            -ErrorMessage "No guest OS credential was supplied for VM `"$VmName`" on vCenter `"$Server`". Supply its appliance shell credential and retry."
+    }
+
+    $resolution = Resolve-VcfUpgradePrecheckApplianceVm -VmName $VmName -Server $Server -Fqdn $Fqdn
     $vm = $resolution.Vm
     if (-not $vm) {
         if ($resolution.Attempts -match ': ambiguous \(') {
             return New-VcfUpgradePrecheckApplianceCommandResult -Success $false -ErrorCategory 'VmAmbiguous' `
                 -ErrorMessage "Multiple VMs match `"$VmName`" on vCenter `"$Server`". Configure a unique inventory name for the appliance."
+        }
+        if ($resolution.LookupFailed) {
+            return New-VcfUpgradePrecheckApplianceCommandResult -Success $false -ErrorCategory 'VmLookupFailed' `
+                -ErrorMessage "vCenter inventory lookup for `"$VmName`" on `"$Server`" failed. Check the vCenter connection and inventory permissions. See the debug log for the lookup error."
         }
         $errorMessage = "No VM named `"$VmName`" found on `"$Server`"."
         if ($resolution.Attempts.Count -gt 1) {
@@ -1251,13 +1115,13 @@ function Invoke-VcfUpgradePrecheckVCenterApplianceCliCheck {
         .PARAMETER ParseOutcome
         Scriptblock invoked once per vCenter with the successful ApplianceCommandResult as its
         first positional argument. Must return a PSCustomObject with Status/Detail/Rows
-        properties - Rows may be omitted or empty.
+        properties. Rows may be omitted or empty. Exceptions propagate to the caller.
 
         .PARAMETER AssessTarget
         Optional scriptblock that receives the vCenter FQDN and can return a result before guest access.
 
         .PARAMETER UnverifiedOnCommandFailure
-        Reports unavailable guest evidence as Error when the command cannot run or returns an error.
+        Warns when guest access is unavailable. Unrecognized command failures propagate to the caller.
 
         .PARAMETER DisplayName
         Overrides the catalog's displayName when supplied.
@@ -1293,39 +1157,56 @@ function Invoke-VcfUpgradePrecheckVCenterApplianceCliCheck {
             -Exception $_.Exception.Message -ValidationCriteria $validationCriteria -Remediation $remediation -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $displayName
     }
 
-    $commandFailureStatus = 'Fail'
-    if ($UnverifiedOnCommandFailure) { $commandFailureStatus = 'Error' }
-
     $outcomes = foreach ($vcenterFqdn in $vcenterFqdns) {
         $iterationStartedAt = Get-Date
         $outcome = & {
-            try {
-                if ($AssessTarget) {
-                    $assessment = & $AssessTarget $vcenterFqdn
-                    if ($assessment) {
-                        $assessment | Add-Member -NotePropertyName VCenterFqdn -NotePropertyValue $vcenterFqdn
-                        return $assessment
-                    }
+            $ErrorActionPreference = 'Stop'
+            if ($AssessTarget) {
+                $assessment = & $AssessTarget $vcenterFqdn
+                if ($assessment) {
+                    $assessment | Add-Member -NotePropertyName VCenterFqdn -NotePropertyValue $vcenterFqdn
+                    return $assessment
                 }
+            }
+            try {
                 Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $managementVCenterFqdn
                 $rootCredential = Get-VcfUpgradePrecheckComponentCredential -Context $Context -ResourceType VCENTER -AccountType USER -Fqdn $vcenterFqdn -Username 'root'
-                $vmName = ($vcenterFqdn -split '\.')[0]
-
-                $commandResult = Invoke-VcfApplianceCommand -VmName $vmName -Server $managementVCenterFqdn -Fqdn $vcenterFqdn -Context $Context -Credential $rootCredential -ScriptText $ScriptText
-
-                if (-not $commandResult.Success) {
-                    if (-not $UnverifiedOnCommandFailure -and $commandResult.ErrorCategory -eq 'ToolsNotRunning') {
-                        $detail = "This check cannot run without VMware Tools running on the target appliance - skipped for now. $($commandResult.ErrorMessage)"
-                        return [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Skipped'; Detail = $detail; Blocking = $blocking; Rows = @() }
-                    }
-                    return [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $commandFailureStatus; Detail = $commandResult.ErrorMessage; Blocking = $blocking; Rows = @() }
-                }
-
-                $parsed = & $ParseOutcome $commandResult
-                return [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $parsed.Status; Detail = $parsed.Detail; Blocking = $blocking; Rows = @($parsed.Rows) }
             } catch {
-                return [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $commandFailureStatus; Detail = $_.Exception.Message; Blocking = $blocking; Rows = @() }
+                if ($UnverifiedOnCommandFailure) {
+                    if (-not (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_)) { throw }
+                    return [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Warning'; Rows = @()
+                        Detail = 'Could not verify readiness through the hosting vCenter.'
+                        Remediation = 'Restore network and authentication access to the hosting vCenter, then rerun the check.' }
+                }
+                return [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Fail'; Detail = $_.Exception.Message; Blocking = $blocking; Rows = @() }
             }
+            $vmName = ($vcenterFqdn -split '\.')[0]
+            $commandResult = Invoke-VcfApplianceCommand -VmName $vmName -Server $managementVCenterFqdn -Fqdn $vcenterFqdn -Context $Context -Credential $rootCredential -ScriptText $ScriptText
+            if (-not $commandResult.Success) {
+                if ($commandResult.ErrorCategory -eq 'ToolsNotRunning') {
+                    if ($UnverifiedOnCommandFailure) {
+                        return [PSCustomObject]@{
+                            VCenterFqdn = $vcenterFqdn
+                            Status = 'Warning'
+                            Detail = 'Readiness could not be verified because VMware Tools is not running on the target appliance.'
+                            Remediation = 'Confirm VMware Tools is running on the target appliance, then rerun this check.'
+                            Rows = @()
+                        }
+                    }
+                    $detail = "This check cannot run without VMware Tools running on the target appliance - skipped for now. $($commandResult.ErrorMessage)"
+                    return [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Skipped'; Detail = $detail; Blocking = $blocking; Rows = @() }
+                }
+                if ($UnverifiedOnCommandFailure) {
+                    if ($commandResult.ErrorCategory -in 'VmNotFound', 'VmAmbiguous', 'VmLookupFailed', 'GuestAuthenticationFailed', 'TlsConnectionFailed') {
+                        return [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Warning'; Detail = $commandResult.ErrorMessage; Rows = @()
+                            Remediation = 'Verify the target appliance and guest access through its hosting vCenter, then rerun the check.' }
+                    }
+                    throw [InvalidOperationException]::new("The vCenter appliance command failed on $vcenterFqdn. $($commandResult.ErrorMessage)")
+                }
+                return [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = 'Fail'; Detail = $commandResult.ErrorMessage; Blocking = $blocking; Rows = @() }
+            }
+            $parsed = & $ParseOutcome $commandResult
+            return [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $parsed.Status; Detail = $parsed.Detail; Blocking = $blocking; Rows = @($parsed.Rows) }
         }
         $outcome | Add-Member -NotePropertyName StartedAt -NotePropertyValue $iterationStartedAt -Force
         $outcome | Add-Member -NotePropertyName CompletedAt -NotePropertyValue (Get-Date) -Force
@@ -1393,7 +1274,7 @@ function Get-VcfUpgradePrecheckPsqlExecutablePath {
 
         .DESCRIPTION
         SDDC Manager checks querying its internal PostgreSQL database (platform.lock,
-        platform.vx_manager, platform.credentialhistory) require an absolute, version-pinned
+        platform.credentialhistory) require an absolute, version-pinned
         psql path per SDDC Manager major(.minor) version. Relying on a bare `psql` PATH lookup
         can fail with `fe_sendauth: error sending password authentication` if PATH resolves to a
         version not trusted by the local pg_hba.conf for passwordless loopback access.

@@ -26,6 +26,51 @@
 #
 # =============================================================================
 #region AriaOps
+function Get-VcfUpgradePrecheckAriaOpsSizingStatIndex {
+    <#
+        .SYNOPSIS
+        Indexes current sizing metrics and records conflicting resource or metric evidence.
+        .PARAMETER Values
+        Per-resource records returned by the current statistics query.
+        .PARAMETER KeyPattern
+        Pattern identifying sizing-related metrics.
+        .OUTPUTS
+        [Hashtable] Statistics evidence keyed by resource ID.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Hashtable])]
+    Param (
+        [Parameter(Mandatory)] [String]$KeyPattern,
+        [Parameter()] [AllowNull()] [Object[]]$Values
+    )
+
+    $index = @{}
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $numericStyle = [Globalization.NumberStyles]::Float
+    foreach ($resourceStats in $Values) {
+        $id = [Guid]::Empty
+        if (-not [Guid]::TryParse([String]$resourceStats.ResourceId, [Ref]$id) -or $id -eq [Guid]::Empty) { continue }
+        if ($index.ContainsKey($id)) {
+            $index[$id] = [PSCustomObject]@{ Metrics = @(); Issue = 'Multiple statistics records were returned for this resource.' }
+            continue
+        }
+        $issue = ''
+        $metrics = @(foreach ($metric in @($resourceStats.StatList.Stat) | Where-Object { $_.StatKey.Key -match $KeyPattern } | Group-Object -Property { $_.StatKey.Key } | Sort-Object Name) {
+            $data = @($metric.Group[0].Data)
+            $value = 'N/A'
+            $number = [Double]0
+            if ($metric.Count -gt 1 -or $data.Count -gt 1) {
+                $issue = 'One or more sizing metrics have multiple current values.'
+            } elseif ($data.Count -eq 1 -and [Double]::TryParse([String]$data[0], $numericStyle, $culture, [Ref]$number) -and [Double]::IsFinite($number)) {
+                $value = $number
+            }
+            [PSCustomObject]@{ Key = $metric.Name; Value = $value }
+        })
+        $index[$id] = [PSCustomObject]@{ Metrics = $metrics; Issue = $issue }
+    }
+    return $index
+}
 function Test-VcfAriaOpsSizingOverview {
 
     <#
@@ -181,31 +226,27 @@ function Test-VcfAriaOpsSizingOverview {
             continue
         }
 
-        $metricsByResourceId = @{}
-        foreach ($resourceStats in @($statsResponse.Values)) {
-            $matchedStats = @($resourceStats.StatList.Stat) | Where-Object { $_.StatKey.Key -match $sizingKeyPattern }
-            $metricPairs = foreach ($stat in $matchedStats) {
-                $value = @($stat.Data) | Select-Object -Last 1
-                if ($null -eq $value -or [String]::IsNullOrWhiteSpace([String]$value)) {
-                    $value = 'N/A'
-                }
-                [PSCustomObject]@{ Key = $stat.StatKey.Key; Value = $value }
-            }
-            $metricsByResourceId[$resourceStats.ResourceId.ToString()] = @($metricPairs | Sort-Object -Property Key)
-        }
+        $statsByResourceId = Get-VcfUpgradePrecheckAriaOpsSizingStatIndex -Values $statsResponse.Values -KeyPattern $sizingKeyPattern
 
         $hostDetails = [System.Collections.Generic.List[PSObject]]::new()
         foreach ($resource in $resources) {
-            $metrics = @($metricsByResourceId[$resource.Identifier.ToString()])
-            $rowStatus = if ($metrics.Count -gt 0) {
+            $evidence = $statsByResourceId[[Guid]$resource.Identifier]
+            $metrics = @($evidence.Metrics | Where-Object { $_ })
+            $rowStatus = if ($evidence.Issue) {
+                'Warning'
+            } elseif (@($metrics | Where-Object { $_.Value -is [Double] }).Count -gt 0) {
                 'Pass'
-            } elseif ($resource.ResourceKey.Name -match $noSizingMetricsResourceKindPattern) {
+            } elseif ($metrics.Count -eq 0 -and $resource.ResourceKey.Name -match $noSizingMetricsResourceKindPattern) {
                 'Skipped'
             } else {
                 'Warning'
             }
-            $rowDetail = if ($rowStatus -eq 'Skipped') {
+            $rowDetail = if ($evidence.Issue) {
+                $evidence.Issue
+            } elseif ($rowStatus -eq 'Skipped') {
                 'This resource kind does not publish sizing-related metrics - skipped, not a sign of a stale or disconnected resource.'
+            } elseif ($rowStatus -eq 'Warning') {
+                'No usable sizing metrics were reported.'
             } else {
                 $null
             }
@@ -220,7 +261,7 @@ function Test-VcfAriaOpsSizingOverview {
         $warningCount = @($hostDetails | Where-Object { $_.Status -eq 'Warning' }).Count
         $skippedCount = @($hostDetails | Where-Object { $_.Status -eq 'Skipped' }).Count
         $detail = if ($warningCount -gt 0) {
-            "$($resources.Count) $component self-monitoring resource(s) found; $warningCount reporting no sizing-related metrics."
+            "$($resources.Count) $component self-monitoring resource(s) found; sizing metrics could not be verified for $warningCount resource(s)."
         } elseif ($skippedCount -gt 0) {
             "$($resources.Count) $component self-monitoring resource(s) found; $skippedCount are resource kinds that do not publish sizing-related metrics."
         } else {
@@ -228,7 +269,7 @@ function Test-VcfAriaOpsSizingOverview {
         }
         if ($incomplete) {
             $detail = "$($resources.Count) Aria Operations self-monitoring resource(s) could be assessed. Resource inventory contains missing, invalid, or repeated identifiers."
-            if ($warningCount -gt 0) { $detail += " $warningCount assessed resource(s) reported no sizing-related metrics." }
+            if ($warningCount -gt 0) { $detail += " Sizing metrics could not be verified for $warningCount assessed resource(s)." }
         }
         $overallStatus = if ($incomplete -or $warningCount -gt 0) { 'Warning' } else { 'Pass' }
 
