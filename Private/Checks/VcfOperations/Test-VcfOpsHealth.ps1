@@ -76,6 +76,8 @@ function Test-VcfOpsHealth {
                 -AllowInsecureTls:$AllowInsecureTls -Path '/casa/deployment/cluster/current')
             $nodes = @(Get-VcfUpgradePrecheckOperationsNodeIdentity -Inventory $inventory)
         } catch {
+            $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Fqdn -Evidence 'Operations node inventory'
+            if ($outage) { return New-VcfUpgradePrecheckResult @resultArgs @outage -CompletedAt (Get-Date) }
             return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
                 -Remediation "Verify the Operations node inventory on $Fqdn and restore read access to it, then rerun the check." `
                 -Exception 'Could not verify Operations node inventory for the service health check.'
@@ -86,6 +88,8 @@ function Test-VcfOpsHealth {
             $response = Get-VcfUpgradePrecheckVcfOperationsService -Connection $Connection
             $services = @($response.Service | Where-Object { $null -ne $_ })
         } catch {
+            $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Fqdn -Evidence 'Operations service health'
+            if ($outage) { return New-VcfUpgradePrecheckResult @resultArgs @outage -CompletedAt (Get-Date) }
             return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
                 -Remediation "Verify the connection and read access to service health on $Fqdn, then rerun the check." `
                 -Exception 'Could not read VCF Operations service health. Check its connection and credentials.'

@@ -60,6 +60,8 @@ function Test-VcfFleetManagerComponentHealth {
     try {
         $findings = @(Get-VcfUpgradePrecheckFleetComponentFinding -Connection $Connection)
     } catch {
+        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Connection.Fqdn -Evidence 'Fleet Manager component state'
+        if ($outage) { return New-VcfUpgradePrecheckResult @resultArgs @outage -CompletedAt (Get-Date) }
         return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
             -Exception 'Could not read Fleet Manager component state. Check its connection and credentials.'
     }

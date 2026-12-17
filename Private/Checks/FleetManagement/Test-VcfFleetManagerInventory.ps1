@@ -60,6 +60,8 @@ function Test-VcfFleetManagerInventory {
     try {
         $inventory = Get-VcfUpgradePrecheckFleetManagerInventory -Connection $Connection
     } catch {
+        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Connection.Fqdn -Evidence 'Fleet Manager component inventory'
+        if ($outage) { return New-VcfUpgradePrecheckResult @resultArgs @outage -CompletedAt (Get-Date) }
         return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
             -Exception 'Could not read Fleet Manager component inventory. Check its connection and credentials.'
     }

@@ -111,6 +111,75 @@ function Get-VcfExceptionDetail {
         FullDetail     = $fullDetail
     }
 }
+function Test-VcfUpgradePrecheckHttpServiceUnavailable {
+    <#
+        .SYNOPSIS
+        Recognizes HTTP 503, including the fault text returned by PowerCLI.
+        .PARAMETER ExceptionDetail
+        Exception chain produced by Get-VcfExceptionDetail.
+        .EXAMPLE
+        Test-VcfUpgradePrecheckHttpServiceUnavailable -ExceptionDetail (Get-VcfExceptionDetail -ErrorRecord $_)
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Bool])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$ExceptionDetail
+    )
+
+    if ($null -ne $ExceptionDetail.HttpStatusCode) {
+        return $ExceptionDetail.HttpStatusCode -eq [Int][Net.HttpStatusCode]::ServiceUnavailable
+    }
+    return $ExceptionDetail.Message -match 'HTTPException\([''"]503 Service Unavailable[''"]\)|\bHTTP(?:/\d(?:\.\d)?)?\s+503\b'
+}
+function Get-VcfUpgradePrecheckHttpUnavailableOutcome {
+    <#
+        .SYNOPSIS
+        Returns warning properties for HTTP 503 and logs diagnostic context.
+        .PARAMETER Evidence
+        The read operation or data that could not be verified.
+        .PARAMETER Failure
+        The original error record from the failed read.
+        .PARAMETER Target
+        The endpoint or resource the read targeted.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $fqdn -Evidence 'Fleet Lifecycle inventory'
+        .OUTPUTS
+        [Hashtable] Warning properties for an HTTP 503, otherwise no output.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Hashtable])]
+    Param (
+        [Parameter(Mandatory)] [AllowEmptyString()] [String]$Evidence,
+        [Parameter(Mandatory)] [Management.Automation.ErrorRecord]$Failure,
+        [Parameter(Mandatory)] [AllowEmptyString()] [String]$Target
+    )
+
+    $detail = Get-VcfExceptionDetail -ErrorRecord $Failure
+    if (-not (Test-VcfUpgradePrecheckHttpServiceUnavailable -ExceptionDetail $detail)) { return }
+    if (-not $Evidence) { $Evidence = 'check evidence' }
+    if (-not $Target) { $Target = 'the configured endpoint' }
+    $diagnostic = "[$Target] HTTP 503 collecting $Evidence. Error ID: $($Failure.FullyQualifiedErrorId). Exception types: $($detail.ExceptionTypes). $($detail.Message)"
+    if ($detail.ResponseBody) {
+        try { $body = ConvertFrom-Json -InputObject $detail.ResponseBody -AsHashtable -NoEnumerate -ErrorAction Stop }
+        catch { $body = $null }
+        if ($body -is [Collections.IDictionary]) {
+            foreach ($field in 'code', 'referenceId', 'requestId') {
+                $value = $body[$field]
+                if ($value -is [String] -and $value -cmatch '\A[A-Za-z0-9_.:-]{1,128}\z') {
+                    $diagnostic = "$diagnostic, $field=$value"
+                }
+            }
+        }
+    }
+    Write-LogMessage -Type DEBUG -FileOnly -Message $diagnostic
+    return @{
+        Status = 'Warning'
+        Detail = "The request for $Evidence on $Target returned HTTP 503 (Service Unavailable). The check could not verify the evidence."
+        Remediation = "Check service availability on $Target and review the logs for $Evidence around the scan time. Rerun the check when the service is responding."
+    }
+}
 function Invoke-VcfUpgradePrecheckHttpRequestWithRetry {
 
     <#

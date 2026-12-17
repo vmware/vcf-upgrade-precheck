@@ -6714,19 +6714,31 @@ function Format-VcfUpgradePrecheckHtmlResultStatus {
                 if ($step -is [String] -and -not [String]::IsNullOrWhiteSpace($step)) { $step.Trim() }
             }
         })
-        if ($blockedSteps.Count -gt 0) {
-            $blockingLabel = 'Blocks ' + ($blockedSteps -join ', ')
+        $catalogComponents = @()
+        if ($blockedSteps.Count -eq 0 -and -not [String]::IsNullOrWhiteSpace($Result.CheckId)) {
+            $entry = (Get-VcfUpgradePrecheckCatalog)[$Result.CheckId]
+            if ($entry.blocking) {
+                $catalogComponents = @($entry.blockingComponent | Where-Object { $_ -is [String] -and -not [String]::IsNullOrWhiteSpace($_) })
+            }
+        }
+        if ($blockedSteps.Count -gt 0 -or $catalogComponents.Count -gt 0) {
+            $phases = $blockedSteps -ireplace ' upgrade$', ''
+            if ($catalogComponents.Count -gt 0) { $phases = $catalogComponents }
+            $phaseLabel = 'phase'
+            $phaseNames = $phases[0]
+            if ($phases.Count -gt 1) {
+                $phaseLabel = 'phases'
+                $separator = if ($phases.Count -eq 2) { ' and ' } else { ', and ' }
+                $phaseNames = "$($phases[0..($phases.Count - 2)] -join ', ')$separator$($phases[-1])"
+            }
+            $blockingLabel = "Blocks $($blockedSteps -join ', ')"
+            if ($catalogComponents.Count -gt 0) {
+                $upgradeLabel = if ($phases.Count -eq 1) { 'upgrade' } else { 'upgrades' }
+                $blockingLabel = "Blocks $phaseNames $upgradeLabel"
+            }
             $blockingTitle = $blockingLabel
             if (-not $FleetHealth) {
-                $phases = $blockedSteps -ireplace ' upgrade$', ''
-                $phaseLabel = 'phase'
-                $phaseNames = $phases[0]
-                if ($phases.Count -gt 1) {
-                    $phaseLabel = 'phases'
-                    $separator = if ($phases.Count -eq 2) { ' and ' } else { ', and ' }
-                    $phaseNames = ($phases[0..($phases.Count - 2)] -join ', ') + $separator + $phases[-1]
-                }
-                $blockingTitle = "Resolve this issue before starting the $phaseNames $phaseLabel of the VCF 9.1 upgrade."
+                $blockingTitle = "Resolve this issue before starting the $phaseNames $phaseLabel of the upgrade."
             }
             $encodedTitle = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $blockingTitle
             $encodedLabel = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $blockingLabel

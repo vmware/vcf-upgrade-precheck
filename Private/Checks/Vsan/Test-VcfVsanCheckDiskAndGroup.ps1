@@ -686,7 +686,8 @@ function Get-VcfUpgradePrecheckVsanDiskGroupVCenterInventory {
         $result.FailureStatus = $failure.Status
         $result.FailureMessage = $failure.Detail
         $result.FailureAction = $failure.Remediation
-        Write-LogMessage -Type ERROR -Message "Get-VsanDiskGroup failed on '$Server': $($result.FailureMessage)"
+        $logType = if ($failure.Status -eq 'Warning') { 'WARNING' } else { 'ERROR' }
+        Write-LogMessage -Type $logType -Message "Get-VsanDiskGroup failed on '$Server': $($result.FailureMessage)"
     }
     if ($result.FailedCall) { return $result }
     try {
@@ -697,7 +698,8 @@ function Get-VcfUpgradePrecheckVsanDiskGroupVCenterInventory {
         $result.FailureStatus = $failure.Status
         $result.FailureMessage = $failure.Detail
         $result.FailureAction = $failure.Remediation
-        Write-LogMessage -Type ERROR -Message "vSAN Disk Group Mount Status: $($result.FailedCall) failed on `"$Server`": $($result.FailureMessage)"
+        $logType = if ($failure.Status -eq 'Warning') { 'WARNING' } else { 'ERROR' }
+        Write-LogMessage -Type $logType -Message "vSAN Disk Group Mount Status: $($result.FailedCall) failed on `"$Server`": $($result.FailureMessage)"
     }
 
     return $result

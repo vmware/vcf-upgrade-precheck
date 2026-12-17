@@ -372,7 +372,7 @@
       "subArea": "Aria Automation",
       "displayName": "Aria Automation Certificates",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["VCF Automation"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere"
@@ -724,7 +724,7 @@
       "subArea": "Aria Operations for Logs",
       "displayName": "Aria Operations for Logs Certificate Expiration",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["VCF Operations for Logs"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere"
@@ -785,7 +785,7 @@
       "subArea": "Aria Operations for Logs",
       "displayName": "Aria Operations for Logs Disk Space",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["VCF Operations for Logs"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere"
@@ -927,7 +927,7 @@
       "subArea": "Aria Operations for Networks",
       "displayName": "Aria Operations for Networks Certificates",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["VCF Operations for Networks"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere"
@@ -993,7 +993,7 @@
       "subArea": "Aria Operations for Networks",
       "displayName": "Aria Operations for Networks Disk Space",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["VCF Operations for Networks"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere"
@@ -1092,7 +1092,7 @@
       "subArea": "Aria Operations",
       "displayName": "Aria Operations Legacy Remote Collectors",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["VCF Operations"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere"
@@ -1142,7 +1142,7 @@
       "subArea": "Aria Operations",
       "displayName": "Aria Operations Disk Space",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["VCF Operations"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere"
@@ -1324,7 +1324,7 @@
       "area": "ESX",
       "displayName": "ESX and Witness vDS Requirements",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["ESX"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
@@ -1379,7 +1379,7 @@
       "area": "ESX",
       "displayName": "ESX Hostname Resolution from SDDC Manager",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["ESX"],
       "supportedEnvironmentTypes": [
         "VCF9",
         "VCF9.1"
@@ -1797,7 +1797,7 @@
       "area": "SDDC Manager",
       "displayName": "SDDC Manager Manifest Target Release",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["SDDC Manager"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "VCF9"
@@ -2229,7 +2229,7 @@
       "area": "SDDC Manager",
       "displayName": "VCF License Key Expiration",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["SDDC Manager"],
       "supportedEnvironmentTypes": [
         "VCF5"
       ],
@@ -2261,7 +2261,7 @@
       "area": "SDDC Manager",
       "displayName": "SDDC Manager Local Password Expiration",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["SDDC Manager"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "VCF9"
@@ -2403,7 +2403,7 @@
       "area": "SDDC Manager",
       "displayName": "SDDC Manager and vCenter Host Membership",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["ESX"],
       "supportedEnvironmentTypes": [
         "VCF9",
         "VCF9.1"
@@ -2421,7 +2421,7 @@
       "area": "SDDC Manager",
       "displayName": "SDDC Manager Certificate Expiration",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["SDDC Manager"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "VCF9",
@@ -2439,7 +2439,7 @@
       "area": "SDDC Manager",
       "displayName": "Disconnected SDDC Manager Service Accounts",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["SDDC Manager"],
       "supportedEnvironmentTypes": [
         "VCF5"
       ],
@@ -2455,7 +2455,7 @@
       "area": "SDDC Manager",
       "displayName": "SDDC Manager Credential Connectivity",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["SDDC Manager"],
       "supportedEnvironmentTypes": [
         "VCF9"
       ],
@@ -2471,7 +2471,7 @@
       "area": "SDDC Manager",
       "displayName": "SDDC Manager Platform Lock Table",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["SDDC Manager"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "VCF9"
@@ -2562,7 +2562,7 @@
       "area": "SDDC Manager",
       "displayName": "Hotfix Version Alias Coverage",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["SDDC Manager"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "VCF9"
@@ -2711,7 +2711,7 @@
       "area": "vCenter",
       "displayName": "ESX Host Power State",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["ESX"],
       "requiresConnections": [
         "SddcManager",
         "VCenter"
@@ -2943,7 +2943,7 @@
       "area": "vCenter",
       "displayName": "Port Mirroring Uplink Traffic",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["vCenter"],
       "supportedEnvironmentTypes": [
         "VCF9"
       ],
@@ -3097,7 +3097,7 @@
       "area": "vCenter",
       "displayName": "vCenter SSO Administrator Password Expiry",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["vCenter"],
       "requiresConnections": [
         "VCenter"
       ],
@@ -3245,7 +3245,7 @@
       "area": "vCenter",
       "displayName": "vCenter Service Status",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["vCenter"],
       "requiresConnections": [
         "SddcManager",
         "VCenter"
@@ -3420,7 +3420,7 @@
       "area": "vCenter",
       "displayName": "vCenter Update and Migration Readiness",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["vCenter"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
@@ -3465,7 +3465,7 @@
       "area": "vCenter",
       "displayName": "Validate VMware Update Manager Database (VUMDB) Consistency",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["vCenter"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere",
@@ -3484,7 +3484,7 @@
       "area": "vCenter",
       "displayName": "vCenter VMDir Database File Size",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["vCenter"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere"
@@ -3706,7 +3706,7 @@
         "VCenter"
       ],
       "information": "",
-      "validationCriteria": "Objects are healthy or remoteAccessible and policy compliant. Resyncing objects report Warning with remaining GB and ETA; inaccessible objects, stalled rebuilds, noncompliance without resync, and unknown evidence report Fail. Unhealthy objects can fail the upgrade or block maintenance mode.",
+      "validationCriteria": "Healthy or remoteAccessible objects must be policy compliant. Resyncing objects warn with remaining GB and ETA. Inaccessible objects, stalled rebuilds, noncompliance without resync, and unclassified object evidence fail. HTTP 503 during inventory collection warns.",
       "remediation": "Identify affected objects. Diagnose disk, network and availability failures using [KB 389599](https://knowledge.broadcom.com/external/article/389599). Restore missing collection. Escalate persistent faults with object UUIDs before storage changes.",
       "supportedEnvironmentTypes": [
         "VCF5",
@@ -3860,7 +3860,7 @@
       "subArea": "VMware Identity Manager (vIDM)",
       "displayName": "VMware Identity Manager (vIDM) HTTPS Certificate Expiration",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["VMware Identity Manager"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere"
@@ -3911,7 +3911,7 @@
       "subArea": "VMware Identity Manager (vIDM)",
       "displayName": "VMware Identity Manager (vIDM) Disk Space",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["VMware Identity Manager"],
       "supportedEnvironmentTypes": [
         "VCF5",
         "vSphere"
@@ -3976,7 +3976,7 @@
       "area": "VCF Management Services",
       "displayName": "VCF Automation Certificate Expiration",
       "blocking": true,
-      "blockingComponent": [],
+      "blockingComponent": ["VCF Automation"],
       "supportedEnvironmentTypes": [
         "VCF9",
         "VCF9.1"
@@ -3985,7 +3985,7 @@
         "VcfAutomation"
       ],
       "information": "Reads public certificates from the Automation certificate library and trusted certificate store using the configured provider account. Assesses every certificate in returned PEM chains; does not establish active endpoint identity, chain trust or renewal status.",
-      "validationCriteria": "Expired, not-yet-valid, unreadable or critically expiring certificates (30 whole days or fewer) fail. Expiration within the warning window (45 days by default) warns. Date findings for library items with zero consumers warn. Unknown library usage and incomplete API inventory fail. An unconfigured Automation endpoint skips; missing credentials for a configured endpoint fail.",
+      "validationCriteria": "Expired, not-yet-valid, unreadable or critically expiring certificates (30 whole days or fewer) fail. Expiration within the warning window (45 days by default) warns. Date findings for library items with zero consumers warn. Unknown library usage and incomplete API inventory fail. HTTP 503 during login or inventory collection warns. An unconfigured Automation endpoint skips; missing credentials for a configured endpoint fail.",
       "remediation": "In the Automation Provider Portal, open Administration > Certificate Management. Verify usage for library certificates that show zero consumers before deciding whether to renew or remove them. For certificates in use, check expiry against the upgrade and rollback dates and renew if needed. Verify provider permissions and API connectivity if inventory is incomplete. For Supervisor trust-store refresh, check whether [KB 407830](https://knowledge.broadcom.com/external/article/407830/vcf-automation-organization-services-sho.html) applies. [Certificate library API reference](https://developer.broadcom.com/xapis/provider-infrastructure-apis/latest/certificate-library/)."
     }
   }
