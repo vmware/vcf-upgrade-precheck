@@ -323,7 +323,7 @@ function Get-VcfUpgradePrecheckUpgradePathDetail {
         .SYNOPSIS
         Builds the result detail, naming each component that fails its upgrade path.
         .DESCRIPTION
-        Passing results carry the scope statement alone. Failing results list each failed component and installed release with its targets.
+        The detail identifies incomplete coverage and lists failed components by installed release and target.
         .PARAMETER Entry
         Evaluated upgrade-path entries for one domain.
         .PARAMETER Scope
@@ -338,12 +338,15 @@ function Get-VcfUpgradePrecheckUpgradePathDetail {
     [OutputType([String])]
     Param (
         [Parameter(Mandatory = $true)] [Object[]]$Entry,
-        [Parameter(Mandatory = $false)] [String]$Scope = 'Each SDDC Manager, vCenter, ESX and NSX release was compared with its resolved target in the shipped matrix. Package capacity, hardware compatibility and cross-product interoperability need separate validation.',
+        [Parameter(Mandatory = $false)] [String]$Scope = 'Assessed SDDC Manager, vCenter, ESX and NSX releases were compared with their resolved targets in the shipped matrix. Package capacity, hardware compatibility and cross-product interoperability need separate validation.',
         [Parameter(Mandatory = $true)] [String]$VcfDestinationRelease
     )
 
-    $unverifiedCount = @($Entry | Where-Object Status -EQ 'Error').Count
-    if ($unverifiedCount -gt 0) { $Scope = "Upgrade path is unverified for $unverifiedCount component or inventory entries. $Scope" }
+    $unverifiedCount = @($Entry | Where-Object Status -in @('Error', 'Skipped')).Count
+    if ($unverifiedCount -gt 0) {
+        $entryLabel = if ($unverifiedCount -eq 1) { 'entry' } else { 'entries' }
+        $Scope = "Upgrade path is unverified for $unverifiedCount component or inventory $entryLabel. $Scope"
+    }
     $failed = @($Entry | Where-Object Status -EQ 'Fail')
     if ($failed.Count -eq 0) { return $Scope }
     $items = @(foreach ($group in @($failed | Group-Object -Property Component, InstalledVersion)) {
@@ -453,7 +456,7 @@ function Get-VcfUpgradePrecheckUpgradePathDomainResult {
         }
         $status = 'Pass'
         if ('Fail' -in $entries.Status) { $status = 'Fail' }
-        elseif ('Error' -in $entries.Status) { $status = 'Error' }
+        elseif ('Error' -in $entries.Status -or 'Skipped' -in $entries.Status) { $status = 'Error' }
         $vcenters = @($byDomain[$name] | Where-Object { $_.Component -ceq 'VCENTER' })
         $targetComponent = [String]$Context.SddcManagerFqdn
         $targetType = 'SDDC Manager'

@@ -965,7 +965,7 @@
         "vSphere"
       ],
       "requiresConnections": [],
-      "validationCriteria": "For a direct upgrade to VCF 9.1, the Broadcom Upgrade Path Matrix must support the installed and target releases.",
+      "validationCriteria": "For a direct upgrade to VCF 9.1, the Broadcom Upgrade Path Matrix must support the installed and target releases. Confirmed incompatibility fails. An unverified pair warns.",
       "remediation": "See also [Upgrading VMware Aria Operations for Networks](https://techdocs.broadcom.com/us/en/vmware-cis/aria/aria-operations-for-networks/6-14/vrealize-network-insight-installation-6-14/upgrading-vrealize-network-insight.html). You can verify your upgrade path in the [Broadcom Upgrade Path Matrix](https://interopmatrix.broadcom.com/Upgrade?productId=285&isHidePatch=false&isHideLegacyReleases=false)."
     },
     "aria_ops_for_networks_password_expiration": {
@@ -1371,7 +1371,7 @@
         "VCenter"
       ],
       "information": "Maintenance mode can stall when ESX cannot evacuate workloads or vSAN data. Uninitialized ESX Agent Manager (EAM) leaves agent VM evacuation unverified. ESX password aging follows [KB 454682](https://knowledge.broadcom.com/external/article/454682).",
-      "validationCriteria": "Host configuration, hostname syntax, EAM, reboot state, compute evacuation, and applicable vSAN plans meet the reported requirements. ESX password maximum age must be finite. In VCF 9, an uninitialized EAM service warns.",
+      "validationCriteria": "Host configuration, hostname syntax, EAM, reboot state, compute evacuation, and applicable vSAN plans meet the reported requirements. For VCF 9 host upgrades through VCF Operations, ESX password maximum age must be finite. In VCF 9, an uninitialized EAM service warns.",
       "remediation": "Resolve the reported blocker and rerun. For EAM findings, verify the service on the owning vCenter. [Troubleshoot EAM initialization](https://knowledge.broadcom.com/external/article/416935) \u00b7 [Resolve VM evacuation blockers](https://knowledge.broadcom.com/external/article/391831) \u00b7 [Review vSAN evacuation modes](https://knowledge.broadcom.com/external/article/326857) \u00b7 [Resolve affinity or vCLS blockers](https://knowledge.broadcom.com/external/article/412107/esxi-host-enter-maintenance-mode-task-st.html)"
     },
     "esx_manager_dns_readiness": {
@@ -3450,9 +3450,9 @@
         "VCenter"
       ],
       "information": "An expired or not-yet-valid certificate can prevent lifecycle services from connecting. A mismatched ESX hostname can fail VCF 9 upgrade readiness.",
-      "validationCriteria": "Invalid dates or missing evidence fail. ESX hostname mismatch warns. Expiry within 30 days fails.",
+      "validationCriteria": "Expired or not-yet-valid certificates and expiry within 30 days fail. ESX hostname mismatch warns. Missing or invalid evidence warns.",
       "validationCriteriaByEnvironment": {
-        "VCF9": "An ESX certificate must match the inventory hostname in its common name or a DNS subject alternative name. Fewer than 30 days remaining warns for ESX. Invalid dates or missing evidence fail."
+        "VCF9": "An ESX certificate must match the inventory hostname in its common name or a DNS subject alternative name. Expired or not-yet-valid certificates fail. Fewer than 30 days remaining warns for ESX. Missing or invalid evidence warns."
       },
       "remediation": "For identity warnings, compare the ESX inventory FQDN with the certificate it serves. Check expiry against the change window. Renew affected certificates in vSphere Certificate Management and rerun. [Renew an ESX certificate](https://knowledge.broadcom.com/external/article/374032) \u00b7 [Expired vCenter certificate](https://knowledge.broadcom.com/external/article/344201)",
       "remediationByEnvironment": {

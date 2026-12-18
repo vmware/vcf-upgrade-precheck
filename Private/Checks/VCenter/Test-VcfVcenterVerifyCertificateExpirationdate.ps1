@@ -101,6 +101,7 @@ function Get-VcfUpgradePrecheckMachineCertificateHealthRow {
             if ($IncludeRenewalIdentity) { $renewalFingerprint = $leaf.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) }
             $health = Get-VcfUpgradePrecheckX509CertificateHealth -Certificate $leaf -HostName $EntityName -Now $Now -VcfEsxUpgradeReadiness:$VcfEsxUpgradeReadiness -WarningThresholdDays $WarningThresholdDays
             foreach ($field in @('ExpiryDate', 'DaysRemaining', 'Identity', 'Finding', 'Detail', 'Status')) { $row.$field = $health.$field }
+            if ($row.Finding -eq 'Incomplete certificate evidence') { $row.Status = 'Warning' }
         } else {
             $expiry = [DateTime]::MinValue
             $validFrom = [DateTime]::MinValue
@@ -142,10 +143,10 @@ function Get-VcfUpgradePrecheckMachineCertificateHealthRow {
             }
         }
     } catch [IO.InvalidDataException] {
-        $row.Status = 'Fail'; $row.Finding = 'Incomplete certificate evidence'
+        $row.Status = 'Warning'; $row.Finding = 'Incomplete certificate evidence'
         $row.Detail = "Could not verify the certificate for $EntityName. $($_.Exception.Message)"
     } catch {
-        $row.Status = 'Fail'; $row.Finding = 'Incomplete certificate evidence'
+        $row.Status = 'Warning'; $row.Finding = 'Incomplete certificate evidence'
         $row.Detail = "Could not evaluate the certificate for $EntityName. Check the debug log for the error."
         Write-LogMessage -Type DEBUG -FileOnly -Message "Certificate evaluation failed for ${EntityName}: $($_.Exception.Message)"
     } finally {
@@ -298,8 +299,8 @@ function Test-VcfVcenterVerifyCertificateExpirationdate {
         .DESCRIPTION
         Reports one result per selected vCenter domain. Checks ESX validity over time and host
         identity. VCF 9 fails a host identity mismatch and warns at fewer than 30 whole days.
-        Other modes warn on identity mismatch and fail at 30 whole days or fewer. Failed certificate
-        rows identify their affected upgrade steps.
+        Other modes warn on identity mismatch and fail at 30 whole days or fewer. Unavailable or
+        invalid evidence warns. Confirmed certificate failures identify their affected upgrade steps.
         .PARAMETER Context
         Environment, vCenter credentials, and selected domains.
         .PARAMETER DisplayName
@@ -336,6 +337,7 @@ function Test-VcfVcenterVerifyCertificateExpirationdate {
     $outcomes = foreach ($server in $vcenters) {
         $iterationStartedAt = Get-Date
         $rows = @()
+        $collectionIncomplete = $false
         try {
             Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $server
             $renewalIdentities = $null
@@ -370,17 +372,19 @@ function Test-VcfVcenterVerifyCertificateExpirationdate {
                     $null = Add-VcfUpgradePrecheckCertificateRenewalContext -Row $row -Evidence $rowEvidence
                 }
             }
-            $states = @($rows | ForEach-Object Status)
-            $status = if ('Fail' -in $states -or $rows.Count -eq 0) { 'Fail' } elseif ('Warning' -in $states) { 'Warning' } else { 'Pass' }
-            $detail = "Checked $($rows.Count) certificate records."
+            $verifiedCount = @($rows | Where-Object Finding -notin @('Incomplete certificate evidence', 'Host not connected')).Count
+            $detail = "Evaluated $verifiedCount of $($rows.Count) certificate records."
             if ($Context.Mode -eq 'VCF9') {
                 $detail = "$detail Renewal metadata requires exact active-leaf identity and expiration agreement; enabled renewal never suppresses expiration findings. Unmatched or unavailable renewal evidence remains Unknown."
                 $renewalSummary = Get-VcfUpgradePrecheckCertificateRenewalSummary -Row $rows
                 if ($renewalSummary) { $detail = "$detail $renewalSummary" }
             }
         } catch {
-            $status = 'Fail'; $detail = 'Could not connect or collect certificate evidence from this vCenter.'
+            $collectionIncomplete = $true
+            $detail = 'Could not connect or collect certificate evidence from this vCenter.'
         }
+        $states = @($rows | ForEach-Object Status)
+        $status = if ('Fail' -in $states) { 'Fail' } elseif ($collectionIncomplete -or $rows.Count -eq 0 -or 'Warning' -in $states) { 'Warning' } else { 'Pass' }
         $failedEntityTypes = @($rows | Where-Object Status -EQ 'Fail' | Select-Object -ExpandProperty EntityType)
         $blockedSteps = @(
             if ('VCenter' -in $failedEntityTypes) { 'vCenter upgrade' }

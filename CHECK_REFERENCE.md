@@ -469,7 +469,7 @@ Each check lists the source environments supported by the check catalog. Whether
 #### Aria Operations for Networks Version
 
 * **Source environments:** vSphere 8.x with Aria, VCF 5.2 with Aria
-* **Purpose:** Requires one installed product release across all platforms and collectors and an explicit supported path to the resolved VCF 9.1 target. Use Fleet Lifecycle in VCF Operations for the upgrade.
+* **Purpose:** Requires one installed product release across all platforms and collectors and an explicit supported path to the resolved VCF 9.1 target. A confirmed incompatible pair fails. An unverified direct path warns and shows a verified intermediate path when available. Use Fleet Lifecycle in VCF Operations for the upgrade.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
 * **Notes:**
@@ -951,7 +951,7 @@ Cluster-wide metadata remains batched, and image inventory keeps its representat
 
 * **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Simulates evacuation of each clustered ESX host through its owning vCenter's REST/JSON API. Each request evaluates one host against current compute capacity, reservations, vMotion compatibility, and affinity constraints. Requests run concurrently using the shared host worker pool.
-* **Blocks upgrade?** Yes, for reported evacuation faults, stopped vpxa/ntpd services, a disabled or invalid password-aging policy, invalid VCF 9.0 host inventory names, or a verified NSX-managed host requiring reboot.
+* **Blocks upgrade?** Yes, for reported evacuation faults, stopped vpxa/ntpd services, a disabled or invalid password-aging policy for VCF 9 host upgrades through VCF Operations, invalid VCF 9.0 host inventory names, or a verified NSX-managed host requiring reboot.
 * **Informational only check?** No
 * **Notes:**
   * Pass requires an explicit evacuation recommendation for the selected host. The check preserves confirmed faults when a host assessment reports a collection error. A collection error without a confirmed blocker reports Error. A disconnected or NotResponding host is skipped and points to ESX Host Connectivity. Hosts already in maintenance mode and recommendation warnings report Warning.
@@ -960,7 +960,7 @@ Cluster-wide metadata remains batched, and image inventory keeps its representat
     This service finding remains independent when evacuation cannot be simulated, including hosts already in maintenance mode. It does not start or restart services. The result reflects vCenter's observation of host service state; it is not an independent direct-host process probe.
 * Shares one owned host view read across `vpxa`, `ntpd`, and `Security.PasswordMaxDays`. A stopped `ntpd` service fails the native NTP-service prerequisite independently of clock synchronization. For intentional PTP, verify the exact upgrade requirements before changing time protocols.
 
-  A positive, finite whole-number password maximum age passes. The check fails for `99999` (no expiration) and for zero, negative, missing, duplicate, or malformed settings. The value `99999` can cause password validation to fail during ESX host upgrades in VCF Operations. Set a finite maximum age in the host’s **Advanced System Settings**. The KB uses `9999` days as an example. [Troubleshoot host upgrade password validation (KB 454682)](https://knowledge.broadcom.com/external/article/454682)
+  The password-aging prerequisite applies to VCF 9 environments. A positive, finite whole-number password maximum age passes. The check fails for `99999` (no expiration) and for zero, negative, missing, duplicate, or malformed settings. The value `99999` can cause password validation to fail during ESX host upgrades in VCF Operations. Set a finite maximum age in the host’s **Advanced System Settings**. The KB uses `9999` days as an example. [Troubleshoot host upgrade password validation (KB 454682)](https://knowledge.broadcom.com/external/article/454682)
 
     This is configured password aging policy, **not** the root account’s expiration date or days remaining. Review supported host policy and credential-management requirements; do not rotate credentials solely to change this policy finding. No extra root credential, SSH, service restart, or policy change is performed.
 * VCF 9.0 also checks the owning vCenter's host inventory name against the native FQDN syntax prerequisite. Invalid names fail; unavailable owned evidence reports Error. Labels must contain 1–63 ASCII letters, digits or hyphens, without leading or trailing hyphens; the final label must contain 2–63 letters. IP literals, single labels and trailing dots fail this prerequisite.
@@ -1447,7 +1447,7 @@ Use the domain ID in the finding to confirm the saved release. If the target is 
 #### VCF Core Component Upgrade Path
 
 * **Source environments:** VCF 5.2, VCF 9.0, VCF 9.1
-* **Purpose:** Validates the installed release of each core component (SDDC Manager, vCenter, ESX and NSX) against the resolved target release in the shipped Broadcom upgrade-path matrix. Reports once per SDDC Manager domain, with components grouped by installed release and ESX hosts listed under their cluster. Incompatible pairs fail and name the component, its targets and the minimum compatible release. Pairs the matrix cannot confirm report Error.
+* **Purpose:** Validates the installed release of each core component (SDDC Manager, vCenter, ESX and NSX) against the resolved target release in the shipped Broadcom upgrade-path matrix. Reports once per SDDC Manager domain, with components grouped by installed release and ESX hosts listed under their cluster. Incompatible pairs fail and name the component, its targets and the minimum compatible release. The domain reports Error if any applicable component path remains unverified, including a disconnected ESX host. A confirmed incompatibility still fails the domain.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
 * **Notes:** Reads installed releases through read-only APIs. NSX releases come from SDDC Manager. VxRail-managed hosts are outside the check scope.
@@ -1970,9 +1970,9 @@ Check for conflicting appliance updates and Reduced Downtime Upgrade (RDU) opera
 * **Informational only check?** No
 * **VCF 9 ESX policy:** The inventory hostname must match a certificate common name or DNS subject alternative name exactly. A mismatch or an invalid validity period fails. Fewer than 30 whole days remaining warns.
 * **Other environments:** Standard hostname matching applies to ESX. A mismatch warns, and 30 whole days or fewer remaining fails. The configurable expiry warning defaults to 45 days.
-* **Evidence:** Each responding host is queried through its owning vCenter using the existing PowerCLI certificate wrapper. Disconnected hosts, absent or duplicate results, wrong inventory entities, and malformed certificates report Error. One host's collection failure does not discard other findings.
+* **Evidence:** Each responding host is queried through its owning vCenter using the existing PowerCLI certificate wrapper. Disconnected hosts are skipped. Absent or duplicate results, wrong inventory entities, malformed data, and failed queries warn. One host's collection failure does not discard other findings.
 
-  Known failures take precedence over errors, then warnings; all rows remain visible. Selected domains are filtered before connecting. No direct ESX credentials are required.
+  Confirmed failures take precedence over warnings and identify the affected upgrade steps. All rows remain visible. Selected domains are filtered before connecting. No direct ESX credentials are required.
 * **VCF 9 renewal context:** Verifies the owning domain, active vCenter HTTPS leaf SHA256 and matching expiration. ESX rows use the certificate already retrieved through the owning vCenter and require a unique SHA256 match in a complete Operations snapshot. Reports renewal setting, state and outcome separately.
 
   Failed enabled renewal warns when the certificate otherwise passes; enabled renewal never suppresses critical or expired findings. Unavailable, mismatched or duplicate evidence stays Unknown. No host TLS probes or additional host credentials are required; Operations credentials remain outside host workers.

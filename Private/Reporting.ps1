@@ -1688,7 +1688,7 @@ function Write-VcfUpgradePrecheckConsoleSummary {
     } elseif ($errors.Count -gt 0) {
         Write-Host "RUN STATUS: COMPLETED with $($errors.Count) check error$(if ($errors.Count -ne 1) { 's' }) (see TOOL ERRORS)" -ForegroundColor DarkYellow
     } else {
-        Write-Host 'RUN STATUS: SUCCESS - all checks completed' -ForegroundColor Green
+        Write-Host 'RUN STATUS: SCAN COMPLETED' -ForegroundColor Cyan
     }
     Write-Host '================================' -ForegroundColor Cyan
     Write-Host ''
@@ -3336,7 +3336,7 @@ function Format-VcfUpgradePrecheckHtmlRunSummary {
     $runStatusText = if ($toolErrorCount -gt 0) {
         "&#9888; Completed with $toolErrorCount check error$(if ($toolErrorCount -ne 1) { 's' })"
     } else {
-        'Success - all checks completed'
+        'Scan completed'
     }
     $incompleteExecution = $execution -and ($execution.status -in @('cancelled', 'failed', 'running') -or (Get-VcfUpgradePrecheckHtmlUnassessedCheckCount -Execution $execution) -gt 0)
     if ($execution.status -eq 'running') {
@@ -3352,7 +3352,7 @@ function Format-VcfUpgradePrecheckHtmlRunSummary {
     } elseif ($execution.status -eq 'completed_with_errors' -and $Evidence.Results.Where({ $_.ProcessFailure -eq $true }, 'First').Count -gt 0) {
         $runStatusText = 'Completed after a process failure'
     }
-    $runStatusColor = if ($toolErrorCount -gt 0 -or $incompleteExecution -or $incompleteEvidence) { 'var(--warning-text)' } else { 'var(--pass-text)' }
+    $runStatusColor = if ($toolErrorCount -gt 0 -or $incompleteExecution -or $incompleteEvidence) { 'var(--warning-text)' } else { 'inherit' }
     $operationsRowHtml = ''
     if ($Report.PSObject.Properties['operationsFqdn'] -and $Report.operationsFqdn) {
         $operationsText = [String]$Report.operationsFqdn

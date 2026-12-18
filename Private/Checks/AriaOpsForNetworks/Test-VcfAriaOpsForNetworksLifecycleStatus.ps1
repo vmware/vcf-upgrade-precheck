@@ -39,7 +39,8 @@ function Test-VcfAriaOpsForNetworksLifecycleStatus {
         appliance information API for earlier targets.
 
         For VCF 9.1, the selected release pair must have an explicit compatible verdict.
-        Compatible results direct operators to Fleet Lifecycle. Other targets use the existing
+        Compatible results direct operators to Fleet Lifecycle. An incompatible pair fails. An
+        unverified pair warns and keeps any verified intermediate path. Earlier targets use the
         matrix verdict and minimum source version fallback.
 
         Returns Skipped when no endpoint is configured. Connection and version collection

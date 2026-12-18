@@ -1531,8 +1531,9 @@ Networks Version</h4>
 with Aria</li>
 <li><strong>Purpose:</strong> Requires one installed product release
 across all platforms and collectors and an explicit supported path to
-the resolved VCF 9.1 target. Use Fleet Lifecycle in VCF Operations for
-the upgrade.</li>
+the resolved VCF 9.1 target. A confirmed incompatible pair fails. An
+unverified direct path warns and shows a verified intermediate path when
+available. Use Fleet Lifecycle in VCF Operations for the upgrade.</li>
 <li><strong>Blocks upgrade?</strong> Yes</li>
 <li><strong>Informational only check?</strong> No</li>
 <li><strong>Notes:</strong>
@@ -2643,8 +2644,9 @@ vMotion compatibility, and affinity constraints. Requests run
 concurrently using the shared host worker pool.</p></li>
 <li><p><strong>Blocks upgrade?</strong> Yes, for reported evacuation
 faults, stopped vpxa/ntpd services, a disabled or invalid password-aging
-policy, invalid VCF 9.0 host inventory names, or a verified NSX-managed
-host requiring reboot.</p></li>
+policy for VCF 9 host upgrades through VCF Operations, invalid VCF 9.0
+host inventory names, or a verified NSX-managed host requiring
+reboot.</p></li>
 <li><p><strong>Informational only check?</strong> No</p></li>
 <li><p><strong>Notes:</strong></p>
 <ul>
@@ -2671,13 +2673,14 @@ probe.</p></li>
 <code>ntpd</code> service fails the native NTP-service prerequisite
 independently of clock synchronization. For intentional PTP, verify the
 exact upgrade requirements before changing time protocols.</p>
-<p>A positive, finite whole-number password maximum age passes. The
-check fails for <code>99999</code> (no expiration) and for zero,
-negative, missing, duplicate, or malformed settings. The value
-<code>99999</code> can cause password validation to fail during ESX host
-upgrades in VCF Operations. Set a finite maximum age in the host’s
-<strong>Advanced System Settings</strong>. The KB uses <code>9999</code>
-days as an example. <a
+<p>The password-aging prerequisite applies to VCF 9 environments. A
+positive, finite whole-number password maximum age passes. The check
+fails for <code>99999</code> (no expiration) and for zero, negative,
+missing, duplicate, or malformed settings. The value <code>99999</code>
+can cause password validation to fail during ESX host upgrades in VCF
+Operations. Set a finite maximum age in the host’s <strong>Advanced
+System Settings</strong>. The KB uses <code>9999</code> days as an
+example. <a
 href="https://knowledge.broadcom.com/external/article/454682">Troubleshoot
 host upgrade password validation (KB 454682)</a></p>
 <p>This is configured password aging policy, <strong>not</strong> the
@@ -3916,8 +3919,10 @@ core component (SDDC Manager, vCenter, ESX and NSX) against the resolved
 target release in the shipped Broadcom upgrade-path matrix. Reports once
 per SDDC Manager domain, with components grouped by installed release
 and ESX hosts listed under their cluster. Incompatible pairs fail and
-name the component, its targets and the minimum compatible release.
-Pairs the matrix cannot confirm report Error.</li>
+name the component, its targets and the minimum compatible release. The
+domain reports Error if any applicable component path remains
+unverified, including a disconnected ESX host. A confirmed
+incompatibility still fails the domain.</li>
 <li><strong>Blocks upgrade?</strong> Yes</li>
 <li><strong>Informational only check?</strong> No</li>
 <li><strong>Notes:</strong> Reads installed releases through read-only
@@ -5214,12 +5219,13 @@ applies to ESX. A mismatch warns, and 30 whole days or fewer remaining
 fails. The configurable expiry warning defaults to 45 days.</p></li>
 <li><p><strong>Evidence:</strong> Each responding host is queried
 through its owning vCenter using the existing PowerCLI certificate
-wrapper. Disconnected hosts, absent or duplicate results, wrong
-inventory entities, and malformed certificates report Error. One host's
-collection failure does not discard other findings.</p>
-<p>Known failures take precedence over errors, then warnings; all rows
-remain visible. Selected domains are filtered before connecting. No
-direct ESX credentials are required.</p></li>
+wrapper. Disconnected hosts are skipped. Absent or duplicate results,
+wrong inventory entities, malformed data, and failed queries warn. One
+host's collection failure does not discard other findings.</p>
+<p>Confirmed failures take precedence over warnings and identify the
+affected upgrade steps. All rows remain visible. Selected domains are
+filtered before connecting. No direct ESX credentials are
+required.</p></li>
 <li><p><strong>VCF 9 renewal context:</strong> Verifies the owning
 domain, active vCenter HTTPS leaf SHA256 and matching expiration. ESX
 rows use the certificate already retrieved through the owning vCenter
