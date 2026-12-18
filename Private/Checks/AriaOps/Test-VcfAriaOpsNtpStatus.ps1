@@ -34,8 +34,8 @@ function Test-VcfUpgradePrecheckAriaOpsNodeNtpStatus {
 
         .DESCRIPTION
         Runs systemctl and ntpq through vCenter guest operations, then evaluates the selected
-        peer and its offset with the shared NTP peer parser and verdict. Warns when fewer than
-        two distinct external time servers appear in the peer table. A selected local clock fails.
+        peer with the shared NTP peer parser and verdict. A selected local clock fails.
+        The external peer offset is reported for diagnosis.
 
         .PARAMETER VmName
         Appliance VM name in vCenter.
@@ -45,12 +45,6 @@ function Test-VcfUpgradePrecheckAriaOpsNodeNtpStatus {
 
         .PARAMETER Credential
         Appliance root credential for guest operations.
-
-        .PARAMETER OffsetWarningMilliseconds
-        Absolute selected-peer offset that raises a Warning. Default 100.
-
-        .PARAMETER OffsetFailMilliseconds
-        Absolute selected-peer offset that raises a Fail. Default 1000.
 
         .EXAMPLE
         Test-VcfUpgradePrecheckAriaOpsNodeNtpStatus -VmName 'ops01' -VCenterFqdn 'vc.example.com' -Credential (Get-Credential)
@@ -66,8 +60,6 @@ function Test-VcfUpgradePrecheckAriaOpsNodeNtpStatus {
     [OutputType([PSCustomObject])]
     Param (
         [Parameter(Mandatory = $true)] [PSCredential]$Credential,
-        [Parameter(Mandatory = $false)] [ValidateRange(1, 3600000)] [Double]$OffsetFailMilliseconds = 1000,
-        [Parameter(Mandatory = $false)] [ValidateRange(1, 3600000)] [Double]$OffsetWarningMilliseconds = 100,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$VCenterFqdn,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$VmName
     )
@@ -89,17 +81,10 @@ function Test-VcfUpgradePrecheckAriaOpsNodeNtpStatus {
     $localClockAddresses = @('127.127.1.0', '127.0.0.1', 'LOCAL(0)')
     $externalPeers = @($peers | Where-Object { $_.Remote -notin $localClockAddresses })
     $localClockSelected = @($peers | Where-Object { $_.IsSystemPeer -and $_.Remote -in $localClockAddresses }).Count -gt 0
-    $verdict = Get-VcfUpgradePrecheckAriaOpsForNetworksNtpVerdict -VmName $VmName -ServiceActive ($serviceStates -contains 'active') -Peer $externalPeers `
-        -OffsetWarningMilliseconds $OffsetWarningMilliseconds -OffsetFailMilliseconds $OffsetFailMilliseconds
+    $verdict = Get-VcfUpgradePrecheckAriaOpsForNetworksNtpVerdict -VmName $VmName -ServiceActive ($serviceStates -contains 'active') -Peer $externalPeers
     if ($localClockSelected) {
         $verdict.Status = 'Fail'
         $verdict.FailureReasons = 'The selected NTP peer is the local fallback clock, not an external time server.'
-    }
-    $serverCount = @($externalPeers | Select-Object -ExpandProperty Remote -Unique).Count
-    if ($serverCount -lt 2 -and $verdict.Status -in @('Pass', 'Warning')) {
-        $verdict.Status = 'Warning'
-        $serverReason = "Only $serverCount distinct NTP server(s) are reported; at least two are required."
-        $verdict.FailureReasons = if ($verdict.FailureReasons -eq 'N/A') { $serverReason } else { "$($verdict.FailureReasons) $serverReason" }
     }
     return $verdict
 }
@@ -107,14 +92,13 @@ function Test-VcfAriaOpsNtpStatus {
 
     <#
         .SYNOPSIS
-        Checks NTP synchronization and selected-peer offset on every Aria Operations appliance node.
+        Checks NTP synchronization on every configured Aria Operations appliance node.
 
         .DESCRIPTION
         Uses vCenter guest operations on every configured Aria Operations VM. Skips
-        targets without GuestOS settings. Fails if NTP is inactive, no peer is selected, or the
-        selected-peer offset reaches 1000 ms; warns at 100 ms, when a peer is unreachable, or
-        when fewer than two distinct external time servers are reported. A selected local
-        fallback clock fails. Command failures and unparseable output return Fail.
+        targets without GuestOS settings. Inactive NTP, no selected peer, or a selected local
+        clock fails. Unreachable external peers warn. The selected-peer offset is diagnostic.
+        Command failures and unparseable output return Fail.
 
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object.
@@ -122,17 +106,11 @@ function Test-VcfAriaOpsNtpStatus {
         .PARAMETER DisplayName
         Optional friendly check name.
 
-        .PARAMETER OffsetWarningMilliseconds
-        Absolute selected-peer offset that raises a Warning. Default 100.
-
-        .PARAMETER OffsetFailMilliseconds
-        Absolute selected-peer offset that raises a Fail. Default 1000.
-
         .EXAMPLE
         Test-VcfAriaOpsNtpStatus -Context (New-VcfUpgradePrecheckContext)
 
         .NOTES
-        The selected-peer offset measures node-to-peer skew, not direct skew between cluster nodes.
+        Aria Operations Cluster Upgrade Readiness compares clock skew between nodes.
 
         .OUTPUTS
         [Object[]] One VcfUpgradePrecheck.Result per known Aria Operations instance.
@@ -142,9 +120,7 @@ function Test-VcfAriaOpsNtpStatus {
     [OutputType([Object[]])]
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Context,
-        [Parameter(Mandatory = $false)] [String]$DisplayName = '',
-        [Parameter(Mandatory = $false)] [ValidateRange(1, 3600000)] [Double]$OffsetFailMilliseconds = 1000,
-        [Parameter(Mandatory = $false)] [ValidateRange(1, 3600000)] [Double]$OffsetWarningMilliseconds = 100
+        [Parameter(Mandatory = $false)] [String]$DisplayName = ''
     )
 
     $startedAt = Get-Date
@@ -170,7 +146,7 @@ function Test-VcfAriaOpsNtpStatus {
 
         $hostDetails = @(Invoke-VcfUpgradePrecheckAriaGuestOsNode -Component $component -Context $Context `
             -Credential $prepared.Credential -Endpoint $prepared.Endpoint -NodeCommand 'Test-VcfUpgradePrecheckAriaOpsNodeNtpStatus' `
-            -NodeNames @($prepared.NodeNames) -NodeParameters @{ OffsetWarningMilliseconds = $OffsetWarningMilliseconds; OffsetFailMilliseconds = $OffsetFailMilliseconds })
+            -NodeNames @($prepared.NodeNames))
         New-VcfUpgradePrecheckAriaGuestOsNodeResult -CheckId $checkId -Component $component `
             -DetailPrefix 'Checked NTP synchronization on' -DisplayName $resultDisplayName `
             -HostDetails $hostDetails -HostDetailsLabel 'Appliance Nodes' `

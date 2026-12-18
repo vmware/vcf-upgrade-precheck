@@ -108,6 +108,8 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
         Minimum non-vSAN datastore free percentage; default10.
         .PARAMETER VsanDatastoreFreeThresholdPercent
         Minimum vSAN datastore free percentage; default20.
+        .PARAMETER VmfsMinimumVersion
+        Minimum VMFS major version. Specify 6 to require VMFS6. The default is 5.
         .PARAMETER SnapshotSizeWarningGb
         Saved snapshot SizeWarningGb threshold.
         .PARAMETER SnapshotSizeCriticalGb
@@ -164,6 +166,7 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
         [Parameter()] [ValidateRange(1, 999)] [Int]$SnapshotSizeWarningGb = 5,
         [Parameter(Mandatory = $false)] [ValidateNotNullOrEmpty()] [String]$VcfDestinationRelease = 'latest',
         [Parameter(Mandatory = $false)] [ValidateRange(1, 100)] [Int]$VsanDatastoreFreeThresholdPercent = 20,
+        [Parameter()] [ValidateRange(5, 6)] [Int]$VmfsMinimumVersion = 5,
         [Parameter()] [AllowNull()] [PSObject]$VmwareToolsMinimumVersions,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 50)] [Int]$VsanHclMaxConcurrentHosts = 10,
         [Parameter()] [AllowEmptyCollection()] [String[]]$HardwareCheckId,
@@ -208,7 +211,7 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
             HealthSummaryMaxPollAttempts = $HealthSummaryMaxPollAttempts; PreUpgradeCheckSetMaxPollAttempts = $PreUpgradeCheckSetMaxPollAttempts
             CertificateWarningThresholdDays = $CertificateWarningThresholdDays; PasswordWarningThresholdDays = $PasswordWarningThresholdDays
             MemoryWarningThresholdPercent = $MemoryWarningThresholdPercent; MemoryCriticalThresholdPercent = $MemoryCriticalThresholdPercent
-            DatastoreFreeThresholdPercent = $DatastoreFreeThresholdPercent; VsanDatastoreFreeThresholdPercent = $VsanDatastoreFreeThresholdPercent
+            DatastoreFreeThresholdPercent = $DatastoreFreeThresholdPercent; VsanDatastoreFreeThresholdPercent = $VsanDatastoreFreeThresholdPercent; VmfsMinimumVersion = $VmfsMinimumVersion
             SnapshotIdentityState = $SnapshotIdentityState; SnapshotSizeWarningGb = $SnapshotSizeWarningGb; SnapshotSizeCriticalGb = $SnapshotSizeCriticalGb
             SnapshotCountWarning = $SnapshotCountWarning; SnapshotCountCritical = $SnapshotCountCritical
             SnapshotAgeWarningHours = $SnapshotAgeWarningHours; SnapshotAgeCriticalHours = $SnapshotAgeCriticalHours

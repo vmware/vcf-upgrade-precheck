@@ -29,16 +29,16 @@
 function Test-VcfVcenterVmNetworkAdapterDeprecation {
     <#
         .SYNOPSIS
-        Identifies legacy virtual network adapters across the selected vCenters.
+        Reviews virtual network adapters across the selected vCenters.
         .DESCRIPTION
         Checks virtual hardware for VMs in every power state. Reports each affected adapter
-        with the VM ID, device label, and network backing.
+        by cluster and VM with its device label and network backing.
         .PARAMETER Context
         Run context with the selected workload-domain scope.
         .PARAMETER DisplayName
         Optional result display name.
         .PARAMETER WarnOnE1000Adapters
-        Include E1000 and E1000e adapters in the performance review.
+        Report advisory performance warnings for E1000 and E1000e adapters.
         .EXAMPLE
         Test-VcfVcenterVmNetworkAdapterDeprecation -Context $context
     #>
@@ -65,9 +65,12 @@ function Test-VcfVcenterVmNetworkAdapterDeprecation {
         }
         $counts = @{ VMs = 0; AffectedVMs = 0; PerformanceAdapters = 0; UnverifiedVMs = 0 }
         $rows = [Collections.Generic.List[PSObject]]::new()
+        $details = [Collections.Generic.List[PSObject]]::new()
+        $placement = Get-VcfUpgradePrecheckVmClusterPlacement -Server $VCenterFqdn
         $coverage = @{}
         Get-VcfUpgradePrecheckSnapshotVmInventory -Server $VCenterFqdn -ForVmNetworkAdapters -Coverage $coverage | ForEach-Object {
             $vm = $_
+            $vmRows = [Collections.Generic.List[PSObject]]::new()
             $missingPaths = $vm.MissingPaths
             $devices = @($vm.Devices)
             if ('config.hardware.device' -notin $missingPaths -and
@@ -85,10 +88,13 @@ function Test-VcfVcenterVmNetworkAdapterDeprecation {
                     'Inventory detail' = "Could not read VM properties: $($missingPaths -join ', ')."
                 }
                 if ($WarnOnE1000Adapters) { $row.Finding = 'Incomplete VM inventory' }
-                $rows.Add([PSCustomObject]$row)
-                if ('config.template' -in $missingPaths -or 'config.hardware.device' -in $missingPaths) { return }
+                $vmRows.Add([PSCustomObject]$row)
             }
-            $counts.VMs++
+            if ('config.template' -in $missingPaths -or 'config.hardware.device' -in $missingPaths) {
+                $devices = @()
+            } else {
+                $counts.VMs++
+            }
             $affected = $false
             foreach ($device in $devices) {
                 if ($device -isnot [VMware.Vim.VirtualDevice]) { continue }
@@ -114,27 +120,43 @@ function Test-VcfVcenterVmNetworkAdapterDeprecation {
                         $counts.PerformanceAdapters++
                     }
                 }
-                $rows.Add([PSCustomObject]$row)
+                $vmRows.Add([PSCustomObject]$row)
             }
             if ($affected) { $counts.AffectedVMs++ }
+            $rows.AddRange($vmRows)
+            $hostId = [String]$vm.HostId
+            $vmStatus = if ($vmRows.Count) { 'Warning' } else { 'Pass' }
+            $detail = [Ordered]@{
+                HostName = $vm.Name
+                ClusterId = $placement.IdByHost[$hostId]
+                ClusterName = $placement.ByHost[$hostId] ?? 'VMs without a verified cluster'
+                'VM ID' = $vm.Id
+                Status = $vmStatus
+                'Flagged adapters' = @($vmRows | Select-Object -Property * -ExcludeProperty 'VM', 'VM ID')
+            }
+            if ($vmStatus -eq 'Pass') { $detail.Detail = 'The check found no flagged adapters.' }
+            $details.Add([PSCustomObject]$detail)
         }
         if ($counts.VMs -eq 0 -and $counts.UnverifiedVMs -eq 0 -and -not $coverage.PageError) {
             return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'vCenter returned no visible VMs other than templates.'; SkipReasonTag = 'No visible VMs'; Rows = @() }
         }
         $status = 'Pass'
-        $detail = "No VLANCE, Flexible, VMXNET, or VMXNET2 adapters found in the VM inventory ($($counts.VMs) scanned)."
+        $vmCount = if ($counts.VMs -eq 1) { '1 VM' } else { "$($counts.VMs) VMs" }
+        $detail = "The check assessed $vmCount and found no legacy adapters."
         $adapterCount = $rows.Count - $counts.UnverifiedVMs
         $deprecationDetail = 'VLANCE and VMXNET2 remain supported in VCF 9.0 and VCF 9.1. They are deprecated and will be removed in future versions.'
         if ($adapterCount) {
             $status = 'Warning'
             $detail = "Found legacy network adapters ($adapterCount total) on $($counts.AffectedVMs) of the scanned VMs ($($counts.VMs) total). $deprecationDetail"
         }
-        if ($WarnOnE1000Adapters) {
+        if ($WarnOnE1000Adapters -and $adapterCount) {
             $performanceCount = $counts.PerformanceAdapters
             $legacyCount = $adapterCount - $performanceCount
             $detail = "Found $adapterCount flagged adapters ($legacyCount legacy, $performanceCount E1000 or E1000e). Affected VMs ($($counts.AffectedVMs)) out of all scanned VMs ($($counts.VMs))."
             if ($legacyCount) { $detail += " $deprecationDetail" }
             if ($performanceCount) { $detail += ' Review E1000 and E1000e adapters for possible performance improvements.' }
+        } elseif ($WarnOnE1000Adapters) {
+            $detail = "The check assessed $vmCount and found no legacy, E1000, or E1000e adapters."
         }
         if ($counts.UnverifiedVMs) {
             $status = 'Warning'
@@ -144,12 +166,17 @@ function Test-VcfVcenterVmNetworkAdapterDeprecation {
             $status = 'Error'
             $detail = "VM inventory was incomplete after a page request failed. $($coverage.PageError) Reviewed $($counts.VMs) VM(s) and retained $adapterCount adapter finding(s)."
         }
-        [PSCustomObject]@{ Status = $status; Detail = $detail; Rows = $rows.ToArray() }
+        [PSCustomObject]@{ Status = $status; Detail = $detail; Rows = $rows.ToArray(); HostDetails = $details.ToArray(); HostDetailsLabel = 'VMs' }
+    }
+    $reviewSummary = if ($WarnOnE1000Adapters) {
+        'E1000 and E1000e warnings are on for this scan. The check flags both adapter types for performance review. These warnings are advisory.'
+    } else {
+        'E1000 and E1000e warnings are off for this scan.'
     }
     foreach ($result in $results) {
+        $result.Summary = $reviewSummary
         if ($WarnOnE1000Adapters) {
             $result.Information = "$($result.Information) vSphere 9.1 supports E1000 and E1000e for compatibility. [E1000 and E1000e support (KB 447191)](https://knowledge.broadcom.com/external/article/447191)"
-            $result.ValidationCriteria = "$($result.ValidationCriteria) The performance review also warns on E1000 and E1000e."
             if ($result.Status -eq 'Warning' -and $result.Rows.Finding -contains 'Performance review') {
                 $performanceRemediation = 'For E1000 and E1000e, consider VMXNET3 where the guest operating system supports it. [Change the virtual network adapter configuration](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/9-1/vsphere-virtual-machine-administration/configuring-virtual-machine-hardware/virtual-machine-network-configuration/change-the-virtual-network-adapter-nic-configuration.html)'
                 $result.Remediation = if ($result.Rows.Finding -contains 'Legacy adapter') { "$($result.Remediation) $performanceRemediation" } else { $performanceRemediation }

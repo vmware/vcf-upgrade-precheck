@@ -264,7 +264,7 @@ function Get-VcfUpgradePrecheckNsxBackupTypeStatus {
         when the last successful backup is older than 48 hours. Warns when the last successful
         backup is between 24 and 48 hours old. Otherwise Passes.
 
-        The returned Reason ('Missing', 'FailedAttempt', 'Stale', or 'Pass') lets the caller pick
+        The returned Reason ('Missing', 'FailedAttempt', 'Stale', 'Collection', or 'Pass') lets the caller pick
         a remediation message without re-deriving it from the Status/"Last Backup Date" text - a
         non-passing type with no prior successful backup needs different guidance than one that
         has succeeded before but is overdue.
@@ -294,17 +294,35 @@ function Get-VcfUpgradePrecheckNsxBackupTypeStatus {
         [Parameter(Mandatory = $true)] [String]$Destination
     )
 
-    $items = @($Items)
-    if ($items.Count -eq 0) {
+    if ($Items.Count -eq 0) {
         return [PSCustomObject]@{ Name = $Name; 'Last Backup Date' = 'No backup on record.'; 'Backup Target' = $Destination; Status = 'Fail'; Reason = 'Missing' }
     }
 
-    $lastAttempt = @($items | Sort-Object -Property EndTime -Descending | Select-Object -First 1)[0]
-    if (-not $lastAttempt.Success) {
+    $nowMs = ([DateTimeOffset]$Now).ToUnixTimeMilliseconds()
+    $latestMs = [Int64]0
+    $latestSuccess = $false
+    $conflicting = $false
+    foreach ($item in $Items) {
+        $time = [Int64]0
+        if ($item.Success -isnot [Bool] -or -not [Int64]::TryParse([String]$item.EndTime, [Ref]$time) -or $time -le 0 -or $time -gt $nowMs) {
+            return [PSCustomObject]@{ Name = $Name; 'Last Backup Date' = 'Backup history contains an invalid status, invalid end time, or future end time.'; 'Backup Target' = $Destination; Status = 'Fail'; Reason = 'Collection' }
+        }
+        if ($time -gt $latestMs) {
+            $latestMs = $time
+            $latestSuccess = $item.Success
+            $conflicting = $false
+        } elseif ($time -eq $latestMs -and $item.Success -ne $latestSuccess) {
+            $conflicting = $true
+        }
+    }
+    if ($conflicting) {
+        return [PSCustomObject]@{ Name = $Name; 'Last Backup Date' = 'Backup attempts with the latest end time have conflicting statuses.'; 'Backup Target' = $Destination; Status = 'Fail'; Reason = 'Collection' }
+    }
+    if (-not $latestSuccess) {
         return [PSCustomObject]@{ Name = $Name; 'Last Backup Date' = 'Most recent backup attempt failed.'; 'Backup Target' = $Destination; Status = 'Fail'; Reason = 'FailedAttempt' }
     }
 
-    $lastSuccessTime = [DateTimeOffset]::FromUnixTimeMilliseconds($lastAttempt.EndTime).UtcDateTime
+    $lastSuccessTime = [DateTimeOffset]::FromUnixTimeMilliseconds($latestMs).UtcDateTime
     $ageHours = ($Now - $lastSuccessTime).TotalHours
 
     if ($ageHours -gt 48) {

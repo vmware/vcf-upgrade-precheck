@@ -353,11 +353,17 @@ function Test-VcfSddcOperationsUpgradeSequence {
     $managerAtTarget = $managerVersion -match '^9\.1\.'
     $vcenterAtTarget = $vcenterRelease -ge $minimum
     $skipReasonTag = ''
+    $blockedUpgradeSteps = @()
     if ($operationsEvidence.Version -and $operationsEvidence.Version -lt $minimum -and ($managerAtTarget -or $vcenterAtTarget)) {
         $status = 'Fail'
+        $blockedUpgradeSteps = @('SDDC Manager upgrade')
+        if ($managerVersion -and -not $managerAtTarget -and $vcenterAtTarget) {
+            $blockedUpgradeSteps += 'management vCenter upgrade'
+        }
         $detail = 'VCF Operations is still below 9.1 after SDDC Manager or management vCenter reached 9.1.'
     } elseif ($managerVersion -and -not $managerAtTarget -and $vcenterAtTarget) {
         $status = 'Fail'
+        $blockedUpgradeSteps = @('management vCenter upgrade')
         $detail = 'Management vCenter is on 9.1 or later but SDDC Manager is still on an earlier release.'
     } elseif (-not $managerVersion -or -not $vcenterRelease) {
         $status = 'Error'
@@ -384,7 +390,7 @@ function Test-VcfSddcOperationsUpgradeSequence {
     }
     $guidance = Get-VcfUpgradePrecheckVcf912SequenceGuidance -Destination $destination -ManagerVersion $managerVersion -VcfDestinationRelease $VcfDestinationRelease
     if ($guidance) { $detail = "$detail $guidance" }
-    return New-VcfUpgradePrecheckResult @resultArgs -Status $status -SkipReasonTag $skipReasonTag -Rows $rows -CompletedAt (Get-Date) -Detail $detail `
+    return New-VcfUpgradePrecheckResult @resultArgs -Status $status -BlockedUpgradeSteps $blockedUpgradeSteps -SkipReasonTag $skipReasonTag -Rows $rows -CompletedAt (Get-Date) -Detail $detail `
         -RowsCaption 'SDDC Manager inventory can lag installed releases.'
 }
 #endregion Upgrade sequence

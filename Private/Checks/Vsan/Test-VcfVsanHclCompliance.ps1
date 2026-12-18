@@ -265,7 +265,9 @@ function Test-VcfVsanHclCompliance {
                     @{ Property = 'VsanModeNotCertifiedComponents'; Fails = $true; Predicate = "hardware that is not certified for the cluster's vSAN architecture"; Advice = 'Replace it with hardware certified for that architecture.' },
                     @{ Property = 'IncompatibleWithTargetReleaseComponents'; Fails = $true; Predicate = "devices certified only before ESX $targetEsxVersion"; Advice = 'Ask the vendor whether the devices support the target release.' },
                     @{ Property = 'NoCommonFirmwareComponents'; Fails = $false; Predicate = "a firmware update to make, but no firmware is certified on both the installed ESX release and $targetEsxVersion"; Advice = 'Confirm firmware sequencing with the vendor.' },
-                    @{ Property = 'NotVerifiableOfflineComponents'; Fails = $false; Predicate = 'network adapters missing from the packaged HCL data'; Advice = 'Check them on the online Broadcom Compatibility Guide.' }
+                    @{ Property = 'NotVerifiableOfflineComponents'; Warns = $true; Predicate = 'network adapters missing from the packaged HCL data'; Advice = 'Check them on the online Broadcom Compatibility Guide.' },
+                    @{ Property = 'AmbiguousNvmeComponents'; Warns = $true; Predicate = 'NVMe drives with conflicting PCI identities'; Advice = 'Verify the host storage adapter inventory and rerun the check.' },
+                    @{ Property = 'AmbiguousDriverComponents'; Warns = $true; Predicate = 'adapters whose installed driver matches multiple HCL packages'; Advice = 'Verify the full driver package and firmware against the Broadcom Compatibility Guide.' }
                 )
 
                 $detail = "Checked $($hostDetails.Count) host$(if ($hostDetails.Count -ne 1) { 's' }) against ESX $targetEsxVersion."
@@ -279,10 +281,15 @@ function Test-VcfVsanHclCompliance {
                 foreach ($finding in $hostFindings) {
                     $affectedHosts = @($sortedHostDetails | Where-Object { $_.($finding.Property).Count -gt 0 } | ForEach-Object { $_.HostName })
                     if ($affectedHosts.Count -eq 0) { continue }
-                    if ($finding.Fails) { $status = 'Fail' } elseif ($status -eq 'Pass' -and $finding.Property -eq 'NotVerifiableOfflineComponents') { $status = 'Warning' }
+                    if ($finding.Fails) { $status = 'Fail' } elseif ($status -eq 'Pass' -and $finding.Warns) { $status = 'Warning' }
                     $detail += Format-VcfUpgradePrecheckVsanHclHostSentence -HostName $affectedHosts -TotalCount $hostDetails.Count -Predicate $finding.Predicate -Advice $finding.Advice
                 }
                 if ($status -in 'Fail', 'Warning') { $detail += ' Affected devices are listed by host below.' }
+                $unverifiedHosts = @($hostDetails | Where-Object Status -EQ 'Warning')
+                if ($unverifiedHosts.Count -gt 0) {
+                    if ($status -eq 'Pass') { $status = 'Warning' }
+                    $detail += " Could not verify vSAN device usage for $($unverifiedHosts.Count) host(s). Verify vCenter access and scan account permissions, then rerun the check."
+                }
                 $collectionErrors = @($hostDetails | Where-Object Status -EQ 'Error')
                 if ($collectionErrors.Count -gt 0) {
                     if ($status -ne 'Fail') { $status='Error' }
@@ -299,6 +306,11 @@ function Test-VcfVsanHclCompliance {
         } catch {
             Write-LogMessage -Type DEBUG -Message "vSAN HCL failure on '$vcenterFqdn': $($_.Exception.Message) (errorId=$($_.FullyQualifiedErrorId)). Stack trace: $($_.ScriptStackTrace)"
             $failure = Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_ -Target $vcenterFqdn -Evidence 'vSAN hardware inventory'
+            if ($Context.HardwareCollectorCleanupFailure -eq $_.Exception.Message) {
+                $failure.Status = 'Error'
+                $failure.Detail = $_.Exception.Message
+                $failure.Remediation = 'Review the hardware collector shutdown in the engine log before retrying the scan.'
+            }
             [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $failure.Status; Detail = $failure.Detail; Remediation = $failure.Remediation; HostDetails = @(); HostDetailsLabel = 'Hosts' }
         }
         $outcome | Add-Member -NotePropertyName StartedAt -NotePropertyValue $iterationStartedAt -Force
@@ -429,6 +441,7 @@ function Get-VcfUpgradePrecheckVsanHclHostDetail {
     if ($null -ne $ReferenceData) { Set-VcfUpgradePrecheckVsanHclReferenceData -ReferenceData $ReferenceData }
     $cachedDeviceDetail = Get-VcfUpgradePrecheckCachedHostHardwareDetail -Context $Context -VMHost $VMHost
     $collectionError = [String]$cachedDeviceDetail.CollectionError
+    $collectionStatus = 'Error'
     $nestedLabReason = Get-VcfUpgradePrecheckNestedLabHostReason -HardwareDetail $cachedDeviceDetail
     if ($nestedLabReason) {
         return [PSCustomObject]@{
@@ -453,12 +466,13 @@ function Get-VcfUpgradePrecheckVsanHclHostDetail {
                 $failureException = $failureException.InnerException
             }
             $collectionError = Protect-VcfUpgradePrecheckLogMessage -Message "vSAN usage collection failed for '$($VMHost.Name)': $($_.Exception.Message)"
-            Write-LogMessage -Type ERROR -Message $collectionError
+            if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_) { $collectionStatus = 'Warning' }
+            Write-LogMessage -Type $collectionStatus -Message $collectionError
         }
     }
     if ($collectionError) {
         return [PSCustomObject]@{
-            HostName = $VMHost.Name; HostId = $identity.HostId; ClusterName = $VMHost.Parent.Name; ClusterId = $identity.ClusterId; Status='Error'; Detail=$collectionError
+            HostName = $VMHost.Name; HostId = $identity.HostId; ClusterName = $VMHost.Parent.Name; ClusterId = $identity.ClusterId; Status=$collectionStatus; Detail=$collectionError
             Components=@(); NotListedComponents=@(); NotVerifiableOfflineComponents=@(); FirmwareNotCertifiedComponents=@()
             VsanModeNotCertifiedComponents=@(); IncompatibleWithTargetReleaseComponents=@(); NoCommonFirmwareComponents=@()
         }
@@ -474,7 +488,7 @@ function Get-VcfUpgradePrecheckVsanHclHostDetail {
         if ($verdict.Status -in 'NotListed', 'NotVerifiableOffline') {
             Write-LogMessage -Type DEBUG -Message "vSAN HCL network adapter $($verdict.Status): host='$($VMHost.Name)' name='$($_.Name)' vendor='$($_.Vendor)' model='$($_.Model)' driver='$($_.Driver)' driverVersion='$($_.DriverVersion)' firmwareVersion='$($_.FirmwareVersion)' vendorId='$($_.VendorId)' deviceId='$($_.DeviceId)' subVendorId='$($_.SubVendorId)' subDeviceId='$($_.SubDeviceId)'."
         }
-        [PSCustomObject]@{ Name = $_.Name; Category = 'Network'; DeviceType = 'Network'; InstalledDriverVersion = $_.DriverVersion; InstalledDriverType = $_.DriverType; InstalledFirmware = $_.FirmwareVersion; Vendor = $_.Vendor; Model = $_.Model; Status = $verdict.Status; SupportedVsanTypes = $verdict.SupportedVsanTypes; SupportedCombinations = $verdict.SupportedCombinations; LatestCompatibleRelease = $verdict.LatestCompatibleRelease; CurrentRelease = $verdict.CurrentRelease; TargetRelease = $verdict.TargetRelease; CommonFirmwareState = $verdict.CommonFirmwareState; CommonFirmwareVersions = @($verdict.CommonFirmwareVersions | Where-Object { $_ }); RecommendedCombination = [String]$verdict.RecommendedCombination; RecommendedCertifiedOnBoth = [Bool]$verdict.RecommendedCertifiedOnBoth; CurrentlyUsedByvSAN = ($inUseDeviceNames.NetworkAdapterNames -contains $_.Name); VsanMode = $vsanMode }
+        [PSCustomObject]@{ Name = $_.Name; Category = 'Network'; DeviceType = 'Network'; InstalledDriverVersion = $_.DriverVersion; InstalledDriverType = $_.DriverType; InstalledFirmware = $_.FirmwareVersion; Vendor = $_.Vendor; Model = $_.Model; Status = $verdict.Status; SupportedVsanTypes = $verdict.SupportedVsanTypes; SupportedCombinations = $verdict.SupportedCombinations; LatestCompatibleRelease = $verdict.LatestCompatibleRelease; CurrentRelease = $verdict.CurrentRelease; TargetRelease = $verdict.TargetRelease; CommonFirmwareState = $verdict.CommonFirmwareState; CommonFirmwareVersions = @($verdict.CommonFirmwareVersions | Where-Object { $_ }); RecommendedCombination = [String]$verdict.RecommendedCombination; RecommendedCertifiedOnBoth = [Bool]$verdict.RecommendedCertifiedOnBoth; CurrentlyUsedByvSAN = ($inUseDeviceNames.NetworkAdapterNames -contains $_.Name); VsanMode = $vsanMode; DriverPackageAmbiguous = $verdict.DriverPackageAmbiguous }
     })
 
     $nvmeDriveHbaNames = @($cachedDeviceDetail.Drives | Where-Object { "$($_.Type)" -like 'NVMe *' } | ForEach-Object { $_.HbaName })
@@ -485,20 +499,24 @@ function Get-VcfUpgradePrecheckVsanHclHostDetail {
         if ($verdict.Status -eq 'NotListed') {
             Write-LogMessage -Type DEBUG -Message "vSAN HCL storage adapter not found: host='$($VMHost.Name)' name='$($_.Name)' type='$($_.Type)' vendor='$($_.Vendor)' model='$($_.Model)' vendorId='$($_.VendorId)' deviceId='$($_.DeviceId)' subVendorId='$($_.SubVendorId)' subDeviceId='$($_.SubDeviceId)'."
         }
-        [PSCustomObject]@{ Name = $_.Name; Category = 'Controller'; DeviceType = $_.Type; InstalledDriverVersion = $_.DriverVersion; InstalledDriverType = $_.DriverType; InstalledFirmware = ''; Vendor = $_.Vendor; Model = $_.Model; Status = $verdict.Status; SupportedVsanTypes = $verdict.SupportedVsanTypes; SupportedCombinations = $verdict.SupportedCombinations; LatestCompatibleRelease = $verdict.LatestCompatibleRelease; CurrentRelease = $verdict.CurrentRelease; TargetRelease = $verdict.TargetRelease; CommonFirmwareState = $verdict.CommonFirmwareState; CommonFirmwareVersions = @($verdict.CommonFirmwareVersions | Where-Object { $_ }); RecommendedCombination = [String]$verdict.RecommendedCombination; RecommendedCertifiedOnBoth = [Bool]$verdict.RecommendedCertifiedOnBoth; CurrentlyUsedByvSAN = $inUse; VsanMode = $vsanMode }
+        [PSCustomObject]@{ Name = $_.Name; Category = 'Controller'; DeviceType = $_.Type; InstalledDriverVersion = $_.DriverVersion; InstalledDriverType = $_.DriverType; InstalledFirmware = ''; Vendor = $_.Vendor; Model = $_.Model; Status = $verdict.Status; SupportedVsanTypes = $verdict.SupportedVsanTypes; SupportedCombinations = $verdict.SupportedCombinations; LatestCompatibleRelease = $verdict.LatestCompatibleRelease; CurrentRelease = $verdict.CurrentRelease; TargetRelease = $verdict.TargetRelease; CommonFirmwareState = $verdict.CommonFirmwareState; CommonFirmwareVersions = @($verdict.CommonFirmwareVersions | Where-Object { $_ }); RecommendedCombination = [String]$verdict.RecommendedCombination; RecommendedCertifiedOnBoth = [Bool]$verdict.RecommendedCertifiedOnBoth; CurrentlyUsedByvSAN = $inUse; VsanMode = $vsanMode; DriverPackageAmbiguous = $verdict.DriverPackageAmbiguous }
     })
 
     $driveComponents = @($cachedDeviceDetail.Drives | ForEach-Object {
         $pciIdentity = Get-VcfUpgradePrecheckVsanHclDriveHbaPciIdentity -Drive $_ -StorageAdapters $cachedDeviceDetail.StorageAdapters
-        $verdict = Resolve-VcfUpgradePrecheckVsanHclDriveCompatibility -Model $_.Model -Vendor $_.Vendor -EsxVersion $EsxVersion -FirmwareRevision $_.Revision `
-            -VendorId $pciIdentity.VendorId -DeviceId $pciIdentity.DeviceId -SubVendorId $pciIdentity.SubVendorId -SubDeviceId $pciIdentity.SubDeviceId `
-            -CapacityGB (ConvertTo-VcfUpgradePrecheckVsanHclDriveCapacityGB -SizeMiB $_.CapacityMiB) -CurrentEsxVersion $currentEsxVersion @vsanModeArgs
+        $verdict = if ($pciIdentity.Ambiguous) {
+            New-VcfUpgradePrecheckVsanHclVerdict -Status Unknown
+        } else {
+            Resolve-VcfUpgradePrecheckVsanHclDriveCompatibility -Model $_.Model -Vendor $_.Vendor -EsxVersion $EsxVersion -FirmwareRevision $_.Revision `
+                -VendorId $pciIdentity.VendorId -DeviceId $pciIdentity.DeviceId -SubVendorId $pciIdentity.SubVendorId -SubDeviceId $pciIdentity.SubDeviceId `
+                -CapacityGB (ConvertTo-VcfUpgradePrecheckVsanHclDriveCapacityGB -SizeMiB $_.CapacityMiB) -CurrentEsxVersion $currentEsxVersion @vsanModeArgs
+        }
         $inUse = $vsanMemberDiskNames -contains $_.Name
         if ($verdict.Status -eq 'NotListed' -and -not $inUse -and (Test-VcfUpgradePrecheckVsanHclBootOrOnboardDevice -Model $_.Model)) { return }
         if ($verdict.Status -eq 'NotListed') {
             Write-LogMessage -Type DEBUG -Message "vSAN HCL drive not found: host='$($VMHost.Name)' name='$($_.Name)' type='$($_.Type)' vendor='$($_.Vendor)' model='$($_.Model)' revision='$($_.Revision)' pciVendorId='$($pciIdentity.VendorId)' pciDeviceId='$($pciIdentity.DeviceId)' pciSubVendorId='$($pciIdentity.SubVendorId)' pciSubDeviceId='$($pciIdentity.SubDeviceId)'."
         }
-        [PSCustomObject]@{ Name = $_.Name; Category = 'Drive'; DeviceType = $_.Type; InstalledFirmware = $_.Revision; Vendor = $_.Vendor; Model = $_.Model; Status = $verdict.Status; SupportedVsanTypes = $verdict.SupportedVsanTypes; SupportedCombinations = $verdict.SupportedCombinations; LatestCompatibleRelease = $verdict.LatestCompatibleRelease; CurrentRelease = $verdict.CurrentRelease; TargetRelease = $verdict.TargetRelease; CommonFirmwareState = $verdict.CommonFirmwareState; CommonFirmwareVersions = @($verdict.CommonFirmwareVersions | Where-Object { $_ }); RecommendedCombination = [String]$verdict.RecommendedCombination; RecommendedCertifiedOnBoth = [Bool]$verdict.RecommendedCertifiedOnBoth; CurrentlyUsedByvSAN = $inUse; VsanMode = $vsanMode }
+        [PSCustomObject]@{ Name = $_.Name; Category = 'Drive'; DeviceType = $_.Type; InstalledFirmware = $_.Revision; Vendor = $_.Vendor; Model = $_.Model; Status = $verdict.Status; SupportedVsanTypes = $verdict.SupportedVsanTypes; SupportedCombinations = $verdict.SupportedCombinations; LatestCompatibleRelease = $verdict.LatestCompatibleRelease; CurrentRelease = $verdict.CurrentRelease; TargetRelease = $verdict.TargetRelease; CommonFirmwareState = $verdict.CommonFirmwareState; CommonFirmwareVersions = @($verdict.CommonFirmwareVersions | Where-Object { $_ }); RecommendedCombination = [String]$verdict.RecommendedCombination; RecommendedCertifiedOnBoth = [Bool]$verdict.RecommendedCertifiedOnBoth; CurrentlyUsedByvSAN = $inUse; VsanMode = $vsanMode; AmbiguousPciIdentity = $pciIdentity.Ambiguous }
     })
 
     $components = @($networkComponents) + @($storageComponents) + @($driveComponents)
@@ -522,6 +540,8 @@ function Get-VcfUpgradePrecheckVsanHclHostDetail {
         Components                     = Group-VcfUpgradePrecheckVsanHclComponentsByModel -Components $components
         NotListedComponents            = @($components | Where-Object { $_.Status -eq 'NotListed' -and $_.CurrentlyUsedByvSAN } | Select-Object -ExcludeProperty SupportedVsanTypes -Property *)
         NotVerifiableOfflineComponents = @($components | Where-Object { $_.Status -eq 'NotVerifiableOffline' -and $_.CurrentlyUsedByvSAN } | Select-Object -ExcludeProperty SupportedVsanTypes -Property *)
+        AmbiguousNvmeComponents        = @($driveComponents | Where-Object { $_.AmbiguousPciIdentity -and $_.CurrentlyUsedByvSAN })
+        AmbiguousDriverComponents      = @($components | Where-Object { $_.DriverPackageAmbiguous -and $_.CurrentlyUsedByvSAN })
         FirmwareNotCertifiedComponents  = @($components | Where-Object { $_.Status -eq 'FirmwareNotCertified' -and $_.CurrentlyUsedByvSAN } | Select-Object -ExcludeProperty SupportedVsanTypes -Property *)
         VsanModeNotCertifiedComponents = @($components | Where-Object { $_.Status -eq 'VsanModeNotCertified' -and $_.CurrentlyUsedByvSAN } | Select-Object -ExcludeProperty SupportedVsanTypes -Property *)
         IncompatibleWithTargetReleaseComponents = @($components | Where-Object { $_.Status -eq 'IncompatibleWithTargetRelease' -and $_.CurrentlyUsedByvSAN } | Select-Object -ExcludeProperty SupportedVsanTypes -Property *)

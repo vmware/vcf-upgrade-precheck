@@ -453,18 +453,7 @@ function Get-VcfUpgradePrecheckDomainCurrentBom {
         if (@($page.Elements).Count -ne 1) { throw [IO.InvalidDataException]::new('The domain current BOM release is ambiguous.') }
     }
     $releases = @($page.Elements)
-    $release = $releases | Select-Object -First 1
-    if (-not $release) {
-        return $null
-    }
-
-    $bom = @{}
-    foreach ($entry in @($release.Bom)) {
-        if ($entry -and -not [String]::IsNullOrWhiteSpace($entry.Name)) {
-            $bom[$entry.Name] = $entry.Version
-        }
-    }
-    return $bom
+    return ConvertTo-VcfUpgradePrecheckReleaseBom -Release $releases
 }
 function Get-VcfUpgradePrecheckVersionAliasMap {
 
@@ -502,12 +491,19 @@ function Get-VcfUpgradePrecheckVersionAliasMap {
             continue
         }
 
+        if ($map.ContainsKey($entry.BundleComponentType)) {
+            throw [IO.InvalidDataException]::new("Multiple version alias records identify '$($entry.BundleComponentType)'.")
+        }
         $componentMap = @{}
         foreach ($baseAlias in @($entry.VersionAliases)) {
             if (-not $baseAlias) { continue }
             foreach ($aliasVersion in @($baseAlias.Aliases)) {
                 if (-not [String]::IsNullOrWhiteSpace($aliasVersion)) {
-                    $componentMap[$aliasVersion.Trim()] = $baseAlias.Version
+                    $alias = $aliasVersion.Trim()
+                    if ($componentMap.ContainsKey($alias) -and $componentMap[$alias] -cne $baseAlias.Version) {
+                        throw [IO.InvalidDataException]::new("Version alias '$alias' maps to conflicting base versions.")
+                    }
+                    $componentMap[$alias] = $baseAlias.Version
                 }
             }
         }
@@ -525,8 +521,8 @@ function Find-VcfUpgradePrecheckBomVersionForComponent {
         Matches version-alias BundleComponentType codes (such as 'VCENTER', 'ESX_HOST', 'NSX_T_MANAGER',
         'SDDC_MANAGER') against BOM component keys using candidate keywords.
 
-        Accounts for varying component naming conventions (e.g., 'HOST' or 'ESX' for ESX hosts)
-        and returns the matching BOM version string.
+        Prefers exact supported component names and uses keyword matches for longer labels.
+        Multiple matching labels must agree on the declared version.
 
         .PARAMETER Bom
         Hashtable from Get-VcfUpgradePrecheckDomainCurrentBom: component name -> version string.
@@ -566,11 +562,15 @@ function Find-VcfUpgradePrecheckBomVersionForComponent {
         return $null
     }
 
-    foreach ($keyword in $keywords) {
-        $matchKey = $Bom.Keys | Where-Object { $_ -match [Regex]::Escape($keyword) } | Select-Object -First 1
-        if ($matchKey) {
-            return $Bom[$matchKey]
-        }
+    $matchKeys = @($Bom.Keys | Where-Object { $_ -in $keywords })
+    if ($matchKeys.Count -eq 0) {
+        $pattern = ($keywords | ForEach-Object { [Regex]::Escape($_) }) -join '|'
+        $matchKeys = @($Bom.Keys | Where-Object { $_ -match $pattern })
     }
+    $versions = @($matchKeys | ForEach-Object { $Bom[$_] } | Sort-Object -Unique)
+    if ($versions.Count -gt 1) {
+        throw [IO.InvalidDataException]::new("The domain BOM reports conflicting versions for $ComponentType.")
+    }
+    if ($versions.Count -eq 1) { return $versions[0] }
     return $null
 }

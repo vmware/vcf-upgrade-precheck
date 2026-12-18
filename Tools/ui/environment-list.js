@@ -2,6 +2,378 @@
 
 (function () {
     var environmentLoad = 0;
+    var notebook = document.getElementById("environment-notebook");
+    var notebookTitle = document.getElementById("notebook-title");
+    var notebookForm = document.getElementById("notebook-form");
+    var notebookText = document.getElementById("notebook-text");
+    var notebookStatus = document.getElementById("notebook-status");
+    var notebookError = document.getElementById("notebook-error");
+    var notebookEntries = document.getElementById("notebook-entries");
+    var notebookAdd = document.getElementById("notebook-add");
+    var notebookSave = document.getElementById("notebook-save");
+    var reportNotesButton = document.getElementById("environment-notebook-button");
+    var notesTooltip = "Add environment notes and review notes saved from checks and findings.";
+    var notebookState;
+
+    VcfUpgradePrecheckUI.hasEnvironmentNotebook = function (environmentId) {
+        return typeof environmentId === "string" && /^[0-9a-f]{12}$/.test(environmentId);
+    };
+
+    async function requestNotebook(environmentId, change) {
+        var options = change ? {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change)
+        } : undefined;
+        var response = await fetch("/api/environments/" + encodeURIComponent(environmentId) + "/notes", options).catch(function (error) {
+            throw VcfUpgradePrecheckUI.toFriendlyFetchError(error);
+        });
+        var data = await response.json();
+        if (response.status === 404 && !change) return null;
+        if (!response.ok) {
+            throw new Error(VcfUpgradePrecheckUI.isSessionRejection(response, data)
+                ? VcfUpgradePrecheckUI.sessionExpiredMessage : data.error || "Notes are unavailable. Try again.");
+        }
+        return data.notes;
+    }
+
+    VcfUpgradePrecheckUI.loadEnvironmentNotes = function (environmentId) {
+        return VcfUpgradePrecheckUI.hasEnvironmentNotebook(environmentId) ? requestNotebook(environmentId) : Promise.resolve(null);
+    };
+
+    VcfUpgradePrecheckUI.notebookCheckLabel = function (note) {
+        return [note.checkName || note.checkId, note.checkScope, note.finding].filter(Boolean).join(" · ");
+    };
+
+    function environmentNotebookName(environmentId) {
+        var environment = VcfUpgradePrecheckUI.environments.find(function (item) { return item.id === environmentId; });
+        return environment ? environment.name : "Environment " + environmentId;
+    }
+
+    function showNoteEditor(note) {
+        notebookState.note = note;
+        notebookText.value = note ? note.text : "";
+        document.getElementById("notebook-text-label").textContent = note ? "Edit note" : "New note";
+        var check = document.getElementById("notebook-check");
+        check.textContent = note ? VcfUpgradePrecheckUI.notebookCheckLabel(note) : "";
+        check.hidden = !check.textContent;
+        notebookForm.hidden = false;
+        notebookAdd.hidden = true;
+        notebookEntries.inert = true;
+        notebookError.textContent = "";
+        notebookText.focus();
+    }
+
+    function renderNotebookEntries(notes) {
+        notebookForm.hidden = true;
+        notebookAdd.hidden = false;
+        notebookEntries.inert = false;
+        notebookEntries.replaceChildren();
+        notes.forEach(function (note) {
+            var entry = VcfUpgradePrecheckUI.el("article", "notebook-entry");
+            var timestamp = VcfUpgradePrecheckUI.el("time", null, new Date(note.createdAt).toLocaleString());
+            timestamp.dateTime = note.createdAt;
+            entry.appendChild(timestamp);
+            var context = VcfUpgradePrecheckUI.notebookCheckLabel(note);
+            if (context) entry.appendChild(VcfUpgradePrecheckUI.el("p", null, context));
+            if (note.runId) entry.appendChild(VcfUpgradePrecheckUI.el("p", null, "Source scan " + note.runId));
+            entry.appendChild(VcfUpgradePrecheckUI.el("p", "notebook-text", note.text));
+            var actions = VcfUpgradePrecheckUI.el("div", "notebook-entry-actions");
+            var edit = VcfUpgradePrecheckUI.el("button", "secondary", "Edit");
+            edit.type = "button";
+            edit.addEventListener("click", function () { showNoteEditor(note); });
+            var remove = VcfUpgradePrecheckUI.el("button", "secondary", "Delete");
+            remove.type = "button";
+            remove.addEventListener("click", function () {
+                if (window.confirm("Delete this note?")) {
+                    saveNotebookChange({ action: "delete", id: note.id, updatedAt: note.updatedAt });
+                }
+            });
+            actions.append(edit, remove);
+            entry.appendChild(actions);
+            notebookEntries.appendChild(entry);
+        });
+    }
+
+    async function saveNotebookChange(change) {
+        if (notebookState.saving) return;
+        notebookState.saving = true;
+        notebookEntries.inert = true;
+        notebookAdd.disabled = notebookSave.disabled = notebookText.readOnly = true;
+        notebookError.textContent = "";
+        notebookStatus.textContent = change.action === "delete" ? "Deleting note…" : "Saving note…";
+        try {
+            notebookState.pending = requestNotebook(notebookState.environmentId, change);
+            var notes = await notebookState.pending;
+            renderNotebookEntries(notes);
+            notebookStatus.textContent = change.action === "delete" ? "Note deleted." : "Note saved.";
+        } catch (error) {
+            notebookStatus.textContent = "";
+            notebookError.textContent = error.message;
+        } finally {
+            notebookState.pending = null;
+            notebookState.saving = false;
+            notebookEntries.inert = !notebookForm.hidden;
+            notebookAdd.disabled = notebookSave.disabled = notebookText.readOnly = false;
+            if (notebookForm.hidden && !notebookError.textContent) notebookAdd.focus();
+        }
+    }
+
+    VcfUpgradePrecheckUI.openEnvironmentNotebook = async function (environmentId, trigger) {
+        if (notebook.open || !VcfUpgradePrecheckUI.hasEnvironmentNotebook(environmentId)) return;
+        var state = { environmentId: environmentId, trigger: trigger };
+        notebookState = state;
+        document.getElementById("notebook-environment").textContent = environmentNotebookName(environmentId);
+        notebookEntries.replaceChildren();
+        notebookForm.hidden = notebookAdd.hidden = true;
+        notebookError.textContent = "";
+        notebookStatus.textContent = "Loading notes…";
+        notebook.showModal();
+        notebookTitle.focus();
+        try {
+            var notes = await requestNotebook(environmentId);
+            if (!notebook.open || notebookState !== state) return;
+            if (notes === null) throw new Error("This environment no longer exists.");
+            renderNotebookEntries(notes);
+            notebookStatus.textContent = notes.length ? "" : "No notes yet.";
+        } catch (error) {
+            if (!notebook.open || notebookState !== state) return;
+            notebookStatus.textContent = "";
+            notebookError.textContent = error.message;
+        }
+    };
+
+    function canDismissNoteEditor() {
+        return !notebookState.saving && (notebookForm.hidden || notebookText.value === (notebookState.note?.text || "") ||
+            window.confirm("Discard your unsaved changes to this note?"));
+    }
+
+    notebookAdd.addEventListener("click", function () { showNoteEditor(null); });
+    notebookForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        if (!notebookText.value.trim()) {
+            notebookError.textContent = "Enter a note before saving.";
+            notebookText.focus();
+            return;
+        }
+        var note = notebookState.note;
+        var change = note ? { action: "edit", id: note.id, updatedAt: note.updatedAt } : { action: "add" };
+        change.text = notebookText.value;
+        saveNotebookChange(change);
+    });
+    document.getElementById("notebook-cancel").addEventListener("click", function () {
+        if (!canDismissNoteEditor()) return;
+        notebookForm.hidden = true;
+        notebookAdd.hidden = false;
+        notebookEntries.inert = false;
+        notebookError.textContent = "";
+        notebookAdd.focus();
+    });
+    document.getElementById("notebook-close").addEventListener("click", function () {
+        if (canDismissNoteEditor()) notebook.close();
+    });
+    notebook.addEventListener("cancel", function (event) {
+        if (!canDismissNoteEditor()) event.preventDefault();
+    });
+    notebook.addEventListener("close", function () {
+        if (notebook.open) return;
+        var trigger = notebookState.trigger;
+        (trigger.isConnected ? trigger : reportNotesButton).focus();
+    });
+    reportNotesButton.title = notesTooltip;
+    reportNotesButton.addEventListener("click", function () {
+        VcfUpgradePrecheckUI.openEnvironmentNotebook(VcfUpgradePrecheckUI.reportEnvironmentId, this);
+    });
+
+    var composer = document.getElementById("check-note-composer");
+    var composerText = document.getElementById("check-note-text");
+    var composerStatus = document.getElementById("check-note-status");
+    var composerError = document.getElementById("check-note-error");
+    var composerSave = document.getElementById("check-note-save");
+    var discardDraft = document.getElementById("check-note-discard");
+    var draftStatus = document.getElementById("check-note-draft-status");
+    var draftsPanel = document.getElementById("check-note-drafts");
+    var draftList = document.getElementById("check-note-draft-list");
+    var draftStoragePrefix = "vcf-upgrade-precheck-check-note-draft:";
+    var composerState;
+    var drafts = readCheckNoteDrafts();
+    var unstoredDrafts = new Set();
+    var displayedDraftEnvironment;
+
+    function readCheckNoteDrafts() {
+        var stored = new Map();
+        try {
+            Object.keys(localStorage).filter(function (key) { return key.startsWith(draftStoragePrefix); }).forEach(function (key) {
+                var draft = decodeCheckNoteDraft(localStorage.getItem(key));
+                if (draft) stored.set(key.slice(draftStoragePrefix.length), draft);
+            });
+        } catch {
+            return stored;
+        }
+        return stored;
+    }
+
+    function decodeCheckNoteDraft(value) {
+        try {
+            var draft = JSON.parse(value);
+            return typeof draft?.text === "string" && draft.context && VcfUpgradePrecheckUI.hasEnvironmentNotebook(draft.environmentId) ? draft : null;
+        } catch {
+            return null;
+        }
+    }
+
+    function updateCheckNoteDraft(text) {
+        var present = drafts.has(composerState.key);
+        var hasText = Boolean(text.trim());
+        var item = { environmentId: composerState.environmentId, context: composerState.context, text: text };
+        if (hasText) drafts.set(composerState.key, item);
+        else drafts.delete(composerState.key);
+        try {
+            var storageKey = draftStoragePrefix + composerState.key;
+            if (hasText) localStorage.setItem(storageKey, JSON.stringify(item));
+            else localStorage.removeItem(storageKey);
+            unstoredDrafts.delete(composerState.key);
+        } catch {
+            if (hasText) unstoredDrafts.add(composerState.key);
+            else unstoredDrafts.delete(composerState.key);
+        }
+        discardDraft.hidden = !hasText;
+        if (present !== hasText) renderCheckNoteDrafts(VcfUpgradePrecheckUI.reportEnvironmentId, true);
+    }
+
+    function renderCheckNoteDrafts(environmentId, refresh) {
+        if (!refresh && displayedDraftEnvironment === environmentId) return;
+        displayedDraftEnvironment = environmentId;
+        draftList.replaceChildren();
+        drafts.forEach(function (draft) {
+            if (draft.environmentId !== environmentId) return;
+            var entry = VcfUpgradePrecheckUI.el("li");
+            var label = [VcfUpgradePrecheckUI.notebookCheckLabel(draft.context), draft.context.runId].filter(Boolean).join(" · ");
+            var button = VcfUpgradePrecheckUI.el("button", "result-sort-option", "Resume note for " + label);
+            button.type = "button";
+            button.addEventListener("click", function () { VcfUpgradePrecheckUI.openCheckNote(environmentId, this, draft.context); });
+            entry.appendChild(button);
+            draftList.appendChild(entry);
+        });
+        draftsPanel.hidden = !draftList.childElementCount;
+    }
+
+    VcfUpgradePrecheckUI.openCheckNote = function (environmentId, trigger, context) {
+        if (composerState?.saving) return;
+        var key = JSON.stringify([environmentId, context.runId, context.checkId, context.checkScope, context.finding]);
+        if (composer.open && composerState.key === key) {
+            composerText.focus();
+            return;
+        }
+        composerState = {
+            environmentId: environmentId, trigger: trigger, context: context, key: key,
+            viewingEnvironmentId: VcfUpgradePrecheckUI.reportEnvironmentId, viewingRunId: VcfUpgradePrecheckUI.currentReport?.runId
+        };
+        var draft = drafts.get(key);
+        document.getElementById("check-note-context").textContent =
+            [environmentNotebookName(environmentId), VcfUpgradePrecheckUI.notebookCheckLabel(context),
+                context.runId ? "Scan " + context.runId : ""].filter(Boolean).join(" · ");
+        composerText.value = draft?.text || "";
+        discardDraft.hidden = !draft;
+        composerStatus.textContent = draft ? "Draft restored." : "";
+        composerError.textContent = draftStatus.textContent = "";
+        if (!composer.open) composer.show();
+        if (window.matchMedia("(max-width: 74.99rem)").matches) {
+            trigger.scrollIntoView({ block: "nearest" });
+            composer.scrollIntoView({ block: "nearest" });
+        }
+        composerText.focus({ preventScroll: true });
+    };
+
+    VcfUpgradePrecheckUI.closeCheckNoteOnReportChange = function (environmentId, runId) {
+        renderCheckNoteDrafts(environmentId);
+        if (!composer.open || (composerState.viewingEnvironmentId === environmentId && composerState.viewingRunId === runId)) return;
+        if (composerText.value.trim()) draftStatus.textContent = composerState.environmentId === environmentId
+            ? "Draft kept. Use Check note drafts to resume it." : "Draft kept. Return to its environment to resume it.";
+        composer.close();
+    };
+
+    composerText.addEventListener("input", function () { updateCheckNoteDraft(composerText.value); });
+
+    document.getElementById("check-note-form").addEventListener("submit", async function (event) {
+        event.preventDefault();
+        if (composerState.saving) return;
+        if (!composerText.value.trim()) {
+            composerError.textContent = "Enter a note before saving.";
+            composerText.focus();
+            return;
+        }
+        composerState.saving = composerSave.disabled = composerText.readOnly = true;
+        composerError.textContent = "";
+        composerStatus.textContent = "Saving note…";
+        var submittedText = composerText.value;
+        try {
+            composerState.pending = requestNotebook(composerState.environmentId, { action: "add", ...composerState.context, text: submittedText });
+            await composerState.pending;
+            composerText.value = "";
+            var currentDraft = drafts.get(composerState.key);
+            if (!currentDraft || currentDraft.text === submittedText) updateCheckNoteDraft("");
+            discardDraft.hidden = true;
+            composerStatus.textContent = "Note saved.";
+        } catch (error) {
+            composerStatus.textContent = "";
+            composerError.textContent = error.message;
+        } finally {
+            composerState.pending = null;
+            composerState.saving = composerSave.disabled = composerText.readOnly = false;
+        }
+    });
+
+    function closeCheckNote() {
+        if (composerState.saving) return;
+        if (composerText.value.trim()) draftStatus.textContent = "Draft kept. Use Check note drafts to resume it.";
+        composer.close();
+        var trigger = composerState.trigger;
+        if (trigger.getClientRects().length) trigger.focus();
+        else reportNotesButton.focus();
+    }
+
+    document.getElementById("check-note-close").addEventListener("click", closeCheckNote);
+    discardDraft.addEventListener("click", function () {
+        if (composerState.saving || !window.confirm("Discard this check note draft?")) return;
+        composerText.value = "";
+        updateCheckNoteDraft("");
+        closeCheckNote();
+    });
+    composer.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") {
+            event.preventDefault();
+            closeCheckNote();
+        }
+    });
+
+    window.addEventListener("beforeunload", function (event) {
+        if (!unstoredDrafts.size && (notebookForm.hidden || !notebook.open || notebookText.value === (notebookState.note?.text || ""))) return;
+        event.preventDefault();
+        event.returnValue = "";
+    });
+
+    window.addEventListener("storage", function (event) {
+        if (!event.key?.startsWith(draftStoragePrefix)) return;
+        var key = event.key.slice(draftStoragePrefix.length);
+        var draft = decodeCheckNoteDraft(event.newValue);
+        if (draft) drafts.set(key, draft);
+        else drafts.delete(key);
+        renderCheckNoteDrafts(VcfUpgradePrecheckUI.reportEnvironmentId, true);
+    });
+
+    VcfUpgradePrecheckUI.confirmNotebookExport = async function (items, onlyScan) {
+        var includes = function (environmentId, runId) {
+            return items.some(function (item) { return item.environmentId === environmentId && (!onlyScan || (runId && (!item.runId || item.runId === runId))); });
+        };
+        var pending = [];
+        if (composerState?.pending && includes(composerState.environmentId, composerState.context.runId)) pending.push(composerState.pending);
+        if (notebookState?.pending && includes(notebookState.environmentId, notebookState.note?.runId)) pending.push(notebookState.pending);
+        await Promise.allSettled(pending);
+        var hasDraft = Array.from(drafts.values()).some(function (draft) { return includes(draft.environmentId, draft.context.runId); });
+        var hasOpenDraft = composer.open && composerText.value.trim() && includes(composerState.environmentId, composerState.context.runId);
+        var hasNotebookDraft = notebook.open && !notebookForm.hidden && notebookText.value !== (notebookState.note?.text || "") &&
+            includes(notebookState.environmentId, notebookState.note?.runId);
+        return !(hasDraft || hasOpenDraft || hasNotebookDraft) || window.confirm("This export includes saved notes only. Continue with unsaved note drafts?");
+    };
 
     VcfUpgradePrecheckUI.loadEnvironments = function (deferLastScan) {
         var load = ++environmentLoad;
@@ -138,6 +510,11 @@
         header.appendChild(VcfUpgradePrecheckUI.environmentTypeBadge(environment));
 
         var actions = VcfUpgradePrecheckUI.el("div", "env-row-actions");
+        var notesButton = VcfUpgradePrecheckUI.el("button", "secondary", "Notes");
+        notesButton.type = "button";
+        notesButton.title = notesTooltip;
+        notesButton.addEventListener("click", function () { VcfUpgradePrecheckUI.openEnvironmentNotebook(environment.id, this); });
+        actions.appendChild(notesButton);
         var editButton = document.createElement("button");
         editButton.type = "button";
         editButton.id = "edit-environment-" + environment.id;

@@ -161,7 +161,7 @@ function Get-VcfUpgradePrecheckVcfOperationsSddcManager {
         .SYNOPSIS
         Discovers SDDC Managers registered with VCF Operations.
         .DESCRIPTION
-        Enumerates VcfAdapter instances and extracts SDDCManager_Hostname resource identifiers.
+        Enumerates VcfAdapter instances and verifies one distinct SDDC Manager hostname per adapter.
         Duplicate hostnames are collapsed without losing their first instance name. Credentials
         are never read from the Operations credential store.
         .PARAMETER Connection
@@ -185,10 +185,13 @@ function Get-VcfUpgradePrecheckVcfOperationsSddcManager {
     $seen = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($instance in @($response.AdapterInstancesInfoDto)) {
         if ($null -eq $instance) { continue }
-        $identifier = @($instance.ResourceKey.ResourceIdentifiers) | Where-Object { $_.IdentifierType.Name -ieq 'SDDCManager_Hostname' } | Select-Object -First 1
-        $fqdn = [String]$identifier.Value
-        if ([String]::IsNullOrWhiteSpace($fqdn)) { continue }
-        $fqdn = $fqdn.Trim().TrimEnd('.')
+        $hostnames = @($instance.ResourceKey.ResourceIdentifiers | Where-Object { $_.IdentifierType.Name -ieq 'SDDCManager_Hostname' } |
+            ForEach-Object { ([String]$_.Value).Trim().TrimEnd('.').ToLowerInvariant() } | Where-Object { $_ } | Sort-Object -Unique)
+        if ($hostnames.Count -gt 1) {
+            throw [IO.InvalidDataException]::new('A VCF Operations adapter reported conflicting SDDC Manager hostnames.')
+        }
+        if ($hostnames.Count -eq 0) { continue }
+        $fqdn = $hostnames[0]
         if (-not $seen.Add($fqdn)) { continue }
         $results.Add([PSCustomObject]@{
             Fqdn              = $fqdn

@@ -488,7 +488,7 @@ function Get-VcfUpgradePrecheckPasswordComplexityGuestRow {
         Get-VcfUpgradePrecheckPasswordComplexityGuestRow -Context $context
 
         .NOTES
-        A missing guest credential produces an unavailable row for that VM.
+        A missing required VM credential produces an unavailable row for that VM.
     #>
 
     [CmdletBinding()]
@@ -513,13 +513,17 @@ function Get-VcfUpgradePrecheckPasswordComplexityGuestRow {
                     $vmKey = ''
                     $password = $null
                     $credential = $null
+                    $source = 'Entered appliance guest credential'
                     if ($vcenterKey) {
-                        $vcenterKey = $vcenterKey.ToLowerInvariant()
+                        $vcenterKey = $vcenterKey.TrimEnd('.').ToLowerInvariant()
                         $vmKey = "$vcenterKey|$($vmName.ToLowerInvariant())"
                         if ($Context.AriaVmRootCredentials.ContainsKey($vmKey)) {
                             $credential = $Context.AriaVmRootCredentials[$vmKey]
-                        } elseif ($Context.AriaVCenterRootCredentials.ContainsKey($vcenterKey)) {
-                            $credential = $Context.AriaVCenterRootCredentials[$vcenterKey]
+                            if ($credential.UserName -ne $specification.Account) { $source = 'Appliance shell credential for a different account' }
+                        } elseif ($Context.AriaRequiredVmRootCredentials.ContainsKey($vmKey)) {
+                            $source = 'Required appliance shell credential'
+                        } else {
+                            $credential = Get-VcfUpgradePrecheckAriaSharedGuestCredential -Context $Context -Fqdn $vcenterKey -Username $specification.Account
                         }
                     }
                     if ($credential -and $credential.UserName -eq $specification.Account) { $password = $credential.GetNetworkCredential().Password }
@@ -531,7 +535,7 @@ function Get-VcfUpgradePrecheckPasswordComplexityGuestRow {
                     }
                     $target = $vmName
                     if ($endpoint.ProxyVCenterGroups) { $target = "$vmName ($($group.VCenterFqdn))" }
-                    $rows.Add((New-VcfUpgradePrecheckPasswordComplexityRow -Account $specification.Account -Component $component -Password $password -PolicyKey $policyKey -Source 'Entered appliance guest credential' -Target $target))
+                    $rows.Add((New-VcfUpgradePrecheckPasswordComplexityRow -Account $specification.Account -Component $component -Password $password -PolicyKey $policyKey -Source $source -Target $target))
                     Remove-Variable -Name password, credential -ErrorAction SilentlyContinue
                 }
             }

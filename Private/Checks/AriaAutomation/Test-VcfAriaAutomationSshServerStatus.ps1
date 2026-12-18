@@ -84,7 +84,7 @@ function Test-VcfAriaAutomationSshServerStatus {
     }
     $destination = Resolve-VcfUpgradePrecheckAutomationDestination -Destination $VcfDestinationRelease
     if ([String]::IsNullOrWhiteSpace($destination)) {
-        return New-VcfUpgradePrecheckResult -CheckId 'aria_automation_ssh_server_status' -Status Error -Component 'Aria Automation' -DisplayName $DisplayName `
+        return New-VcfUpgradePrecheckResult -CheckId 'aria_automation_ssh_server_status' -Status Warning -Component 'Aria Automation' -DisplayName $DisplayName `
             -Detail 'Could not identify the Automation target release. Select the target release and rerun the check.' -StartedAt $startedAt -CompletedAt (Get-Date)
     }
     if ($destination -notmatch '^9\.1\.\d+(?:\.\d+)?$') {
@@ -130,7 +130,7 @@ function Test-VcfAriaAutomationSshHardening {
             -Detail 'Follow the SSH policy for the selected upgrade workflow.' -SkipReasonTag 'SSH policy differs by workflow'
     }
     if ([String]::IsNullOrWhiteSpace($destination)) {
-        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Error -Component 'Aria Automation' -DisplayName $DisplayName `
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Warning -Component 'Aria Automation' -DisplayName $DisplayName `
             -Detail 'Select the Automation target release before applying the SSH hardening policy.'
     }
 

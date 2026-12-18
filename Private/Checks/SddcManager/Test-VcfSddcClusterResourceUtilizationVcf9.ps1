@@ -204,25 +204,27 @@ function Test-VcfSddcClusterResourceUtilizationVcf9 {
         return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
             -Exception 'SDDC Manager returned no clusters to evaluate.'
     }
-    $domainNames = @{}
-    $domainVCenters = @{}
+    $domainById = @{}
     foreach ($domain in $domains) {
-        if ($null -eq $domain.Id) { continue }
-        $domainNames[[String]$domain.Id] = [String]$domain.Name
-        $domainVCenters[[String]$domain.Id] = [String]@($domain.VCenters.Fqdn)[0]
+        $domainId = [String]$domain.Id
+        if ([String]::IsNullOrWhiteSpace($domainId)) { continue }
+        if ($domainById.ContainsKey($domainId)) { $domainById[$domainId] = $null }
+        else { $domainById[$domainId] = $domain }
     }
     $rows = [System.Collections.Generic.List[Object]]::new()
     $warningCount = 0
     $missingCount = 0
     foreach ($cluster in $clusters) {
         $domainId = [String]$cluster.Domain.Id
-        $domainName = if ($domainNames.ContainsKey($domainId)) { $domainNames[$domainId] } else { $domainId }
+        $domain = $domainById[$domainId]
+        $domainName = if ($domain.Name) { [String]$domain.Name } else { $domainId }
         $clusterCapacity = $null
         try {
-            if ([String]::IsNullOrWhiteSpace($domainVCenters[$domainId])) {
-                throw [System.InvalidOperationException]::new("Domain '$domainName' has no vCenter FQDN.")
+            $vcenters = @($domain.VCenters | Where-Object { $null -ne $_ })
+            if ($vcenters.Count -ne 1 -or [String]::IsNullOrWhiteSpace([String]$vcenters[0].Fqdn)) {
+                throw [System.InvalidOperationException]::new("Could not verify a unique vCenter FQDN for domain '$domainName'.")
             }
-            $clusterCapacity = Get-VcfUpgradePrecheckVcf9VCenterClusterCapacity -Context $Context -Server $domainVCenters[$domainId] -ClusterName ([String]$cluster.Name)
+            $clusterCapacity = Get-VcfUpgradePrecheckVcf9VCenterClusterCapacity -Context $Context -Server $vcenters[0].Fqdn -ClusterName ([String]$cluster.Name)
         } catch {
             Write-LogMessage -Type DEBUG -Message "Could not read vCenter capacity for cluster '$($cluster.Name)': $($_.Exception.Message)"
         }

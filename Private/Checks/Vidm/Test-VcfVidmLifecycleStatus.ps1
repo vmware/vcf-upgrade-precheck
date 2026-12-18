@@ -29,11 +29,11 @@
 function Test-VcfVidmLifecycleStatus {
     <#
         .SYNOPSIS
-        Reports the required data migration from vIDM to VCF Identity Broker (VIDB).
+        Reports the installed vIDM version and the release-aligned VCF Identity Broker (VIDB) version.
         .DESCRIPTION
-        Reads each configured vIDM instance's installed version and reports the migration action.
+        Reads each configured vIDM instance's installed version for identity transition planning.
         Resolves the release-aligned VIDB destination from its shipped JSON snapshot.
-        Unavailable source or target evidence leaves migration readiness unverified.
+        Warns when the installed version or migration target cannot be verified.
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object.
         .PARAMETER DisplayName
@@ -74,17 +74,12 @@ function Test-VcfVidmLifecycleStatus {
     } catch {
         Write-LogMessage -Type WARNING -Message "Could not resolve the VIDB migration target for ${VcfDestinationRelease}: $($_.Exception.Message)"
     }
-    $detail = 'There is no direct data upgrade path from VMware Identity Manager (vIDM) to VCF Identity Broker (VIDB).'
-    $status = 'Error'
-    $phase = 'Identity migration'
-    if ($destinationVersion -match '^9\.1\.' -and $Context.Mode -eq 'VCF5') {
-        $phase = 'Day 2 for the supported Aria Automation in-place upgrade route'
-    }
+    $status = 'Warning'
     if ($destinationVersion) {
-        $detail = "$detail Plan the data migration to release-aligned VIDB $destinationVersion for destination $VcfDestinationRelease. Phase: $phase. Verify source eligibility against the native migration requirements."
-        $status = 'Warning'
+        $detail = "VCF Identity Broker $destinationVersion is the release-aligned target for VCF destination $VcfDestinationRelease."
+        $status = 'Pass'
     } else {
-        $detail = "$detail Perform a data migration to the release-aligned VIDB version. Could not resolve the VIDB target for destination $VcfDestinationRelease from the shipped JSON; refresh interoperability data and confirm the target before migration."
+        $detail = "Could not resolve the VCF Identity Broker target for VCF destination $VcfDestinationRelease. Refresh interoperability data and confirm the version."
     }
 
     $results = foreach ($target in $targets) {
@@ -92,8 +87,8 @@ function Test-VcfVidmLifecycleStatus {
         if ($targets.Count -gt 1) { $resultDisplayName = "$DisplayName ($($target.Name))" }
         $targetArgs = @{ TargetComponent = $target.Fqdn; DisplayName = $resultDisplayName }
         if ($target.ConnectError) {
-            New-VcfUpgradePrecheckResult @resultArgs @targetArgs -Status Error -Detail $detail -Remediation "Verify network access and the configured VMware Identity Manager credentials for $($target.Fqdn), then rerun the check." `
-                -Exception $target.ConnectError -CompletedAt (Get-Date)
+            New-VcfUpgradePrecheckResult @resultArgs @targetArgs -Status Warning -Detail "$detail The source version could not be verified." `
+                -Remediation "Verify network access and the configured VMware Identity Manager credentials for $($target.Fqdn), then rerun the check." -CompletedAt (Get-Date)
             continue
         }
         try {
@@ -102,15 +97,14 @@ function Test-VcfVidmLifecycleStatus {
                 throw [System.InvalidOperationException]::new('VMware Identity Manager did not report its installed release.')
             }
         } catch {
-            New-VcfUpgradePrecheckResult @resultArgs @targetArgs -Status Error -Detail $detail `
-                -Remediation "Verify that the scan account can read the installed VMware Identity Manager version on $($target.Fqdn), then rerun the check." `
-                -Exception "Failed to query $component for its version: $($_.Exception.Message)" -CompletedAt (Get-Date)
+            Write-LogMessage -Type WARNING -Message "Could not read the installed $component version on $($target.Fqdn): $($_.Exception.Message)"
+            New-VcfUpgradePrecheckResult @resultArgs @targetArgs -Status Warning -Detail "$detail The installed source version could not be verified." `
+                -Remediation "Verify that the scan account can read the installed VMware Identity Manager version on $($target.Fqdn), then rerun the check." -CompletedAt (Get-Date)
             continue
         }
         $row = [PSCustomObject]@{
             Component = $component; Target = $target.Fqdn; InstalledVersion = $installedVersion
             MigrationTargetComponent = 'VCF Identity Broker (VIDB)'; MigrationTargetVersion = $destinationVersion
-            MigrationPhase = $phase; ReadyforUpgrade = $false; FailureReason = $detail
         }
         New-VcfUpgradePrecheckResult @resultArgs @targetArgs -Status $status -Detail $detail -Rows @($row) -CompletedAt (Get-Date)
     }

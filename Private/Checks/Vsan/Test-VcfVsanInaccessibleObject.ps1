@@ -71,6 +71,7 @@ function ConvertTo-VcfUpgradePrecheckVsanResyncIndex {
         Sums component bytes to sync per object and keeps the longest component recovery ETA.
         A missing summary returns $null so callers treat the backlog as unknown; a summary with
         no syncing objects returns an empty index, which is a measured empty backlog.
+        A repeated object UUID leaves that object's backlog unverified.
         .PARAMETER Summary
         Native QuerySyncingVsanObjectsSummary result, or $null when unavailable.
         .OUTPUTS
@@ -88,14 +89,19 @@ function ConvertTo-VcfUpgradePrecheckVsanResyncIndex {
     if ($null -eq $Summary) { return $null }
     $index = @{}
     foreach ($syncObject in @($Summary.Objects)) {
-        if ($null -eq $syncObject -or [String]::IsNullOrWhiteSpace([String]$syncObject.Uuid)) { continue }
+        $uuid = [String]$syncObject.Uuid
+        if ([String]::IsNullOrWhiteSpace($uuid)) { continue }
+        if ($index.ContainsKey($uuid)) {
+            $index[$uuid] = $null
+            continue
+        }
         $bytes = [Int64]0
         $eta = $null
         foreach ($component in @($syncObject.Components)) {
             $bytes += [Int64]$component.BytesToSync
             if ($null -ne $component.RecoveryETA -and ($null -eq $eta -or [Int64]$component.RecoveryETA -gt $eta)) { $eta = [Int64]$component.RecoveryETA }
         }
-        $index[[String]$syncObject.Uuid] = [PSCustomObject]@{ BytesToSync = $bytes; EtaSeconds = $eta }
+        $index[$uuid] = [PSCustomObject]@{ BytesToSync = $bytes; EtaSeconds = $eta }
     }
     return $index
 }
@@ -136,12 +142,14 @@ function Get-VcfUpgradePrecheckVsanObjectCorrelation {
         'nonavailabilityrelatedincompliancewithpausedrebuild')
     $nonCompliant = [String]$VsanObject.ComplianceStatus -in @('nonCompliant', 'non-compliant')
     $entry = $null
-    if ($null -ne $ResyncIndex) { $entry = $ResyncIndex[[String]$VsanObject.Id] }
+    $id = [String]$VsanObject.Id
+    if ($null -ne $ResyncIndex) { $entry = $ResyncIndex[$id] }
+    $unverified = $null -eq $ResyncIndex -or ($null -eq $entry -and $ResyncIndex.ContainsKey($id))
     $syncing = $null -ne $entry -and $entry.BytesToSync -gt 0
     $result.Status = 'Fail'
     if ($health -eq 'inaccessible') { $result.Cause = 'Inaccessible' }
     elseif ($health -in $notRunning) { $result.Cause = 'RebuildNotRunning' }
-    elseif ($null -eq $ResyncIndex -and ($health -in $progressing -or $nonCompliant)) { $result.Cause = 'Unverified' }
+    elseif ($unverified -and ($health -in $progressing -or $nonCompliant)) { $result.Cause = 'Unverified' }
     elseif ($syncing -and ($health -in $progressing -or ($health -in @('healthy', 'remoteaccessible') -and $nonCompliant))) { $result.Status = 'Warning'; $result.Cause = 'Resyncing' }
     elseif ($health -in $progressing) { $result.Cause = 'RebuildNotRunning' }
     elseif ($nonCompliant -and $health -in @('healthy', 'remoteaccessible')) { $result.Cause = 'PolicyNoncompliant' }
@@ -160,15 +168,15 @@ function Get-VcfUpgradePrecheckVsanObjectCorrelationRow {
         .PARAMETER Server
         Owning vCenter endpoint.
         .PARAMETER VsanObject
-        Object inventory records tagged with ClusterName.
+        Object inventory records tagged with ClusterId and ClusterName.
         .OUTPUTS
-        [PSCustomObject[]] Rows for objects that are not Pass.
+        [Object[]] Rows for objects that are not Pass.
         .EXAMPLE
         Get-VcfUpgradePrecheckVsanObjectCorrelationRow -VsanObject $objects -Server 'vc.example.com'
     #>
 
     [CmdletBinding()]
-    [OutputType([PSCustomObject[]])]
+    [OutputType([Object[]])]
     Param (
         [Parameter(Mandatory = $true)] [String]$Server,
         [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [PSObject[]]$VsanObject
@@ -177,13 +185,25 @@ function Get-VcfUpgradePrecheckVsanObjectCorrelationRow {
     $unhealthy = @($VsanObject | Where-Object { (ConvertTo-VcfUpgradePrecheckVsanObjectStatus -VsanObject $_) -ne 'Pass' })
     if ($unhealthy.Count -eq 0) { return @() }
     $indexes = @{}
+    $legacyIndexes = @{}
     try {
         foreach ($entry in @(Get-VcfUpgradePrecheckVsanResyncInventory -Server $Server)) {
-            $indexes[[String]$entry.ClusterName] = ConvertTo-VcfUpgradePrecheckVsanResyncIndex -Summary $entry.Summary
+            $index = ConvertTo-VcfUpgradePrecheckVsanResyncIndex -Summary $entry.Summary
+            $clusterId = [String]$entry.ClusterId
+            $name = [String]$entry.ClusterName
+            if ($clusterId) {
+                if ($indexes.ContainsKey($clusterId)) { $indexes[$clusterId] = $null }
+                else { $indexes[$clusterId] = $index }
+            }
+            if ($name) {
+                if ($legacyIndexes.ContainsKey($name)) { $legacyIndexes[$name] = $null }
+                else { $legacyIndexes[$name] = $index }
+            }
         }
     } catch { Write-LogMessage -Type DEBUG -Message "[$Server] vSAN resync backlog could not be correlated: $($_.Exception.Message)" }
     return @($unhealthy | ForEach-Object {
-        $correlation = Get-VcfUpgradePrecheckVsanObjectCorrelation -VsanObject $_ -ResyncIndex $indexes[[String]$_.ClusterName]
+        $index = if ($_.ClusterId) { $indexes[[String]$_.ClusterId] } else { $legacyIndexes[[String]$_.ClusterName] }
+        $correlation = Get-VcfUpgradePrecheckVsanObjectCorrelation -VsanObject $_ -ResyncIndex $index
         [PSCustomObject]@{
             Cluster = if ($_.ClusterName) { $_.ClusterName } else { 'N/A' }
             VM = if ($_.VM) { $_.VM.Name } else { 'N/A' }
@@ -245,7 +265,7 @@ function Test-VcfVsanInaccessibleObject {
         $vsanObjects = @(Get-VcfUpgradePrecheckVsanObjectInventory -Server $VCenterFqdn)
 
         if ($vsanObjects.Count -eq 0) {
-            return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'No vSAN objects found.'; SkipReasonTag = 'no vSAN objects'; Rows = @() }
+            return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'vCenter returned no vSAN objects to assess.'; SkipReasonTag = 'no vSAN objects'; Rows = @() }
         }
 
         $rows = @(Get-VcfUpgradePrecheckVsanObjectCorrelationRow -VsanObject $vsanObjects -Server $VCenterFqdn)
@@ -260,6 +280,7 @@ function Test-VcfVsanInaccessibleObject {
             $backlogGB = [Math]::Round((@($resyncingRows | Where-Object { $_.ResyncGB -is [Double] } | Measure-Object -Property ResyncGB -Sum).Sum), 2)
             return [PSCustomObject]@{ Status = 'Warning'; Detail = "$($resyncingRows.Count) object(s) are resyncing toward health or policy compliance ($backlogGB GB remaining). Wait for resync to finish before maintenance or upgrade. See results table below."; Rows = $rows }
         }
-        return [PSCustomObject]@{ Status = 'Pass'; Detail = "Checked $($vsanObjects.Count) vSAN object(s); all are healthy."; Rows = @() }
+        $objectCount = if ($vsanObjects.Count -eq 1) { '1 vSAN object' } else { "$($vsanObjects.Count) vSAN objects" }
+        return [PSCustomObject]@{ Status = 'Pass'; Detail = "The check assessed $objectCount and found no issues."; Rows = @() }
     }
 }

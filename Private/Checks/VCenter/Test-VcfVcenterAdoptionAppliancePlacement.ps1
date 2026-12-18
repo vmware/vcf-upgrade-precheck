@@ -46,7 +46,7 @@ function Get-VcfUpgradePrecheckAdoptionVmMatch {
     Param (
         [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$Inventory,
         [Parameter(Mandatory = $true)] [String]$Fqdn,
-        [Parameter(Mandatory = $false)] [String]$IpAddress = ''
+        [Parameter(Mandatory = $false)] [String[]]$IpAddress = @()
     )
 
     $shortName = ($Fqdn -split '\.')[0]
@@ -55,21 +55,27 @@ function Get-VcfUpgradePrecheckAdoptionVmMatch {
         ($_.Name -ieq $shortName -and
             ([String]::IsNullOrWhiteSpace([String]$_.ExtensionData.Guest.HostName) -or $_.ExtensionData.Guest.HostName -ieq $shortName))
     })
-    if ($matchedItem.Count -ne 0 -or [String]::IsNullOrWhiteSpace($IpAddress)) {
+    if ($matchedItem.Count -ne 0) {
         return $matchedItem
     }
-    $managementAddress = $IpAddress.Trim()
-    $parsedAddress = $null
-    if (-not [System.Net.IPAddress]::TryParse($managementAddress, [Ref]$parsedAddress)) {
-        $parsedUri = $null
-        if ([Uri]::TryCreate("https://$managementAddress", [UriKind]::Absolute, [Ref]$parsedUri)) {
-            $managementAddress = $parsedUri.Host
+    $managementAddresses = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($address in $IpAddress) {
+        if ([String]::IsNullOrWhiteSpace($address)) { continue }
+        $managementAddress = $address.Trim()
+        $parsedAddress = $null
+        if (-not [System.Net.IPAddress]::TryParse($managementAddress, [Ref]$parsedAddress)) {
+            $parsedUri = $null
+            if ([Uri]::TryCreate("https://$managementAddress", [UriKind]::Absolute, [Ref]$parsedUri)) {
+                $managementAddress = $parsedUri.Host
+            }
         }
+        $null = $managementAddresses.Add($managementAddress)
     }
+    if ($managementAddresses.Count -eq 0) { return @() }
     return @($Inventory | Where-Object {
-        $_.ExtensionData.Guest.IpAddress -eq $managementAddress -or
-        $_.ExtensionData.Summary.Guest.IpAddress -eq $managementAddress -or
-        @($_.ExtensionData.Guest.Net | ForEach-Object { $_.IpAddress }) -contains $managementAddress
+        $managementAddresses.Contains([String]$_.ExtensionData.Guest.IpAddress) -or
+        $managementAddresses.Contains([String]$_.ExtensionData.Summary.Guest.IpAddress) -or
+        $managementAddresses.Overlaps([String[]]@($_.ExtensionData.Guest.Net | ForEach-Object { $_.IpAddress }))
     })
 }
 function Get-VcfUpgradePrecheckAdoptionNodeVmMatch {
@@ -99,14 +105,8 @@ function Get-VcfUpgradePrecheckAdoptionNodeVmMatch {
     )
 
     $nodeFqdn = if ($Node.Fqdn) { [String]$Node.Fqdn } else { [String]$Node.Name }
-    $matchedItem = @(Get-VcfUpgradePrecheckAdoptionVmMatch -Inventory $Inventory -Fqdn $nodeFqdn -IpAddress ([String]$Node.IpAddress))
-    if ($matchedItem.Count -eq 0) {
-        foreach ($address in @($Node.ApiListenIpAddress, $Node.ApplianceConnectionIpAddress)) {
-            if (-not $address) { continue }
-            $matchedItem = @(Get-VcfUpgradePrecheckAdoptionVmMatch -Inventory $Inventory -Fqdn $nodeFqdn -IpAddress ([String]$address))
-            if ($matchedItem.Count -ne 0) { break }
-        }
-    }
+    $nodeAddresses = @($Node.IpAddress, $Node.ApiListenIpAddress, $Node.ApplianceConnectionIpAddress)
+    $matchedItem = @(Get-VcfUpgradePrecheckAdoptionVmMatch -Inventory $Inventory -Fqdn $nodeFqdn -IpAddress $nodeAddresses)
     if ($matchedItem.Count -ne 0) {
         return $matchedItem
     }
@@ -123,11 +123,8 @@ function Get-VcfUpgradePrecheckAdoptionNodeVmMatch {
                 $matchedItem = @(Get-VcfUpgradePrecheckAdoptionVmMatch -Inventory $Inventory -Fqdn ([String]$details.fqdn))
             }
             if ($matchedItem.Count -eq 0) {
-                foreach ($address in @($details.api_listen_addr.ip_address, $details.appliance_connection_info.ip_address)) {
-                    if (-not $address) { continue }
-                    $matchedItem = @(Get-VcfUpgradePrecheckAdoptionVmMatch -Inventory $Inventory -Fqdn $nodeFqdn -IpAddress ([String]$address))
-                    if ($matchedItem.Count -ne 0) { break }
-                }
+                $detailAddresses = @($details.api_listen_addr.ip_address, $details.appliance_connection_info.ip_address)
+                $matchedItem = @(Get-VcfUpgradePrecheckAdoptionVmMatch -Inventory $Inventory -Fqdn $nodeFqdn -IpAddress $detailAddresses)
             }
         }
     } catch {
@@ -196,11 +193,14 @@ function Get-VcfUpgradePrecheckAdoptionStatusVmMatch {
         $status = Invoke-VcfUpgradePrecheckNsxManagerApi -Context $Context -Fqdn $Server -Path '/api/v1/cluster/status' -ErrorAction Stop
         $members = @($status.detailed_cluster_status.groups | ForEach-Object { $_.members } |
             Where-Object { $_.member_uuid -and $_.member_uuid -in $nodeIds })
+        $matchesByReference = [Collections.Generic.HashSet[Object]]::new([Collections.Generic.ReferenceEqualityComparer]::Instance)
         foreach ($member in $members) {
             $fqdn = if ($member.member_fqdn) { [String]$member.member_fqdn } else { [String]$Node.Name }
-            $matchedItem = @(Get-VcfUpgradePrecheckAdoptionVmMatch -Inventory $Inventory -Fqdn $fqdn -IpAddress ([String]$member.member_ip))
-            if ($matchedItem.Count -ne 0) { break }
+            foreach ($vm in @(Get-VcfUpgradePrecheckAdoptionVmMatch -Inventory $Inventory -Fqdn $fqdn -IpAddress ([String]$member.member_ip))) {
+                $null = $matchesByReference.Add($vm)
+            }
         }
+        $matchedItem = @($matchesByReference)
     } catch {
         Write-LogMessage -Type DEBUG -Message "Could not read NSX Manager cluster status for $($Node.Name)`: $($_.Exception.Message)"
     }
@@ -214,7 +214,7 @@ function Get-VcfUpgradePrecheckAdoptionNetworkLookup {
         .PARAMETER Server
         The candidate vCenter.
         .OUTPUTS
-        [Hashtable] keyed by distributed port group key.
+        [Hashtable] of switch and port group candidates by distributed port group key.
     #>
 
     [CmdletBinding()]
@@ -226,10 +226,14 @@ function Get-VcfUpgradePrecheckAdoptionNetworkLookup {
     $lookup = @{}
     $switches = @(Get-VcfUpgradePrecheckVDSwitchInventory -Server $Server)
     foreach ($entry in @(Get-VcfUpgradePrecheckVDSwitchPortGroupInventory -Server $Server -VDSwitch $switches)) {
-        $lookup[[String]$entry.PortGroup.ExtensionData.Key] = [PSCustomObject]@{
+        $key = [String]$entry.PortGroup.ExtensionData.Key
+        if ([String]::IsNullOrWhiteSpace($key)) { continue }
+        if (-not $lookup.ContainsKey($key)) { $lookup[$key] = [Collections.Generic.List[Object]]::new() }
+        $lookup[$key].Add([PSCustomObject]@{
             Switch = [String]$entry.Switch.Name
+            SwitchUuid = [String]$entry.Switch.ExtensionData.Uuid
             PortGroup = [String]$entry.PortGroup.Name
-        }
+        })
     }
     return $lookup
 }
@@ -261,12 +265,12 @@ function Get-VcfUpgradePrecheckAdoptionVmNetwork {
         return [PSCustomObject]@{ Status = 'Fail'; Network = 'Unknown'; Detail = 'No VM network adapters were available.' }
     }
     $networks = @($adapters | ForEach-Object {
-        if ($_.Backing.Port.PortgroupKey) {
-            $portGroup = $NetworkLookup[[String]$_.Backing.Port.PortgroupKey]
-            if ($portGroup) { "dvSwitch: $($portGroup.Switch) / dvPortGroup: $($portGroup.PortGroup)" }
-            else { 'dvSwitch: port group name unavailable' }
-        }
-        else { "Standard or unknown: $($_.DeviceInfo.Summary)" }
+        $port = $_.Backing.Port
+        if (-not $port.PortgroupKey) { return "Standard or unknown: $($_.DeviceInfo.Summary)" }
+        $candidates = $NetworkLookup[[String]$port.PortgroupKey]
+        $portGroups = @($candidates | Where-Object { $_ -and (-not $port.SwitchUuid -or $_.SwitchUuid -eq $port.SwitchUuid) })
+        if ($portGroups.Count -eq 1) { return "dvSwitch: $($portGroups[0].Switch) / dvPortGroup: $($portGroups[0].PortGroup)" }
+        return 'dvSwitch: port group name unavailable'
     })
     $distributed = @($adapters | Where-Object { $_.Backing.Port.PortgroupKey })
     if ($distributed.Count -eq 0) {

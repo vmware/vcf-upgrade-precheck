@@ -181,8 +181,8 @@ function Get-VcfUpgradePrecheckVcenterMemoryExhaustionRow {
         .SYNOPSIS
         Evaluates memory alarm enablement and retained states independently.
         .DESCRIPTION
-        Matches the native case-sensitive SystemName marker. Every matched definition is
-        evaluated; missing definitions warn and incomplete collection reports Fail.
+        Matches the native case-sensitive SystemName marker. Repeated definition IDs leave
+        retained states unverified. Missing definitions warn and incomplete collection reports Fail.
         .PARAMETER Now
         Optional fixed UTC observation time for deterministic evaluation.
         .PARAMETER Server
@@ -214,22 +214,41 @@ function Get-VcfUpgradePrecheckVcenterMemoryExhaustionRow {
     } elseif ($alarms.Count -eq 0) {
         $rows.Add([PSCustomObject]@{ Endpoint = 'memory-exhaustion/alarm-enabled'; Status = 'Warning'; Message = 'No native memory-exhaustion alarm definition was found.' })
     }
+    $alarmIds = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+    $duplicateIds = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+    foreach ($definition in $evidence.Alarms) {
+        $id = [String]$definition.Key
+        if ($id -and -not $alarmIds.Add($id)) { $null = $duplicateIds.Add($id) }
+    }
     $byId = [System.Collections.Generic.Dictionary[String, Object]]::new([StringComparer]::Ordinal)
     foreach ($alarm in $alarms) {
+        $id = [String]$alarm.Key
+        if ([String]::IsNullOrWhiteSpace($id)) {
+            $rows.Add([PSCustomObject]@{ Endpoint = 'memory-exhaustion/alarm-enabled'; Status = 'Fail'; Message = 'Alarm identity or enabled state is unavailable.' })
+            continue
+        }
+        if ($duplicateIds.Contains($id)) { $byId[$id] = $null }
+        else { $byId[$id] = $alarm }
+    }
+    $unknownState = $false
+    foreach ($alarm in $byId.Values) {
+        if ($null -eq $alarm) {
+            $unknownState = $true
+            $rows.Add([PSCustomObject]@{ Endpoint = 'memory-exhaustion/alarm-enabled'; Status = 'Fail'; Message = 'Multiple definitions share a memory-exhaustion alarm identity. The definition and its retained states could not be verified.' })
+            continue
+        }
         $status = 'Fail'; $message = 'Alarm identity or enabled state is unavailable.'
-        if (-not [String]::IsNullOrWhiteSpace([String]$alarm.Key) -and $alarm.Enabled -is [Bool]) {
+        if ($alarm.Enabled -is [Bool]) {
             $status = 'Pass'; $message = 'Memory-exhaustion alarm is enabled.'
             if (-not $alarm.Enabled) { $status = 'Warning'; $message = 'Memory-exhaustion alarm is disabled.' }
         }
         $rows.Add([PSCustomObject]@{ Endpoint = 'memory-exhaustion/alarm-enabled'; Status = $status; Message = $message })
-        if (-not [String]::IsNullOrWhiteSpace([String]$alarm.Key)) { $byId[[String]$alarm.Key] = $alarm }
     }
     $stateRows = @()
-    $unknownState = $false
     foreach ($state in $evidence.States) {
         $id = [String]$state.Alarm.Value
         if ([String]::IsNullOrWhiteSpace($id)) { $unknownState = $true; continue }
-        if ($byId.ContainsKey($id)) { $stateRows += Get-VcfUpgradePrecheckVcenterMemoryStateRow -Alarm $byId[$id] -State $state -Now $Now }
+        if ($byId.ContainsKey($id) -and $null -ne $byId[$id]) { $stateRows += Get-VcfUpgradePrecheckVcenterMemoryStateRow -Alarm $byId[$id] -State $state -Now $Now }
     }
     foreach ($row in $stateRows) { $rows.Add($row) }
     if ($evidence.StateError -or $evidence.AlarmError -or $unknownState) {

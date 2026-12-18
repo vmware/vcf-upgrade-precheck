@@ -247,6 +247,10 @@ function Test-VcfAriaAutomationCertificateExpiration {
             [PSCustomObject]@{ NodeName = $certificateRow.Endpoint; ExpiryDate = $certificateRow.ExpiryDate; DaysRemaining = $certificateRow.DaysRemaining; IssuedTo = $certificateRow.Subject; ExpiryStatus = $expiryStatus }
         })
         $reportRows = @(ConvertTo-VcfUpgradePrecheckAriaNodeCertificateReportRow -ExpiryRow $expiryRows -NameRow @($outcome.Rows) -VipHost $endpoint.Fqdn)
+        if ('Unverified' -in $reportRows.ContainsNamesStatus) {
+            if ($outcome.Status -eq 'Pass') { $outcome.Status = 'Warning' }
+            $outcome.Detail += ' Expiry and name evidence could not be paired for one or more nodes with ambiguous names.'
+        }
         New-VcfUpgradePrecheckResult -CheckId $checkId -Status $outcome.Status -TargetComponent $endpoint.Fqdn `
             -Detail $outcome.Detail -Rows $reportRows -StartedAt $startedAt -CompletedAt (Get-Date) `
             -DisplayName $resultDisplayName -Component $component @remediationParams

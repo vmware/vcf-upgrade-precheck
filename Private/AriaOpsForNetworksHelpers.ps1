@@ -411,23 +411,7 @@ function Resolve-VcfUpgradePrecheckAriaOpsForNetworksEndpointCredential {
         [Parameter(Mandatory = $false)] [Object[]]$PreSuppliedCredentials = @()
     )
 
-    foreach ($endpoint in @($Endpoints)) {
-        if (-not $endpoint -or $Context.AriaOpsForNetworksEndpointCredentials.ContainsKey($endpoint.Fqdn)) {
-            continue
-        }
-
-        $preSupplied = @($PreSuppliedCredentials) | Where-Object { $_ -and $_.Fqdn -eq $endpoint.Fqdn } | Select-Object -First 1
-        if ($preSupplied) {
-            $Context.AriaOpsForNetworksEndpointCredentials[$endpoint.Fqdn] = [PSCredential]::new($endpoint.Username, $preSupplied.Password)
-            continue
-        }
-
-        $securePassword = Read-Host -Prompt "Enter the password for $($endpoint.Username)@$($endpoint.Fqdn) (Aria Operations for Networks - $($endpoint.Name))" -AsSecureString
-        if ($securePassword.Length -eq 0) {
-            throw [System.InvalidOperationException]::new("Password for Aria Operations for Networks endpoint `"$($endpoint.Fqdn)`" must not be empty.")
-        }
-        $Context.AriaOpsForNetworksEndpointCredentials[$endpoint.Fqdn] = [PSCredential]::new($endpoint.Username, $securePassword)
-    }
+    Resolve-VcfUpgradePrecheckEndpointApiCredential -Component 'Aria Operations for Networks' -CredentialCache $Context.AriaOpsForNetworksEndpointCredentials -Endpoints $Endpoints -PreSuppliedCredentials $PreSuppliedCredentials
 }
 function Get-VcfUpgradePrecheckAriaOpsForNetworksTarget {
     <#

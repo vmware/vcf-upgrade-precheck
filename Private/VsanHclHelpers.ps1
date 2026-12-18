@@ -775,9 +775,8 @@ function Select-VcfUpgradePrecheckVsanHclRecommendedPair {
         .DESCRIPTION
         Prefers pairs whose firmware is certified on both the installed and target release (when
         CommonFirmware is supplied), then the highest driver version compared numerically on its
-        dotted prefix, then HCL order. Firmware strings use vendor-specific schemes, so they are
-        never ordered against each other. Pairs with no firmware are only recommended when no pair
-        lists one.
+        dotted prefix. If distinct pairs tie, the report retains the supported combinations
+        without selecting one. Pairs with no firmware are only recommended when no pair lists one.
 
         .PARAMETER Pair
         Pair objects from Get-VcfUpgradePrecheckVsanHclCombinationPair.
@@ -787,7 +786,7 @@ function Select-VcfUpgradePrecheckVsanHclRecommendedPair {
 
         .OUTPUTS
         [PSObject] the chosen pair with an added CertifiedOnBoth ([Bool]) property, or $null when
-        there are no pairs.
+        there is no unique best pair.
     #>
 
     [CmdletBinding()]
@@ -798,22 +797,24 @@ function Select-VcfUpgradePrecheckVsanHclRecommendedPair {
     )
 
     $withFirmware = @($Pair | Where-Object { -not [String]::IsNullOrWhiteSpace($_.Firmware) })
-    $candidates = if ($withFirmware.Count -gt 0) { $withFirmware } else { @($Pair) }
+    $candidates = $Pair
+    if ($withFirmware.Count -gt 0) { $candidates = $withFirmware }
     if ($candidates.Count -eq 0) { return $null }
 
     $common = @($CommonFirmware | Where-Object { $_ })
-    $ranked = @(for ($index = 0; $index -lt $candidates.Count; $index++) {
-            $candidate = $candidates[$index]
+    $ranked = @(foreach ($candidate in $candidates) {
             $numericParts = @(($candidate.DriverVersion -split '-')[0] -split '\.' | ForEach-Object { $number = 0L; if ([Int64]::TryParse($_, [Ref]$number)) { $number } else { 0L } })
             [PSCustomObject]@{
                 Pair     = $candidate
                 OnBoth   = ($common -contains $candidate.Firmware)
                 SortKey  = (($numericParts | ForEach-Object { $_.ToString('D12') }) -join '.')
-                Position = $index
             }
         })
 
-    $best = $ranked | Sort-Object -Property @{ Expression = 'OnBoth'; Descending = $true }, @{ Expression = 'SortKey'; Descending = $true }, @{ Expression = 'Position'; Descending = $false } | Select-Object -First 1
+    $best = ($ranked | Sort-Object -Property OnBoth, SortKey -Descending)[0]
+    $tied = @($ranked | Where-Object { $_.OnBoth -eq $best.OnBoth -and $_.SortKey -ceq $best.SortKey } |
+        ForEach-Object Pair | Group-Object -Property Driver, DriverVersion, Firmware)
+    if ($tied.Count -ne 1) { return $null }
     return [PSCustomObject]@{
         Driver          = $best.Pair.Driver
         DriverVersion   = $best.Pair.DriverVersion
@@ -1079,6 +1080,7 @@ function Resolve-VcfUpgradePrecheckVsanHclEntryVerdict {
         .DESCRIPTION
         Applies the release, driver version and firmware rules to a single HCL entry. Used by
         Resolve-VcfUpgradePrecheckVsanHclCompatibility once per candidate entry sharing a PCI identity.
+        An exact driver package wins over a normalized match. Multiple normalized matches leave the firmware verdict unknown.
 
         .PARAMETER Entry
         The matched HCL entry (.id, .rel).
@@ -1146,12 +1148,19 @@ function Resolve-VcfUpgradePrecheckVsanHclEntryVerdict {
     $supportedDrivers = @()
     if ($driverVersions) { $supportedDrivers = @($driverVersions.PSObject.Properties.Name) }
 
-    $matchedVersion = $supportedDrivers | Where-Object { Test-VcfUpgradePrecheckVsanHclDriverVersionMatch -HostVersion $DriverVersion -HclVersion $_ -DeviceKind $DeviceKind } | Select-Object -First 1
-    if ($null -eq $matchedVersion) {
+    $matchingVersions = @($supportedDrivers | Where-Object { $_ -ceq ([String]$DriverVersion).Trim() })
+    if ($matchingVersions.Count -eq 0) {
+        $matchingVersions = @($supportedDrivers | Where-Object { Test-VcfUpgradePrecheckVsanHclDriverVersionMatch -HostVersion $DriverVersion -HclVersion $_ -DeviceKind $DeviceKind })
+    }
+    if ($matchingVersions.Count -gt 1) {
+        $verdict = New-VcfUpgradePrecheckVsanHclVerdict -Status 'Unknown' -MatchedId $Entry.id -Release $EsxFamily -SupportedDriverVersions @($matchingVersions | Sort-Object) -SupportedCombinations $combinations
+        return Add-Member -InputObject $verdict -NotePropertyName DriverPackageAmbiguous -NotePropertyValue $true -PassThru
+    }
+    if ($matchingVersions.Count -eq 0) {
         return New-VcfUpgradePrecheckVsanHclVerdict -Status 'FirmwareNotCertified' -MatchedId $Entry.id -Release $EsxFamily -SupportedDriverVersions $supportedDrivers -SupportedCombinations $combinations
     }
 
-    $firmwareRows = @($driverVersions.$matchedVersion.fws)
+    $firmwareRows = @($driverVersions.($matchingVersions[0]).fws)
     $supportedFirmware = @($firmwareRows | Where-Object { -not [String]::IsNullOrWhiteSpace($_.fw) } | ForEach-Object { $_.fw } | Select-Object -Unique)
     if ($supportedFirmware.Count -eq 0) {
         if ($DeviceKind -eq 'Network' -and $VsanMode -and -not (Test-VcfUpgradePrecheckVsanHclModeMatch -SupportedVsanTypes @($release.vs) -VsanMode $VsanMode -DeviceKind Network)) {
@@ -1187,7 +1196,8 @@ function Resolve-VcfUpgradePrecheckVsanHclCompatibility {
         Matches VendorId/DeviceId/SubVendorId/SubDeviceId against each shipped HCL entry's
         vid/did/svid/ssid. When several entries share the tuple, every one is evaluated and the
         best verdict wins (Compatible, then FirmwareNotCertified, then IncompatibleWithTargetRelease,
-        then Unknown; the first entry wins a tie). Falls back to svid/ssid "0000" when the exact tuple has no
+        then Unknown). Tied entries retain their supported options without claiming one match.
+        Falls back to svid/ssid "0000" when the exact tuple has no
         match, mirroring vSAN's own controller lookup (VsanHclUtil.lookupController's Intel VMD
         case), since some controllers report their real subvendor/subdevice while the shipped HCL
         entry only carries the wildcard form. ESXi 9.0/9.1 data drives this check's Compatible/
@@ -1327,8 +1337,7 @@ function Get-VcfUpgradePrecheckVsanHclDriveHbaPciIdentity {
         The host's storage adapters, as returned by Get-VcfUpgradePrecheckVMHostStorageAdapter.
 
         .OUTPUTS
-        [PSCustomObject] with VendorId, DeviceId, SubVendorId, SubDeviceId - all '' when Drive is
-        not NVMe or has no matching storage adapter.
+        [PSCustomObject] with PCI IDs and an Ambiguous flag. PCI IDs are empty without a verified adapter identity.
     #>
 
     [CmdletBinding()]
@@ -1338,17 +1347,23 @@ function Get-VcfUpgradePrecheckVsanHclDriveHbaPciIdentity {
         [Parameter(Mandatory = $false)] [PSObject[]]$StorageAdapters = @()
     )
 
-    $empty = [PSCustomObject]@{ VendorId = ''; DeviceId = ''; SubVendorId = ''; SubDeviceId = '' }
+    $empty = [PSCustomObject]@{ VendorId = ''; DeviceId = ''; SubVendorId = ''; SubDeviceId = ''; Ambiguous = $false }
     if ("$($Drive.Type)" -notlike 'NVMe *' -or [String]::IsNullOrEmpty($Drive.HbaName)) { return $empty }
 
-    $owningHba = $StorageAdapters | Where-Object { $_.Name -eq $Drive.HbaName } | Select-Object -First 1
-    if (-not $owningHba) { return $empty }
+    $identities = @($StorageAdapters | Where-Object { $_.Name -eq $Drive.HbaName } |
+        Group-Object -Property VendorId, DeviceId, SubVendorId, SubDeviceId)
+    if ($identities.Count -ne 1) {
+        $empty.Ambiguous = $identities.Count -gt 1
+        return $empty
+    }
+    $owningHba = $identities[0].Group[0]
 
     return [PSCustomObject]@{
         VendorId    = $owningHba.VendorId
         DeviceId    = $owningHba.DeviceId
         SubVendorId = $owningHba.SubVendorId
         SubDeviceId = $owningHba.SubDeviceId
+        Ambiguous   = $false
     }
 }
 function ConvertTo-VcfUpgradePrecheckVsanHclDriveCapacityGB {
@@ -1614,9 +1629,8 @@ function Select-VcfUpgradePrecheckVsanHclBestVerdict {
 
         .DESCRIPTION
         Ranks Compatible, VsanModeNotCertified, FirmwareNotCertified,
-        IncompatibleWithTargetRelease, then Unknown; the
-        first verdict wins a tie. A device matching several HCL entries is compatible when any of
-        them is.
+        IncompatibleWithTargetRelease, then Unknown. Tied verdicts share a status and retain
+        the supported options without choosing one HCL entry for firmware guidance.
 
         .PARAMETER Verdict
         The verdicts to rank, each with a .Status.
@@ -1632,11 +1646,26 @@ function Select-VcfUpgradePrecheckVsanHclBestVerdict {
     )
 
     $statusRank = @{ Compatible = 0; VsanModeNotCertified = 1; FirmwareNotCertified = 2; IncompatibleWithTargetRelease = 3; Unknown = 4 }
-    $best = $null
+    $best = [Collections.Generic.List[Object]]::new()
+    $bestRank = [Int]::MaxValue
     foreach ($candidate in $Verdict) {
-        if ($null -eq $best -or $statusRank[$candidate.Status] -lt $statusRank[$best.Status]) { $best = $candidate }
+        $rank = $statusRank[$candidate.Status]
+        if ($rank -lt $bestRank) {
+            $best.Clear()
+            $bestRank = $rank
+        }
+        if ($rank -eq $bestRank) { $best.Add($candidate) }
     }
-    return $best
+    if ($best.Count -eq 0) { return $null }
+    if ($best.Count -eq 1) { return $best[0] }
+    $releases = @($best.LatestCompatibleRelease | Sort-Object -Unique)
+    $release = $null
+    if ($releases.Count -eq 1) { $release = $releases[0] }
+    return New-VcfUpgradePrecheckVsanHclVerdict -Status $best[0].Status -Release $release `
+        -SupportedVsanTypes @($best.SupportedVsanTypes | Sort-Object -Unique) `
+        -SupportedDriverVersions @($best.SupportedDriverVersions | Sort-Object -Unique) `
+        -SupportedFirmwareVersions @($best.SupportedFirmwareVersions | Sort-Object -Unique) `
+        -SupportedCombinations @($best.SupportedCombinations | Sort-Object -Unique)
 }
 function Resolve-VcfUpgradePrecheckVsanHclDriveCompatibility {
 

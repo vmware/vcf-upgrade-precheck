@@ -67,7 +67,7 @@ function Get-VcfUpgradePrecheckVsanAggregateHealthOutcome {
         $message = "Assessment incomplete. Overall/category health collection failed for cluster $clusterName on $Server (cluster $position). $notAttempted remaining cluster(s) were not attempted. Test-VsanClusterHealth [$($detail.ExceptionTypes)]: $($detail.FullDetail). Error ID: $($_.FullyQualifiedErrorId). Check vCenter/vSAN Health Service events around $([DateTime]::UtcNow.ToString('o')). Restore access to Skyline Health for $clusterName, then rerun the check. Native required-test findings remain independent."
         $collectionError = [PSCustomObject]@{
             ClusterName = $clusterName; ClusterId = [String]$_.Exception.Data['VsanClusterId']
-            Assessment = 'Overall/category collection'; Status = 'Error'
+            Assessment = 'Overall/category collection'; Status = (Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_ -Target $Server -Evidence 'Skyline Health').Status
             Detail = Protect-VcfUpgradePrecheckLogMessage -Message $message
         }
         Write-LogMessage -Type DEBUG -Message "vSAN overall/category health stack trace on ${Server}: $($_.ScriptStackTrace)"
@@ -108,7 +108,9 @@ function Get-VcfUpgradePrecheckVsanAggregateHealthOutcome {
 
     $hostDetails += $skippedClusters.ToArray()
     if ($collectionError) {
-        return [PSCustomObject]@{ Status = 'Error'; Detail = $collectionError.Detail + $skipDetail; Rows = $rows; CollectionErrors = @($collectionError); HostDetails = $hostDetails; HostDetailsLabel = 'vSAN Cluster Health Details' }
+        $status = $collectionError.Status
+        if ($status -eq 'Warning' -and 'Fail' -in $hostDetails.Status) { $status = 'Fail' }
+        return [PSCustomObject]@{ Status = $status; Detail = $collectionError.Detail + $skipDetail; Rows = $rows; CollectionErrors = @($collectionError); HostDetails = $hostDetails; HostDetailsLabel = 'vSAN Cluster Health Details' }
     }
 
     $troubleshootingReference = Get-VcfUpgradePrecheckVsanTroubleshootingKbText -Number '142884' -Url 'https://knowledge.broadcom.com/external/article/142884' -Prefix 'For unresolved health findings, open a Broadcom Support case using'
@@ -187,7 +189,8 @@ function Test-VcfVsanHealthCheck {
             $detail = Get-VcfExceptionDetail -ErrorRecord $_
             Write-LogMessage -Type DEBUG -Message "vSAN overall/category exception chain on ${VCenterFqdn} [$($detail.ExceptionTypes)]: $($detail.FullDetail)"
             Write-LogMessage -Type DEBUG -Message "vSAN overall/category health stack trace on ${VCenterFqdn}: $($_.ScriptStackTrace)"
-            $aggregate = [PSCustomObject]@{ Status = 'Error'; Rows = @(); Detail = (Protect-VcfUpgradePrecheckLogMessage -Message "Assessment incomplete. Overall/category health collection failed on $VCenterFqdn [$($detail.ExceptionTypes)]: $($detail.FullDetail). Error ID: $($_.FullyQualifiedErrorId). Verify that Skyline Health opens in the vSphere Client and that the scan account can read it, then rerun the check. Native required-test findings remain independent.") }
+            $failure = Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_ -Target $VCenterFqdn -Evidence 'Skyline Health'
+            $aggregate = [PSCustomObject]@{ Status = $failure.Status; Rows = @(); Detail = (Protect-VcfUpgradePrecheckLogMessage -Message "Assessment incomplete. Overall/category health collection failed on $VCenterFqdn [$($detail.ExceptionTypes)]: $($detail.FullDetail). Error ID: $($_.FullyQualifiedErrorId). Verify that Skyline Health opens in the vSphere Client and that the scan account can read it, then rerun the check. Native required-test findings remain independent.") }
         }
         if ($CurrentHealthOnly) { return $aggregate }
         return New-VcfUpgradePrecheckVsanCombinedHealthOutcome -Aggregate $aggregate -Native $native -VcfDestinationRelease $VcfDestinationRelease

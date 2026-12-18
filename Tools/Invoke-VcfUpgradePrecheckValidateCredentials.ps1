@@ -72,6 +72,21 @@
     .PARAMETER ConnectivityTimeoutSeconds
     Maximum duration in seconds to wait for TCP reachability checks. Defaults to 30 seconds.
 
+    .PARAMETER VCenterDomain
+    Workload domain names whose stored vCenter credentials should be verified. Discovery returns all domains.
+
+    .PARAMETER IncludeManagementVCenter
+    Also verifies the management domain vCenter when required by the selected checks.
+
+    .PARAMETER ManagementVCenterOnly
+    Limits stored vCenter authentication to the management domain.
+
+    .PARAMETER SkipStoredVCenterCheck
+    Skips stored vCenter authentication when the selected checks do not require it.
+
+    .PARAMETER SkipLifecycleCheck
+    Skips Aria Suite Lifecycle reachability when the selected checks do not require it.
+
     .NOTES
     Acts as the entry point contract for credential validation execution.
 
@@ -83,7 +98,12 @@
 Param (
     [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$SddcManagerFqdn,
     [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$SddcManagerUser,
-    [Parameter(Mandatory = $false)] [Int]$ConnectivityTimeoutSeconds = 30
+    [Parameter(Mandatory = $false)] [Int]$ConnectivityTimeoutSeconds = 30,
+    [Parameter(Mandatory = $false)] [String[]]$VCenterDomain = @(),
+    [Parameter(Mandatory = $false)] [Switch]$IncludeManagementVCenter,
+    [Parameter(Mandatory = $false)] [Switch]$ManagementVCenterOnly,
+    [Parameter(Mandatory = $false)] [Switch]$SkipStoredVCenterCheck,
+    [Parameter(Mandatory = $false)] [Switch]$SkipLifecycleCheck
 )
 
 . (Join-Path -Path $PSScriptRoot -ChildPath 'Read-VcfUpgradePrecheckLauncherCredentialInput.ps1')
@@ -279,21 +299,33 @@ try {
             Write-LogMessage -Type WARNING -Message "Could not retrieve VCF domains for `"$SddcManagerFqdn`": $($_.Exception.Message)"
         }
 
-        $vcenterFqdns = @($domains | ForEach-Object { $_.vcenters } | Where-Object { -not [String]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
-        if ($vcenterFqdns.Count -eq 0) {
-            Set-CredentialCheckPhase -Name "Stored vCenter Credentials ($SddcManagerFqdn)" -Status 'fail' -ErrorMessage 'Could not discover vCenters for stored SSO credential verification. Check the SDDC Manager domain inventory, then rerun.'
-        }
-        foreach ($vcenterFqdn in $vcenterFqdns) {
-            $storedPhase = Invoke-VcfUpgradePrecheckVCenterStoredCredentialProbe -Context $Context -Fqdn $vcenterFqdn
-            Set-CredentialCheckPhase -Name $storedPhase.name -Status $storedPhase.status -ErrorMessage $storedPhase.error
+        if (-not $SkipStoredVCenterCheck) {
+            $credentialDomains = $domains
+            if ($ManagementVCenterOnly) {
+                $credentialDomains = @($domains | Where-Object { $_.type -eq 'MANAGEMENT' })
+            } elseif ($VCenterDomain.Count -gt 0) {
+                $credentialDomains = @($domains | Where-Object {
+                    $_.name -in $VCenterDomain -or ($IncludeManagementVCenter -and $_.type -eq 'MANAGEMENT')
+                })
+            }
+            $vcenterFqdns = @($credentialDomains | ForEach-Object { $_.vcenters } |
+                Where-Object { -not [String]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
+            if ($vcenterFqdns.Count -eq 0) {
+                Set-CredentialCheckPhase -Name "Stored vCenter Credentials ($SddcManagerFqdn)" -Status 'fail' -ErrorMessage 'Could not discover vCenters for stored SSO credential verification. Check the SDDC Manager domain inventory, then rerun.'
+            }
+            foreach ($vcenterFqdn in $vcenterFqdns) {
+                $storedPhase = Invoke-VcfUpgradePrecheckVCenterStoredCredentialProbe -Context $Context -Fqdn $vcenterFqdn
+                Set-CredentialCheckPhase -Name $storedPhase.name -Status $storedPhase.status -ErrorMessage $storedPhase.error
+            }
         }
 
-        # Verify Aria Suite Lifecycle TCP connectivity if registered with SDDC Manager.
-        try {
-            $vrslcmConnection = Get-VcfUpgradePrecheckVrslcmConnection -Context $Context
-        } catch {
-            Write-LogMessage -Type WARNING -Message "Could not resolve Aria Suite Lifecycle connection details: $($_.Exception.Message)"
-            $vrslcmConnection = $null
+        $vrslcmConnection = $null
+        if (-not $SkipLifecycleCheck) {
+            try {
+                $vrslcmConnection = Get-VcfUpgradePrecheckVrslcmConnection -Context $Context
+            } catch {
+                Write-LogMessage -Type WARNING -Message "Could not resolve Aria Suite Lifecycle connection details: $($_.Exception.Message)"
+            }
         }
         if ($vrslcmConnection) {
             $vrslcmPhaseName = "Aria Suite Lifecycle Connectivity ($($vrslcmConnection.Fqdn))"
@@ -600,11 +632,19 @@ try {
                 }
             }
 
-            $ariaVCenterFqdns = @($ariaGuestOsEndpointEntries | ForEach-Object { $_.VCenterFqdn } | Where-Object { $_ } | Select-Object -Unique)
+            $ariaVCenterFqdns = @($ariaGuestOsEndpointEntries | ForEach-Object { ([String]$_.VCenterFqdn).TrimEnd('.').ToLowerInvariant() } | Where-Object { $_ } | Select-Object -Unique)
             foreach ($ariaVCenterFqdn in $ariaVCenterFqdns) {
-                $ariaVCenterUserEntry = $ariaVCenterCredentialEntries | Where-Object { $_.Fqdn -eq $ariaVCenterFqdn -and $_.CredentialType -eq 'vCenterUser' } | Select-Object -First 1
-                $ariaVCenterRootEntries = @($ariaVCenterCredentialEntries | Where-Object { $_.Fqdn -eq $ariaVCenterFqdn -and $_.CredentialType -eq 'vCenterRoot' })
-                $ariaInventory = @($ariaGuestOsEndpointEntries | Where-Object { $_.VCenterFqdn -eq $ariaVCenterFqdn })
+                $ariaServerEntries = @($ariaVCenterCredentialEntries | Where-Object { ([String]$_.Fqdn).TrimEnd('.') -eq $ariaVCenterFqdn })
+                $ariaVCenterUserEntries = @($ariaServerEntries | Where-Object CredentialType -eq 'vCenterUser')
+                $ariaVCenterRootEntries = @($ariaServerEntries | Where-Object CredentialType -eq 'vCenterRoot')
+                $ariaInventory = @($ariaGuestOsEndpointEntries | Where-Object { ([String]$_.VCenterFqdn).TrimEnd('.') -eq $ariaVCenterFqdn })
+                $ariaScopeError = Get-VcfUpgradePrecheckAriaCredentialScopeError -Inventory $ariaInventory -VCenterFqdn $ariaVCenterFqdn -UserEntry $ariaVCenterUserEntries -RootEntry $ariaVCenterRootEntries
+                if ($ariaScopeError) {
+                    $phases += @{ name = "Aria Appliance Root Credential ($ariaVCenterFqdn)"; status = 'fail'; error = $ariaScopeError }
+                    Write-CredentialCheckProgress -Phases $phases
+                    continue
+                }
+                $ariaVCenterUserEntry = $ariaVCenterUserEntries[0]
                 $ariaVmNames = @($ariaInventory | ForEach-Object { $_.VmNames } | Where-Object { $_ })
                 $ariaComponentByVmName = Get-VcfUpgradePrecheckAriaComponentByVmName -GuestOsEndpointEntries $ariaInventory
                 $explicitProxyInventory = $true -in $ariaInventory.ExplicitProxyInventory
@@ -616,7 +656,7 @@ try {
                 }
                 $ariaVmNames = @($ariaVmNames | Select-Object -Unique)
 
-                if ((-not $ariaVCenterUserEntry -and $ariaVCenterFqdn -ine $Context.ManagementVCenterFqdn) -or $ariaVCenterRootEntries.Count -eq 0 -or $ariaVmNames.Count -eq 0) {
+                if ((-not $ariaVCenterUserEntry -and $ariaVCenterFqdn -ine ([String]$Context.ManagementVCenterFqdn).TrimEnd('.')) -or $ariaVCenterRootEntries.Count -eq 0 -or $ariaVmNames.Count -eq 0) {
                     Write-LogMessage -Type DEBUG -Message "Skipping upfront Aria appliance root credential validation for vCenter `"$ariaVCenterFqdn`" - vCenter login, root password, or VM name(s) not supplied."
                     continue
                 }
@@ -642,10 +682,10 @@ try {
                     $ariaRootProbeResults = @()
                     $ariaRootTotalCount = 0
                     foreach ($ariaVCenterRootEntry in $ariaVCenterRootEntries) {
-                        $ariaRootTotalCount += @($ariaVCenterRootEntry.VmNames | Where-Object { $_ }).Count
+                        $ariaRootTotalCount += @($ariaVCenterRootEntry.VmNames | Where-Object { $_ } | Sort-Object -Unique).Count
                     }
                     foreach ($ariaVCenterRootEntry in $ariaVCenterRootEntries) {
-                        $ariaRootScopedVmNames = @($ariaVCenterRootEntry.VmNames | Where-Object { $_ })
+                        $ariaRootScopedVmNames = @($ariaVCenterRootEntry.VmNames | Where-Object { $_ } | Sort-Object -Unique)
                         if ($ariaRootScopedVmNames.Count -eq 0) {
                             Write-LogMessage -Type DEBUG -Message "Skipping Aria appliance root credential entry for vCenter `"$ariaVCenterFqdn`" - it names no appliance VM(s), so it is not probed against unrelated nodes."
                             continue
@@ -737,8 +777,10 @@ try {
                 Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vcenterFqdn
                 Write-LogMessage -Type DEBUG -Message "Connected to management vCenter `"$vcenterFqdn`"."
 
-                $vcenterVersion = ($global:DefaultVIServers | Where-Object { $_.Name -eq $vcenterFqdn } | Select-Object -First 1).Version
-                Write-LogMessage -Type INFO -Message "vCenter `"$vcenterFqdn`" version: $vcenterVersion."
+                $vcenterVersion = Get-VcfUpgradePrecheckVCenterRelease -Fqdn $vcenterFqdn
+                if ($vcenterVersion) {
+                    Write-LogMessage -Type INFO -Message "vCenter `"$vcenterFqdn`" version: $vcenterVersion."
+                }
             }
         } catch {
             Write-LogMessage -Type ERROR -Message "Failed to resolve/connect to management vCenter: $($_.Exception.Message)"

@@ -32,7 +32,7 @@ function Get-VcfUpgradePrecheckUplinkRedundancyRow {
         Evaluates assigned distributed-switch physical links.
         .DESCRIPTION
         Warns on disconnected assigned NICs and fewer than two connected NICs per host/vDS.
-        Missing evidence is Error; unused NICs and standard switches are excluded.
+        Missing link evidence warns. Unused NICs and standard switches are excluded.
         .PARAMETER Inventory
         Owning-vCenter scalar assignment inventory.
         .PARAMETER Network
@@ -75,7 +75,7 @@ function Get-VcfUpgradePrecheckUplinkRedundancyRow {
         $verified = $Inventory.Complete -eq $true
         foreach ($assignment in $group.Group) {
             $matchedItems = @($pnics[$assignment.Device] | Where-Object { $null -ne $_ })
-            $status = 'Error'; $detail = 'Physical link state could not be verified from vCenter inventory.'
+            $status = 'Warning'; $detail = 'Physical link state could not be verified from vCenter inventory.'
             $remediation = 'Restore complete host NIC inventory in vCenter and rerun the check.'
             if ($matchedItems.Count -eq 1 -and $null -ne $matchedItems[0].PSObject.Properties['LinkSpeed']) {
                 $status = 'Warning'; $detail = 'Assigned vDS uplink has no physical link, reducing available network redundancy.'; $remediation = $repair
@@ -97,7 +97,7 @@ function Get-VcfUpgradePrecheckUplinkRedundancyRow {
     }
     if (-not $hasIdentity -or $Inventory.Complete -ne $true -or $null -eq $Network.PSObject.Properties['Pnic']) {
         $rows.Add((New-VcfUpgradePrecheckDistributedNetworkRow -HostName $VMHost.Name -Kind 'Collection' -Traffic 'Inventory' -Verdict @{
-            Status = 'Error'; Detail = 'Complete owning-vCenter switch and host NIC inventory could not be verified. Available NIC findings still apply.'
+            Status = 'Warning'; Detail = 'Complete owning-vCenter switch and host NIC inventory could not be verified. Available NIC findings still apply.'
         }))
     } elseif ($rows.Count -eq 0) {
         $rows.Add((New-VcfUpgradePrecheckDistributedNetworkRow -HostName $VMHost.Name -Kind 'ESX host pNIC' -Traffic 'vDS physical uplink' -Verdict @{
@@ -112,7 +112,7 @@ function Get-VcfUpgradePrecheckUplinkRedundancyHostRow {
         .SYNOPSIS
         Collects physical link evidence for one host in the shared worker pool.
         .DESCRIPTION
-        Performs one host network read, preserving unavailable hosts as Skipped and collection failures as Error.
+        Performs one host network read and keeps unavailable hosts as Skipped. Missing inventory and known access failures warn.
         .PARAMETER Context
         Shared run context.
         .PARAMETER Inventory
@@ -145,12 +145,16 @@ function Get-VcfUpgradePrecheckUplinkRedundancyHostRow {
     } else {
         try {
             $view = Get-View -Id $vmHost.Id -Server $Server -Property Config.Network -ErrorAction Stop
-            if ($null -eq $view.Config.Network) { throw [FormatException]::new('Host network inventory is missing.') }
-            $rows = @(Get-VcfUpgradePrecheckUplinkRedundancyRow -Inventory $Inventory -Network $view.Config.Network -Server $Server -VMHost $vmHost)
         } catch {
+            if (-not (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_)) { throw }
+            $view = $null
+        }
+        if ($null -eq $view.Config.Network) {
             $rows = @(New-VcfUpgradePrecheckDistributedNetworkRow -HostName $vmHost.Name -Kind 'Collection' -Traffic 'Inventory' -Verdict @{
-                Status = 'Error'; Detail = 'Physical uplink connectivity could not be verified. Restore host network inventory access in vCenter and rerun the check.'
+                Status = 'Warning'; Detail = 'Physical uplink connectivity could not be verified. Restore host network inventory access in vCenter and rerun the check.'
             })
+        } else {
+            $rows = @(Get-VcfUpgradePrecheckUplinkRedundancyRow -Inventory $Inventory -Network $view.Config.Network -Server $Server -VMHost $vmHost)
         }
     }
     foreach ($row in $rows) { $row.Cluster = [String]$vmHost.Parent.Name }
@@ -184,7 +188,9 @@ function Get-VcfUpgradePrecheckUplinkRedundancyOutcome {
 
     Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $Server
     $hosts = @(Get-VcfUpgradePrecheckVMHostInventory -Server $Server)
-    if ($hosts.Count -eq 0) { throw [InvalidOperationException]::new('No ESX hosts were returned for the selected vCenter.') }
+    if ($hosts.Count -eq 0) {
+        return [PSCustomObject]@{ Status = 'Warning'; Detail = 'No ESX hosts were visible. Verify vCenter inventory access, then rerun the check.'; Rows = @() }
+    }
     $inventory = Get-VcfUpgradePrecheckDvsPnicInventory -Server $Server
     $items = @(for ($index = 0; $index -lt $hosts.Count; $index++) { [PSCustomObject]@{ Index = $index; VMHost = $hosts[$index] } })
     $results = @(Invoke-VcfUpgradePrecheckPerHostParallel -Context $Context -VCenterFqdn $Server -WorkItem $items -CommandName 'Get-VcfUpgradePrecheckUplinkRedundancyHostRow' -CommandParameters @{ Context = $Context; Inventory = $inventory; Server = $Server } -MaxConcurrentHosts $MaxConcurrentHosts)

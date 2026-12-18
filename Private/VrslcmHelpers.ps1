@@ -45,7 +45,7 @@ function Get-VcfUpgradePrecheckVrslcmConnection {
         Calls Invoke-VcfGetCredentials -ResourceType VRSLCM once per run and caches the result on
         $Context. Returns $null (not an exception) when no matching credential entry comes back -
         this is the expected, normal shape of "VRSLCM is not deployed in this environment", which
-        every VRSLCM-area check must treat as Skipped rather than Error.
+        every VRSLCM-area check treats as Skipped. Multiple API credentials are ambiguous.
 
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object. Must already be connected to SDDC Manager.
@@ -65,17 +65,26 @@ function Get-VcfUpgradePrecheckVrslcmConnection {
 
     Write-LogMessage -Type DEBUG -Message 'Resolving Aria Suite Lifecycle (VRSLCM) FQDN and credential from SDDC Manager.'
     try {
-        $response = Invoke-VcfGetCredentials -ResourceType VRSLCM -ErrorAction Stop
+        $response = Invoke-VcfGetCredentials -ResourceType VRSLCM -PageSize 0 -ErrorAction Stop
     } catch {
         throw [System.InvalidOperationException]::new("Failed to query SDDC Manager for VRSLCM credentials: $($_.Exception.Message)")
     }
 
-    $match = @($response.Elements) | Where-Object { $_.CredentialType -eq 'API' } | Select-Object -First 1
-    if (-not $match) {
+    $entries = @($response.Elements)
+    if ($null -ne $response.PageMetadata) { $entries = @(Get-VcfUpgradePrecheckCredentialInventoryRecord -Page $response) }
+    $candidates = @($entries | Where-Object { $_.CredentialType -eq 'API' })
+    if ($candidates.Count -eq 0) {
         Write-LogMessage -Type DEBUG -Message 'No VRSLCM credential entry returned by SDDC Manager - Aria Suite Lifecycle is not part of this environment.'
         return $null
     }
+    if ($candidates.Count -gt 1) {
+        throw [System.InvalidOperationException]::new('SDDC Manager returned multiple Aria Suite Lifecycle API credentials. Verify the appliance registration and account records.')
+    }
 
+    $match = $candidates[0]
+    if ([String]::IsNullOrWhiteSpace($match.Resource.ResourceName)) {
+        throw [System.InvalidOperationException]::new('The Aria Suite Lifecycle API credential does not identify an appliance.')
+    }
     $secure = ConvertTo-SecureStringForCredential -PlainText $match.Password
     $credential = [PSCredential]::new($match.Username, $secure)
     $connection = [PSCustomObject]@{
@@ -84,7 +93,7 @@ function Get-VcfUpgradePrecheckVrslcmConnection {
         Credential       = $credential
         AllowInsecureTls = [Bool]$Context.AllowInsecureTls
     }
-    Remove-Variable -Name match, response -ErrorAction SilentlyContinue
+    Remove-Variable -Name match, candidates, entries, response -ErrorAction SilentlyContinue
 
     $Context.VrslcmConnection = $connection
     return $connection
@@ -100,8 +109,7 @@ function Get-VcfUpgradePrecheckVrslcmRootCredential {
         API credential used by Invoke-VcfUpgradePrecheckVrslcmApi. Filters the same
         Invoke-VcfGetCredentials -ResourceType VRSLCM response on CredentialType -eq 'SSH' instead of
         'API' (see Get-VcfUpgradePrecheckVrslcmConnection). Returns $null (not an exception) when no matching
-        entry comes back, matching the "VRSLCM not deployed" Skipped convention used elsewhere in this
-        file.
+        entry comes back. Multiple SSH credentials are ambiguous.
 
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object. Must already be connected to SDDC Manager.
@@ -121,20 +129,26 @@ function Get-VcfUpgradePrecheckVrslcmRootCredential {
 
     Write-LogMessage -Type DEBUG -Message 'Resolving Aria Suite Lifecycle (VRSLCM) root credential from SDDC Manager.'
     try {
-        $response = Invoke-VcfGetCredentials -ResourceType VRSLCM -ErrorAction Stop
+        $response = Invoke-VcfGetCredentials -ResourceType VRSLCM -PageSize 0 -ErrorAction Stop
     } catch {
         throw [System.InvalidOperationException]::new("Failed to query SDDC Manager for VRSLCM credentials: $($_.Exception.Message)")
     }
 
-    $match = @($response.Elements) | Where-Object { $_.CredentialType -eq 'SSH' } | Select-Object -First 1
-    if (-not $match) {
+    $entries = @($response.Elements)
+    if ($null -ne $response.PageMetadata) { $entries = @(Get-VcfUpgradePrecheckCredentialInventoryRecord -Page $response) }
+    $candidates = @($entries | Where-Object { $_.CredentialType -eq 'SSH' })
+    if ($candidates.Count -eq 0) {
         Write-LogMessage -Type DEBUG -Message 'No VRSLCM root (SSH) credential entry returned by SDDC Manager.'
         return $null
     }
+    if ($candidates.Count -gt 1) {
+        throw [System.InvalidOperationException]::new('SDDC Manager returned multiple Aria Suite Lifecycle SSH credentials. Verify the appliance registration and account records.')
+    }
 
+    $match = $candidates[0]
     $secure = ConvertTo-SecureStringForCredential -PlainText $match.Password
     $credential = [PSCredential]::new($match.Username, $secure)
-    Remove-Variable -Name match, response -ErrorAction SilentlyContinue
+    Remove-Variable -Name match, candidates, entries, response -ErrorAction SilentlyContinue
 
     $Context.VrslcmRootCredential = $credential
     return $credential

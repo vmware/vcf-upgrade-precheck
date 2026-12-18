@@ -82,6 +82,7 @@ try {
     $discoveredDomains = [System.Collections.Generic.List[Object]]::new()
     foreach ($entry in $credentials) {
         $sddcContext = $null
+        $managerInventory = [System.Collections.Generic.List[Object]]::new()
         try {
             $role = [String]$entry.role
             $fqdn = [String]$entry.fqdn
@@ -139,26 +140,29 @@ try {
                                     $connectionEvidence.ManagementFailure = 'Networks API sign-in succeeded, but per-service health was unavailable. Verify that this account can sign in to the Networks UI and read Infrastructure and Support.'
                                     throw [InvalidOperationException]::new($connectionEvidence.ManagementFailure)
                                 }
+                                $versions = @()
                                 try {
                                     $inventory = Invoke-VcfUpgradePrecheckAriaOpsForNetworksApi -Session $session -Path '/api/ni/infra/expanded-nodes'
                                     $versions = @($inventory.results | Where-Object {
                                             $_.node_type -eq 'PLATFORM_VM' -and $_.version -is [String] -and $_.version -match '\A\d+(?:\.\d+){1,4}(?:-\d+)?\z'
                                         } | Select-Object -ExpandProperty version -Unique)
-                                    if ($versions.Count -gt 0) { $connectionEvidence.Detail = "Platform version: $($versions -join ', ')" }
                                 } catch {
                                     Write-LogMessage -Type DEBUG -FileOnly -Message "Could not read the Networks platform version at $fqdn."
                                 }
-                                if (-not $connectionEvidence.Detail) {
-                                    $connectionEvidence.Detail = 'Platform version unavailable.'
+                                if ($versions.Count -gt 0) {
+                                    $versionDetail = "Platform version: $($versions -join ', ')"
+                                } else {
+                                    $versionDetail = 'Platform version unavailable.'
                                     try {
                                         $apiVersion = Get-VcfUpgradePrecheckAriaOpsForNetworksVersion -Session $session
                                         if ($apiVersion -is [String] -and $apiVersion -match '\A\d+(?:\.\d+){1,4}\z') {
-                                            $connectionEvidence.Detail = "Platform version unavailable. API version: $apiVersion."
+                                            $versionDetail = "Platform version unavailable. API version: $apiVersion."
                                         }
                                     } catch {
                                         Write-LogMessage -Type DEBUG -FileOnly -Message "Could not read the Networks API version at $fqdn."
                                     }
                                 }
+                                Write-LogMessage -Type INFO -FileOnly -Message "$name ($fqdn). $versionDetail"
                             } finally {
                                 Disconnect-VcfUpgradePrecheckAriaOpsForNetworksEndpoint -Session $session
                             }
@@ -169,6 +173,7 @@ try {
                             Connect-VcfUpgradePrecheckSddcManager -Context $sddcContext -Fqdn $fqdn -User $username -Password $password -IgnoreInvalidCertificate:$allowInsecureTls
                             try {
                                 foreach ($domain in @((Invoke-VcfGetDomains -ErrorAction Stop).Elements)) {
+                                    $managerInventory.Add($domain)
                                     $discoveredDomains.Add([PSCustomObject]@{
                                         name = [String]$domain.Name
                                         type = [String]$domain.Type
@@ -205,12 +210,7 @@ try {
             if ($result.Status -eq 'success') { $logType = 'INFO' }
             Write-LogMessage -Type $logType -Message (Format-VcfUpgradePrecheckCredentialProbeMessage -Result $result -Username $username)
             if ($result.Status -eq 'success') {
-                $phase = @{ name = "$name ($fqdn)"; status = 'pass'; error = $null }
-                if ($connectionEvidence.Detail) {
-                    $phase.detail = $connectionEvidence.Detail
-                    Write-LogMessage -Type INFO -Message "$name ($fqdn). $($phase.detail)"
-                }
-                $phases.Add([PSCustomObject]$phase)
+                $phases.Add([PSCustomObject]@{ name = "$name ($fqdn)"; status = 'pass'; error = $null })
             } else {
                 $failure = $connectionEvidence.ManagementFailure
                 if (-not $failure) {
@@ -223,10 +223,23 @@ try {
                 })
             }
             if ($null -ne $rootPhase) { $phases.Add($rootPhase) }
-            if ($role -eq 'sddc_manager' -and $result.Status -eq 'success') {
-                Write-LogMessage -Type INFO -Message "Verifying the vCenter SSO and NSX Manager passwords stored in SDDC Manager `"$fqdn`"..."
+            $storedScope = $entry.storedCredentialScope
+            if ($role -eq 'sddc_manager' -and $result.Status -eq 'success' -and ($null -eq $storedScope -or $storedScope.vcenter -or $storedScope.nsx)) {
+                $storedParameters = @{}
+                if ($null -ne $storedScope) {
+                    $storedParameters = @{
+                        Domain                  = [String[]]$storedScope.domains
+                        DomainInventory         = $managerInventory.ToArray()
+                        IncludeAllDomainNsx     = [Bool]$storedScope.nsxAllDomains
+                        IncludeManagementVCenter = [Bool]$storedScope.includeManagement
+                        ManagementVCenterOnly   = [Bool]$storedScope.managementVCenterOnly
+                        SkipNsx                 = -not $storedScope.nsx
+                        SkipVCenter             = -not $storedScope.vcenter
+                    }
+                }
+                Write-LogMessage -Type INFO -Message "Verifying the component credentials stored in SDDC Manager `"$fqdn`"..."
                 $storedPhases = @(Invoke-VcfUpgradePrecheckVcf9StoredCredentialProbe -Fqdn $fqdn -Username $username `
-                    -Password (ConvertTo-SecureString -String ([String]$entry.password) -AsPlainText -Force) -AllowInsecureTls:$allowInsecureTls -Context $sddcContext)
+                    -Password (ConvertTo-SecureString -String ([String]$entry.password) -AsPlainText -Force) -AllowInsecureTls:$allowInsecureTls -Context $sddcContext @storedParameters)
                 foreach ($storedPhase in $storedPhases) {
                     $storedLogType = 'WARNING'
                     if ($storedPhase.status -eq 'pass') { $storedLogType = 'INFO' }

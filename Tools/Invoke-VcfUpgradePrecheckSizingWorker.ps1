@@ -41,7 +41,7 @@
 
     .OUTPUTS
     Outputs 'READY' on startup, followed by line-delimited compressed JSON estimate payloads or error objects
-    (`{"error": "<message>"}`) to stdout.
+    (`{"error": "<message>"}`) to stdout. Startup failures go to stderr.
 #>
 
 [CmdletBinding()]
@@ -61,7 +61,7 @@ try {
     $referenceData = Get-VcfUpgradePrecheckSizingReferenceData
     $treatmentData = Get-VcfUpgradePrecheckBrownfieldTreatmentData
 } catch {
-    Write-Host "ERROR: Could not start the sizing worker from `"$modulePath`": $($_.Exception.Message)" -ForegroundColor Red
+    [Console]::Error.WriteLine("Could not start the sizing worker from `"$modulePath`": $($_.Exception.Message)")
     exit 1
 }
 

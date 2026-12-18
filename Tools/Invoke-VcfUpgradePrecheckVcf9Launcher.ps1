@@ -47,10 +47,14 @@
     Destination release or family used by target-specific hardware checks.
     .PARAMETER DisableGuestOsChecks
     Skips checks requiring appliance GuestOS credentials without fetching credentials or running guest commands.
+    .PARAMETER SkipAllChecks
+    Initializes the launcher and writes an empty report without running validation checks.
     .PARAMETER DatastoreFreeThresholdPercent
     Minimum non-vSAN datastore free percentage; default10.
     .PARAMETER VsanDatastoreFreeThresholdPercent
     Minimum vSAN datastore free percentage; default20.
+    .PARAMETER VmfsMinimumVersion
+    Minimum VMFS major version. Specify 6 to require VMFS6. The default is 5.
     .PARAMETER VmwareToolsMinimumVersionsJson
     Shared VMware Tools minimum versions as a JSON object keyed by major release family.
 
@@ -79,7 +83,7 @@
 Param (
     [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [Int]$AriaOpsAlertLookbackDays = 0,
     [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [ValidateScript({ $_ -eq 0 -or $_ -ge 31 })] [Int]$CertificateWarningThresholdDays = 0,
-    [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$CheckId,
+    [Parameter()] [AllowEmptyString()] [String]$CheckId = '',
     [Parameter(Mandatory = $false)] [ValidateRange(1, 100)] [Int]$DatastoreFreeThresholdPercent = 10,
     [Parameter(Mandatory = $false)] [Switch]$DisableGuestOsChecks,
     [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$EnvironmentName = '',
@@ -92,6 +96,7 @@ Param (
     [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$OutputPath,
     [Parameter(Mandatory = $false)] [ValidateRange(1, 80)] [Int]$PreUpgradeCheckSetMaxPollAttempts = 40,
     [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$RunId,
+    [Parameter()] [Switch]$SkipAllChecks,
     [Parameter()] [ValidateRange(1, 999)] [Int]$SnapshotAgeCriticalHours = 168,
     [Parameter()] [ValidateRange(1, 999)] [Int]$SnapshotAgeWarningHours = 72,
     [Parameter()] [ValidateRange(1, 32)] [Int]$SnapshotCountCritical = 10,
@@ -100,6 +105,7 @@ Param (
     [Parameter()] [ValidateRange(1, 999)] [Int]$SnapshotSizeWarningGb = 5,
     [Parameter(Mandatory = $false)] [ValidateNotNullOrEmpty()] [String]$VcfDestinationRelease = 'latest',
     [Parameter(Mandatory = $false)] [ValidateRange(1, 100)] [Int]$VsanDatastoreFreeThresholdPercent = 20,
+    [Parameter()] [ValidateRange(5, 6)] [Int]$VmfsMinimumVersion = 5,
     [Parameter(Mandatory = $false)] [ValidateRange(1, 50)] [Int]$VsanHclMaxConcurrentHosts = 10,
     [Parameter()] [ValidateRange(0, [Int]::MaxValue)] [Int]$VmHardwareMinimumVersion = 0,
     [Parameter()] [ValidateNotNullOrEmpty()] [String]$VmwareToolsMinimumVersionsJson = '{}',
@@ -115,26 +121,31 @@ if ($env:VCF_UPGRADE_PRECHECK_MEMORY_JOB_GATE) {
 }
 
 if ($null -ne $PSStyle) { $PSStyle.OutputRendering = 'PlainText' }
-. (Join-Path -Path $PSScriptRoot -ChildPath 'Read-VcfUpgradePrecheckLauncherCredentialInput.ps1')
-$browserLaunch = $env:VCF_UPGRADE_PRECHECK_CREDENTIAL_STDIN -ceq '1'
-$runJson = (Read-VcfUpgradePrecheckLauncherCredentialInput -Name 'VCF_UPGRADE_PRECHECK_VCF9_RUN_JSON')['VCF_UPGRADE_PRECHECK_VCF9_RUN_JSON']
+$release = 'VCF 9'
+$failureDetail = 'Launcher credential input is missing or invalid.'
 try {
+    . (Join-Path -Path $PSScriptRoot -ChildPath 'Read-VcfUpgradePrecheckLauncherCredentialInput.ps1')
+    $browserLaunch = $env:VCF_UPGRADE_PRECHECK_CREDENTIAL_STDIN -ceq '1'
+    $runJson = (Read-VcfUpgradePrecheckLauncherCredentialInput -Name 'VCF_UPGRADE_PRECHECK_VCF9_RUN_JSON')['VCF_UPGRADE_PRECHECK_VCF9_RUN_JSON']
     if ([String]::IsNullOrWhiteSpace($runJson)) {
-        throw [System.ArgumentException]::new('VCF 9.0 run credentials are missing.')
+        throw [System.ArgumentException]::new($failureDetail)
     }
     $runPayload = ConvertFrom-Json -InputObject $runJson -ErrorAction Stop
     $runJson = $null
     $environmentType = 'VCF9'
     if ($runPayload.environmentType) { $environmentType = [String]$runPayload.environmentType }
+    $release = if ($environmentType -eq 'VCF9.1') { 'VCF 9.1' } else { 'VCF 9.0' }
     $fleetPlanId = [Guid]::Empty
     if ($runPayload.fleetPlanId) { $fleetPlanId = [Guid]$runPayload.fleetPlanId }
     $managers = @($runPayload.sddcManagers)
     if ($managers.Count -eq 0) {
-        throw [System.ArgumentException]::new('VCF 9.0 SDDC Managers are missing.')
+        $failureDetail = 'No SDDC Managers were provided.'
+        throw [System.ArgumentException]::new($failureDetail)
     }
     $secureManagers = foreach ($manager in $managers) {
         if ([String]::IsNullOrWhiteSpace([String]$manager.password)) {
-            throw [System.ArgumentException]::new('VCF 9.0 SDDC Manager credentials are incomplete.')
+            $failureDetail = 'SDDC Manager credentials are incomplete.'
+            throw [System.ArgumentException]::new($failureDetail)
         }
         $rootCredential = $null
         if ($null -ne $manager.PSObject.Properties['rootPassword'] -and
@@ -154,7 +165,8 @@ try {
     if ($null -ne $runPayload.fleetManager) {
         if ([String]::IsNullOrWhiteSpace([String]$runPayload.fleetManager.fqdn) -or
             [String]::IsNullOrWhiteSpace([String]$runPayload.fleetManager.password)) {
-            throw [System.ArgumentException]::new('VCF Fleet Manager credentials are incomplete.')
+            $failureDetail = 'Fleet credentials are incomplete.'
+            throw [System.ArgumentException]::new($failureDetail)
         }
         $fleetManager = [PSCustomObject]@{
             Fqdn = [String]$runPayload.fleetManager.fqdn
@@ -167,7 +179,8 @@ try {
         if ([String]::IsNullOrWhiteSpace([String]$runPayload.operations.fqdn) -or
             [String]::IsNullOrWhiteSpace([String]$runPayload.operations.username) -or
             [String]::IsNullOrWhiteSpace([String]$runPayload.operations.password)) {
-            throw [System.ArgumentException]::new('VCF Operations credentials are incomplete.')
+            $failureDetail = 'VCF Operations credentials are incomplete.'
+            throw [System.ArgumentException]::new($failureDetail)
         }
         $operations = [PSCustomObject]@{
             Fqdn = [String]$runPayload.operations.fqdn
@@ -180,7 +193,8 @@ try {
         if ([String]::IsNullOrWhiteSpace([String]$runPayload.automation.fqdn) -or
             [String]::IsNullOrWhiteSpace([String]$runPayload.automation.username) -or
             [String]::IsNullOrWhiteSpace([String]$runPayload.automation.password)) {
-            throw [ArgumentException]::new('VCF Automation provider credentials are incomplete.')
+            $failureDetail = 'VCF Automation provider credentials are incomplete.'
+            throw [ArgumentException]::new($failureDetail)
         }
         $automation = [PSCustomObject]@{
             Fqdn = [String]$runPayload.automation.fqdn
@@ -191,7 +205,8 @@ try {
     $networks = @(foreach ($endpoint in $runPayload.networks) {
             if ([Uri]::CheckHostName([String]$endpoint.fqdn) -eq [UriHostNameType]::Unknown -or
                 [String]::IsNullOrWhiteSpace([String]$endpoint.username) -or [String]::IsNullOrEmpty([String]$endpoint.password)) {
-                throw [ArgumentException]::new('VCF Operations for Networks credentials are incomplete.')
+                $failureDetail = 'VCF Operations for Networks credentials are incomplete.'
+                throw [ArgumentException]::new($failureDetail)
             }
             [PSCustomObject]@{
                 Fqdn = [String]$endpoint.fqdn; Username = [String]$endpoint.username
@@ -205,9 +220,33 @@ try {
     if ([String]::IsNullOrWhiteSpace($modulePath)) {
         $modulePath = Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'VcfUpgradePrecheck.psd1'
     }
-    Import-Module -Name $modulePath -Force -ErrorAction Stop
-    Initialize-VcfUpgradePrecheckLauncherCertificatePolicy -BrowserLaunch:$browserLaunch
+    try {
+        Import-Module -Name $modulePath -Force -ErrorAction Stop
+        Initialize-VcfUpgradePrecheckLauncherCertificatePolicy -BrowserLaunch:$browserLaunch
+    } catch {
+        $failureDetail = $_.Exception.Message
+        throw
+    }
     $checkIds = @($CheckId -split ',' | Where-Object { -not [String]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
+    if ($SkipAllChecks) {
+        $failureDetail = 'Could not write the report with validation checks disabled.'
+        & (Get-Module -Name VcfUpgradePrecheck) {
+            Param ($OutputPath, $RunId, $EnvironmentName, $EnvironmentType)
+            $ErrorActionPreference = 'Stop'
+            $now = Get-Date
+            $report = ConvertTo-VcfUpgradePrecheckReportJson -RunId $RunId -EnvironmentName $EnvironmentName `
+                -EnvironmentType $EnvironmentType -Results @() -StartedAt $now -CompletedAt $now
+            $reportPath = Write-VcfUpgradePrecheckReport -Report $report -OutputPath $OutputPath -EnvironmentName $EnvironmentName
+            $null = Publish-VcfUpgradePrecheckFinalReportFile -Report $report -ReportPath $reportPath -RunId $RunId
+        } $OutputPath $RunId $EnvironmentName $environmentType
+        Write-Output "$release scan completed with validation checks disabled."
+        exit 0
+    }
+    if ($checkIds.Count -eq 0) {
+        $failureDetail = 'At least one check ID is required.'
+        throw [System.ArgumentException]::new($failureDetail)
+    }
+    $failureDetail = 'The scan could not complete. Check the engine log for details.'
     if ($env:VCF_UPGRADE_PRECHECK_DOMAIN_RENDER -ceq $RunId) {
         & (Get-Module -Name VcfUpgradePrecheck) {
             Param ($OutputPath, $RunId)
@@ -239,15 +278,15 @@ try {
         -HealthSummaryMaxPollAttempts $HealthSummaryMaxPollAttempts -PreUpgradeCheckSetMaxPollAttempts $PreUpgradeCheckSetMaxPollAttempts `
         -VmHardwareMinimumVersion $VmHardwareMinimumVersion -WarnOnE1000Adapters:$WarnOnE1000Adapters -VsanHclMaxConcurrentHosts $VsanHclMaxConcurrentHosts -VcfDestinationRelease $VcfDestinationRelease `
         -MemoryWarningThresholdPercent $MemoryWarningThresholdPercent -MemoryCriticalThresholdPercent $MemoryCriticalThresholdPercent `
-        -DatastoreFreeThresholdPercent $DatastoreFreeThresholdPercent -VsanDatastoreFreeThresholdPercent $VsanDatastoreFreeThresholdPercent `
+        -DatastoreFreeThresholdPercent $DatastoreFreeThresholdPercent -VsanDatastoreFreeThresholdPercent $VsanDatastoreFreeThresholdPercent -VmfsMinimumVersion $VmfsMinimumVersion `
         -DisableGuestOsChecks:$DisableGuestOsChecks `
         -CertificateWarningThresholdDays $CertificateWarningThresholdDays `
         -AllowInsecureTls:($env:VCF_UPGRADE_PRECHECK_ALLOW_INSECURE_TLS -eq 'true'))
-    Write-Output "VCF 9.0 scan completed: $($results.Count) result(s)."
+    Write-Output "$release scan completed: $($results.Count) result(s)."
     if (@($results | Where-Object { $_.Status -eq 'Error' }).Count -gt 0) { exit 1 }
     exit 0
 } catch {
-    Write-Output 'VCF 9.0 scan could not start.'
+    Write-Output "VCF_UPGRADE_PRECHECK_FAILURE_REASON: $release scan failed. $($failureDetail -replace '\s+', ' ')"
     exit 2
 } finally {
     $env:VCF_UPGRADE_PRECHECK_VCF9_RUN_JSON = $null

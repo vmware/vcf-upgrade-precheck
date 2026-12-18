@@ -61,12 +61,10 @@
             VcfUpgradePrecheckUI.settingsRevision = data.settingsRevision;
             VcfUpgradePrecheckUI.applyTheme(data.theme !== "dark");
             VcfUpgradePrecheckUI.applyTelemetrySettings(data);
-            var lookupPath = document.getElementById("logbundle-lookup-path");
-            if (lookupPath && data.baseDirectory) {
-                lookupPath.textContent = data.baseDirectory + "/LogBundleMappings/<lookupKey>.json";
-            }
             VcfUpgradePrecheckUI.logViewLevel = ["DEBUG", "WARNING"].indexOf(data.logViewLevel) !== -1 ? data.logViewLevel : "INFO";
             document.getElementById("log-view-level-select").value = VcfUpgradePrecheckUI.logViewLevel;
+            VcfUpgradePrecheckUI.reportExportNotes = ["scan", "none"].includes(data.reportExportNotes) ? data.reportExportNotes : "all";
+            document.getElementById("report-export-notes-select").value = VcfUpgradePrecheckUI.reportExportNotes;
 
             var tcpTimeoutSeconds = parseInt(data.tcpTimeoutSeconds, 10);
             if (!Number.isInteger(tcpTimeoutSeconds) || tcpTimeoutSeconds < 1 || tcpTimeoutSeconds > 300) {
@@ -123,6 +121,8 @@
                 document.getElementById(setting[1]).value = Number.isInteger(value) && value >= 1 && value <= 100 ? value : setting[2];
             });
 
+            document.getElementById("vmfs-minimum-version-input").value = data.vmfsMinimumVersion === 6 ? "6" : "5";
+
             var memoryWarningThresholdPercent = parseInt(data.memoryWarningThresholdPercent, 10);
             var memoryCriticalThresholdPercent = parseInt(data.memoryCriticalThresholdPercent, 10);
             if (!Number.isInteger(memoryWarningThresholdPercent) || !Number.isInteger(memoryCriticalThresholdPercent)
@@ -163,7 +163,9 @@
             }
             document.getElementById("credential-check-timeout-input").value = credentialCheckTimeoutSeconds;
 
-            document.getElementById("skip-all-checks-checkbox").checked = !!data.skipAllChecks;
+            VcfUpgradePrecheckUI.skipAllChecks = data.skipAllChecks === true;
+            document.getElementById("skip-all-checks-checkbox").checked = VcfUpgradePrecheckUI.skipAllChecks;
+            if (VcfUpgradePrecheckUI.initialLoadComplete) VcfUpgradePrecheckUI.refreshScanActionAvailability();
 
             document.getElementById("sizing-section").style.display = data.sizingEstimatorEnabled ? "" : "none";
 

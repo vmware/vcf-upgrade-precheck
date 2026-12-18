@@ -67,6 +67,9 @@ function Test-VcfUpgradePrecheckAriaNodeSshServerStatus {
     $commandResult = Invoke-VcfApplianceCommand -VmName $VmName -Server $VCenterFqdn -Credential $Credential -ScriptText $sshStatusCommand
     if (-not $commandResult.Success) {
         if ($Profile -eq 'AutomationUpgrade') {
+            if ($commandResult.ErrorCategory -in 'ToolsNotRunning', 'VmNotFound', 'VmAmbiguous', 'VmLookupFailed', 'GuestAuthenticationFailed', 'TlsConnectionFailed') {
+                return [PSCustomObject]@{ HostName = $VmName; Status = 'Warning'; Detail = 'SSH service state could not be verified. Check VMware Tools and guest access, then rerun the check.' }
+            }
             return [PSCustomObject]@{ HostName = $VmName; Status = 'Error'; Detail = 'SSH service state could not be read. Verify guest access and rerun.' }
         }
         return [PSCustomObject]@{
@@ -196,7 +199,6 @@ function Invoke-VcfUpgradePrecheckAriaSshServerStatus {
             -CheckId $CheckId -Component $Component -Context $Context -DisplayName $resultDisplayName `
             -Endpoints $Endpoints -StartedAt $startedAt -Target $target -Username $credentialUsername
         if ($prepared.Result) {
-            if ($Profile -eq 'AutomationUpgrade' -and $prepared.Result.Status -eq 'Fail') { $prepared.Result.Status = 'Error' }
             $prepared.Result
             continue
         }

@@ -30,8 +30,8 @@
     Command-line entry point for validating the credentials of a directly connected vCenter.
 
     .DESCRIPTION
-    Verifies the vCenter SSO login, the vCenter appliance root password and, when an NSX Manager is
-    supplied, the NSX Manager login. Reads passwords from stdin for server launches or from the direct-launch environment
+    Verifies the vCenter SSO login and any supplied vCenter appliance root or NSX Manager credentials.
+    Reads passwords from stdin for server launches or from the direct-launch environment
     `VCF_UPGRADE_PRECHECK_VCENTER_PASSWORD`, `VCF_UPGRADE_PRECHECK_ROOT_PASSWORD` and `VCF_UPGRADE_PRECHECK_NSX_PASSWORD`.
 
     Also verifies the Aria component logins and appliance root passwords supplied in
@@ -129,9 +129,9 @@ try {
 $vcenterPasswordPlainText = $launcherSecrets['VCF_UPGRADE_PRECHECK_VCENTER_PASSWORD']
 $rootPasswordPlainText = $launcherSecrets['VCF_UPGRADE_PRECHECK_ROOT_PASSWORD']
 $nsxPasswordPlainText = $launcherSecrets['VCF_UPGRADE_PRECHECK_NSX_PASSWORD']
-if ([String]::IsNullOrEmpty($vcenterPasswordPlainText) -or [String]::IsNullOrEmpty($rootPasswordPlainText)) {
-    Write-LogMessage -Type ERROR -Message 'Credential check aborted: VCF_UPGRADE_PRECHECK_VCENTER_PASSWORD and VCF_UPGRADE_PRECHECK_ROOT_PASSWORD credential inputs are required.'
-    @{ success = $false; error = 'The vCenter and root passwords are required.' } | ConvertTo-Json -Compress
+if ([String]::IsNullOrEmpty($vcenterPasswordPlainText)) {
+    Write-LogMessage -Type ERROR -Message 'Credential check aborted: VCF_UPGRADE_PRECHECK_VCENTER_PASSWORD credential input is required.'
+    @{ success = $false; error = 'The vCenter password is required.' } | ConvertTo-Json -Compress
     exit 1
 }
 
@@ -165,8 +165,10 @@ try {
         VCenterFqdn         = $VCenterFqdn
         VCenterUser         = $VCenterUser
         VCenterPassword     = (ConvertTo-SecureString -String $vcenterPasswordPlainText -AsPlainText -Force)
-        VCenterRootPassword = (ConvertTo-SecureString -String $rootPasswordPlainText -AsPlainText -Force)
         OnPhase             = $writeProgress
+    }
+    if (-not [String]::IsNullOrEmpty($rootPasswordPlainText)) {
+        $validationParams['VCenterRootPassword'] = ConvertTo-SecureString -String $rootPasswordPlainText -AsPlainText -Force
     }
     if (-not [String]::IsNullOrWhiteSpace($NsxManagerFqdn) -and -not [String]::IsNullOrEmpty($nsxPasswordPlainText)) {
         $validationParams['NsxManagerFqdn'] = $NsxManagerFqdn

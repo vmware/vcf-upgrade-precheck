@@ -1048,6 +1048,12 @@ calling an engine helper.</p>
 their names and errors to the result detail and sets the overall status
 to <code>Error</code>; it preserves the partner's table. If no nodes
 pass, the framework skips the script and returns <code>Error</code>.</p>
+<p>For Aria Operations and Aria Operations for Networks, GuestOS
+preflight includes appliances on additional configured vCenters.
+Commands use the vCenter that passed preflight for each node. A VM name
+assigned to more than one vCenter in the same endpoint is reported as
+ambiguous because <code>guestOsNodes</code> identifies nodes by
+name.</p>
 <p>The function returns one result for that endpoint. The required
 fields are <code>status</code> and <code>summary</code>.
 <code>summary</code> must be a nonblank string. Supported statuses are

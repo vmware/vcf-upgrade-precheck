@@ -57,7 +57,7 @@ function Test-VcfVcenterVumDbConsistency {
         Test-VcfVcenterVumDbConsistency -Context (New-VcfUpgradePrecheckContext)
 
         .NOTES
-        A failed command or unrecognized output leaves readiness unverified.
+        A failed command leaves readiness unverified. Unrecognized output raises a check error.
     #>
 
     [CmdletBinding()]
@@ -120,7 +120,10 @@ END AS lccm_schema_status;
                 $source = Get-VcfUpgradePrecheckVCenterRelease -Fqdn $Fqdn
             }
             if ($source -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?(?: build \d+)?$') {
-                return [PSCustomObject]@{ Status = 'Error'; Detail = 'Could not verify the source vCenter release.' }
+                return [PSCustomObject]@{
+                    Status = 'Warning'; Detail = 'Could not verify the source vCenter release.'
+                    Remediation = 'Verify the scan account can read the installed vCenter release, then rerun this check.'
+                }
             }
             if ($source -notmatch '^(?:8\.0\.3|9\.0\.\d+)(?:\.| |$)') {
                 return [PSCustomObject]@{ Status = 'Skipped'; Detail = "vCenter $source is outside the affected source releases in Broadcom KB 455737."; SkipReasonTag = 'Source outside affected releases' }
@@ -144,7 +147,7 @@ END AS lccm_schema_status;
                 return [PSCustomObject]@{ Status = $status; Detail = $detail; Rows = @([PSCustomObject]@{ SchemaStatus = $schemaStatus }) }
             }
 
-            return [PSCustomObject]@{ Status = 'Error'; Detail = 'The VUM DB checker returned unrecognized output. Verify the guest command and rerun.'; Rows = @() }
+            throw [IO.InvalidDataException]::new('The VUM DB checker returned unrecognized output. Verify the guest command and rerun.')
         }
 }
 #endregion VumDbConsistency

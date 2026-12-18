@@ -49,11 +49,20 @@ function Get-VcfUpgradePrecheckVlcmDepotSyncFinding {
         $filter = Initialize-TasksFilterSpec -Services $service -Operations $operations -ErrorAction Stop
         $request = Initialize-TasksListRequestBody -FilterSpec $filter -ErrorAction Stop
         $tasks = Invoke-ListTasks -Server $Server -CisTasksListRequest $request -ErrorAction Stop
-        $latest = $tasks.Values |
+        $syncTasks = @($tasks.Values |
             Where-Object { $_.Service -eq $service -and $_.Operation -in $operations } |
-            Sort-Object -Property { $_.Status -in 'PENDING', 'RUNNING' }, StartTime, EndTime -Descending |
-            Select-Object -First 1
+            Sort-Object -Property { $_.Status -in 'PENDING', 'RUNNING' }, StartTime, EndTime -Descending)
+        $latest = $syncTasks[0]
         if ($null -ne $latest) {
+            $isActive = $latest.Status -in 'PENDING', 'RUNNING'
+            $tiedStatuses = @($syncTasks | Where-Object {
+                ($_.Status -in 'PENDING', 'RUNNING') -eq $isActive -and
+                $_.StartTime -eq $latest.StartTime -and $_.EndTime -eq $latest.EndTime
+            } | ForEach-Object { [String]$_.Status } | Sort-Object -Unique)
+            if (-not $isActive -and $tiedStatuses.Count -gt 1) {
+                $row.Detail = 'The latest visible Sync Updates tasks have identical timestamps and conflicting outcomes. Verify the task history in Lifecycle Manager.'
+                return $row
+            }
             $completedAt = ''
             if ($null -ne $latest.EndTime) { $completedAt = ' at ' + $latest.EndTime.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss') + ' UTC' }
             switch ($latest.Status) {
@@ -198,7 +207,12 @@ function Test-VcfEsxVlcmDepotReadiness {
         $imageClusters = @($clusters | Where-Object { $modes[$_.MoRef.Value] })
         $unknown = @($clusters | Where-Object { -not $modes.ContainsKey($_.MoRef.Value) })
         if ($imageClusters.Count -eq 0 -and $unknown.Count -eq 0) {
-            return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'No populated image-managed clusters were found on this vCenter.'; Rows = @() }
+            return [PSCustomObject]@{
+                Status = 'Skipped'
+                Detail = 'The depot check applies to image-managed clusters with hosts. This vCenter reported none.'
+                SkipReasonTag = 'No image-managed clusters with hosts'
+                Rows = @()
+            }
         }
 
         $rows = @(

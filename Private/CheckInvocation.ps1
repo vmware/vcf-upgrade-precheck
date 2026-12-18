@@ -33,7 +33,7 @@ $Script:VcfUpgradePrecheckInvocationBindings = @(
         'aria_automation_ssh_server_status', 'aria_automation_ssh_hardening', 'aria_automation_lifecycle_status', 'aria_automation_appliance_health', 'aria_vm_cluster_placement', 'aria_automation_disk_space',
         'esx_hardware_detail', 'esx_server_compatibility', 'esx_io_device_compatibility', 'esx_vlcm_depot_readiness', 'esx_boot_storage_readiness', 'esx_image_profile', 'vcenter_upgrade_placement_capacity',
         'vcenter_operations_plugin_prerequisite', 'vcenter_license_upgrade_readiness', 'vcenter_supervisor_health', 'vcenter_vkr_compatibility', 'vcenter_update_readiness', 'vcenter_patch_timezone', 'vcenter_vum_db_consistency', 'vidm_lifecycle_status', 'sddc_manifest_target_release', 'sddc_manager_update_precheck_path', 'sddc_manager_tools_disk_reporting', 'sddc_operations_upgrade_sequence', 'nsxt_certificate_expiration', 'nsxt_distributed_load_balancer_compatibility',
-        'vcenter_vmware_tools_compatibility',
+        'vcenter_vmware_tools_compatibility', 'vcenter_supervisor_upgrade_path', 'vcenter_datastore_transfer_advisory', 'sddc_check_vlcm_vum',
         'vsan_health_check', 'vsan_hcl_compliance', 'vsan_diskformat_version_check', 'ops_upgrade_path', 'sddc_component_upgrade_path', 'vsphere_component_upgrade_path',
         'aria_ops_lifecycle_status', 'aria_ops_appliance_readiness', 'aria_ops_legacy_collector', 'aria_ops_upgrade_health', 'ops_upgrade_health', 'aria_ops_for_networks_node_service_health', 'aria_ops_for_networks_certificate_expiration') }
     @{ Parameter = 'MaxConcurrentHosts'; Setting = 'VsanHclMaxConcurrentHosts'; Mode = 'Applicable'; CheckIds = @(
@@ -46,6 +46,7 @@ $Script:VcfUpgradePrecheckInvocationBindings = @(
         'sddc_certificate_expiration', 'vcenter_verify_certificate_expirationdate', 'nsxt_certificate_expiration', 'nsxt_password_expiration', 'sddc_operations_upgrade_sequence') }
     @{ Parameter = 'DatastoreFreeThresholdPercent'; Setting = 'DatastoreFreeThresholdPercent'; Mode = 'Always'; CheckIds = @('vcenter_check_datastore_space') }
     @{ Parameter = 'VsanDatastoreFreeThresholdPercent'; Setting = 'VsanDatastoreFreeThresholdPercent'; Mode = 'Always'; CheckIds = @('vcenter_check_datastore_space') }
+    @{ Parameter = 'MinimumVersion'; Setting = 'VmfsMinimumVersion'; Mode = 'Always'; CheckIds = @('vcenter_vmfs_datastore_version') }
     @{ Parameter = 'IdentityState'; Setting = 'SnapshotIdentityState'; Mode = 'Always'; CheckIds = @('vcenter_snapshot_size') }
     @{ Parameter = 'SizeWarningGb'; Setting = 'SnapshotSizeWarningGb'; Mode = 'Always'; CheckIds = @('vcenter_snapshot_size') }
     @{ Parameter = 'SizeCriticalGb'; Setting = 'SnapshotSizeCriticalGb'; Mode = 'Always'; CheckIds = @('vcenter_snapshot_size') }

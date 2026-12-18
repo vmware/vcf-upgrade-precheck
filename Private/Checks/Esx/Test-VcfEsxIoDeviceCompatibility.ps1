@@ -218,16 +218,23 @@ function Get-VcfUpgradePrecheckEsxIoDeviceHostDetail {
     $devices = @($candidates | ForEach-Object {
         Get-VcfUpgradePrecheckEsxIoDeviceRow -Category $_.Category -Adapter $_.Adapter -EsxVersion $EsxDestinationVersion -CurrentEsxVersion $currentEsxVersion
     })
-    $adapterByName = @{}
-    foreach ($adapter in @($cached.StorageAdapters | Where-Object { $_ })) { $adapterByName[[String]$adapter.Name] = $adapter }
     $tieringDrives = @($cached.Drives | Where-Object { $_ -and $_.UsedByMemoryTiering })
     $vsanDiskNames = @()
+    $adapterByName = @{}
+    $ambiguousTieringAdapters = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
     if ($tieringDrives.Count -gt 0) {
         $vsanDiskNames = @(Get-VcfUpgradePrecheckVsanHclHostMemberDiskCanonicalName -Context $Context -VMHost $VMHost)
+        foreach ($adapterGroup in ($cached.StorageAdapters | Where-Object { $_.Name } | Group-Object -Property { $_.Name })) {
+            $identities = @($adapterGroup.Group | Group-Object -Property VendorId, DeviceId, SubVendorId, SubDeviceId, Driver, DriverVersion)
+            $adapterByName[$adapterGroup.Name] = if ($identities.Count -eq 1) { $identities[0].Group[0] }
+        }
     }
     $devices += @(foreach ($drive in $tieringDrives) {
         if ($drive.Name -in $vsanDiskNames) { continue }
-        Get-VcfUpgradePrecheckEsxMemoryTierDeviceRow -Drive $drive -Adapter $adapterByName[[String]$drive.HbaName] -EsxVersion $EsxDestinationVersion
+        $name = [String]$drive.HbaName
+        $adapter = $adapterByName[$name]
+        if ($adapterByName.ContainsKey($name) -and $null -eq $adapter) { $null = $ambiguousTieringAdapters.Add($name) }
+        Get-VcfUpgradePrecheckEsxMemoryTierDeviceRow -Drive $drive -Adapter $adapter -EsxVersion $EsxDestinationVersion
     })
     $sortRank = @{ FirmwareNotCertified = 0; NotCertifiedForRelease = 0; Unknown = 1; NotListed = 2; Certified = 3 }
     $sorted = @($devices | Sort-Object -Property @{ Expression = { $sortRank["$($_.Status)"] } }, Name)
@@ -235,6 +242,9 @@ function Get-VcfUpgradePrecheckEsxIoDeviceHostDetail {
     $status = if ($sorted.Count -eq 0) { 'Skipped' } elseif ($hasProblem) { 'Warning' } else { 'Pass' }
     $note = if ($sorted.Count -eq 0) { 'No physical NIC, HBA or memory-tiering device required assessment.' } else { '' }
     if ($excluded.Count -gt 0) { $note = "$note Outside PCI hardware certification: $(($excluded.Adapter.Name | Sort-Object) -join ', ') (software iSCSI or confirmed unattached USB NIC).".Trim() }
+    if ($ambiguousTieringAdapters.Count -gt 0) {
+        $note = "$note Conflicting adapter records prevent verification of memory-tier compatibility for drives on $(($ambiguousTieringAdapters | Sort-Object) -join ', ').".Trim()
+    }
 
     return [PSCustomObject]@{ HostName = $hostName; HostId = $identity.HostId; ClusterName = $clusterName; ClusterId = $identity.ClusterId; Status = $status; DeviceCount = $sorted.Count; Note = $note; Devices = $sorted }
 }
@@ -556,7 +566,7 @@ function Get-VcfUpgradePrecheckEsxIoDisplayDetail {
         } elseif ($Device.Status -eq 'Certified') {
             $summary = "Firmware compatible with ESX $EsxDestinationVersion"
             $description = 'The loaded data supports the installed firmware with a target driver. Confirm the driver in the planned ESX image.'
-            if (-not $Device.UpgradePlan.SelectedFirmware) {
+            if (-not $plan.SelectedFirmware -and @($plan.Alternatives | Where-Object { $_ }).Count -eq 0) {
                 $summary = "Target driver listed for ESX $EsxDestinationVersion"
                 $description = 'A target driver is listed in the loaded data. Verify firmware requirements and the driver in the planned ESX image.'
             }
@@ -782,6 +792,11 @@ function Test-VcfEsxIoDeviceCompatibility {
             }
         } catch {
             $failure = Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_ -Target $vcenterFqdn -Evidence 'ESX I/O hardware inventory'
+            if ($Context.HardwareCollectorCleanupFailure -eq $_.Exception.Message) {
+                $failure.Status = 'Error'
+                $failure.Detail = $_.Exception.Message
+                $failure.Remediation = 'Review the hardware collector shutdown in the engine log before retrying the scan.'
+            }
             [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $failure.Status; Detail = $failure.Detail; Remediation = $failure.Remediation; HostDetails = @(); HostDetailsLabel = 'Summary' }
         }
         $outcome | Add-Member -NotePropertyName StartedAt -NotePropertyValue $iterationStartedAt -Force

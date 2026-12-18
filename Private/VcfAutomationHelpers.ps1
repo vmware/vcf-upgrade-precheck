@@ -33,7 +33,7 @@ function Connect-VcfUpgradePrecheckVcfAutomation {
         Authenticates to the VCF Automation 9.0 provider API.
         .DESCRIPTION
         Uses Basic authentication over HTTPS and reads the access token from the response headers.
-        Retries HTTP 503 once with a bounded delay and refuses redirects.
+        Allows one retry for HTTP 503 or a transport failure during TLS negotiation and refuses redirects.
         The returned session must be closed with Disconnect-VcfUpgradePrecheckVcfAutomation.
         .PARAMETER AllowInsecureTls
         Allows untrusted certificates when explicitly configured for this run.
@@ -64,21 +64,30 @@ function Connect-VcfUpgradePrecheckVcfAutomation {
     }
     $loginUri = "https://$hostName/cloudapi/1.0.0/sessions/provider"
     $headers = @{ Accept = 'application/json;version=9.0.0' }
+    $skipCertificateCheck = $AllowInsecureTls.IsPresent
     try {
-        $response = Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "VCF Automation provider login at $hostName" -Request {
+        $response = Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "VCF Automation provider login at $hostName" -RetryTlsHandshake -Request {
             Invoke-WebRequest -Uri $loginUri -Method Post -Authentication Basic -Credential $Credential -Headers $headers `
-                -SkipCertificateCheck:$AllowInsecureTls.IsPresent -MaximumRedirection 0 -MaximumRetryCount 0 -TimeoutSec 30 -ErrorAction Stop
+                -SkipCertificateCheck:$skipCertificateCheck -MaximumRedirection 0 -MaximumRetryCount 0 -TimeoutSec 30 -ErrorAction Stop
         }
     } catch {
         $message = 'Could not connect to VCF Automation.'
-        $statusCode = (Get-VcfExceptionDetail -ErrorRecord $_).HttpStatusCode
+        $failureDetail = Get-VcfExceptionDetail -ErrorRecord $_
+        $statusCode = $failureDetail.HttpStatusCode
         if ($null -ne $statusCode) {
             $message = "VCF Automation provider login failed (HTTP $statusCode)."
             if ($statusCode -in @(401, 403)) {
                 $message = "VCF Automation authentication failed (HTTP $statusCode)."
             }
-        } elseif ($_.Exception.Message -match '(?i)certificate|ssl|tls|trust relationship') {
-            $message = 'VCF Automation TLS certificate validation failed.'
+        } else {
+            $failureKind = Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_
+            switch ($failureKind) {
+                'CertificateExpired' { $message = 'VCF Automation certificate expired or not yet valid.' }
+                'CertificateUntrusted' { $message = 'VCF Automation TLS certificate validation failed.' }
+                'ConnectionDropped' { $message = 'VCF Automation connection closed during provider login.' }
+                'TlsHandshakeFailed' { $message = 'VCF Automation TLS handshake failed during provider login.' }
+            }
+            Write-LogMessage -Type DEBUG -FileOnly -Message "VCF Automation provider login at $hostName failed ($failureKind). SkipCertificateCheck=$skipCertificateCheck. Exception types: $($failureDetail.ExceptionTypes)."
         }
         throw [InvalidOperationException]::new($message)
     }
@@ -89,7 +98,7 @@ function Connect-VcfUpgradePrecheckVcfAutomation {
     return [PSCustomObject]@{
         Fqdn = $hostName
         AccessToken = [String]$tokens[0]
-        AllowInsecureTls = $AllowInsecureTls.IsPresent
+        AllowInsecureTls = $skipCertificateCheck
     }
 }
 function Disconnect-VcfUpgradePrecheckVcfAutomation {

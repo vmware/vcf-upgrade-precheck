@@ -368,9 +368,7 @@ id="toc-install-vcf-powercli">Install VCF PowerCLI</a></li>
 <li><a href="#configure-vcfpowercli-for-multiple-vcenter-connections"
 id="toc-configure-vcfpowercli-for-multiple-vcenter-connections">Configure
 VCF.PowerCLI for multiple vCenter connections</a></li>
-<li><a href="#choose-a-native-installation-method"
-id="toc-choose-a-native-installation-method">Choose a native
-installation method</a>
+<li><a href="#installation" id="toc-installation">Installation</a>
 <ul>
 <li><a href="#install-from-the-powershell-gallery"
 id="toc-install-from-the-powershell-gallery">Install from the PowerShell
@@ -407,10 +405,20 @@ id="toc-scan-an-installed-vcf-91-fleet">Scan an installed VCF 9.1
 fleet</a></li>
 <li><a href="#review-results" id="toc-review-results">Review results</a>
 <ul>
+<li><a href="#interpret-certificate-findings"
+id="toc-interpret-certificate-findings">Interpret certificate
+findings</a></li>
 <li><a href="#filter-vm-findings" id="toc-filter-vm-findings">Filter VM
 findings</a></li>
+<li><a href="#add-a-note-to-a-check" id="toc-add-a-note-to-a-check">Add
+a note to a check</a></li>
 <li><a href="#export-a-report" id="toc-export-a-report">Export a
-report</a></li>
+report</a>
+<ul>
+<li><a href="#choose-which-notes-to-export"
+id="toc-choose-which-notes-to-export">Choose which notes to
+export</a></li>
+</ul></li>
 </ul></li>
 <li><a href="#deployment-requirements"
 id="toc-deployment-requirements">Deployment requirements</a>
@@ -517,8 +525,8 @@ an offline ZIP or a repository checkout.</p>
 href="#install-vcf-powercli">Install VCF PowerCLI</a> if needed. Then <a
 href="#configure-powercli-for-multiple-vcenter-connections">configure it
 for multiple vCenter connections</a>.</li>
-<li>Choose a <a href="#choose-a-native-installation-method">native
-installation method</a>.</li>
+<li>Choose a <a href="#installation">native installation
+method</a>.</li>
 <li>In a fresh PowerShell session, run
 <code>Initialize-VcfUpgradePrecheck</code>. When it succeeds, run
 <code>Start-VcfUpgradePrecheckServer</code> to open the app. See <a
@@ -574,9 +582,8 @@ class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb2-
 it before continuing. Scans use the saved setting.</p>
 <div class="sourceCode" id="cb3"><pre
 class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>Set-PowerCLIConfiguration <span class="op">-</span>Scope User <span class="op">-</span>DefaultVIServerMode Multiple</span></code></pre></div>
-<p><a id="installation"></a></p>
-<h3 id="choose-a-native-installation-method">Choose a native
-installation method</h3>
+<p><a id="choose-a-native-installation-method"></a></p>
+<h3 id="installation">Installation</h3>
 <ul>
 <li><a href="#install-from-the-powershell-gallery">PowerShell
 Gallery</a>. Install the published module from PowerShell.</li>
@@ -754,6 +761,11 @@ href="#scan-an-installed-vcf-91-fleet">scan the fleet</a>.</p>
 passwords again at scan time. To edit or delete a saved configuration,
 open <strong>Settings &amp; Environments</strong>. Deleting a
 configuration leaves earlier reports and logs in the workspace.</p>
+<p>When you change an environment’s <strong>Display Name</strong>,
+earlier reports stay in the <code>Findings/</code> folder for the
+previous name. The next scan saves its reports in a folder based on the
+new name. The UI looks for reports under the new name, so earlier
+reports may disappear from view.</p>
 <h2 id="run-a-scan">Run a scan</h2>
 <p>Set the target, select an environment, and run the recommended
 checks.</p>
@@ -821,11 +833,16 @@ Logs restarts</a></p>
 <a id="rerun-checks-that-need-follow-up"></a>
 <a id="discover-workload-domains-optional"></a></p>
 <h3 id="health-checks">Health checks</h3>
-<p>Use <strong>Customize Checks</strong> to change the check selection.
-Use <strong>Choose domains…</strong> to limit a VCF 5.2, 9.0, or 9.1
-scan to specific workload domains. Select multiple environments to queue
-one scan per environment. After a fix, select <strong>Rerun only
-previous errors, warnings, and failures</strong> in <strong>Health
+<p>To run a few specific checks, select <strong>Choose checks for one
+run…</strong> in <strong>Run Scan</strong>. Search for and select the
+checks you need, then use the run button to confirm the count. The scan
+uses your selected environments and domains regardless of previous
+findings. Your regular selection and saved defaults stay intact.</p>
+<p>Use <strong>Customize Checks</strong> to change the regular check
+selection. Use <strong>Choose domains…</strong> to limit a VCF 5.2, 9.0,
+or 9.1 scan to specific workload domains. Select multiple environments
+to queue one scan per environment. After a fix, select <strong>Rerun
+only previous errors, warnings, and failures</strong> in <strong>Health
 checks</strong>.</p>
 <h2 id="scan-an-installed-vcf-91-fleet">Scan an installed VCF 9.1
 fleet</h2>
@@ -850,10 +867,9 @@ checks, the appliance VM also needs running VMware Tools.</p>
 <li>In <strong>Run Scan</strong>, select the saved <strong>VCF
 9.1</strong> environment. Enter the requested passwords, including the
 management VSP password.</li>
-<li>Select <strong>Run Recommended Scan</strong>. To choose checks
-individually, open <strong>Customize Checks</strong>, select the
-infrastructure and VCF Management Services checks you need, then select
-<strong>Run Selected Checks</strong>.</li>
+<li>Select <strong>Run Recommended Scan</strong>. For a one-time scan,
+select <strong>Choose checks for one run…</strong> and pick the
+infrastructure or VCF Management Services checks you need.</li>
 <li>Review the results after <strong>Credential Check</strong> passes
 and the scan runs.</li>
 </ol>
@@ -873,42 +889,36 @@ domain, and remediation.</p>
 <table>
 <thead>
 <tr>
-<th>What you see</th>
-<th>What to do</th>
+<th>Result</th>
+<th>What it means</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><strong>Must resolve before VCF upgrade</strong></td>
-<td>Fix the failed blocking check and rerun it.</td>
+<td><strong>Blocking failure</strong></td>
+<td>Resolve the finding before the affected upgrade phase, then rerun
+the check. The report names the phase when known.</td>
 </tr>
 <tr>
-<td><strong>Review before upgrade</strong></td>
-<td>Review warnings and any gaps in coverage. Open checks that couldn’t
-run or that couldn’t verify a prerequisite.</td>
+<td><strong>Non-blocking failure</strong></td>
+<td>The result misses a check criterion. Review the evidence and
+remediation before upgrading.</td>
 </tr>
 <tr>
 <td><strong>Warning</strong></td>
-<td>Review the advisory, the affected scope, and any follow-up in the
-finding.</td>
+<td>Review the advisory and any follow-up in the finding.</td>
 </tr>
 <tr>
 <td><strong>Error</strong></td>
-<td>Read why VCF Upgrade PreCheck couldn’t evaluate the check. Restore
-access or verify the prerequisite through the appropriate product
-workflow.</td>
+<td>VCF Upgrade PreCheck couldn’t evaluate the check. Restore access or
+verify the prerequisite through the appropriate product workflow.</td>
 </tr>
 <tr>
 <td><strong>Skipped</strong></td>
-<td>Open the result to see whether the check was outside the selected
-scope or whether evidence was unavailable.</td>
+<td>Open the result to see why the check didn’t run.</td>
 </tr>
 <tr>
-<td><strong>Fail</strong></td>
-<td>Review the criteria and remediation for the failed check.</td>
-</tr>
-<tr>
-<td><strong>Pass</strong></td>
+<td><strong>Passed</strong></td>
 <td>The result met the check criteria for the scope shown.</td>
 </tr>
 </tbody>
@@ -916,13 +926,24 @@ scope or whether evidence was unavailable.</td>
 <p><a id="filter-results"></a> <a id="track-scan-progress"></a>
 <a id="environment-badges"></a>
 <a id="password-complexity-findings"></a></p>
-<p>Use <strong>Blocking only</strong> to focus on failed blocking
-checks. Use the status, component, and domain controls to narrow the
-report, or <strong>Show all</strong> to reset filters. Results appear as
-checks finish. Closing the browser leaves the scan running. To stop it,
-return to the app and select <strong>Cancel</strong>.</p>
+<p>Select <strong>Blocking failures only</strong> to focus on upgrade
+blockers. Select <strong>Failures</strong> to include both failure
+levels. Use component and domain filters to narrow the report. Select
+<strong>Show all</strong> to reset filters. These controls also work in
+HTML reports.</p>
+<p>Results appear as checks finish. Closing the browser leaves the scan
+running. To stop it, return to the app and select
+<strong>Cancel</strong>.</p>
 <p>See the <a href="/docs/checks">check reference</a> for individual
 checks, including <strong>VCF 9.1 Password Complexity</strong>.</p>
+<h3 id="interpret-certificate-findings">Interpret certificate
+findings</h3>
+<p>The component sets the validity dates for certificates it issues. For
+a custom certificate, the issuing certificate authority sets those
+dates. VCF Upgrade PreCheck compares the reported expiration date with
+the readiness thresholds listed under <strong>Validation
+Criteria</strong>. The product can also enforce requirements such as
+specific certificate names for Fleet registration.</p>
 <h3 id="filter-vm-findings">Filter VM findings</h3>
 <p>Open a VM check in the report. Use <strong>Search VM names</strong>
 with the filters next to it. The report shows findings that match all
@@ -934,9 +955,10 @@ choose <strong>vmx-14 or newer</strong>. If you set a custom scan
 minimum, <strong>Detail</strong> shows it next to the default. Each
 finding shows the VM’s hardware version and the minimum the check used
 for that VM.</li>
-<li><strong>Deprecated VM Network Adapters.</strong> Leave <strong>All
-adapters</strong> selected or choose an <strong>Adapter type</strong>,
-such as <strong>E1000e</strong>, to show matching adapter findings.</li>
+<li><strong>VM Network Adapter Review.</strong> Expand a cluster and
+then a VM to see its flagged adapters. Select the <strong>Pass</strong>
+count to hide passing VMs. Choose an <strong>Adapter type</strong> to
+find VMs with that finding.</li>
 <li><strong>VMware Tools Compatibility.</strong> Combine <strong>Tools
 release</strong> with <strong>Tools status</strong>. For example, choose
 <code>13.0.x</code> and <strong>Update available</strong>. You can also
@@ -945,24 +967,49 @@ select an exact release or a reported version number.
 </ul>
 <p>These filters also work in HTML reports. Select <strong>Show
 all</strong> to clear filters for the open check.</p>
+<h3 id="add-a-note-to-a-check">Add a note to a check</h3>
+<p>Expand the check, select <strong>Add note</strong>, enter your note,
+and select <strong>Save note</strong>. The help icon beside <strong>Add
+note</strong> explains where the note is saved. Open
+<strong>Notes</strong> for the environment to review saved notes. Use
+<strong>Check note drafts</strong> in the report to resume an unfinished
+note.</p>
 <p><a id="exporting-your-report"></a>
 <a id="report-dates-and-guest-os-checks"></a></p>
 <h3 id="export-a-report">Export a report</h3>
-<p>Choose a format for the open report.</p>
+<p>Use <strong>Export</strong> in the top toolbar to download the open
+report. Use <strong>Download</strong> next to the report name or in
+<strong>Scan reports</strong> to download HTML or ZIP. When at least two
+reports are available, select <strong>Download all reports
+(ZIP)</strong> in <strong>Scan reports</strong>.</p>
 <ul>
 <li><strong>HTML</strong> downloads a filterable report.</li>
+<li><strong>PDF</strong> opens the browser’s print dialog. Choose
+<strong>Save as PDF</strong> to create the file.</li>
 <li><strong>ZIP</strong> downloads HTML, JSON, and CSV copies. A
 single-report ZIP also includes the environment’s resource estimate if
 you saved it in this browser session.</li>
-<li><strong>PDF</strong> opens the browser’s print dialog. Choose
-<strong>Save as PDF</strong> to create the file.</li>
 </ul>
-<p>A report ZIP allows up to 128 MiB per file, 2 GiB of file contents,
+<p>A report ZIP allows up to 128 MiB per file, 2 GiB of file contents,
 and 3,000 files. Export fewer reports if the archive exceeds its total
-size or file count limit. If one file exceeds 128 MiB, narrow the scan
+size or file count limit. If one file exceeds 128 MiB, narrow the scan
 scope to produce a smaller report. If a completed scan has JSON findings
 but no HTML report, use the retained JSON under
 <code>Findings</code>.</p>
+<h4 id="choose-which-notes-to-export">Choose which notes to export</h4>
+<p>Set <strong>Notes in exported HTML</strong> under <strong>Settings
+&amp; Environments</strong> &gt; <strong>Advanced settings</strong> &gt;
+<strong>Report exports</strong>.</p>
+<ul>
+<li><strong>All saved notes</strong> includes the environment’s notes
+and check notes from all scans. This is the default.</li>
+<li><strong>Only notes from each exported scan</strong> includes only
+notes linked to the scan in each report.</li>
+<li><strong>No notes</strong> omits notes from every report you
+download.</li>
+</ul>
+<p>Select <strong>Save</strong> to apply your choice to HTML downloads,
+including HTML reports inside ZIP files.</p>
 <h2 id="deployment-requirements">Deployment requirements</h2>
 <p>Confirm workstation access, component accounts, and workspace storage
 before your first scan.</p>
@@ -993,8 +1040,8 @@ href="https://knowledge.broadcom.com/external/article/431327">Broadcom
 KB 431327</a></p>
 <p>For management API connections, check <strong>Insecure TLS
 Settings</strong> under <strong>Advanced settings</strong> &gt;
-<strong>Usage &amp; overrides</strong>. The status reflects PowerCLI’s
-Transport Layer Security (TLS) certificate setting,
+<strong>Telemetry &amp; overrides</strong>. The status reflects
+PowerCLI’s Transport Layer Security (TLS) certificate setting,
 <code>InvalidCertificateAction</code>, when the server starts. Guest
 file transfers still require trusted ESX certificates when PowerCLI
 allows untrusted certificates. <a
@@ -1492,6 +1539,9 @@ window for Aria Operations alerts and NSX Manager alarms.</li>
 <li>In <strong>Virtual hardware</strong>, compare hardware versions, set
 the scan minimum, or enable advisory warnings for E1000 and E1000e
 adapters.</li>
+<li>In <strong>Report exports</strong>, <a
+href="#choose-which-notes-to-export">choose which notes to include in
+HTML downloads</a>.</li>
 </ul>
 <h3 id="set-minimum-vmware-tools-versions">Set minimum VMware Tools
 versions</h3>
@@ -1721,12 +1771,23 @@ the server log for startup, browser, or queue problems. Find both under
 <p><a id="collecting-logs"></a> <a id="optional-scrubbing"></a>
 <a id="look-up-a-scrubbed-value"></a></p>
 <h3 id="collect-logs">Collect logs</h3>
-<p>Select <strong>Collect Logs</strong> to prepare a support bundle.
-Leave <strong>Scrub</strong> selected and inspect the downloaded archive
-before sharing. Scrubbing can leave sensitive data, and dated logs can
-contain details about other environments even when you filter the
-findings. Follow the <a href="#support-disclosure-procedure">support
-disclosure procedure</a>.</p>
+<p>Select <strong>Collect Logs</strong> to prepare a support ZIP. The
+ZIP can include endpoint names and IP addresses, environment names and
+topology, service account usernames, and logs and error messages.</p>
+<p>Select <strong>Scrub identifying details in the ZIP</strong> to
+replace endpoint names and IP addresses in the ZIP. Your original logs
+and findings stay intact. Other identifying details can remain, and
+dated logs can include details about other environments even when you
+filter the findings.</p>
+<p>To look up a scrubbed value, open <code>scrub-info.json</code> in the
+ZIP and find <code>lookupFile</code>. Open that relative path from your
+local VCF Upgrade PreCheck workspace. The file is in
+<code>LogBundleMappings</code> and maps replacement values to the
+original values. Keep this private file separate from the ZIP.</p>
+<p>Review every file before sharing. Share the ZIP securely and only
+with Broadcom or an authorized Broadcom partner. Follow the <a
+href="#support-disclosure-procedure">support disclosure procedure</a>
+for transfer and cleanup.</p>
 <p><a id="security-operating-requirements"></a></p>
 <h2 id="local-browser-access-and-support-exports">Local browser access
 and support exports</h2>
@@ -1749,9 +1810,9 @@ to verify whether a scan finished.</p>
 <ol type="1">
 <li>Get the data owner’s approval for the recipient, support purpose,
 protected transfer, and deletion date.</li>
-<li>In <strong>Collect Logs</strong>, review the advisory, leave
-<strong>Scrub</strong> selected, and select <strong>I Understand,
-Proceed</strong>.</li>
+<li>In <strong>Collect Logs</strong>, select <strong>Scrub identifying
+details in the ZIP</strong>, then select <strong>Save ZIP to this
+device</strong>.</li>
 <li>Inspect every file in the downloaded archive. Remove residual
 sensitive data and unrelated environment details, then review the final
 package again.</li>

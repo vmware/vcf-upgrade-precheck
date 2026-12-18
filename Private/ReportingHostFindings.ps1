@@ -147,7 +147,7 @@ function Get-VcfUpgradePrecheckHtmlDiskFormatRow {
     $fields = [Ordered]@{
         Detail = 'Finding'; Architecture = 'Storage architecture'; DiskFormatVersion = 'Disk format'
         InstalledCompatibility = 'Installed support'; TargetCompatibility = 'Target support'
-        ClusterId = 'Cluster ID'; HostId = 'Host ID'; Device = 'Device'; DiskGroupUuid = 'Disk group UUID'
+        Device = 'Device'; DiskGroupUuid = 'Disk group UUID'
         InstalledMaximumFormat = 'Installed maximum format'; UpdateSupported = 'Format update supported'
         RequestedDestination = 'Selected destination'; TargetEsxRelease = 'Target ESX release'
         TargetMaximumFormat = 'Target maximum format'; BelowMinimumVersion = 'Minimum format check'
@@ -757,9 +757,7 @@ function Format-VcfUpgradePrecheckHtmlStoredCredentialValidity {
             $sessionStatus = if ($closed) { 'Pass' } elseif ($unclosed) { 'Error' } else { 'Skipped' }
             $tableRows = @($hostRows | ForEach-Object {
                 $sessionText = if ($_.SessionClosed -eq $true) { 'Yes' } elseif ($_.SessionClosed -eq $false) { 'No' } else { 'Unverified' }
-                $fields = [Ordered]@{ Account = $_.Account; 'Session Closed' = $sessionText; Detail = $_.Detail; Status = $_.Status }
-                if ($_.HostId) { $fields['Host ID'] = $_.HostId }
-                [PSCustomObject]$fields
+                [PSCustomObject]@{ Account = $_.Account; 'Session Closed' = $sessionText; Detail = $_.Detail; Status = $_.Status }
             })
             $null = $sb.Append('<details class="host-details"><summary>').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $target.HostName))
             $null = $sb.Append((Format-VcfUpgradePrecheckHtmlFindingBadge -Label $statusLabel -Status $credentialStatus))
@@ -910,10 +908,15 @@ function Format-VcfUpgradePrecheckHtmlVsanHealthCluster {
 
     $subTaskText = if ($overall) { (@($overall.SubTasks) | Where-Object { $_ }) -join '; ' } else { '' }
     if ($overall -and $overall.Detail -and ($overall.Status -ne 'Pass' -or $tests.Count -eq 0)) {
-        $null = $sb.Append('<div class="rows-caption">').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $overall.Detail)).Append('</div>')
+        $skylineDetail = $overall.Detail
+        if ($overall.Status -eq 'Pass' -and $skylineDetail -ceq 'Online vSAN health issue') { $skylineDetail = 'Skyline Health reports a passing overall status.' }
+        $null = $sb.Append('<div class="rows-caption">').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $skylineDetail)).Append('</div>')
     }
     if ($subTaskText -and $subTaskText -ne 'N/A') {
         $null = $sb.Append('<div class="rows-caption">').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value "Failing sub-tasks: $subTaskText")).Append('</div>')
+    }
+    if ($Target.SkylineTests.Count) {
+        $null = $sb.Append((Format-VcfUpgradePrecheckHtmlVsanHealthDisclosure -Title "Skyline Health tests ($($Target.SkylineTests.Count))" -Rows $Target.SkylineTests))
     }
     if ($attention.Count -gt 0) {
         $null = $sb.Append((Format-VcfUpgradePrecheckHtmlRowsTable -Rows @($attention | ForEach-Object { Get-VcfUpgradePrecheckHtmlVsanHealthTestRow -Row $_ -IncludeDetail }) -PreserveColumnOrder))
@@ -941,6 +944,9 @@ function Format-VcfUpgradePrecheckHtmlVsanHealth {
         .PARAMETER Rows
         The result's rows.
 
+        .PARAMETER SkylineDetails
+        Skyline Health test details for the same clusters.
+
         .OUTPUTS
         [String] the markup, or an empty string when there are no rows.
 
@@ -951,11 +957,12 @@ function Format-VcfUpgradePrecheckHtmlVsanHealth {
     [CmdletBinding()]
     [OutputType([String])]
     Param (
-        [Parameter(Mandatory = $false)] [AllowNull()] [Object[]]$Rows = @()
+        [Parameter(Mandatory = $false)] [AllowNull()] [Object[]]$Rows = @(),
+        [Parameter(Mandatory = $false)] [AllowNull()] [Object[]]$SkylineDetails = @()
     )
 
     $rowList = @($Rows | Where-Object { $null -ne $_ })
-    if ($rowList.Count -eq 0) { return '' }
+    if ($rowList.Count -eq 0 -and -not $SkylineDetails.Count) { return '' }
 
     $collectionRows = @($rowList | Where-Object { $_.Assessment -eq 'Overall/category collection' })
     $coverageRows = @($rowList | Where-Object { $_.Assessment -eq 'Supplemental coverage' })
@@ -971,14 +978,26 @@ function Format-VcfUpgradePrecheckHtmlVsanHealth {
         }
         $name = if ($row.ClusterName) { [String]$row.ClusterName } else { 'Not tied to a cluster' }
         if (-not $clusters.Contains($name)) {
-            $clusters[$name] = [PSCustomObject]@{ HostName = $name; Rows = [System.Collections.Generic.List[Object]]::new(); Overall = $null; Tests = [System.Collections.Generic.List[Object]]::new(); Status = '' }
+            $clusters[$name] = [PSCustomObject]@{ HostName = $name; Rows = [System.Collections.Generic.List[Object]]::new(); Overall = $null; Tests = [System.Collections.Generic.List[Object]]::new(); Status = ''; SkylineTests = @() }
         }
         $clusters[$name].Rows.Add($row)
         if ($row.Assessment -eq 'Overall/category health') { $clusters[$name].Overall = $row } else { $clusters[$name].Tests.Add($row) }
     }
     foreach ($row in $collectionRows) {
         if ($row.ClusterName -and -not $clusters.Contains([String]$row.ClusterName)) {
-            $clusters[[String]$row.ClusterName] = [PSCustomObject]@{ HostName = [String]$row.ClusterName; Rows = [System.Collections.Generic.List[Object]]::new(); Overall = $null; Tests = [System.Collections.Generic.List[Object]]::new(); Status = '' }
+            $clusters[[String]$row.ClusterName] = [PSCustomObject]@{ HostName = [String]$row.ClusterName; Rows = [System.Collections.Generic.List[Object]]::new(); Overall = $null; Tests = [System.Collections.Generic.List[Object]]::new(); Status = ''; SkylineTests = @() }
+        }
+    }
+    foreach ($detail in $SkylineDetails) {
+        $name = if ($detail.HostName) { [String]$detail.HostName } else { 'Not tied to a cluster' }
+        if (-not $clusters.Contains($name)) {
+            $clusters[$name] = [PSCustomObject]@{ HostName = $name; Rows = [System.Collections.Generic.List[Object]]::new(); Overall = $null; Tests = [System.Collections.Generic.List[Object]]::new(); Status = ''; SkylineTests = @() }
+        }
+        $target = $clusters[$name]
+        $target.SkylineTests = @($detail.SubTests | Where-Object { $null -ne $_ })
+        if (-not $target.Overall) {
+            $target.Overall = [PSCustomObject]@{ Status = $detail.Status; Detail = $detail.OverallHealthDescription; SubTasks = @() }
+            $target.Rows.Add($target.Overall)
         }
     }
     $severity = @{ Fail = 0; Error = 1; Warning = 2; Skipped = 3; Pass = 4 }

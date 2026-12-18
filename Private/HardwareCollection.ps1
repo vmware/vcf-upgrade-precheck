@@ -150,7 +150,11 @@ function Invoke-VcfUpgradePrecheckHardwareBatchWorker {
         $phase = 'inventory'
         $ids = @($Request.Hosts | ForEach-Object { [String]$_.Id })
         $hostsById = @{}
-        foreach ($hostEntry in @(Get-VMHost -Server $connection -Id $ids -ErrorAction Stop)) { $hostsById[[String]$hostEntry.Id] = $hostEntry }
+        foreach ($hostEntry in @(Get-VMHost -Server $connection -Id $ids -ErrorAction Stop)) {
+            $id = [String]$hostEntry.Id
+            if ($hostsById.ContainsKey($id)) { $hostsById[$id] = $null }
+            else { $hostsById[$id] = $hostEntry }
+        }
         $context = New-VcfUpgradePrecheckContext
         $section = 'Devices'
         if ($Request.Section) { $section = [String]$Request.Section }
@@ -161,6 +165,7 @@ function Invoke-VcfUpgradePrecheckHardwareBatchWorker {
             try {
                 if (-not $hostsById.ContainsKey([String]$requestedHost.Id)) { throw [IO.InvalidDataException]::new('The requested host was not returned by vCenter.') }
                 $hostEntry = $hostsById[[String]$requestedHost.Id]
+                if ($null -eq $hostEntry) { throw [IO.InvalidDataException]::new('vCenter returned multiple records for the requested host ID.') }
                 $detail = switch ($section) {
                     'Devices' { Get-VcfUpgradePrecheckCachedHostHardwareDetail -Context $context -VMHost $hostEntry -MemoryOnly }
                     'IoDevices' { Get-VcfUpgradePrecheckCachedHostHardwareDetail -Context $context -VMHost $hostEntry -MemoryOnly -IoOnly }
@@ -173,7 +178,10 @@ function Invoke-VcfUpgradePrecheckHardwareBatchWorker {
                 if ($section -eq 'Devices' -and $Request.IncludeVsanUsage) {
                     try { $response.VsanUsage = Get-VcfUpgradePrecheckHostVsanUsageInventory -Context $context -VMHost $hostEntry -CollectOnly }
                     catch [OutOfMemoryException] { throw }
-                    catch { $response.VsanUsageError = Protect-VcfUpgradePrecheckLogMessage -Message $_.Exception.Message }
+                    catch {
+                        $response.VsanUsageError = Protect-VcfUpgradePrecheckLogMessage -Message $_.Exception.Message
+                        $response.VsanUsageUnavailable = Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_
+                    }
                 }
                 Write-VcfUpgradePrecheckHardwareWorkerRecord -Record $response
                 $response = $null
@@ -186,7 +194,9 @@ function Invoke-VcfUpgradePrecheckHardwareBatchWorker {
                 if ($baseException -is [TimeoutException]) { return 4 }
                 $message = Protect-VcfUpgradePrecheckLogMessage -Message $_.Exception.Message
                 if ($message.Length -gt 4000) { $message = $message.Substring(0, 4000) }
-                Write-VcfUpgradePrecheckHardwareWorkerRecord -Record @{ Kind = 'HostResult'; HostId = $requestedHost.Id; Error = $message }
+                $response = @{ Kind = 'HostResult'; HostId = $requestedHost.Id; Error = $message }
+                if ($section -eq 'VsanUsage') { $response.VsanUsageUnavailable = Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_ }
+                Write-VcfUpgradePrecheckHardwareWorkerRecord -Record $response
             }
         }
         return 0
@@ -246,6 +256,16 @@ function Initialize-VcfUpgradePrecheckHostHardwareCache {
     if ($Section -notin @('Devices','IoDevices') -and -not $supervised) { return }
     $pending = [Collections.Generic.List[Object]]::new()
     $seen = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+    $hostById = @{}
+    foreach ($hostEntry in $VMHost) {
+        $id = [String]$hostEntry.Id
+        if (-not $id) { continue }
+        if ($hostById.ContainsKey($id)) {
+            if ([Object]::ReferenceEquals($hostById[$id], $hostEntry)) { continue }
+            throw [IO.InvalidDataException]::new("Hardware collection received different inventory records for vCenter host ID '$id'.")
+        }
+        $hostById[$id] = $hostEntry
+    }
     $reused = 0
     $unidentified = 0
     foreach ($hostEntry in $VMHost) {
@@ -287,8 +307,6 @@ function Initialize-VcfUpgradePrecheckHostHardwareCache {
     if ($setting.Mode -eq 'Automatic' -and -not $supervised -and ($Context.EsxHostHardwareDetailCache.Count + $remainingCount) -lt 64) { return }
     if ($unidentified -gt 0) { throw [IO.InvalidDataException]::new('Isolated hardware collection requires a stable ID for every host.') }
     if ($IoEsxVersion) {
-        $hostById = @{}
-        foreach ($hostEntry in $VMHost) { $hostById[[String]$hostEntry.Id] = $hostEntry }
         for ($index = $pending.Count - 1; $index -ge 0; $index--) {
             $hardware = (Get-VcfUpgradePrecheckHostPlatformInventory -Context $Context -VMHost $hostById[$pending[$index].Id]).Hardware
             $compatibility = Resolve-VcfUpgradePrecheckEsxServerCompatibility -Vendor $hardware.Vendor -Model $hardware.Model -EsxVersion $IoEsxVersion
@@ -297,9 +315,7 @@ function Initialize-VcfUpgradePrecheckHostHardwareCache {
         if ($pending.Count -eq 0) { return }
     }
     if ($supervised -and $setting.Mode -eq 'Automatic' -and $env:VCF_UPGRADE_PRECHECK_DOMAIN_EXECUTION -ceq $env:VCF_UPGRADE_PRECHECK_SUPERVISED_RUN) {
-        $hostsById = @{}
-        foreach ($hostEntry in $VMHost) { $hostsById[[String]$hostEntry.Id] = $hostEntry }
-        $activeHosts = @($pending | ForEach-Object { $hostsById[[String]$_.Id] })
+        $activeHosts = @($pending | ForEach-Object { $hostById[[String]$_.Id] })
         $parameters = @{ Context=$Context; Section=$Section; VCenterFqdn=$VCenterFqdn; IncludeVsanUsage=($Section -eq 'Devices' -and 'vsan_hcl_compliance' -in @($Context.HardwareCheckIds)) }
         Write-LogMessage -Type INFO -Message "Domain hardware collection [$VCenterFqdn/$Section]: hosts=$($pending.Count), parallelism=$MaxConcurrentHosts."
         $null = Invoke-VcfUpgradePrecheckPerHostParallel -Context $Context -VCenterFqdn $VCenterFqdn -WorkItem $activeHosts -CommandName Get-VcfUpgradePrecheckHostHardwareSection `
@@ -371,7 +387,6 @@ function Get-VcfUpgradePrecheckHostHardwareSection {
         Devices { Get-VcfUpgradePrecheckCachedHostHardwareDetail -Context $Context -VMHost $activeHost }
         IoDevices { Get-VcfUpgradePrecheckCachedHostHardwareDetail -Context $Context -VMHost $activeHost -IoOnly }
         Platform { Get-VcfUpgradePrecheckHostPlatformInventory -Context $Context -VMHost $activeHost }
-        VsanUsage { Get-VcfUpgradePrecheckHostVsanUsageInventory -Context $Context -VMHost $activeHost }
         Boot {
             Invoke-VcfUpgradePrecheckHardwareInventorySection -Context $Context -VMHost $activeHost -Section Boot -Collect {
                 Param ($ScanContext, $HostEntry)
@@ -379,7 +394,17 @@ function Get-VcfUpgradePrecheckHostHardwareSection {
             }
         }
     }
-    if ($IncludeVsanUsage) { $null = Get-VcfUpgradePrecheckHostVsanUsageInventory -Context $Context -VMHost $activeHost }
+    if ($IncludeVsanUsage -or $Section -eq 'VsanUsage') {
+        try { $null = Get-VcfUpgradePrecheckHostVsanUsageInventory -Context $Context -VMHost $activeHost }
+        catch {
+            if (-not (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_)) { throw }
+            $usageKey = Get-VcfUpgradePrecheckHardwareCacheKey -Section VsanUsage -Server $VCenterFqdn -VMHost $VMHost
+            $failure = New-VcfUpgradePrecheckHardwareCollectionError -Message (Protect-VcfUpgradePrecheckLogMessage -Message $_.Exception.Message)
+            $failure | Add-Member -NotePropertyName RemoteEvidenceUnavailable -NotePropertyValue $true
+            $Context.EsxHostHardwareDetailCache[$usageKey] = $failure
+            if ($Section -eq 'VsanUsage') { return [PSCustomObject]@{HostName=[String]$VMHost.Name;Section=$Section} }
+        }
+    }
     $key = Get-VcfUpgradePrecheckHardwareCacheKey -Section $Section -Server $VCenterFqdn -VMHost $VMHost
     if ($key) { $Context.EsxHostHardwareDetailCache[$key] = [PSCustomObject]@{HardwareInventoryCommitted=$true} }
     return [PSCustomObject]@{HostName=[String]$VMHost.Name;Section=$Section}

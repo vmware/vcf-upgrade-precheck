@@ -822,9 +822,6 @@ function New-VcfSddcCheckUiResult {
         StartedAt       = $startedAt
         CompletedAt     = (Get-Date)
     }
-    if ($resultStatus -eq 'Fail') {
-        $resultParams['Blocking'] = $true
-    }
     if ($remediation) {
         $resultParams['Remediation'] = $remediation
     }

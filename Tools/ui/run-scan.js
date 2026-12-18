@@ -209,12 +209,16 @@
         } : null;
     }
 
-    VcfUpgradePrecheckUI.withImportDestination = function (items, checkIds) {
+    VcfUpgradePrecheckUI.withImportDestination = function (items, checkIds, scopes) {
         if (checkIds.indexOf("vcenter_adoption_appliance_placement") === -1) return items;
+        var eligible = scopes && new Set(scopes.filter(function (scope) {
+            return scope.checks.some(function (check) { return check.id === "vcenter_adoption_appliance_placement"; });
+        }).map(function (scope) { return scope.row.dataset.environmentId; }));
         var rows = new Map(Array.from(document.querySelectorAll("#run-scan-environment-list .run-scan-env-row"), function (row) {
             return [row.dataset.environmentId, row];
         }));
         return items.map(function (item) {
+            if (eligible && !eligible.has(item.environmentId)) return item;
             var credentials = importDestinationCredentials(rows.get(item.environmentId));
             return credentials ? Object.assign({}, item, credentials) : item;
         });
@@ -571,6 +575,13 @@
 
     VcfUpgradePrecheckUI.previousRunByEnvironment = {};
     VcfUpgradePrecheckUI.skippedHostChecksByEnvironment = {};
+    VcfUpgradePrecheckUI.issueChecksByEnvironment = {};
+
+    VcfUpgradePrecheckUI.recordRerunReport = function (environmentId, report) {
+        VcfUpgradePrecheckUI.previousRunByEnvironment[environmentId] = true;
+        VcfUpgradePrecheckUI.skippedHostChecksByEnvironment[environmentId] = report.skippedHostCheckIds || [];
+        VcfUpgradePrecheckUI.issueChecksByEnvironment[environmentId] = report.issueCheckIds;
+    };
 
     function environmentHasPreviousRun(environmentId) {
         if (Object.prototype.hasOwnProperty.call(VcfUpgradePrecheckUI.previousRunByEnvironment, environmentId)) {
@@ -578,11 +589,12 @@
         }
         return VcfUpgradePrecheckUI.fetchJson("/api/runs/latest?environmentId=" + encodeURIComponent(environmentId), true).then(
             function (report) {
-                VcfUpgradePrecheckUI.skippedHostChecksByEnvironment[environmentId] = report.skippedHostCheckIds || [];
+                VcfUpgradePrecheckUI.recordRerunReport(environmentId, report);
                 return true;
             },
             function () {
                 delete VcfUpgradePrecheckUI.skippedHostChecksByEnvironment[environmentId];
+                delete VcfUpgradePrecheckUI.issueChecksByEnvironment[environmentId];
                 return false;
             }
         ).then(function (exists) {
@@ -599,8 +611,13 @@
             .map(function (row) { return row.dataset.environmentId; });
         var token = (VcfUpgradePrecheckUI.rerunVisibilityToken || 0) + 1;
         VcfUpgradePrecheckUI.rerunVisibilityToken = token;
+        VcfUpgradePrecheckUI.rerunOptionsPending = environmentIds.some(function (id) {
+            return !Object.prototype.hasOwnProperty.call(VcfUpgradePrecheckUI.previousRunByEnvironment, id);
+        });
+        if (checkbox.checked && VcfUpgradePrecheckUI.rerunOptionsPending) VcfUpgradePrecheckUI.refreshScanActionAvailability();
         return Promise.all(environmentIds.map(environmentHasPreviousRun)).then(function (found) {
             if (token !== VcfUpgradePrecheckUI.rerunVisibilityToken) return;
+            VcfUpgradePrecheckUI.rerunOptionsPending = false;
             var available = found.some(Boolean);
             field.classList.toggle("rerun-unavailable", !available);
             if (!available) checkbox.checked = false;
@@ -610,10 +627,14 @@
             var showSkippedHosts = available && checkbox.checked && hasSkippedHosts;
             document.getElementById("rerun-skipped-hosts-field").classList.toggle("hidden", !showSkippedHosts);
             if (!showSkippedHosts) document.getElementById("rerun-skipped-hosts").checked = false;
+            VcfUpgradePrecheckUI.refreshScanActionAvailability();
         });
     }
     document.getElementById("rerun-issues").addEventListener("change", function () {
         VcfUpgradePrecheckUI.refreshRerunIssuesVisibility();
+    });
+    document.getElementById("rerun-skipped-hosts").addEventListener("change", function () {
+        VcfUpgradePrecheckUI.refreshScanActionAvailability();
     });
 
     function clearScanPasswordError(input) {
@@ -643,26 +664,177 @@
             .filter(function (row) { return row.querySelector("input[type=checkbox]").checked; });
     }
 
-    function needsManagerRoot(environment, checkIds) {
-        return environment.enableRootCredentialChecks === true && checkIds.some(function (id) {
-            return (VcfUpgradePrecheckUI.sddcManagerRootCredentialCheckIds || []).indexOf(id) !== -1;
+    VcfUpgradePrecheckUI.scanCheckScopes = function (checkIds, forDiscovery, oneTime = false) {
+        var selected = new Set(checkIds);
+        var checks = Object.values(VcfUpgradePrecheckUI.checksByArea).flat().filter(function (check) {
+            return selected.has(check.id);
+        });
+        var domains = VcfUpgradePrecheckUI.selectedDomainsByEnvironment();
+        var managerDomains = VcfUpgradePrecheckUI.selectedDomainsByManager();
+        var skipChecks = !forDiscovery && VcfUpgradePrecheckUI.skipAllChecks;
+        var scopedScan = !forDiscovery && !skipChecks;
+        var rerunIssues = scopedScan && !oneTime && document.getElementById("rerun-issues").checked;
+        var rerunSkippedHosts = rerunIssues && document.getElementById("rerun-skipped-hosts").checked;
+        return selectedEnvironmentRows().map(function (row) {
+            var environment = VcfUpgradePrecheckUI.environments.find(function (env) { return env.id === row.dataset.environmentId; });
+            var mode = environment ? environment.environmentType || "VCF5" : "VCF5";
+            var isVcf9 = mode === "VCF9" || mode === "VCF9.1";
+            var applicable = checks.filter(function (check) {
+                return (check.supportedEnvironmentTypes || []).includes(mode);
+            });
+            var hasApplicable = applicable.length > 0;
+            var legacyScope = domains[row.dataset.environmentId];
+            var excluded = scopedScan && mode === "VCF5" && Array.isArray(legacyScope) && !legacyScope.length;
+            var issueIds = VcfUpgradePrecheckUI.issueChecksByEnvironment[row.dataset.environmentId];
+            if (rerunIssues && Array.isArray(issueIds)) {
+                var eligible = new Set(issueIds);
+                if (rerunSkippedHosts) {
+                    (VcfUpgradePrecheckUI.skippedHostChecksByEnvironment[row.dataset.environmentId] || [])
+                        .forEach(function (id) { eligible.add(id); });
+                }
+                applicable = applicable.filter(function (check) { return eligible.has(check.id); });
+            }
+            if (scopedScan && isVcf9 && environment) {
+                var managers = (environment.endpoints || {}).sddc_manager || [];
+                var independent = applicable.filter(function (check) {
+                    return (check.domainIndependentEnvironmentTypes || []).includes(mode);
+                });
+                if (independent.length && managers.length && managers.every(function (manager) {
+                    return !managerInScanScope(managerDomains[environment.id], manager.fqdn);
+                })) {
+                    applicable = independent;
+                }
+            }
+            var rerunBlock = null;
+            if (rerunIssues && !excluded && hasApplicable) {
+                if (VcfUpgradePrecheckUI.previousRunByEnvironment[row.dataset.environmentId] === false) {
+                    rerunBlock = "missing-report";
+                } else if (!applicable.length) {
+                    rerunBlock = "no-matches";
+                }
+            }
+            var integrationTypes = null;
+            var integrationAccess = new Map();
+            if (skipChecks || (scopedScan && applicable.length > 0 && applicable.every(function (check) {
+                return (check.integrationIndependentEnvironmentTypes || []).includes(mode) || check.legacyIntegrationType;
+            }))) {
+                integrationTypes = new Set(skipChecks ? [] : applicable.map(function (check) { return check.legacyIntegrationType; }).filter(Boolean));
+                integrationTypes.forEach(function (type) {
+                    var access = new Set(applicable.filter(function (check) {
+                        return check.legacyIntegrationType === type;
+                    }).map(function (check) { return check.legacyIntegrationAccess; }));
+                    if (access.size === 1 && !access.has(undefined)) integrationAccess.set(type, access.values().next().value);
+                    if (access.has("guest") && access.has("guestOnly") && access.size === 2) integrationAccess.set(type, "guest");
+                });
+            }
+            var omitNsx = mode === "vSphere" && (skipChecks || (scopedScan && applicable.length > 0 && applicable.every(function (check) {
+                return check.vSphereOmitsNsx;
+            })));
+            var omitRoot = mode === "vSphere" && (skipChecks || (scopedScan && applicable.length > 0 && applicable.every(function (check) {
+                return check.vSphereOmitsRoot;
+            })));
+            if (mode === "VCF5" && scopedScan && applicable.length > 0) {
+                omitRoot = applicable.every(function (check) {
+                    return !check.id.startsWith("custom.") && !VcfUpgradePrecheckUI.sddcManagerRootCredentialCheckIds.includes(check.id);
+                });
+            }
+            return {row: row, environment: environment, mode: mode, isVcf9: isVcf9, checks: applicable,
+                excluded: excluded, hasApplicable: hasApplicable, rerunBlock: rerunBlock,
+                scopedScan: scopedScan, rerunScopeKnown: !rerunIssues || Array.isArray(issueIds),
+                integrationTypes: integrationTypes, integrationAccess: integrationAccess,
+                omitNsx: omitNsx, omitRoot: omitRoot, skipChecks: skipChecks};
+        });
+    };
+
+    function credentialRows(scopes) {
+        return scopes.filter(function (scope) {
+            return !scope.excluded && !(scope.scopedScan && !scope.hasApplicable);
+        }).map(function (scope) {
+            var applicable = scope.checks;
+            var environment = scope.environment;
+            var roles = scope.isVcf9 && scope.skipChecks ? new Set(["sddc_manager"]) : null;
+            if (scope.scopedScan && scope.isVcf9 && applicable.every(function (check) {
+                return check.vcf9CredentialRoles && check.vcf9CredentialRoles[scope.mode];
+            })) {
+                roles = new Set(["sddc_manager", ...applicable.flatMap(function (check) { return check.vcf9CredentialRoles[scope.mode]; })]);
+            }
+            var managerRoot = !VcfUpgradePrecheckUI.skipAllChecks && environment && environment.enableRootCredentialChecks === true &&
+                applicable.some(function (check) { return VcfUpgradePrecheckUI.sddcManagerRootCredentialCheckIds.includes(check.id); });
+            var legacyRoot = scope.scopedScan && scope.mode === "VCF5" && applicable.length > 0 && applicable.every(function (check) {
+                return VcfUpgradePrecheckUI.sddcManagerRootCredentialCheckIds.includes(check.id);
+            });
+            var scopedManagers = scope.scopedScan && scope.isVcf9 && scope.rerunScopeKnown && applicable.some(function (check) {
+                return !(check.domainIndependentEnvironmentTypes || []).includes(scope.mode);
+            });
+            return Object.assign({}, scope, { roles: roles, managerRoot: managerRoot, legacyRoot: legacyRoot,
+                scopedManagers: scopedManagers });
         });
     }
 
-    function missingScanPasswords(rows, checkIds) {
+    function integrationPasswordInputs(entry) {
+        return Array.from(entry.row.querySelectorAll(".rs-integration-password")).filter(function (input) {
+            return integrationInScope(entry, input.dataset.integrationIndex, "api", input.dataset.endpointIndex);
+        });
+    }
+
+    function integrationInScope(entry, index, access, endpointIndex) {
+        if (!entry.integrationTypes) return true;
+        var integration = ((entry.environment || {}).integrations || [])[index];
+        if (!integration || !entry.integrationTypes.has(integration.type)) return false;
+        var requiredAccess = entry.integrationAccess.get(integration.type);
+        if (requiredAccess === "api") return access === "api";
+        if (requiredAccess === "guestOnly") return access === "guest";
+        if (requiredAccess === "guest" && access === "api") {
+            var endpoints = integration.endpoints || [];
+            if (!integration.enableGuestOsChecks) return true;
+            if (integration.ariaVCenterSharedAcrossEndpoints !== false) return !integration.ariaVCenterFqdn;
+            return endpointIndex === undefined ? endpoints.some(function (endpoint) { return !endpoint.vCenterFqdn; }) :
+                !!endpoints[endpointIndex] && !endpoints[endpointIndex].vCenterFqdn;
+        }
+        return true;
+    }
+
+    function ariaGuestPasswordInputs(entry, selector) {
+        return Array.from(entry.row.querySelectorAll(selector)).filter(function (input) {
+            if (!entry.integrationTypes) return true;
+            var indices = (input.dataset.integrationIndices || "").split(",").filter(Boolean);
+            var references = JSON.parse(input.dataset.ariaVCenterReferences || "[]");
+            return indices.concat(references.map(function (reference) { return reference.integrationIndex; })).some(function (index) {
+                return integrationInScope(entry, index, "guest");
+            });
+        });
+    }
+
+    function vcf9PasswordInputs(entry, managerScopes) {
+        return Array.from(entry.row.querySelectorAll(".rs-vcf9-password")).filter(function (input) {
+            return (!entry.roles || entry.roles.has(input.dataset.role)) &&
+                (!entry.scopedManagers || input.dataset.role !== "sddc_manager" ||
+                    managerInScanScope(managerScopes[entry.environment.id], input.dataset.fqdn));
+        });
+    }
+
+    function managerInScanScope(scopes, fqdn) {
+        var domains = (scopes || {})[fqdn.trim().toLowerCase().replace(/\.$/, "")];
+        return !Array.isArray(domains) || domains.length > 0;
+    }
+
+    function missingScanPasswords(rows, managerScopes, forDiscovery) {
         var missing = [];
-        rows.forEach(function (row) {
-            var environment = VcfUpgradePrecheckUI.environments.find(function (env) { return env.id === row.dataset.environmentId; });
+        rows.forEach(function (entry) {
+            var row = entry.row;
+            var environment = entry.environment;
             var name = environment ? environment.name : row.dataset.environmentId;
-            var fleetInputs = row.querySelectorAll(".rs-vcf9-password");
-            if (environment && ["VCF9", "VCF9.1"].indexOf(environment.environmentType) !== -1) {
+            if (entry.isVcf9) {
+                var fleetInputs = vcf9PasswordInputs(entry, managerScopes);
                 if (!fleetInputs.length) missing.push({ label: name });
                 fleetInputs.forEach(function (input) {
                     if (!input.value) missing.push({ input: input, label: name + " - " + input.dataset.fqdn });
                 });
-                if (needsManagerRoot(environment, checkIds)) {
+                if (!forDiscovery && entry.managerRoot) {
                     row.querySelectorAll(".rs-vcf9-root-password").forEach(function (input) {
-                        if (!input.value) missing.push({ input: input, label: name + " - SDDC Manager root (" + input.dataset.fqdn + ")" });
+                        if (!input.value && managerInScanScope(managerScopes[environment.id], input.dataset.fqdn)) {
+                            missing.push({ input: input, label: name + " - SDDC Manager root (" + input.dataset.fqdn + ")", managerRoot: true });
+                        }
                     });
                 }
                 return;
@@ -670,26 +842,90 @@
 
             var password = row.querySelector(".rs-password");
             if (!password || !password.value) missing.push({ input: password, label: name });
-            if (environment && environment.environmentType === "vSphere") {
+            if (entry.mode === "vSphere" && !entry.omitRoot) {
                 var root = row.querySelector(".rs-root-password");
                 if (!root || !root.value) missing.push({ input: root, label: name + " - vCenter root" });
+            } else if (entry.legacyRoot) {
+                var managerRoot = row.querySelector(".rs-root-password");
+                if (!managerRoot || !managerRoot.value) {
+                    missing.push({ input: managerRoot, label: name + " - SDDC Manager root", managerRoot: true,
+                        guestOsDisabledFor: managerRoot ? null : name });
+                }
             }
-            row.querySelectorAll(".rs-nsx-password, .rs-integration-password, .rs-aria-vcenter-user-password, .rs-aria-vcenter-root-password").forEach(function (input) {
+            var nsxPasswords = entry.omitNsx ? [] : Array.from(row.querySelectorAll(".rs-nsx-password"));
+            var guestPasswords = ariaGuestPasswordInputs(entry, ".rs-aria-vcenter-user-password, .rs-aria-vcenter-root-password");
+            nsxPasswords.concat(guestPasswords, integrationPasswordInputs(entry)).forEach(function (input) {
                 if (!input.value) missing.push({ input: input, label: name + " - " + (input.dataset.label || "NSX Manager") });
             });
         });
         return missing;
     }
 
-    VcfUpgradePrecheckUI.missingScanPasswords = function (checkIds) {
-        return missingScanPasswords(selectedEnvironmentRows(), checkIds);
+    VcfUpgradePrecheckUI.missingScanPasswords = function (checkIds, scopes) {
+        return missingScanPasswords(credentialRows(scopes || VcfUpgradePrecheckUI.scanCheckScopes(checkIds, false)),
+            VcfUpgradePrecheckUI.selectedDomainsByManager(), false);
     };
 
-    VcfUpgradePrecheckUI.getSelectedEnvironmentItems = function () {
+    function ariaGuestCredentials(entry, password) {
+        var row = entry.row;
+        var ariaVCenterCredentials = [];
+        var reusedIndices = (row.querySelector(".run-scan-env-credentials").dataset.reusedAriaVCenterIndices || "").split(",").filter(Boolean);
+        reusedIndices.forEach(function (integrationIndex) {
+            ariaVCenterCredentials.push({
+                integrationIndex: Number(integrationIndex),
+                endpointIndex: null,
+                credentialType: "vCenterUser",
+                password: password
+            });
+        });
+        var reusedReferences = JSON.parse(row.querySelector(".run-scan-env-credentials").dataset.reusedAriaVCenterReferences || "[]");
+        reusedReferences.forEach(function (reference) {
+            ariaVCenterCredentials.push(Object.assign({ credentialType: "vCenterUser", password: password }, reference));
+        });
+        var ariaUserInputs = ariaGuestPasswordInputs(entry, ".rs-aria-vcenter-user-password");
+        for (var u = 0; u < ariaUserInputs.length; u++) {
+            var ariaUserInput = ariaUserInputs[u];
+            (ariaUserInput.dataset.integrationIndices || "").split(",").filter(Boolean).forEach(function (integrationIndex) {
+                ariaVCenterCredentials.push({
+                    integrationIndex: Number(integrationIndex),
+                    endpointIndex: ariaUserInput.dataset.endpointIndex !== undefined ? Number(ariaUserInput.dataset.endpointIndex) : null,
+                    credentialType: "vCenterUser",
+                    password: ariaUserInput.value
+                });
+            });
+            JSON.parse(ariaUserInput.dataset.ariaVCenterReferences || "[]").forEach(function (reference) {
+                ariaVCenterCredentials.push(Object.assign({ credentialType: "vCenterUser", password: ariaUserInput.value }, reference));
+            });
+        }
+        var ariaRootInputs = ariaGuestPasswordInputs(entry, ".rs-aria-vcenter-root-password");
+        for (var r = 0; r < ariaRootInputs.length; r++) {
+            var ariaRootInput = ariaRootInputs[r];
+            ariaRootInput.dataset.integrationIndices.split(",").forEach(function (integrationIndex) {
+                ariaVCenterCredentials.push({
+                    integrationIndex: Number(integrationIndex),
+                    endpointIndex: ariaRootInput.dataset.endpointIndex !== undefined ? Number(ariaRootInput.dataset.endpointIndex) : null,
+                    credentialType: "vCenterRoot",
+                    ...(ariaRootInput.dataset.vmName !== undefined ? {
+                        vmName: ariaRootInput.dataset.vmName,
+                        endpointFqdn: ariaRootInput.dataset.endpointFqdn,
+                        vCenterFqdn: ariaRootInput.dataset.vCenterFqdn,
+                        integrationType: ariaRootInput.dataset.integrationType
+                    } : {}),
+                    password: ariaRootInput.value
+                });
+            });
+        }
+        return ariaVCenterCredentials.filter(function (credential) {
+            return integrationInScope(entry, credential.integrationIndex, "guest");
+        });
+    }
+
+    VcfUpgradePrecheckUI.getSelectedEnvironmentItems = function ({ forDiscovery = false, scopes } = {}) {
         document.querySelectorAll("#run-scan-environment-list input[aria-invalid='true']").forEach(clearScanPasswordError);
-        var rows = selectedEnvironmentRows();
         var selectedChecks = VcfUpgradePrecheckUI.checkedValues("check-checkboxes", ".chk-area-items ");
-        var missing = missingScanPasswords(rows, selectedChecks);
+        var rows = credentialRows(scopes || VcfUpgradePrecheckUI.scanCheckScopes(selectedChecks, forDiscovery));
+        var managerScopes = VcfUpgradePrecheckUI.selectedDomainsByManager();
+        var missing = missingScanPasswords(rows, managerScopes, forDiscovery);
         if (missing.length) {
             missing.forEach(function (entry) { markMissingScanPassword(entry.input); });
             var firstField = document.querySelector("#run-scan-environment-list .scan-password-error");
@@ -697,17 +933,19 @@
             throw new Error("Enter a password for \"" + missing[0].label + "\" before continuing.");
         }
 
-        return rows.map(function (row) {
+        return rows.map(function (entry) {
+            var row = entry.row;
             var environmentId = row.dataset.environmentId;
-            var environment = VcfUpgradePrecheckUI.environments.filter(function (env) { return env.id === environmentId; })[0];
-            if (environment && ["VCF9", "VCF9.1"].indexOf(environment.environmentType) !== -1) {
+            if (entry.isVcf9) {
                 var rootsByFqdn = new Map();
-                if (needsManagerRoot(environment, selectedChecks)) {
+                if (entry.managerRoot) {
                     row.querySelectorAll(".rs-vcf9-root-password").forEach(function (input) {
-                        rootsByFqdn.set(input.dataset.fqdn.toLowerCase(), input.value);
+                        if (managerInScanScope(managerScopes[environmentId], input.dataset.fqdn)) {
+                            rootsByFqdn.set(input.dataset.fqdn.toLowerCase(), input.value);
+                        }
                     });
                 }
-                var vcf9Credentials = Array.from(row.querySelectorAll(".rs-vcf9-password"), function (input) {
+                var vcf9Credentials = vcf9PasswordInputs(entry, managerScopes).map(function (input) {
                     var credential = { role: input.dataset.role, fqdn: input.dataset.fqdn, password: input.value };
                     var rootPassword = rootsByFqdn.get(input.dataset.fqdn.toLowerCase());
                     if (input.dataset.role === "sddc_manager" && rootPassword) credential.rootPassword = rootPassword;
@@ -721,7 +959,7 @@
             var password = passwordInput.value;
 
             var integrationCredentials = [];
-            var integrationInputs = Array.prototype.slice.call(row.querySelectorAll(".rs-integration-password"));
+            var integrationInputs = integrationPasswordInputs(entry);
             for (var i = 0; i < integrationInputs.length; i++) {
                 var integrationInput = integrationInputs[i];
                 integrationCredentials.push({
@@ -731,59 +969,13 @@
                 });
             }
 
-            var ariaVCenterCredentials = [];
-            var reusedIndices = (row.querySelector(".run-scan-env-credentials").dataset.reusedAriaVCenterIndices || "").split(",").filter(Boolean);
-            reusedIndices.forEach(function (integrationIndex) {
-                ariaVCenterCredentials.push({
-                    integrationIndex: Number(integrationIndex),
-                    endpointIndex: null,
-                    credentialType: "vCenterUser",
-                    password: password
-                });
-            });
-            var reusedReferences = JSON.parse(row.querySelector(".run-scan-env-credentials").dataset.reusedAriaVCenterReferences || "[]");
-            reusedReferences.forEach(function (reference) {
-                ariaVCenterCredentials.push(Object.assign({ credentialType: "vCenterUser", password: password }, reference));
-            });
-            var ariaUserInputs = Array.prototype.slice.call(row.querySelectorAll(".rs-aria-vcenter-user-password"));
-            for (var u = 0; u < ariaUserInputs.length; u++) {
-                var ariaUserInput = ariaUserInputs[u];
-                (ariaUserInput.dataset.integrationIndices || "").split(",").filter(Boolean).forEach(function (integrationIndex) {
-                    ariaVCenterCredentials.push({
-                        integrationIndex: Number(integrationIndex),
-                        endpointIndex: ariaUserInput.dataset.endpointIndex !== undefined ? Number(ariaUserInput.dataset.endpointIndex) : null,
-                        credentialType: "vCenterUser",
-                        password: ariaUserInput.value
-                    });
-                });
-                JSON.parse(ariaUserInput.dataset.ariaVCenterReferences || "[]").forEach(function (reference) {
-                    ariaVCenterCredentials.push(Object.assign({ credentialType: "vCenterUser", password: ariaUserInput.value }, reference));
-                });
-            }
-            var ariaRootInputs = Array.prototype.slice.call(row.querySelectorAll(".rs-aria-vcenter-root-password"));
-            for (var r = 0; r < ariaRootInputs.length; r++) {
-                var ariaRootInput = ariaRootInputs[r];
-                ariaRootInput.dataset.integrationIndices.split(",").forEach(function (integrationIndex) {
-                    ariaVCenterCredentials.push({
-                        integrationIndex: Number(integrationIndex),
-                        endpointIndex: ariaRootInput.dataset.endpointIndex !== undefined ? Number(ariaRootInput.dataset.endpointIndex) : null,
-                        credentialType: "vCenterRoot",
-                        ...(ariaRootInput.dataset.vmName !== undefined ? {
-                            vmName: ariaRootInput.dataset.vmName,
-                            endpointFqdn: ariaRootInput.dataset.endpointFqdn,
-                            vCenterFqdn: ariaRootInput.dataset.vCenterFqdn,
-                            integrationType: ariaRootInput.dataset.integrationType
-                        } : {}),
-                        password: ariaRootInput.value
-                    });
-                });
-            }
+            var ariaVCenterCredentials = ariaGuestCredentials(entry, password);
 
             return {
                 environmentId: environmentId,
                 password: password,
-                rootPassword: rootInput ? rootInput.value : "",
-                nsxPassword: nsxInput ? nsxInput.value : "",
+                rootPassword: rootInput && !entry.omitRoot && !(entry.skipChecks && entry.mode === "VCF5") ? rootInput.value : "",
+                nsxPassword: nsxInput && !entry.omitNsx ? nsxInput.value : "",
                 integrationCredentials: integrationCredentials,
                 ariaVCenterCredentials: ariaVCenterCredentials
             };

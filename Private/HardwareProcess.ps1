@@ -164,7 +164,13 @@ function Add-VcfUpgradePrecheckHardwareProcessRecord {
     if ($State.Section) { $section = [String]$State.Section }
     if ($record.Error) {
         $detail = New-VcfUpgradePrecheckHardwareCollectionError -Message ([String]$record.Error)
-        if ($section -notin @('Devices','IoDevices')) { $Context.EsxHostHardwareDetailCache[$hostEntry.CacheKey] = $detail; return }
+        if ($section -notin @('Devices','IoDevices')) {
+            if ($section -eq 'VsanUsage' -and $record.VsanUsageUnavailable -is [Bool] -and $record.VsanUsageUnavailable) {
+                $detail | Add-Member -NotePropertyName RemoteEvidenceUnavailable -NotePropertyValue $true
+            }
+            $Context.EsxHostHardwareDetailCache[$hostEntry.CacheKey] = $detail
+            return
+        }
         if ($section -eq 'IoDevices') { $detail | Add-Member DeviceScope 'Io' }
     } elseif ($section -in @('Devices','IoDevices') -and ($null -eq $detail -or $detail.NetworkAdapters -isnot [Array] -or $detail.StorageAdapters -isnot [Array] -or $detail.Drives -isnot [Array])) {
         throw [IO.InvalidDataException]::new('Hardware collector returned incomplete device evidence.')
@@ -180,7 +186,11 @@ function Add-VcfUpgradePrecheckHardwareProcessRecord {
     } else { $Context.EsxHostHardwareDetailCache[$hostEntry.CacheKey] = $detail }
     if ($record.VsanUsageError) {
         $key = Get-VcfUpgradePrecheckHardwareCacheKey -Section VsanUsage -Server ([String]$hostEntry.VCenterFqdn) -VMHost $hostEntry
-        if ($key) { $Context.EsxHostHardwareDetailCache[$key] = New-VcfUpgradePrecheckHardwareCollectionError -Message ([String]$record.VsanUsageError) }
+        if ($key) {
+            $usageFailure = New-VcfUpgradePrecheckHardwareCollectionError -Message ([String]$record.VsanUsageError)
+            $usageFailure | Add-Member -NotePropertyName RemoteEvidenceUnavailable -NotePropertyValue ($record.VsanUsageUnavailable -is [Bool] -and $record.VsanUsageUnavailable)
+            $Context.EsxHostHardwareDetailCache[$key] = $usageFailure
+        }
     } elseif ($null -ne $record.VsanUsage) {
         $usageEvidence = ConvertTo-VcfUpgradePrecheckHardwareInventorySection -Section VsanUsage -Evidence $record.VsanUsage -ValidateRecord
         $null = Invoke-VcfUpgradePrecheckHardwareInventorySection -Context $Context -VMHost $hostEntry -Section VsanUsage -Collect {
@@ -317,7 +327,8 @@ function Complete-VcfUpgradePrecheckHardwareCollector {
 
     if ($Expired) { $Worker.Failure = 'Hardware collector exceeded its process lifetime limit.' }
     if (-not $Worker.Failure -and $Worker.Process.HasExited -and $Worker.Process.ExitCode -ne 0) { $Worker.Failure = "Hardware collector exited with code $($Worker.Process.ExitCode)." }
-    if ($Worker.Process.HasExited -and $Worker.Process.ExitCode -eq 4 -and -not $Expired) { $Worker.Failure = 'Hardware collector stopped after a timeout.' }
+    $workerTimedOut = $Worker.Process.HasExited -and $Worker.Process.ExitCode -eq 4 -and -not $Expired
+    if ($workerTimedOut) { $Worker.Failure = 'Hardware collector stopped after a timeout.' }
     if ($Worker.Process.HasExited -and $Worker.Process.ExitCode -in @(5, -1073741801, -2147024882)) {
         $Fatal = 'Hardware collector encountered an out-of-memory failure; remaining collection requires a fresh scan process.'
         $null = Request-VcfUpgradePrecheckMemoryRecovery -State (Get-VcfUpgradePrecheckMemoryPressureState)
@@ -334,7 +345,11 @@ function Complete-VcfUpgradePrecheckHardwareCollector {
             if ($Fatal) { $message = $Fatal }
             if (-not $message) { $message = 'Hardware collector returned no result for this host.' }
             if ($Worker.Retry) { $message = "$message No further collector retries remain for this host." }
-            $Context.EsxHostHardwareDetailCache[$hostEntryItem.CacheKey] = New-VcfUpgradePrecheckHardwareCollectionError -Message $message
+            $failure = New-VcfUpgradePrecheckHardwareCollectionError -Message $message
+            if ($workerTimedOut -and -not $Fatal -and $Worker.Section -eq 'VsanUsage') {
+                $failure | Add-Member -NotePropertyName RemoteEvidenceUnavailable -NotePropertyValue $true
+            }
+            $Context.EsxHostHardwareDetailCache[$hostEntryItem.CacheKey] = $failure
         }
     }
     Write-LogMessage -Type DEBUG -Message "VCF_HARDWARE_BATCH $(@{ Pid = $Worker.Process.Id; Section = $Worker.Section; Hosts = $Worker.Hosts.Count; Returned = $Worker.Seen.Count; Retry = $Worker.Retry; PeakMiB = [Math]::Round($Worker.PeakMiB, 2); Failure = $Worker.Failure } | ConvertTo-Json -Compress)"

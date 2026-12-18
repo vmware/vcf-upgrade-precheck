@@ -407,10 +407,12 @@ function Test-VcfFleet91RuntimeHealth {
                 $uri = [Uri]::new("https://$target/sddc-lcm/v1/health")
                 $health = Invoke-RestMethod -Uri $uri -Method Get -MaximumRedirection 0 `
                     -SkipCertificateCheck:$Connection.AllowInsecureTls -TimeoutSec 30 -ErrorAction Stop
-                if ($health.up -isnot [Bool]) { $status = 'Error' }
+                if ($health.up -isnot [Bool] -and $status -ne 'Fail') { $status = 'Warning' }
                 elseif (-not $health.up) { $status = 'Fail' }
             } catch {
-                if ($status -ne 'Fail') { $status = 'Error' }
+                if ($status -ne 'Fail') {
+                    $status = if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_) { 'Warning' } else { 'Error' }
+                }
             }
         } else {
             $status = 'Error'
@@ -779,6 +781,10 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
     <#
         .SYNOPSIS
         Runs selected Fleet Lifecycle checks with one management VSP session.
+        .PARAMETER DisableGuestOsChecks
+        Suppresses Runtime worker sizing guest commands when guest checks are disabled.
+        .PARAMETER RuntimeGuestCredentialByFqdn
+        Session-only control-plane guest credentials keyed by registered Runtime FQDN.
         .OUTPUTS
         [Object[]] Finalized scan results.
     #>
@@ -788,15 +794,18 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
     Param (
         [Parameter()] [Switch]$AllowInsecureTls,
         [Parameter(Mandatory = $true)] [Object[]]$Check,
+        [Parameter()] [Switch]$DisableGuestOsChecks,
         [Parameter()] [AllowEmptyCollection()] [String[]]$ExpectedManagerFqdn = @(),
         [Parameter(Mandatory = $true)] [PSObject]$FleetManager,
         [Parameter()] [AllowNull()] [PSObject]$Operations,
         [Parameter()] [Guid]$PlanId = [Guid]::Empty,
+        [Parameter()] [Hashtable]$RuntimeGuestCredentialByFqdn = @{},
         [Parameter()] [AllowEmptyCollection()] [Object[]]$SddcManager = @()
     )
 
     $connection = $null
     $connectionFailure = "Could not connect to Management VSP $($FleetManager.Fqdn). Check the management runtime connection."
+    $connectionUnavailable = $false
     $registrations = @()
     $hasRegistrationError = $false
     $target = [String]$FleetManager.Fqdn
@@ -804,11 +813,12 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
         try {
             $credential = [PSCredential]::new([String]$FleetManager.Username, $FleetManager.Password)
             $connection = Connect-VcfUpgradePrecheckFleet91 -Fqdn $target -Credential $credential -AllowInsecureTls:$AllowInsecureTls
-            if ($Check.Id | Where-Object { $_ -in @('fleet91_runtime_health', 'fleet91_runtime_backup', 'fleet91_networks_xl_storage') }) {
+            if ($Check.Id | Where-Object { $_ -in @('fleet91_runtime_health', 'fleet91_runtime_backup', 'fleet91_runtime_worker_sizing', 'fleet91_networks_xl_storage') }) {
                 try { $registrations = @(Get-VcfUpgradePrecheckFleet91Registration -Connection $connection) }
                 catch { $hasRegistrationError = $true }
             }
         } catch {
+            $connectionUnavailable = Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_
             if ((Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_) -eq 'ServiceUnavailable') {
                 $connectionFailure = "The Management VSP service at $target is unavailable. Check service health, then retry."
             }
@@ -820,8 +830,19 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
                 CheckId = $descriptor.Id; DisplayName = $descriptor.DisplayName; TargetComponent = $target
                 TargetType = 'Management VSP'; Component = 'VCF Management Services'; EnvironmentType = 'VCF9.1'; StartedAt = Get-Date
             }
+            if ($descriptor.Id -eq 'fleet91_runtime_worker_sizing' -and $DisableGuestOsChecks) {
+                New-VcfUpgradePrecheckResult @result -Status Skipped -SkipReasonTag 'GuestOS checks disabled' `
+                    -Detail 'Runtime worker sizing requires a control-plane guest read.' -CompletedAt (Get-Date)
+                Write-VcfUpgradePrecheckCheckCompletion -CheckId $descriptor.Id
+                continue
+            }
             if ($null -eq $connection) {
-                New-VcfUpgradePrecheckResult @result -Status Error -Exception $connectionFailure -CompletedAt (Get-Date)
+                if ($connectionUnavailable) {
+                    New-VcfUpgradePrecheckResult @result -Status Warning -Detail $connectionFailure `
+                        -Remediation 'Restore access to the Management VSP, then rerun the check.' -CompletedAt (Get-Date)
+                } else {
+                    New-VcfUpgradePrecheckResult @result -Status Error -Exception $connectionFailure -CompletedAt (Get-Date)
+                }
                 Write-VcfUpgradePrecheckCheckCompletion -CheckId $descriptor.Id
                 continue
             }
@@ -832,6 +853,7 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
                 $rows = @(switch ($descriptor.Id) {
                     'fleet91_runtime_health' { Test-VcfFleet91RuntimeHealth -Connection $connection -ExpectedManagerFqdn $ExpectedManagerFqdn -Instance $registrations -Operations $Operations }
                     'fleet91_runtime_backup' { Test-VcfFleet91RuntimeBackup -Connection $connection -Instance $registrations }
+                    'fleet91_runtime_worker_sizing' { Test-VcfFleet91RuntimeWorkerSizing -Connection $connection -Instance $registrations -SddcManager $SddcManager -RuntimeGuestCredentialByFqdn $RuntimeGuestCredentialByFqdn }
                     'fleet91_patch_readiness' { Test-VcfFleet91PatchReadiness -Connection $connection -PlanId $PlanId }
                     'fleet91_networks_xl_storage' { Test-VcfFleet91NetworksXlStorage -Connection $connection -Instance $registrations -SddcManager $SddcManager }
                 })

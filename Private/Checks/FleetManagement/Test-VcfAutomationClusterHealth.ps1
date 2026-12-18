@@ -156,8 +156,9 @@ function Get-VcfUpgradePrecheckAutomationHealthResponse {
             -SkipHttpErrorCheck -SkipCertificateCheck:$AllowInsecureTls -MaximumRedirection 0 -MaximumRetryCount 0 -TimeoutSec 30 -ErrorAction Stop
     } catch {
         if ($_.FullyQualifiedErrorId -like 'MaximumRedirectExceeded*') {
-            throw [IO.InvalidDataException]::new("Automation health at $uri failed: $redirectGuidance")
+            throw [Net.Http.HttpRequestException]::new("Automation health at $uri failed: $redirectGuidance", $null, [Net.HttpStatusCode]::Redirect)
         }
+        if ($_.Exception -isnot [OperationCanceledException] -and -not (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_)) { throw }
         $message = Get-VcfUpgradePrecheckAutomationTransportMessage -Exception $_.Exception -Uri $uri
         throw [Net.Http.HttpRequestException]::new($message, $_.Exception)
     }
@@ -169,7 +170,7 @@ function Get-VcfUpgradePrecheckAutomationHealthResponse {
             404 { 'The /status endpoint was not found. Verify the FQDN reaches the platform health service on port 30006.' }
             default { 'Verify the platform health service and review its logs; health could not be verified.' }
         }
-        throw [IO.InvalidDataException]::new("Automation health at $uri returned unexpected HTTP $code. $guidance")
+        throw [Net.Http.HttpRequestException]::new("Automation health at $uri returned unexpected HTTP $code. $guidance", $null, [Net.HttpStatusCode]$code)
     }
     try { $checks = ConvertFrom-Json -InputObject $response.Content -AsHashtable -NoEnumerate -ErrorAction Stop } catch {
         throw [IO.InvalidDataException]::new('Automation health returned invalid JSON; health could not be verified.')
@@ -184,9 +185,9 @@ function Test-VcfUpgradePrecheckAutomationClusterEndpoint {
         .SYNOPSIS
         Evaluates a single Automation cluster's synthetic health evidence.
         .DESCRIPTION
-        Fails for failed checks, malformed health states, contradictory HTTP status or unreadable
-        evidence. Reports transport and TLS failures as Error with actionable guidance. Displays
-        per-check findings and actions without embedding native JSON.
+        Fails for unhealthy checks, malformed health states, or contradictory HTTP status.
+        Warns when transport, TLS, or HTTP prevents verification. An unreadable successful
+        response raises an exception. Native JSON is excluded from the findings.
         .PARAMETER AllowInsecureTls
         Applies the configured scan certificate exception.
         .PARAMETER RequireUpgradeCoverage
@@ -214,10 +215,8 @@ function Test-VcfUpgradePrecheckAutomationClusterEndpoint {
         Component = 'VCF Automation'; EnvironmentType = 'VCF9'; StartedAt = Get-Date
     }
     try { $response = Get-VcfUpgradePrecheckAutomationHealthResponse -HostName $HostName -AllowInsecureTls:$AllowInsecureTls } catch [Net.Http.HttpRequestException] {
-        return New-VcfUpgradePrecheckResult @resultArgs -Status Error -CompletedAt (Get-Date) `
+        return New-VcfUpgradePrecheckResult @resultArgs -Status Warning -CompletedAt (Get-Date) `
             -Detail "Could not verify Automation cluster health for ${HostName}. $($_.Exception.Message)"
-    } catch {
-        return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) -Exception $_.Exception.Message
     }
     $rows = @($response.Checks.Keys | Sort-Object | ForEach-Object {
         ConvertTo-VcfUpgradePrecheckAutomationHealthRow -Name $_ -Evidence $response.Checks[$_]

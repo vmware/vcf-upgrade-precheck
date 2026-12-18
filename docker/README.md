@@ -140,7 +140,7 @@ docker compose up -d --no-build
 
 Compose mounts the container's root filesystem read-only. PowerCLI preferences and temporary files use temporary mounts. The `/data` workspace stays writable and retains settings, reports, and any opted-in telemetry identifier across container replacements.
 
-To upgrade, verify and load the new archive, then tag it and run the same start command. If you [built an image with your organization’s CA certificates](#trust-your-organizations-certificates-optional), repeat that build with the new archive before you start the container.
+To upgrade, verify and load the new archive, then tag it and run the same start command. If you [built an image with your organization’s CA certificates](#trust-your-organizations-certificates-optional), repeat that build with the new archive before you start the container. To recreate the container from a new image with the same version number, see [Resolve startup and port errors](#resolve-startup-and-port-errors).
 
 ## Open the UI
 
@@ -345,13 +345,15 @@ For support, use **Collect Logs** in the UI to create a scrubbed bundle. Review 
 ## Resolve startup and port errors
 
 - If image inspection reports `No such image: vcf-upgrade-precheck:local`, run the tagging command for [AMD64](#amd64) or [ARM64](#arm64), then repeat the inspection.
-- If VCF Upgrade PreCheck still shows the previous version after an upgrade, verify and [load and tag the new image](#install-or-upgrade-from-a-prebuilt-image). Then force Compose to recreate the container from the local image using your existing Compose file list. This briefly stops the app and preserves settings and reports in the mounted workspace. [Docker Compose up](https://docs.docker.com/reference/cli/docker/compose/up/)
+- To install a new build with the same version number, or if VCF Upgrade PreCheck still shows the previous version after an upgrade, verify and [load and tag the new image](#install-or-upgrade-from-a-prebuilt-image). From the setup kit’s extraction folder or the repository root, run the following command in PowerShell or Bash. Recreating the container briefly stops the app and preserves settings and reports in the mounted workspace. [Docker Compose up](https://docs.docker.com/reference/cli/docker/compose/up/)
 
   ```bash
-  docker compose up -d --no-build --pull never --force-recreate vcf-upgrade-precheck
+  docker compose -f ./docker/docker-compose.yml up -d --no-build --pull never --force-recreate vcf-upgrade-precheck
   ```
 
-- If Compose reports that it cannot find the configuration file, check the working directory and `COMPOSE_FILE` under [Start the container](#start-precheck). If you already loaded and tagged the image, you can start it once Compose finds the file.
+  If your existing setup uses Compose overrides, add a `-f` option for each override in the original order after the base file. Reuse the same Docker context and any custom Compose project name.
+
+- If Compose reports `no configuration file provided: not found`, check for `docker/docker-compose.yml` under [Start the container](#start-precheck). If you downloaded only the image archive, [download and extract the setup kit](#download-the-docker-files). If you already loaded and tagged the new image, rerun the Compose command once the file is in place.
 - If `docker image load` reports `unsupported os linux`, run `docker info --format '{{.OSType}}'`. If it reports `windows`, connect the Docker CLI to a Linux container engine and retry the load. If you use Docker Desktop, select **Switch to Linux containers** from the tray menu. A Linux VM with Docker Engine and Compose also works. Run the guide commands and open the UI from the VM to use its loopback address. [Docker Desktop container modes](https://docs.docker.com/desktop/setup/install/windows-install/#windows-containers)
 - If VCF Upgrade PreCheck won’t open or the token file is missing, run `docker compose logs vcf-upgrade-precheck`. The server starts after workspace initialization.
 - If port `18766` is in use, set `VCF_UPGRADE_PRECHECK_DOCKER_PORT` to a free port in `docker/.env` and run the [start command](#start-precheck) with your existing Compose file list. The launcher detects the published port automatically.

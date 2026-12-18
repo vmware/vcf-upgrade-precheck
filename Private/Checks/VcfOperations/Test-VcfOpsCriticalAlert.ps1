@@ -73,6 +73,11 @@ function Test-VcfOpsCriticalAlert {
         $response = Get-VcfUpgradePrecheckOperationsCriticalAlert -Connection $Connection -LookbackDays $AlertLookbackDays -Coverage $coverage
         $returnedAlerts = @($response._Alerts)
     } catch {
+        if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_) {
+            return New-VcfUpgradePrecheckResult @resultArgs -Status Warning -CompletedAt (Get-Date) `
+                -Detail 'Could not verify VCF Operations alert coverage.' `
+                -Remediation 'Restore connectivity and read access to VCF Operations, then rerun the check to collect the alerts.'
+        }
         return New-VcfUpgradePrecheckResult @resultArgs -Status Error -CompletedAt (Get-Date) `
             -Exception 'Could not query VCF Operations alerts.' `
             -Remediation 'Restore connectivity and read access to VCF Operations, then rerun the check to collect the alerts.'
@@ -110,7 +115,7 @@ function Test-VcfOpsCriticalAlert {
         if (-not ($state -eq 'ACTIVE' -and $level -in @('CRITICAL', 'IMMEDIATE') -and $hasAlertId -and
                 $resourceNames[$resourceId] -ne 'Resource unavailable' -and -not [String]::IsNullOrWhiteSpace([String]$alert.AlertDefinitionName))) {
             $unverifiedAlerts++
-            $rowStatus = 'Error'
+            $rowStatus = 'Warning'
             $action = $verifyAlert
         }
         $started = 'Not reported'
@@ -123,7 +128,10 @@ function Test-VcfOpsCriticalAlert {
         })
     }
     $states = @($rows | ForEach-Object Status)
-    if (-not $coverage.Complete) { $states += 'Error' }
+    if (-not $coverage.Complete) {
+        if ($coverage.RemoteFailure) { $states += 'Warning' }
+        else { $states += 'Error' }
+    }
     elseif ($states.Count -eq 0) { $states += 'Pass' }
     $status = Resolve-VcfUpgradePrecheckEvidenceStatus -Status $states
     $verifiedCount = $rows.Count - $unverifiedAlerts

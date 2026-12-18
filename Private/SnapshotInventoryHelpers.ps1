@@ -97,6 +97,7 @@ function ConvertFrom-VcfUpgradePrecheckVmAssessmentProperty {
     }
     $result = [Ordered]@{ Id = $Id; Name = $name }
     if ($Mode -eq 'Adapters') {
+        $result.HostId = [String]$properties['runtime.host'].Value
         $result.Devices = $properties['config.hardware.device']
         if ($null -eq $result.Devices -and 'config.hardware.device' -notin $missingPaths) { $missingPaths += 'config.hardware.device' }
     } else {
@@ -104,6 +105,9 @@ function ConvertFrom-VcfUpgradePrecheckVmAssessmentProperty {
         $result.PowerState = [String]$properties['runtime.powerState']
         if ($Mode -eq 'Hardware') {
             $result.HardwareVersion = [String]$properties['config.version']
+            $managedBy = $properties['config.managedBy']
+            $result.IsVcls = ($managedBy.ExtensionKey -eq 'VirtualCenter' -and $managedBy.Type -eq 'vcls-entity') -or
+                ($managedBy.ExtensionKey -eq 'com.vmware.vim.eam' -and $managedBy.Type -eq 'cluster-agent')
         } else {
             $result.PoolId = [String]$properties['resourcePool'].Value
             $result.ToolsVersion = [String]$properties['guest.toolsVersion']
@@ -122,12 +126,14 @@ function ConvertFrom-VcfUpgradePrecheckSnapshotVmProperty {
         Retains partial records with explicit fault paths and requires a stable identity.
         .PARAMETER ForAppliancePlacement
         Projects the guest hostname, template status, and VM reference for targeted placement reads.
+        .PARAMETER ForDatastoreTransfer
+        Projects the VM name and file metadata for datastore transfer exposure.
         .PARAMETER ForNetworksStorage
         Projects direct guest addresses, the VM reference, and template status for disk lookup.
         .PARAMETER ForVmCompatibility
         Projects both VMware Tools and virtual hardware evidence from the same VM.
         .PARAMETER ForVmHardware
-        Includes the VM hardware version and runtime placement, excluding templates.
+        Includes the VM hardware version, runtime placement, and vCLS identity, excluding templates.
         .PARAMETER ForVmNetworkAdapters
         Projects the VM name, ID, and virtual hardware for adapter assessment.
         .PARAMETER ForVmwareTools
@@ -146,6 +152,7 @@ function ConvertFrom-VcfUpgradePrecheckSnapshotVmProperty {
     [OutputType([PSCustomObject])]
     Param (
         [Parameter()] [Switch]$ForAppliancePlacement,
+        [Parameter()] [Switch]$ForDatastoreTransfer,
         [Parameter()] [Switch]$ForNetworksStorage,
         [Parameter()] [Switch]$ForVmCompatibility,
         [Parameter()] [Switch]$ForVmHardware,
@@ -160,6 +167,13 @@ function ConvertFrom-VcfUpgradePrecheckSnapshotVmProperty {
         throw [System.InvalidOperationException]::new('VM identity is missing from the snapshot inventory page.')
     }
     $evidence = Get-VcfUpgradePrecheckInventoryPropertyEvidence -Record $Record
+    if ($ForDatastoreTransfer) {
+        return [PSCustomObject]@{
+            Name = [String]$evidence.Properties['name']
+            Files = $evidence.Properties['layoutEx.file']
+            MissingPaths = $evidence.MissingPaths
+        }
+    }
     if ($ForVmCompatibility) {
         if ($evidence.Properties['config.template'] -is [Bool] -and $evidence.Properties['config.template']) { return }
         if ($evidence.MissingPaths.Count -eq 0) {
@@ -176,7 +190,7 @@ function ConvertFrom-VcfUpgradePrecheckSnapshotVmProperty {
         }
         $toolsEvidence = [PSCustomObject]@{
             Properties = $evidence.Properties
-            MissingPaths = @($evidence.MissingPaths | Where-Object { $_ -ne 'config.version' })
+            MissingPaths = @($evidence.MissingPaths | Where-Object { $_ -notin 'config.version', 'config.managedBy' })
         }
         return [PSCustomObject]@{
             Hardware = ConvertFrom-VcfUpgradePrecheckVmAssessmentProperty -Evidence $hardwareEvidence -Id $id -Mode Hardware
@@ -426,12 +440,14 @@ function Get-VcfUpgradePrecheckSnapshotVmInventory {
         Includes direct guest IP evidence; placement readers omit summary fields.
         .PARAMETER ForAppliancePlacement
         Reads guest hostname and template status for appliance identity matching.
+        .PARAMETER ForDatastoreTransfer
+        Reads VM names and file metadata without downloading file contents.
         .PARAMETER ForNetworksStorage
         Reads direct guest addresses and template status for targeted virtual disk reads.
         .PARAMETER ForVmCompatibility
         Projects both VMware Tools and virtual hardware evidence from the same VM.
         .PARAMETER ForVmHardware
-        Includes the VM hardware version and runtime placement, excluding templates.
+        Includes the VM hardware version, runtime placement, and vCLS identity, excluding templates.
         .PARAMETER ForVmNetworkAdapters
         Reads virtual hardware for all VMs and excludes templates.
         .PARAMETER ForVmwareTools
@@ -458,6 +474,7 @@ function Get-VcfUpgradePrecheckSnapshotVmInventory {
     Param (
         [Parameter()] [AllowNull()] [Hashtable]$Coverage,
         [Parameter(ParameterSetName = 'AppliancePlacement', Mandatory = $true)] [Switch]$ForAppliancePlacement,
+        [Parameter(ParameterSetName = 'DatastoreTransfer', Mandatory = $true)] [Switch]$ForDatastoreTransfer,
         [Parameter(ParameterSetName = 'NetworksStorage', Mandatory = $true)] [Switch]$ForNetworksStorage,
         [Parameter(ParameterSetName = 'VmCompatibility', Mandatory = $true)] [Switch]$ForVmCompatibility,
         [Parameter(ParameterSetName = 'VmHardware', Mandatory = $true)] [Switch]$ForVmHardware,
@@ -496,14 +513,15 @@ function Get-VcfUpgradePrecheckSnapshotVmInventory {
         if ($IncludeGuestIpAddress) { $property.PathSet = @('name', 'guest.hostName', 'guest.ipAddress', 'guest.net') }
         if ($IncludeRuntimeHost) { $property.PathSet = @('name', 'guest.hostName', 'runtime.host') }
         if ($ForNetworksStorage) { $property.PathSet = @('guest.hostName', 'guest.ipAddress', 'guest.net', 'config.template') }
+        if ($ForDatastoreTransfer) { $property.PathSet = @('name', 'layoutEx.file') }
         if ($ForAppliancePlacement) { $property.PathSet = @('guest.hostName', 'config.template') }
-        if ($ForVmHardware) { $property.PathSet = @('name', 'config.template', 'config.version', 'runtime.host', 'runtime.powerState') }
-        if ($ForVmNetworkAdapters) { $property.PathSet = @('name', 'config.template', 'config.hardware.device') }
+        if ($ForVmHardware) { $property.PathSet = @('name', 'config.template', 'config.version', 'config.managedBy', 'runtime.host', 'runtime.powerState') }
+        if ($ForVmNetworkAdapters) { $property.PathSet = @('name', 'config.template', 'config.hardware.device', 'runtime.host') }
         if ($ForVmwareTools -or $ForVmCompatibility) {
             $property.PathSet = @('name', 'config.template', 'runtime.host', 'resourcePool', 'runtime.powerState',
                 'guest.toolsVersion', 'guest.toolsVersionStatus2', 'guest.toolsRunningStatus')
         }
-        if ($ForVmCompatibility) { $property.PathSet += 'config.version' }
+        if ($ForVmCompatibility) { $property.PathSet += 'config.version', 'config.managedBy' }
         $filter = [VMware.Vim.PropertyFilterSpec]::new()
         $filter.ObjectSet = @($object)
         $filter.PropSet = @($property)
@@ -521,7 +539,7 @@ function Get-VcfUpgradePrecheckSnapshotVmInventory {
             if (-not (Test-VcfUpgradePrecheckInventoryPage -Page $page -PageSize $PageSize -Coverage $pageCoverage -SeenToken $seenToken -SeenIdentity $seenIdentity)) { break }
             $token = [String]$page.Token
             foreach ($record in $page.Objects) {
-                ConvertFrom-VcfUpgradePrecheckSnapshotVmProperty -Record $record -ForAppliancePlacement:$ForAppliancePlacement.IsPresent -ForNetworksStorage:$ForNetworksStorage.IsPresent -ForVmCompatibility:$ForVmCompatibility.IsPresent -ForVmHardware:$ForVmHardware.IsPresent -ForVmNetworkAdapters:$ForVmNetworkAdapters.IsPresent -ForVmwareTools:$ForVmwareTools.IsPresent -IncludeRuntimeHost:$IncludeRuntimeHost.IsPresent
+                ConvertFrom-VcfUpgradePrecheckSnapshotVmProperty -Record $record -ForAppliancePlacement:$ForAppliancePlacement.IsPresent -ForDatastoreTransfer:$ForDatastoreTransfer.IsPresent -ForNetworksStorage:$ForNetworksStorage.IsPresent -ForVmCompatibility:$ForVmCompatibility.IsPresent -ForVmHardware:$ForVmHardware.IsPresent -ForVmNetworkAdapters:$ForVmNetworkAdapters.IsPresent -ForVmwareTools:$ForVmwareTools.IsPresent -IncludeRuntimeHost:$IncludeRuntimeHost.IsPresent
             }
             $page = $null
             if ([String]::IsNullOrEmpty($token)) { break }
@@ -531,6 +549,47 @@ function Get-VcfUpgradePrecheckSnapshotVmInventory {
     } finally {
         Close-VcfUpgradePrecheckSnapshotInventory -Collector $collector -Container $container -Token $token
     }
+}
+function Get-VcfUpgradePrecheckVmClusterPlacement {
+    <#
+        .SYNOPSIS
+        Indexes VM report placement from vCenter cluster inventory.
+        .DESCRIPTION
+        Leaves conflicting cluster IDs and host ownership unverified.
+        .PARAMETER Server
+        Connected vCenter.
+        .OUTPUTS
+        [PSCustomObject] Cluster and host placement indexes.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param ([Parameter(Mandatory)] [PSObject]$Server)
+
+    $clusterById = @{}
+    $clusterIdByHost = @{}
+    $clusters = Get-View -ViewType ([VMware.Vim.ClusterComputeResource]) -Server $Server -Property Name, Host -ErrorAction Stop
+    foreach ($group in ($clusters | Group-Object -Property Name)) {
+        $distinctIds = @($group.Group.MoRef.Value | Sort-Object -Unique)
+        foreach ($cluster in $group.Group) {
+            $clusterId = [String]$cluster.MoRef.Value
+            if (-not $clusterId) { continue }
+            $label = if ($distinctIds.Count -gt 1) { "$($cluster.Name) ($clusterId)" } else { $cluster.Name }
+            if (-not $clusterById.ContainsKey($clusterId)) { $clusterById[$clusterId] = $label }
+            elseif ($clusterById[$clusterId] -cne $label) { $clusterById[$clusterId] = $null }
+            foreach ($reference in $cluster.Host) {
+                $hostId = [String]$reference.Value
+                if (-not $hostId) { continue }
+                if (-not $clusterIdByHost.ContainsKey($hostId)) { $clusterIdByHost[$hostId] = $clusterId }
+                elseif ($clusterIdByHost[$hostId] -cne $clusterId) { $clusterIdByHost[$hostId] = $null }
+            }
+        }
+    }
+    $clusterByHost = @{}
+    foreach ($hostId in $clusterIdByHost.Keys) {
+        $clusterByHost[$hostId] = if ($clusterIdByHost[$hostId]) { $clusterById[$clusterIdByHost[$hostId]] }
+    }
+    return [PSCustomObject]@{ ById = $clusterById; ByHost = $clusterByHost; IdByHost = $clusterIdByHost }
 }
 function Get-VcfUpgradePrecheckVmCompatibilityInventory {
 
@@ -586,6 +645,7 @@ function Get-VcfUpgradePrecheckVmCompatibilityInventory {
                 $projection = [Ordered]@{ Id = $values[0]; Name = $values[1]; HostId = $values[2]; PowerState = $values[3] }
                 if ($Mode -eq 'Hardware') {
                     $projection.HardwareVersion = $values[4]
+                    $projection.IsVcls = $values[5]
                 } else {
                     $projection.PoolId = $values[4]
                     $projection.ToolsVersion = $values[5]
@@ -614,7 +674,7 @@ function Get-VcfUpgradePrecheckVmCompatibilityInventory {
                 if ($pending.Count -lt $maximumCachedRows) {
                     $row = $_.$companion
                     if ($companion -eq 'Hardware') {
-                        $pending.Add(@($row.Id, $row.Name, $row.HostId, $row.PowerState, $row.HardwareVersion, $row.MissingPaths))
+                        $pending.Add(@($row.Id, $row.Name, $row.HostId, $row.PowerState, $row.HardwareVersion, $row.IsVcls, $row.MissingPaths))
                     } else {
                         $pending.Add(@($row.Id, $row.Name, $row.HostId, $row.PowerState, $row.PoolId,
                                 $row.ToolsVersion, $row.ToolsVersionStatus, $row.ToolsRunningStatus, $row.MissingPaths))
@@ -669,6 +729,7 @@ function Get-VcfUpgradePrecheckSnapshotManagementInventory {
     $types = @{}
     $ariaTypes = @{}
     $nameCandidates = [Ordered]@{}
+    $ipCandidates = @{}
     $unverifiedNames = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
     $isVcf9 = $Context.Mode -eq 'VCF9'
     $coverage = @{ PartialRecords = 0; IncompleteNames = $false }
@@ -690,38 +751,56 @@ function Get-VcfUpgradePrecheckSnapshotManagementInventory {
             $name = [String]$vm.Name
             $ip = [String]$vm.ExtensionData.Summary.Guest.IpAddress
             if ('name' -in $vm.MissingPaths) { $coverage.IncompleteNames = $true }
-            if ($ip) { $type = $Lookup.IpTypes[$ip] }
+            if ($ip -and $Lookup.IpTypes.ContainsKey($ip)) {
+                if ($ipCandidates.ContainsKey($ip) -or -not $Lookup.IpTypes[$ip] -or -not $vm.Id) {
+                    $ipCandidates[$ip] = $null
+                } else {
+                    $ipCandidates[$ip] = $vm
+                }
+            }
+            $hasKnownIp = $ip -and $Lookup.IpTypes[$ip]
             if ($name -and ($ariaTypes.ContainsKey($name) -or $Lookup.HostnameTypes.ContainsKey($name))) {
                 if (-not $nameCandidates.Contains($name)) {
-                    $nameCandidates[$name] = [PSCustomObject]@{ VM = $vm; HasIpMatch = [Bool]$type }
+                    $nameCandidates[$name] = [PSCustomObject]@{ VM = $vm; HasKnownIp = [Bool]$hasKnownIp }
                 } else {
                     $first = $nameCandidates[$name]
-                    if (-not $type -or ($first -and -not $first.HasIpMatch)) { $null = $unverifiedNames.Add($name) }
+                    if (-not $hasKnownIp -or ($first -and -not $first.HasKnownIp)) { $null = $unverifiedNames.Add($name) }
                     $nameCandidates[$name] = $null
                 }
             }
         }
         if ($type) {
-            if ([String]::IsNullOrWhiteSpace([String]$vm.Name)) { $vm.Name = $vm.Id }
             $managementVms.Add($vm)
             $types[[String]$vm.Id] = $type
         }
     }
+    $coverage.UnverifiedAddresses = @(foreach ($ip in $ipCandidates.Keys | Sort-Object) {
+        $vm = $ipCandidates[$ip]
+        if ($null -eq $vm) {
+            $ip
+            continue
+        }
+        if ([String]::IsNullOrWhiteSpace([String]$vm.Name)) { $vm.Name = $vm.Id }
+        $types[[String]$vm.Id] = $Lookup.IpTypes[$ip]
+        $managementVms.Add($vm)
+    })
     foreach ($name in $nameCandidates.Keys) {
         $candidate = $nameCandidates[$name]
         if ($null -eq $candidate) { continue }
         $vm = $candidate.VM
+        $hasIpMatch = $types.ContainsKey([String]$vm.Id)
         if ($coverage.IncompleteNames -or $coverage.PageError -or -not $vm.Id) {
-            if (-not $candidate.HasIpMatch) { $null = $unverifiedNames.Add([String]$name) }
+            if (-not $hasIpMatch) { $null = $unverifiedNames.Add([String]$name) }
             continue
         }
         if ($ariaTypes.ContainsKey($name)) {
             if ($ariaTypes[$name]) { $types[[String]$vm.Id] = $ariaTypes[$name] }
-            elseif (-not $candidate.HasIpMatch) { $null = $unverifiedNames.Add([String]$name); continue }
-        } elseif (-not $candidate.HasIpMatch) {
+            elseif (-not $hasIpMatch) { $null = $unverifiedNames.Add([String]$name); continue }
+        } elseif (-not $hasIpMatch) {
+            if (-not $Lookup.HostnameTypes[$name]) { $null = $unverifiedNames.Add([String]$name); continue }
             $types[[String]$vm.Id] = $Lookup.HostnameTypes[$name]
         }
-        if (-not $candidate.HasIpMatch) { $managementVms.Add($vm) }
+        if (-not $hasIpMatch) { $managementVms.Add($vm) }
     }
     $coverage.UnverifiedNames = @($unverifiedNames | Sort-Object)
     if ($isVcf9) {

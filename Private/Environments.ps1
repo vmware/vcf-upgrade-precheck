@@ -280,7 +280,11 @@ function Get-VcfUpgradePrecheckEnvironment {
             throw [System.InvalidOperationException]::new("Failed to parse environments file `"$resolvedPath`": $($_.Exception.Message)")
         }
 
+        $ids = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($environment in $raw) {
+            if ($environment.Id -and -not $ids.Add([String]$environment.Id)) {
+                throw [IO.InvalidDataException]::new("Multiple saved environments use ID '$($environment.Id)'.")
+            }
             $passwordLikeProperties = @($environment.PSObject.Properties.Name | Where-Object { $_ -match '(?i)password' })
             foreach ($passwordLikeProperty in $passwordLikeProperties) {
                 Write-LogMessage -Type WARNING -Message "environments.json at `"$resolvedPath`" contains a `"$passwordLikeProperty`" field on environment `"$($environment.Name)`". This value will be ignored - VcfUpgradePrecheck never reads a password from disk."
@@ -845,10 +849,11 @@ function Set-VcfUpgradePrecheckEnvironment {
     $updates = $PSBoundParameters
     Invoke-VcfUpgradePrecheckWorkspaceFileTransaction -Path $resolvedPath -Action {
         $environments = @(Get-VcfUpgradePrecheckEnvironment -Path $resolvedPath -SettingsPath (Resolve-VcfUpgradePrecheckSettingsPathSibling -EnvironmentsPath $resolvedPath))
-        $existing = $environments | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
-        if (-not $existing) {
+        $matchesById = @($environments | Where-Object { $_.Id -eq $Id })
+        if ($matchesById.Count -ne 1) {
             throw [System.InvalidOperationException]::new("No environment found with id `"$Id`".")
         }
+        $existing = $matchesById[0]
 
         if ($updates.ContainsKey('Name')) { $existing.Name = $Name }
         if ($updates.ContainsKey('EnvironmentType')) {

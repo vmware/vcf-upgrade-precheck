@@ -41,6 +41,7 @@
 # - Checks/Esx/EsxBootStorageHelpers.ps1: read-only boot capacity evidence (loaded by check discovery).
 # - Checks/Nsxt/Test-VcfNsxtManagementClusterHealth.ps1: three cluster-health predicates (loaded by check discovery).
 # - Checks/VCenter/Test-VcfVcenterHostProfileVersion.ps1: read-only profile minimum versions (loaded by check discovery).
+# - Checks/VCenter/Test-VcfVcenterDatastoreTransferAdvisory.ps1: datastore transfer risk and VM file metadata (loaded by check discovery).
 # - Checks/VCenter/Test-VcfVcenterWorkloadDomainClusterFolder.ps1: workload-domain vCenter hosting cluster folder (loaded by check discovery).
 #   Private/Logging.ps1             - Write-LogMessage, log initialization
 #   Private/SecureStringHelpers.ps1 - SecureString <-> plaintext conversion primitives
@@ -69,6 +70,7 @@
 #   Private/FleetCertificateHelpers.ps1 - Complete Fleet certificate renewal evidence
 #   Private/CertificateHelpers.ps1 - Credential-free presented HTTPS certificate inspection
 #   Private/Fleet91Scan.ps1         - VCF 9.1 runtime and patch readiness checks
+#   Private/Fleet91RuntimeWorkerSizing.ps1 - VCF 9.1 Runtime worker sizing evidence
 #   Private/Fleet91NetworksStorage.ps1 - VCF 9.1 Operations for Networks appliance storage
 #   Private/Vcf9Discovery.ps1       - staged VCF 9 Operations and Fleet discovery results
 #   Private/Vcf9SddcScan.ps1        - isolated VCF 9 SDDC Manager check fan-out
@@ -170,6 +172,7 @@ $privateFiles = @(
     'VcfFleetManagerHelpers.ps1'
     'Fleet91Evidence.ps1'
     'Fleet91NetworksStorage.ps1'
+    'Fleet91RuntimeWorkerSizing.ps1'
     'Fleet91Scan.ps1'
     'Vcf91SourceReadiness.ps1'
     'CertificateHelpers.ps1'
@@ -220,7 +223,7 @@ if (Test-Path -LiteralPath $checksPath) {
 
 # Module constants - set once at load time, never mutate.
 $Script:VcfUpgradePrecheckModuleLoaded = $true
-$Script:VcfUpgradePrecheckVersion      = '1.0.0.1023'
+$Script:VcfUpgradePrecheckVersion      = '1.0.0.1024'
 
 # Environment variable that stores the active base directory (set by Initialize-VcfUpgradePrecheck).
 $Script:VCF_UPGRADE_PRECHECK_ENV_VAR     = 'VcfUpgradePrecheckBaseDirectory'

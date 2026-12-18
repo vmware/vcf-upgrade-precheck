@@ -240,14 +240,16 @@ function Get-VcfUpgradePrecheckSddcManagerUpgradePathRecord {
     )
 
     $domainName = [String]$Context.SddcManagerFqdn
-    $management = @($Snapshot.AllDomains | Where-Object { $_.Type -ceq 'MANAGEMENT' } | Select-Object -First 1)
+    $management = @($Snapshot.AllDomains | Where-Object { $_.Type -ieq 'MANAGEMENT' })
     if ($management.Count -eq 1 -and -not [String]::IsNullOrWhiteSpace([String]$management[0].Name)) { $domainName = [String]$management[0].Name }
+    $reason = ''
+    if ($management.Count -gt 1) { $reason = 'SDDC Manager inventory identifies multiple management domains.' }
     $version = ''
     try { $version = [String](Get-VcfUpgradePrecheckVcfVersion -Context $Context) }
     catch { Write-LogMessage -Type DEBUG -Message 'The SDDC Manager release could not be read.' }
     return [PSCustomObject]@{
         Component = 'SDDC_MANAGER'; Id = 'sddc-manager'; Domain = $domainName; Cluster = ''; Target = [String]$Context.SddcManagerFqdn
-        Version = $version; Valid = $true; InvalidReason = ''
+        Version = $version; Valid = -not $reason; InvalidReason = $reason
     }
 }
 function Get-VcfUpgradePrecheckNsxUpgradePathRecord {
@@ -452,11 +454,14 @@ function Get-VcfUpgradePrecheckUpgradePathDomainResult {
         $status = 'Pass'
         if ('Fail' -in $entries.Status) { $status = 'Fail' }
         elseif ('Error' -in $entries.Status) { $status = 'Error' }
-        $vcenter = @($byDomain[$name] | Where-Object { $_.Component -ceq 'VCENTER' } | Select-Object -First 1)
+        $vcenters = @($byDomain[$name] | Where-Object { $_.Component -ceq 'VCENTER' })
         $targetComponent = [String]$Context.SddcManagerFqdn
-        if ($vcenter.Count -eq 1) { $targetComponent = [String]$vcenter[0].Target }
-        $domainType = [String]@($Snapshot.AllDomains | Where-Object { $_.Name -ceq $name } | Select-Object -First 1).Type
-        $results.Add((New-VcfUpgradePrecheckResult -CheckId 'sddc_component_upgrade_path' -DisplayName $DisplayName -TargetComponent $targetComponent -Domain $name -DomainType $domainType -EnvironmentType ([String]$Context.Mode) -Status $status -HostDetails $entries -HostDetailsLabel 'Components' -Detail (Get-VcfUpgradePrecheckUpgradePathDetail -Entry $entries -VcfDestinationRelease $VcfDestinationRelease) -Destination $VcfDestinationRelease -StartedAt $StartedAt -CompletedAt (Get-Date)))
+        if ($vcenters.Count -eq 1) { $targetComponent = [String]$vcenters[0].Target }
+        $domainMatches = @($Snapshot.AllDomains | Where-Object { $_.Name -ceq $name })
+        $domainType = ''
+        if ($domainMatches.Count -eq 1) { $domainType = [String]$domainMatches[0].Type }
+        $blockedSteps = @($entries | Where-Object Status -eq 'Fail' | Select-Object -ExpandProperty Component -Unique | ForEach-Object { "$_ upgrade" })
+        $results.Add((New-VcfUpgradePrecheckResult -CheckId 'sddc_component_upgrade_path' -DisplayName $DisplayName -TargetComponent $targetComponent -Domain $name -DomainType $domainType -EnvironmentType ([String]$Context.Mode) -Status $status -BlockedUpgradeSteps $blockedSteps -HostDetails $entries -HostDetailsLabel 'Components' -Detail (Get-VcfUpgradePrecheckUpgradePathDetail -Entry $entries -VcfDestinationRelease $VcfDestinationRelease) -Destination $VcfDestinationRelease -StartedAt $StartedAt -CompletedAt (Get-Date)))
     }
     return $results.ToArray()
 }

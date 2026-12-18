@@ -275,6 +275,10 @@ function Invoke-VcfUpgradePrecheckHardwareInventorySection {
         if ($ReadOnly) { return $null }
         if ($cacheKey -and $Context.EsxHostHardwareDetailCache.ContainsKey($cacheKey)) {
             $cached = $Context.EsxHostHardwareDetailCache[$cacheKey]
+            if ($cached.CollectionError -and $cached.RemoteEvidenceUnavailable) {
+                $exception = [InvalidOperationException]::new([String]$cached.CollectionError)
+                $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new($exception, 'HardwareEvidenceUnavailable', 'ResourceUnavailable', $VMHost.Name))
+            }
             if ($cached.CollectionError) { throw [IO.InvalidDataException]::new([String]$cached.CollectionError) }
             if ($cached.HardwareInventoryCommitted) { throw [IO.InvalidDataException]::new('Committed hardware inventory is missing its durable record.') }
         }

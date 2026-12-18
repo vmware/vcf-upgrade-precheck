@@ -70,7 +70,7 @@ function Test-VcfVrslcmDiskSpace {
         Invoke-VcfUpgradePrecheckVrslcmApi against '/lcm/lcops/api/v2/settings/system-details/disks'
         (falling back to '/lcm/lcops/api/v2/settings/system-details' if the disks endpoint is unavailable).
 
-        Evaluates free space on the root volume ('/' or '/root') against a 3.0 GB threshold.
+        Evaluates free space on one uniquely reported root volume ('/' or '/root') against a 3.0 GB threshold.
 
         Outcome behavior:
         - Skipped: Returns 'Skipped' if Aria Suite Lifecycle is not deployed in the environment.
@@ -159,10 +159,14 @@ function Test-VcfVrslcmDiskSpace {
 
     Write-LogMessage -Type DEBUG -Message "Found $($diskArray.Count) disk(s) from API: $(($diskArray | ForEach-Object { $_.diskName }) -join ', ')"
 
-    # Identify the root filesystem (accepts either '/root' or '/')
-    $rootDisk = $diskArray | Where-Object { $_.diskName -in @('/root', '/') } | Select-Object -First 1
-
-    if (-not $rootDisk) {
+    $rootDisks = @($diskArray | Where-Object { $_.diskName -in @('/root', '/') })
+    if ($rootDisks.Count -gt 1) {
+        return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
+            -TargetComponent $connection.Fqdn `
+            -Exception 'The disk space report contains multiple root filesystem records. Available root space could not be verified.' `
+            -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName
+    }
+    if ($rootDisks.Count -eq 0) {
         $availableDisks = ($diskArray | ForEach-Object { $_.diskName }) -join ', '
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail `
             -TargetComponent $connection.Fqdn `
@@ -170,7 +174,7 @@ function Test-VcfVrslcmDiskSpace {
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $DisplayName
     }
 
-    # Calculate free space in bytes
+    $rootDisk = $rootDisks[0]
     $totalBytes = ConvertTo-VcfUpgradePrecheckByte $rootDisk.totalStorage
     $usedBytes  = ConvertTo-VcfUpgradePrecheckByte $rootDisk.usedStorage
 

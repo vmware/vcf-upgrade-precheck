@@ -454,23 +454,7 @@ function Resolve-VcfUpgradePrecheckVidmEndpointCredential {
         [Parameter(Mandatory = $false)] [Object[]]$PreSuppliedCredentials = @()
     )
 
-    foreach ($endpoint in @($Endpoints)) {
-        if (-not $endpoint -or $Context.VidmEndpointCredentials.ContainsKey($endpoint.Fqdn)) {
-            continue
-        }
-
-        $preSupplied = @($PreSuppliedCredentials) | Where-Object { $_ -and $_.Fqdn -eq $endpoint.Fqdn } | Select-Object -First 1
-        if ($preSupplied) {
-            $Context.VidmEndpointCredentials[$endpoint.Fqdn] = [PSCredential]::new($endpoint.Username, $preSupplied.Password)
-            continue
-        }
-
-        $securePassword = Read-Host -Prompt "Enter the password for $($endpoint.Username)@$($endpoint.Fqdn) (VMware Identity Manager (vIDM) - $($endpoint.Name))" -AsSecureString
-        if ($securePassword.Length -eq 0) {
-            throw [System.InvalidOperationException]::new("Password for VMware Identity Manager (vIDM) endpoint `"$($endpoint.Fqdn)`" must not be empty.")
-        }
-        $Context.VidmEndpointCredentials[$endpoint.Fqdn] = [PSCredential]::new($endpoint.Username, $securePassword)
-    }
+    Resolve-VcfUpgradePrecheckEndpointApiCredential -Component 'VMware Identity Manager (vIDM)' -CredentialCache $Context.VidmEndpointCredentials -Endpoints $Endpoints -PreSuppliedCredentials $PreSuppliedCredentials
 }
 function Get-VcfUpgradePrecheckVidmTarget {
     <#

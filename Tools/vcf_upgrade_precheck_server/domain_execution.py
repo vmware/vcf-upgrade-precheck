@@ -127,22 +127,30 @@ def read_domain_plan(directory, item):
     managers = item.get("vcf9Run", {}).get("sddcManagers", [])
     if item.get("environmentType") not in {"VCF9", "VCF9.1"}:
         managers = [{"fqdn": item["fqdn"], "domains": item.get("domains", [])}]
-    owners = {m["fqdn"].casefold(): m for m in managers}
+    owners = {scope_identity(m["fqdn"]): m for m in managers}
+    if "" in owners or len(owners) != len(managers):
+        raise ValueError("Ambiguous SDDC Manager identity")
     seen = set()
+    vcenters = set()
     for domain in plan["Domains"]:
         if not isinstance(domain, dict) or any(not isinstance(domain.get(k), str) or not domain[k].strip() for k in ("Manager", "Name")):
             raise ValueError("Incomplete domain identity")
         if domain["Name"].startswith(("-", "/")) or any(c in domain["Name"] for c in (",", "\x00", "\r", "\n")):
             raise ValueError("Unsafe workload domain name")
-        owner = owners.get(domain["Manager"].casefold())
-        key = (domain["Manager"].casefold(), domain["Name"].casefold())
+        manager_key = scope_identity(domain["Manager"])
+        owner = owners.get(manager_key)
+        key = (manager_key, domain["Name"].casefold())
         if owner is None or key in seen or (owner.get("domains") and domain["Name"] not in owner["domains"]):
             raise ValueError("Unexpected or duplicate discovered domain")
-        if not isinstance(domain.get("VCenters"), list) or not domain["VCenters"] or any(not isinstance(v, str) or not v.strip() for v in domain["VCenters"]):
+        if not isinstance(domain.get("VCenters"), list) or not domain["VCenters"]:
             raise ValueError("Domain discovery is missing its vCenter identities")
+        identities = {scope_identity(vcenter) for vcenter in domain["VCenters"]}
+        if "" in identities or len(identities) != len(domain["VCenters"]) or vcenters.intersection(identities):
+            raise ValueError("Unexpected or duplicate discovered vCenter")
+        vcenters.update(identities)
         seen.add(key)
     for manager in managers:
-        expected = {(manager["fqdn"].casefold(), name.casefold()) for name in (manager.get("domains") or [])}
+        expected = {(scope_identity(manager["fqdn"]), name.casefold()) for name in (manager.get("domains") or [])}
         if expected - seen:
             raise ValueError("Domain discovery omitted a selected domain")
     return plan["Domains"]
@@ -371,6 +379,9 @@ def build_domain_report(directory, item, *, cancelled=False, stage_cache=None, j
     report = {"runId": item["runId"], "startedAt": item["runStartedAt"], "checkIds": item["checkIds"], "results": [], "scope": {}}
     outcomes = []
     inventory = {}
+    inventory_domains = 0
+    inventory_partial = False
+    inventory_keys = ("vCenters", "clusters", "hosts")
     exclusions = []
     identities = {key: {} for key in ("sddcManagerFqdn", "vcfVersion")} if item.get("environmentType") in {"VCF9", "VCF9.1"} else {}
     progress = domain_progress(item)
@@ -400,17 +411,24 @@ def build_domain_report(directory, item, *, cancelled=False, stage_cache=None, j
                             identities[key].setdefault(normalized, identity.strip())
             elif key not in {"runId", "startedAt", "completedAt", "checkIds", "results", "scope", "summary", "execution"} and value:
                 report[key] = value
-        report["results"].extend(partial.get("results", []))
-        for observation in partial.get("scope", {}).get("checkOutcomes", []):
+        report["results"].extend(partial["results"])
+        stage_scope = partial.get("scope", {})
+        for observation in stage_scope.get("checkOutcomes", []):
             outcomes.append({**observation, "ExecutionDomain": stage["name"], "ExecutionManager": stage.get("manager", "")})
-        for exclusion in partial.get("scope", {}).get("excludedAreas", []):
+        for exclusion in stage_scope.get("excludedAreas", []):
             if exclusion not in exclusions:
                 exclusions.append(exclusion)
         if stage["kind"] == "domain":
-            for key, value in partial.get("scope", {}).get("inventory", {}).items():
-                if type(value) is int:
+            stage_inventory = stage_scope.get("inventory", {})
+            counts = {key: stage_inventory.get(key) for key in inventory_keys}
+            counts = {key: value for key, value in counts.items() if type(value) is int and value >= 0}
+            if counts:
+                inventory_domains += 1
+                inventory_partial |= (stage["status"] != "completed" or len(counts) != len(inventory_keys)
+                                      or stage_inventory.get("partial") is True)
+                for key, value in counts.items():
                     inventory[key] = inventory.get(key, 0) + value
-        report["scope"].setdefault("environmentType", (partial.get("scope", {}).get("environmentType") or item.get("environmentType", "VCF5")))
+        report["scope"].setdefault("environmentType", stage_scope.get("environmentType") or item.get("environmentType", "VCF5"))
     report.update({key: ", ".join(values.values()) for key, values in identities.items() if values})
     name = item.get("name")
     if isinstance(name, str) and name.strip():
@@ -423,6 +441,9 @@ def build_domain_report(directory, item, *, cancelled=False, stage_cache=None, j
     if isinstance(requested_target, str) and re.fullmatch(r"latest|[0-9]{1,8}(?:\.[0-9]{1,8}){1,4}", requested_target):
         report["scope"]["requestedVcfDestinationRelease"] = requested_target
     if inventory:
+        domain_count = sum(stage["kind"] == "domain" for stage in item.get("domainStages", []))
+        if inventory_partial or inventory_domains != domain_count:
+            inventory["partial"] = True
         report["scope"]["inventory"] = inventory
     report["execution"] = {"status": "cancelled" if cancelled else "running" if not terminal else "completed_with_errors" if incomplete else "completed",
                            "domains": progress}

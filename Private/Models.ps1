@@ -53,6 +53,9 @@ function New-VcfUpgradePrecheckResult {
         .PARAMETER Blocking
         True if a Fail status is known to hard-block a VCF upgrade.
 
+        .PARAMETER BlockedUpgradeSteps
+        Upgrade steps identified by the evidence for this blocking failure.
+
         .PARAMETER OptionalDiagnostic
         Marks an optional configuration or health diagnostic for troubleshooting or planning.
 
@@ -173,6 +176,7 @@ function New-VcfUpgradePrecheckResult {
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$DisplayName = '',
         [Parameter(Mandatory = $true)] [ValidateSet('Pass', 'Warning', 'Fail', 'Error', 'Skipped')] [String]$Status,
         [Parameter(Mandatory = $false)] [Switch]$Blocking,
+        [Parameter(Mandatory = $false)] [String[]]$BlockedUpgradeSteps = @(),
         [Parameter(Mandatory = $false)] [Switch]$OptionalDiagnostic,
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$TargetComponent = '',
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$TargetType = '',
@@ -248,6 +252,7 @@ function New-VcfUpgradePrecheckResult {
         DisplayName        = $resolvedDisplayName
         Status             = $Status
         Blocking           = $resolvedBlocking
+        BlockedUpgradeSteps = @(if ($resolvedBlocking -and $Status -eq 'Fail') { $BlockedUpgradeSteps })
         OptionalDiagnostic = $resolvedOptionalDiagnostic
         TargetComponent    = $TargetComponent
         TargetType         = $resolvedTargetType
@@ -485,9 +490,6 @@ function New-VcfUpgradePrecheckContext {
         AriaOpsCollectorIdentityCache retains successful node FQDN enrichment per endpoint,
         credential and connection; collector health and inventory are always read freshly.
 
-        ApplianceVmResolutionCache retains scalar fallback identity descriptors per vCenter
-        connection within one run. Disconnect discards them; DNS and candidate VM state remain fresh.
-
         InventorySnapshotCache holds complete host, VM, extension, and NSX topology snapshots.
         VmCompatibilityInventory temporarily retains projected VM properties for a second selected check.
         VsanFullMigrationPlanCache retains recent scalar evacuation plans until headroom consumes them.
@@ -609,7 +611,6 @@ function New-VcfUpgradePrecheckContext {
         LogPath                    = $null
         OutputPath                 = $null
         AriaOpsCollectorIdentityCache = [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]::new([StringComparer]::OrdinalIgnoreCase)
-        ApplianceVmResolutionCache = [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]::new([StringComparer]::OrdinalIgnoreCase)
         RunCheckIds               = @()
         VmCompatibilityInventory = [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]::new([StringComparer]::OrdinalIgnoreCase)
         VsanFullMigrationPlanCache = [System.Collections.Concurrent.ConcurrentDictionary[String, Object]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -646,7 +647,7 @@ function Initialize-VcfUpgradePrecheckVSphereContext {
         vCenter SSO credential (for example administrator@vsphere.local).
 
         .PARAMETER VCenterRootCredential
-        vCenter appliance root credential, used by the guest-OS checks.
+        Optional vCenter appliance root credential for Guest OS checks.
 
         .PARAMETER NsxManagerFqdn
         Optional NSX Manager FQDN. Requires NsxManagerCredential.
@@ -671,7 +672,7 @@ function Initialize-VcfUpgradePrecheckVSphereContext {
         [Parameter(Mandatory = $true)] [PSObject]$Context,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$VCenterFqdn,
         [Parameter(Mandatory = $true)] [PSCredential]$VCenterCredential,
-        [Parameter(Mandatory = $true)] [PSCredential]$VCenterRootCredential,
+        [Parameter(Mandatory = $false)] [AllowNull()] [PSCredential]$VCenterRootCredential = $null,
         [Parameter(Mandatory = $false)] [String]$NsxManagerFqdn = '',
         [Parameter(Mandatory = $false)] [PSCredential]$NsxManagerCredential,
         [Parameter(Mandatory = $false)] [String[]]$SsoDomain = @()

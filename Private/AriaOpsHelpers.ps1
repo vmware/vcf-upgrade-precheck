@@ -303,23 +303,7 @@ function Resolve-VcfUpgradePrecheckAriaOpsEndpointCredential {
         [Parameter(Mandatory = $false)] [Object[]]$PreSuppliedCredentials = @()
     )
 
-    foreach ($endpoint in @($Endpoints)) {
-        if (-not $endpoint -or $Context.AriaOpsEndpointCredentials.ContainsKey($endpoint.Fqdn)) {
-            continue
-        }
-
-        $preSupplied = @($PreSuppliedCredentials) | Where-Object { $_ -and $_.Fqdn -eq $endpoint.Fqdn } | Select-Object -First 1
-        if ($preSupplied) {
-            $Context.AriaOpsEndpointCredentials[$endpoint.Fqdn] = [PSCredential]::new($endpoint.Username, $preSupplied.Password)
-            continue
-        }
-
-        $securePassword = Read-Host -Prompt "Enter the password for $($endpoint.Username)@$($endpoint.Fqdn) (Aria Operations - $($endpoint.Name))" -AsSecureString
-        if ($securePassword.Length -eq 0) {
-            throw [System.InvalidOperationException]::new("Password for Aria Operations endpoint `"$($endpoint.Fqdn)`" must not be empty.")
-        }
-        $Context.AriaOpsEndpointCredentials[$endpoint.Fqdn] = [PSCredential]::new($endpoint.Username, $securePassword)
-    }
+    Resolve-VcfUpgradePrecheckEndpointApiCredential -Component 'Aria Operations' -CredentialCache $Context.AriaOpsEndpointCredentials -Endpoints $Endpoints -PreSuppliedCredentials $PreSuppliedCredentials
 }
 function Get-VcfUpgradePrecheckAriaOpsTarget {
     <#
@@ -560,7 +544,8 @@ function Resolve-VcfUpgradePrecheckAriaOpsCollectorFqdn {
         .DESCRIPTION
         Caches only successful network identifiers within the current run, endpoint, credential,
         connection and TLS policy. A changed reported hostname requires a fresh resource lookup.
-        Failed or incomplete enrichment remains retryable. Collector health is never cached.
+        Failed, incomplete, or conflicting enrichment falls back to the reported hostname
+        and remains retryable. Collector health is never cached.
         .PARAMETER CredentialInfo
         Endpoint and session-only credential information.
         .PARAMETER Collector
@@ -613,11 +598,17 @@ function Resolve-VcfUpgradePrecheckAriaOpsCollectorFqdn {
             return $Collector.HostName
         }
         $identifiers = @($resource.ResourceKey.ResourceIdentifiers | Where-Object { $_.IdentifierType.Name -match '(?i)network|address|dns|host' })
-        $fqdn = $identifiers | ForEach-Object { $_.Value } | Where-Object { Test-VcfUpgradePrecheckAriaOpsValueLooksLikeFqdn -Value $_ } | Select-Object -First 1
-        if (-not $fqdn) {
+        $fqdns = @($identifiers | ForEach-Object { ([String]$_.Value).Trim().TrimEnd('.').ToLowerInvariant() } |
+            Where-Object { Test-VcfUpgradePrecheckAriaOpsValueLooksLikeFqdn -Value $_ } | Sort-Object -Unique)
+        if ($fqdns.Count -gt 1) {
+            Write-LogMessage -Type DEBUG -Message "Aria Operations collector `"$($Collector.Name)`" has conflicting FQDN identifiers. Using its reported HostName `"$($Collector.HostName)`"."
+            return $Collector.HostName
+        }
+        if ($fqdns.Count -eq 0) {
             Write-LogMessage -Type DEBUG -Message "No FQDN-shaped network identifier found for Aria Operations collector `"$($Collector.Name)`" - falling back to its reported HostName `"$($Collector.HostName)`"."
             return $Collector.HostName
         }
+        $fqdn = $fqdns[0]
         if ($entry) { $entry.ByNode[$key] = [PSCustomObject]@{ HostName = [String]$Collector.HostName; Fqdn = [String]$fqdn } }
         return $fqdn
     } finally {
@@ -1128,14 +1119,8 @@ function Get-VcfUpgradePrecheckAriaOpsSelfMonitoringAdapterKind {
         matching on name/kind rather than a hardcoded key.
 
         .DESCRIPTION
-        Calls Get-VcfUpgradePrecheckAriaOpsAdapterInstance and returns the AdapterKindKey of the first
-        configured adapter instance whose AdapterKindKey or resource name matches the
-        self-monitoring adapter's known naming pattern ('VCOPS', 'vRealize Operations Manager', or
-        'vRealize Operations Adapter' - a real instance's self-monitoring adapters are named
-        'vRealize Operations Adapter - <node>', one per node, confirmed live against
-        xint-ops01.rainpole.io). A hardcoded key ('VCOPS_VCOPS_ADAPTER') was tried previously and
-        confirmed live to return zero resources - see ARIA_OPS_CONNECTOR_PLAN.md - so this
-        discovers the key from the instance's own adapter inventory instead of guessing.
+        Resolves one distinct AdapterKindKey from adapters that match the self-monitoring
+        naming pattern. Multiple nodes may use the same kind. Conflicting kinds fail verification.
 
         .PARAMETER Connection
         The Aria Operations connection object returned by
@@ -1154,15 +1139,15 @@ function Get-VcfUpgradePrecheckAriaOpsSelfMonitoringAdapterKind {
 
     $response = Get-VcfUpgradePrecheckAriaOpsAdapterInstance -Connection $Connection
     $adapters = @($response.AdapterInstancesInfoDto) | Where-Object { $_ -and $_.ResourceKey }
-    $selfMonitoring = $adapters | Where-Object {
+    $matchingAdapters = @($adapters | Where-Object {
         $_.ResourceKey.AdapterKindKey -match '(?i)vcops' -or $_.ResourceKey.Name -match '(?i)vRealize Operations Manager|vRealize Operations Adapter|Aria Operations'
-    } | Select-Object -First 1
-
-    if (-not $selfMonitoring) {
-        return $null
+    })
+    $kinds = @($matchingAdapters | ForEach-Object { ([String]$_.ResourceKey.AdapterKindKey).Trim() } |
+        Where-Object { $_ } | Sort-Object -Unique -CaseSensitive)
+    if ($kinds.Count -gt 1) {
+        throw [IO.InvalidDataException]::new('Aria Operations returned multiple self-monitoring adapter kinds.')
     }
-
-    return $selfMonitoring.ResourceKey.AdapterKindKey
+    return $kinds[0]
 }
 function Get-VcfUpgradePrecheckAriaOpsResourceStat {
     <#

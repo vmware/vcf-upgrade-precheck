@@ -422,8 +422,12 @@ function Get-VcfUpgradePrecheckSizingSnapshotForVCenter {
     try {
         $vcenterVm = $null
         foreach ($inventoryServer in $ApplianceInventoryServers) {
-            $vcenterVm = @(Get-VcfUpgradePrecheckVMInventory -Server $inventoryServer | Where-Object { $_.Guest -and $_.Guest.HostName -and $_.Guest.HostName -ieq $VCenterFqdn }) | Select-Object -First 1
-            if ($vcenterVm) {
+            $vmMatches = @(Get-VcfUpgradePrecheckVMInventory -Server $inventoryServer | Where-Object { $_.Guest.HostName -ieq $VCenterFqdn })
+            if ($vmMatches.Count -gt 1) {
+                throw [IO.InvalidDataException]::new("Multiple appliance VMs on '$inventoryServer' report guest hostname '$VCenterFqdn'.")
+            }
+            if ($vmMatches.Count -eq 1) {
+                $vcenterVm = $vmMatches[0]
                 break
             }
         }

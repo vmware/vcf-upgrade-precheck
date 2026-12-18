@@ -256,8 +256,8 @@ function Test-VcfVcenterPatchTimeZone {
         $target = Resolve-VcfUpgradePrecheckInteropMatrixReleaseInFamily -Component VCENTER -Family $target
         if (-not $target) {
             $now = Get-Date
-            return New-VcfUpgradePrecheckResult -CheckId $checkId -EnvironmentType $Context.Mode -Status Error `
-                -Detail 'Could not resolve the selected vCenter destination release.' -StartedAt $now -CompletedAt $now
+            return New-VcfUpgradePrecheckResult -CheckId $checkId -EnvironmentType $Context.Mode -Status Warning `
+                -Detail 'Could not resolve the selected vCenter destination release. Select the exact destination release, then rerun the check.' -StartedAt $now -CompletedAt $now
         }
     }
     if ($target -notmatch '\A9\.1\.1(?:\.0)?(?:[.-]\d{7,10})?\z') {
@@ -270,7 +270,7 @@ function Test-VcfVcenterPatchTimeZone {
 
         $version = Get-VcfUpgradePrecheckObservedVCenterVersion -Server $VCenterFqdn
         if ($version -notmatch '\A\d+\.\d+\.\d+(?:\.\d+)?(?:[.-]\d{7,10})?\z') {
-            return [PSCustomObject]@{ Status = 'Error'; Detail = 'Could not verify the installed vCenter release.' }
+            return [PSCustomObject]@{ Status = 'Warning'; Detail = 'Could not verify the installed vCenter release. Verify vCenter inventory access, then rerun the check.' }
         }
         if ($version -notmatch '\A9\.(?:0\.\d+|1\.0)(?:\.\d+)?(?:[.-]\d{7,10})?\z') {
             return [PSCustomObject]@{ Status = 'Skipped'; SkipReasonTag = 'Outside affected source'; Detail = "vCenter $version is outside the source releases in KB 455439." }
@@ -279,11 +279,12 @@ function Test-VcfVcenterPatchTimeZone {
         try {
             $timeZone = (Invoke-GetSystemTime -Server $VCenterFqdn -ErrorAction Stop).Timezone
         } catch {
-            return [PSCustomObject]@{ Status = 'Error'; Detail = 'Could not read the vCenter appliance time zone. Check access to the appliance time API.' }
+            if (-not (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_)) { throw }
+            return [PSCustomObject]@{ Status = 'Warning'; Detail = 'Could not read the vCenter appliance time zone. Check access to the appliance time API.' }
         }
         $zone = $null
         if ($timeZone -isnot [String] -or -not [TimeZoneInfo]::TryFindSystemTimeZoneById($timeZone, [Ref]$zone)) {
-            return [PSCustomObject]@{ Status = 'Error'; Detail = 'The appliance API returned no usable time zone.' }
+            return [PSCustomObject]@{ Status = 'Warning'; Detail = 'The appliance API returned no usable time zone. Verify the appliance time zone before patching.' }
         }
         $status = 'Pass'
         $detail = "The vCenter appliance time zone is $timeZone."
@@ -421,6 +422,8 @@ function Test-VcfVcenterLicenseUpgradeReadiness {
         Reports the upgrade ordering evidence and can check an explicit License Server from each appliance.
         .PARAMETER Context
         The connected scan context.
+        .PARAMETER DisplayName
+        Optional report label.
         .PARAMETER LicenseServerByVCenter
         Optional mapping of vCenter FQDNs to their intended License Server endpoints. Requires guest access.
         .PARAMETER VcfDestinationRelease
@@ -429,19 +432,20 @@ function Test-VcfVcenterLicenseUpgradeReadiness {
         Test-VcfVcenterLicenseUpgradeReadiness -Context $context -VcfDestinationRelease '9.1.2'
     #>
 
-    [CmdletBinding()]
+    [CmdletBinding(PositionalBinding = $false)]
     [OutputType([PSObject[]])]
     Param (
-        [Parameter(Mandatory)] [PSObject]$Context,
-        [Parameter()] [Hashtable]$LicenseServerByVCenter = @{},
-        [Parameter()] [String]$VcfDestinationRelease = 'latest'
+        [Parameter(Mandatory, Position = 0)] [PSObject]$Context,
+        [Parameter()] [AllowEmptyString()] [ValidateNotNull()] [String]$DisplayName = '',
+        [Parameter(Position = 1)] [Hashtable]$LicenseServerByVCenter = @{},
+        [Parameter(Position = 2)] [String]$VcfDestinationRelease = 'latest'
     )
 
     $target = $VcfDestinationRelease
     if ($target -eq 'latest') {
         $target = Resolve-VcfUpgradePrecheckInteropMatrixReleaseInFamily -Component VCENTER -Family 'latest'
     }
-    return Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'vcenter_license_upgrade_readiness' -Area vCenter -Body {
+    return Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'vcenter_license_upgrade_readiness' -Area vCenter -DisplayName $DisplayName -Body {
         param($Context, $VCenterFqdn)
 
         if ($target -notmatch '^9\.1\.\d+(?:[.-]\d+)*$') {

@@ -42,6 +42,8 @@ function Get-VcfOpsCurrentLicenseAllocation {
         Maximum number of pages to request before failing incomplete collection.
         .PARAMETER PageSize
         Number of allocations requested per page.
+        .PARAMETER RetainDuplicateIds
+        Preserves conflicting records so the utilization check can flag the affected allocations.
         .OUTPUTS
         [Object[]] Current allocations without license keys.
         .EXAMPLE
@@ -56,7 +58,8 @@ function Get-VcfOpsCurrentLicenseAllocation {
         [Parameter(Mandatory = $false)] [Switch]$AllowInsecureTls,
         [Parameter(Mandatory = $true)] [PSObject]$Connection,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 1000)] [Int]$MaxPages = 1000,
-        [Parameter(Mandatory = $false)] [ValidateRange(1, 1000)] [Int]$PageSize = 1000
+        [Parameter(Mandatory = $false)] [ValidateRange(1, 1000)] [Int]$PageSize = 1000,
+        [Parameter()] [Switch]$RetainDuplicateIds
     )
 
     $baseUri = [Uri]::new([Uri]$Connection.ServiceUri, '/suite-api/internal/extension/vcf-entitlement/entitlements/query')
@@ -86,7 +89,8 @@ function Get-VcfOpsCurrentLicenseAllocation {
         foreach ($item in $items) {
             $info = $item.entitlementInfo
             $id = $info.id
-            if ($id -isnot [String] -or [String]::IsNullOrWhiteSpace($id) -or -not $seen.Add($id)) {
+            if ($id -isnot [String] -or [String]::IsNullOrWhiteSpace($id) -or
+                (-not $seen.Add($id) -and -not $RetainDuplicateIds)) {
                 throw [System.IO.InvalidDataException]::new('Operations returned a missing or repeated allocation identity.')
             }
             $allocations.Add([PSCustomObject]@{
@@ -170,7 +174,7 @@ function Get-VcfOpsLicenseUtilizationData {
     if ($expectedTotal -gt $usages.Count) {
         throw [System.InvalidOperationException]::new('VCF Operations licensing response exceeded the pagination limit.')
     }
-    $allocations = @(Get-VcfOpsCurrentLicenseAllocation -Connection $Connection -AllowInsecureTls:$AllowInsecureTls.IsPresent)
+    $allocations = @(Get-VcfOpsCurrentLicenseAllocation -Connection $Connection -AllowInsecureTls:$AllowInsecureTls.IsPresent -RetainDuplicateIds)
     return [PSCustomObject]@{ Usages = $usages.ToArray(); Allocations = $allocations }
 }
 function Get-VcfOpsLicenseUtilizationRow {
@@ -182,6 +186,8 @@ function Get-VcfOpsLicenseUtilizationRow {
         Allocation utilization uses the allocation's global usage, since allocations may be shared.
         .PARAMETER Allocation
         Matching Operations license allocation, if assigned.
+        .PARAMETER AllocationIssue
+        Evidence state when a referenced allocation is missing or ambiguous.
         .PARAMETER CriticalPercent
         Allocation utilization percentage that fails the check.
         .PARAMETER Usage
@@ -200,6 +206,7 @@ function Get-VcfOpsLicenseUtilizationRow {
     [OutputType([PSCustomObject])]
     Param (
         [Parameter(Mandatory = $false)] [AllowNull()] [PSObject]$Allocation = $null,
+        [Parameter()] [ValidateSet('Allocation missing from inventory', 'Ambiguous allocation')] [String]$AllocationIssue,
         [Parameter(Mandatory = $true)] [ValidateRange(2, 100)] [Int]$CriticalPercent,
         [Parameter(Mandatory = $true)] [PSObject]$Usage,
         [Parameter(Mandatory = $true)] [ValidateRange(1, 99)] [Int]$WarningPercent
@@ -208,10 +215,10 @@ function Get-VcfOpsLicenseUtilizationRow {
     $family = [String]$Usage.productFamily
     if ($family -ieq 'vSphere') {
         $metric = 'ESX cores'; $unit = 'cores'; $allocationUnit = 'CORE'
-        $rawUnit = @($Usage.rawUsage | Where-Object { $_.costUnitId -match '^cpuCore(s)?:16core(s)?$' } | Select-Object -First 1)
+        $rawUnit = @($Usage.rawUsage | Where-Object { $_.costUnitId -match '^cpuCore(s)?:16core(s)?$' })
     } elseif ($family -ieq 'vSAN') {
         $metric = 'vSAN capacity'; $unit = 'TiB'; $allocationUnit = 'TIB'
-        $rawUnit = @($Usage.rawUsage | Where-Object { $_.costUnitId -ieq 'TiB' } | Select-Object -First 1)
+        $rawUnit = @($Usage.rawUsage | Where-Object { $_.costUnitId -ieq 'TiB' })
     } else {
         return $null
     }
@@ -221,10 +228,10 @@ function Get-VcfOpsLicenseUtilizationRow {
         $reported = [PSCustomObject]@{ costUnitId = $Allocation.costUnitId; usage = $assigned[0].LicensedUsage }
     }
     if ($null -eq $reported -or $null -eq $reported.usage) {
-        $reported = if ($rawUnit.Count -gt 0) { $rawUnit[0] } else { $null }
+        $reported = if ($rawUnit.Count -eq 1) { $rawUnit[0] } else { $null }
     }
     if ([String]::IsNullOrWhiteSpace([String]$Usage.vcHost) -or $null -eq $reported -or
-        $null -eq $reported.usage -or [Double]$reported.usage -lt 0) {
+        $null -eq $reported.usage -or -not [Double]::IsFinite([Double]$reported.usage) -or [Double]$reported.usage -lt 0) {
         throw [System.InvalidOperationException]::new('VCF Operations returned incomplete vCenter licensing usage.')
     }
     $used = [Double]$reported.usage
@@ -232,9 +239,10 @@ function Get-VcfOpsLicenseUtilizationRow {
     $reportedCapacity = $Allocation.capacity
     $reportedAllocationUsed = $Allocation.usage
     if ($null -ne $Allocation) { $capacity = 'Not available'; $state = 'Current usage unavailable' }
+    if ($AllocationIssue) { $capacity = 'Not available'; $state = $AllocationIssue }
     if ($null -ne $Allocation -and [String]$Allocation.unitOfMeasure -ieq $allocationUnit -and
-        $null -ne $reportedCapacity -and [Double]$reportedCapacity -gt 0 -and
-        $null -ne $reportedAllocationUsed -and [Double]$reportedAllocationUsed -ge 0) {
+        $null -ne $reportedCapacity -and [Double]::IsFinite([Double]$reportedCapacity) -and [Double]$reportedCapacity -gt 0 -and
+        $null -ne $reportedAllocationUsed -and [Double]::IsFinite([Double]$reportedAllocationUsed) -and [Double]$reportedAllocationUsed -ge 0) {
         $capacity = [Double]$reportedCapacity
         $allocationUsed = [Double]$reportedAllocationUsed
         $exactPercent = 100 * $allocationUsed / $capacity
@@ -298,15 +306,23 @@ function Test-VcfOpsLicenseUtilization {
         $allocationById = @{}
         foreach ($allocation in $data.Allocations) {
             $id = [String]$allocation.licenseAllocationId
-            if (-not [String]::IsNullOrWhiteSpace($id)) { $allocationById[$id] = $allocation }
+            if ([String]::IsNullOrWhiteSpace($id)) { continue }
+            if ($allocationById.ContainsKey($id)) { $allocationById[$id] = $null }
+            else { $allocationById[$id] = $allocation }
         }
         $rows = [System.Collections.Generic.List[Object]]::new()
         foreach ($usage in $data.Usages) {
             $id = [String]$usage.licenseAllocationId
-            if ([String]::IsNullOrWhiteSpace($id)) { $id = [String]$usage.allocationId }
-            $allocation = if ($allocationById.ContainsKey($id)) { $allocationById[$id] } else { $null }
-            $row = Get-VcfOpsLicenseUtilizationRow -Usage $usage -Allocation $allocation `
-                -WarningPercent $WarningPercent -CriticalPercent $CriticalPercent
+            $legacyId = [String]$usage.allocationId
+            if ([String]::IsNullOrWhiteSpace($id)) { $id = $legacyId }
+            $rowParameters = @{ Usage = $usage; WarningPercent = $WarningPercent; CriticalPercent = $CriticalPercent }
+            if (-not [String]::IsNullOrWhiteSpace($id)) {
+                if (-not [String]::IsNullOrWhiteSpace($legacyId) -and $legacyId -ine $id) { $rowParameters.AllocationIssue = 'Ambiguous allocation' }
+                elseif (-not $allocationById.ContainsKey($id)) { $rowParameters.AllocationIssue = 'Allocation missing from inventory' }
+                elseif ($null -eq $allocationById[$id]) { $rowParameters.AllocationIssue = 'Ambiguous allocation' }
+                else { $rowParameters.Allocation = $allocationById[$id] }
+            }
+            $row = Get-VcfOpsLicenseUtilizationRow @rowParameters
             if ($null -ne $row) { $rows.Add($row) }
         }
     } catch {
@@ -318,9 +334,11 @@ function Test-VcfOpsLicenseUtilization {
             -Exception 'VCF Operations did not report ESX core or vSAN TiB usage for any vCenter.'
     }
     $states = @($rows | ForEach-Object { $_.State })
-    $status = if ('Critical' -in $states) { 'Fail' } elseif ('Warning' -in $states -or 'Not assigned' -in $states -or 'Current usage unavailable' -in $states -or 'Inconsistent usage' -in $states) { 'Warning' } else { 'Pass' }
+    $status = if ('Critical' -in $states) { 'Fail' } elseif (@($states | Where-Object { $_ -ne 'Pass' }).Count -gt 0) { 'Warning' } else { 'Pass' }
     $detail = "VCF Operations reported $($rows.Count) vCenter license usage row(s). Allocation utilization is shared across vCenters; warning at $WarningPercent%, critical at $CriticalPercent%."
     if ('Not assigned' -in $states) { $detail += ' An allocation was not reported for one or more rows, so their utilization cannot be calculated.' }
+    if ('Allocation missing from inventory' -in $states) { $detail += ' One or more referenced allocations were missing from the inventory. Utilization for those allocations is unverified.' }
+    if ('Ambiguous allocation' -in $states) { $detail += ' One or more allocation references or inventory records conflict. Utilization for those allocations is unverified.' }
     if ('Current usage unavailable' -in $states) { $detail += ' Current allocation usage or capacity was not reported; historical consumption is not used for utilization.' }
     if ('Inconsistent usage' -in $states) { $detail += ' Operations reported less allocation usage than a vCenter contribution; affected percentages were withheld.' }
     return New-VcfUpgradePrecheckResult @resultArgs -Status $status -Rows $rows.ToArray() -Detail $detail -CompletedAt (Get-Date)

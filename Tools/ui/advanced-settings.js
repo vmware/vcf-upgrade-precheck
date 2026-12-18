@@ -5,12 +5,14 @@
 
     var DEFAULTS = {
         logViewLevel: "INFO",
+        reportExportNotes: "all",
         vcfDestinationRelease: "latest",
         passwordWarningThresholdDays: 30,
         certificateWarningThresholdDays: 45,
         licenseWarningThresholdDays: 90,
         datastoreFreeThresholdPercent: 10,
         vsanDatastoreFreeThresholdPercent: 20,
+        vmfsMinimumVersion: 5,
         memoryWarningThresholdPercent: 80,
         memoryCriticalThresholdPercent: 95,
         licenseUtilizationWarningPercent: 85,
@@ -42,6 +44,7 @@
         licenseWarningThresholdDays: "license-warning-threshold-days-input",
         datastoreFreeThresholdPercent: "datastore-free-threshold-percent-input",
         vsanDatastoreFreeThresholdPercent: "vsan-datastore-free-threshold-percent-input",
+        vmfsMinimumVersion: "vmfs-minimum-version-input",
         memoryWarningThresholdPercent: "memory-warning-threshold-percent-input",
         memoryCriticalThresholdPercent: "memory-critical-threshold-percent-input",
         licenseUtilizationWarningPercent: "license-utilization-warning-percent-input",
@@ -68,6 +71,7 @@
         licenseWarningThresholdDays: "License expiration warning",
         datastoreFreeThresholdPercent: "Datastore minimum free",
         vsanDatastoreFreeThresholdPercent: "vSAN datastore minimum free",
+        vmfsMinimumVersion: "Minimum VMFS version",
         memoryWarningThresholdPercent: "ESX memory warning",
         memoryCriticalThresholdPercent: "ESX memory critical",
         licenseUtilizationWarningPercent: "VCF 9 license utilization warning",
@@ -110,7 +114,7 @@
     };
     var GROUP_KEYS = {
         expiration: ["passwordWarningThresholdDays", "certificateWarningThresholdDays", "licenseWarningThresholdDays"],
-        utilization: ["datastoreFreeThresholdPercent", "vsanDatastoreFreeThresholdPercent", "memoryWarningThresholdPercent", "memoryCriticalThresholdPercent"],
+        utilization: ["datastoreFreeThresholdPercent", "vsanDatastoreFreeThresholdPercent", "vmfsMinimumVersion", "memoryWarningThresholdPercent", "memoryCriticalThresholdPercent"],
         licenseUtilization: ["licenseUtilizationWarningPercent", "licenseUtilizationCriticalPercent"],
         vmHardware: ["warnOnE1000Adapters"],
         alertAlarm: ["ariaOpsAlertLookbackDays"],
@@ -140,7 +144,8 @@
         .concat([
             { key: "vmHardwareMinimumVersion", id: "vm-hardware-minimum", checkbox: false, group: "vmHardware" },
             { key: "vcfDestinationRelease", id: "vcf-destination-release-input", checkbox: false },
-            { key: "logViewLevel", id: "log-view-level-select", checkbox: false }
+            { key: "logViewLevel", id: "log-view-level-select", checkbox: false },
+            { key: "reportExportNotes", id: "report-export-notes-select", checkbox: false }
         ]).concat(toolsFields);
 
     var hasUnsavedChanges = false;
@@ -154,10 +159,11 @@
         return document.getElementById(id);
     }
 
+    var advancedSettingsPanel = element("advanced-settings-panel");
     var toolsMinimumSection = element("vmware-tools-minimum");
     var toolsMinimumStatus = element("vmware-tools-minimum-status");
     var destinationSelect = element("vcf-destination-release-input");
-    var toolsMinimumRequest;
+    var toolsMinimumLoad;
     var savedToolsMinimums = {};
 
     function readToolsMinimums() {
@@ -185,37 +191,51 @@
                 select.add(unavailable);
             }
             select.value = selected;
+            select.disabled = !versions;
         });
     }
 
-    function loadToolsMinimumOptions() {
-        if (!toolsMinimumSection.open) return;
-        var destination = destinationSelect.value || DEFAULTS.vcfDestinationRelease;
-        renderToolsMinimumOptions(readToolsMinimums());
-        toolsMinimumStatus.textContent = "Loading compatible versions…";
-        var request = VcfUpgradePrecheckUI.fetchJson("/api/vmware-tools-floor-options?destination=" + encodeURIComponent(destination));
-        toolsMinimumRequest = request;
-        request.then(function (data) {
-            if (toolsMinimumRequest !== request) return;
-            var floors = readToolsMinimums();
-            renderToolsMinimumOptions(floors, data.versions);
-            var unavailable = Object.values(floors).some(function (version) {
-                return !data.versions.some(function (entry) { return entry.version === version; });
-            });
-            var targets = data.destinations;
-            var message = data.versions.length ? "Destinations: ESX " + targets.ESX + " and vCenter " + targets.vCenter + "."
-                : "No compatible minimum versions are available for the selected destinations.";
-            toolsMinimumStatus.textContent = message + (unavailable ? " Review the selected minimum versions." : "");
-        }).catch(function () {
-            if (toolsMinimumRequest !== request) return;
-            toolsMinimumStatus.textContent = "Could not load compatible versions. Reopen this section to retry.";
+    function showToolsMinimumOptions(floors, data) {
+        renderToolsMinimumOptions(floors, data.versions);
+        var unavailable = Object.values(floors).some(function (version) {
+            return !data.versions.some(function (entry) { return entry.version === version; });
         });
+        var targets = data.destinations;
+        var message = data.versions.length ? "Destinations: ESX " + targets.ESX + " and vCenter " + targets.vCenter + "."
+            : "No compatible minimum versions are available for the selected destinations.";
+        toolsMinimumStatus.textContent = message + (unavailable ? " Review the selected minimum versions." : "");
+    }
+
+    function loadToolsMinimumOptions(floors) {
+        var destination = destinationSelect.value || DEFAULTS.vcfDestinationRelease;
+        if (toolsMinimumLoad?.destination === destination) {
+            if (floors) {
+                if (toolsMinimumLoad.data) showToolsMinimumOptions(floors, toolsMinimumLoad.data);
+                else renderToolsMinimumOptions(floors);
+            }
+            return;
+        }
+        renderToolsMinimumOptions(floors || readToolsMinimums());
+        if (!advancedSettingsPanel.open) return;
+
+        toolsMinimumStatus.textContent = "Loading compatible versions…";
+        var load = { destination: destination };
+        toolsMinimumLoad = load;
+        VcfUpgradePrecheckUI.fetchJson("/api/vmware-tools-floor-options?destination=" + encodeURIComponent(destination), true)
+            .then(function (data) {
+                if (toolsMinimumLoad !== load) return;
+                showToolsMinimumOptions(readToolsMinimums(), data);
+                load.data = data;
+            }).catch(function () {
+                if (toolsMinimumLoad !== load) return;
+                toolsMinimumLoad = null;
+                toolsMinimumStatus.textContent = "Could not load compatible versions. Reopen this section to retry.";
+            });
     }
 
     VcfUpgradePrecheckUI.loadVmwareToolsSettings = function (floors) {
         savedToolsMinimums = floors || {};
-        renderToolsMinimumOptions(savedToolsMinimums);
-        loadToolsMinimumOptions();
+        loadToolsMinimumOptions(savedToolsMinimums);
     };
 
     function hardwareVersionLabel(version) {
@@ -361,6 +381,7 @@
     function defaultText(field) {
         if (field.checkbox) return DEFAULTS[field.key] ? "on" : "off";
         if (field.group === "vmwareTools") return "No minimum";
+        if (field.key === "reportExportNotes") return element(field.id).options[0].text;
         if (field.key.endsWith("MaxPollAttempts")) return DEFAULTS[field.key] + " attempts";
         return String(DEFAULTS[field.key] ?? "");
     }
@@ -448,8 +469,9 @@
         if (vmHardwareCatalog) vmHardwareMinimum.value = vmHardwareCatalog.defaultVersion;
         destinationSelect.value = DEFAULTS.vcfDestinationRelease;
         toolsFields.forEach(function (field) { element(field.id).value = ""; });
-        loadToolsMinimumOptions();
+        if (advancedSettingsPanel.open) loadToolsMinimumOptions({});
         element("log-view-level-select").value = DEFAULTS.logViewLevel;
+        element("report-export-notes-select").value = DEFAULTS.reportExportNotes;
         Object.keys(INPUTS).forEach(function (key) {
             element(INPUTS[key]).value = DEFAULTS[key];
         });
@@ -500,6 +522,7 @@
         var settings = {
             vcfDestinationRelease: element("vcf-destination-release-input").value.trim(),
             logViewLevel: element("log-view-level-select").value,
+            reportExportNotes: element("report-export-notes-select").value,
             tcpTimeoutSeconds: integerSetting("tcpTimeoutSeconds", 1, 300),
             credentialCheckTimeoutSeconds: integerSetting("credentialCheckTimeoutSeconds", 60, 1800),
             vsanHclMaxConcurrentHosts: integerSetting("vsanHclMaxConcurrentHosts", 1, 50),
@@ -515,6 +538,7 @@
             licenseWarningThresholdDays: integerSetting("licenseWarningThresholdDays", 90, 365),
             datastoreFreeThresholdPercent: integerSetting("datastoreFreeThresholdPercent", 1, 100),
             vsanDatastoreFreeThresholdPercent: integerSetting("vsanDatastoreFreeThresholdPercent", 1, 100),
+            vmfsMinimumVersion: integerSetting("vmfsMinimumVersion", 5, 6),
             memoryWarningThresholdPercent: integerSetting("memoryWarningThresholdPercent", 1, 99),
             memoryCriticalThresholdPercent: integerSetting("memoryCriticalThresholdPercent", 2, 99),
             licenseUtilizationWarningPercent: integerSetting("licenseUtilizationWarningPercent", 1, 99),
@@ -581,6 +605,9 @@
             return response.json().then(function (body) {
                 if (!response.ok) throw new Error(body.error || "Settings could not be saved.");
                 VcfUpgradePrecheckUI.settingsRevision = body.settingsRevision;
+                VcfUpgradePrecheckUI.reportExportNotes = body.reportExportNotes;
+                VcfUpgradePrecheckUI.skipAllChecks = body.skipAllChecks === true;
+                if (VcfUpgradePrecheckUI.initialLoadComplete) VcfUpgradePrecheckUI.refreshScanActionAvailability();
                 if (settings.vmwareToolsMinimumVersions) savedToolsMinimums = body.vmwareToolsMinimumVersions;
                 VcfUpgradePrecheckUI.logViewLevel = settings.logViewLevel;
                 VcfUpgradePrecheckUI.renderFilteredLiveLog();
@@ -626,12 +653,18 @@
         refreshState();
     }
 
-    toolsMinimumSection.addEventListener("toggle", loadToolsMinimumOptions);
-    destinationSelect.addEventListener("change", loadToolsMinimumOptions);
+    advancedSettingsPanel.addEventListener("toggle", function () {
+        if (advancedSettingsPanel.open) loadToolsMinimumOptions();
+        else toolsMinimumLoad = null;
+    });
+    toolsMinimumSection.addEventListener("toggle", function () {
+        if (toolsMinimumSection.open) loadToolsMinimumOptions();
+    });
+    destinationSelect.addEventListener("change", function () { loadToolsMinimumOptions(); });
     vmHardwareCompareFrom.addEventListener("change", renderVmHardwareComparison);
     vmHardwareCompareTo.addEventListener("change", renderVmHardwareComparison);
-    element("advanced-settings-panel").addEventListener("input", onFieldEdited);
-    element("advanced-settings-panel").addEventListener("change", onFieldEdited);
+    advancedSettingsPanel.addEventListener("input", onFieldEdited);
+    advancedSettingsPanel.addEventListener("change", onFieldEdited);
     VcfUpgradePrecheckUI.refreshAdvancedSettingsState = refreshState;
     refreshState();
 })();

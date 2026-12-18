@@ -67,7 +67,7 @@ function Get-VcfUpgradePrecheckEsxCliPropertyValue {
 
         .DESCRIPTION
         Inspects ESXCLI result objects case-insensitively after stripping spaces and underscores
-        to ensure reliable property retrieval across varying ESX release schemas.
+        to handle varying ESX schemas. Conflicting values under equivalent field names are ambiguous.
 
         .PARAMETER InputObject
         One ESXCLI result entry (e.g., an element returned by ESXCLI invocation).
@@ -87,12 +87,15 @@ function Get-VcfUpgradePrecheckEsxCliPropertyValue {
     )
 
     $normalizedTarget = $Name -replace '[\s_]', ''
-    $match = $InputObject.PSObject.Properties | Where-Object { ($_.Name -replace '[\s_]', '') -eq $normalizedTarget } | Select-Object -First 1
-
-    if ($match) {
-        return $match.Value
+    $matchesByName = @($InputObject.PSObject.Properties | Where-Object { ($_.Name -replace '[\s_]', '') -eq $normalizedTarget })
+    if ($matchesByName.Count -eq 0) { return $null }
+    $value = $matchesByName[0].Value
+    foreach ($property in $matchesByName) {
+        if (([String]$property.Value).Trim() -ine ([String]$value).Trim()) {
+            throw [Reflection.AmbiguousMatchException]::new("ESXCLI returned conflicting values for the '$Name' field.")
+        }
     }
-    return $null
+    return $value
 }
 function ConvertTo-VcfUpgradePrecheckVsanDiskEsxCliDetail {
 
@@ -106,7 +109,7 @@ function ConvertTo-VcfUpgradePrecheckVsanDiskEsxCliDetail {
         Compression, Encryption, and Encryption Metadata Checksum OK.
 
         Returns $null if no matching device entry is found, allowing the caller to fall back to
-        cluster-level configuration values.
+        cluster-level configuration values. Multiple rows for the same device are ambiguous.
 
         .PARAMETER EsxCliEntries
         Array of ESXCLI `vsan.storage.list` entries for the host, or $null if unavailable.
@@ -133,12 +136,11 @@ function ConvertTo-VcfUpgradePrecheckVsanDiskEsxCliDetail {
         return $null
     }
 
-    $entry = $EsxCliEntries | Where-Object { [String](Get-VcfUpgradePrecheckEsxCliPropertyValue -InputObject $_ -Name 'Device') -eq $CanonicalName } | Select-Object -First 1
-    if (-not $entry) {
-        return $null
-    }
+    $entries = @($EsxCliEntries | Where-Object { [String](Get-VcfUpgradePrecheckEsxCliPropertyValue -InputObject $_ -Name 'Device') -eq $CanonicalName })
+    if ($entries.Count -eq 0) { return $null }
+    if ($entries.Count -gt 1) { throw [System.Reflection.AmbiguousMatchException]::new("ESXCLI returned multiple vSAN storage rows for device '$CanonicalName'.") }
 
-    return ConvertTo-VcfUpgradePrecheckVsanDiskEsxCliDetailFromEntry -Entry $entry
+    return ConvertTo-VcfUpgradePrecheckVsanDiskEsxCliDetailFromEntry -Entry $entries[0]
 }
 function ConvertTo-VcfUpgradePrecheckVsanDiskEsxCliDetailFromEntry {
 
@@ -370,9 +372,22 @@ function ConvertTo-VcfUpgradePrecheckVsanDiskGroupRow {
         return [PSCustomObject]@{ Rows = @($row); DiskDetailFailed = $diskDetailFailed }
     }
 
-    $rows = @($disks | ForEach-Object {
-        $esxcliDetail = ConvertTo-VcfUpgradePrecheckVsanDiskEsxCliDetail -EsxCliEntries $EsxCliEntries -CanonicalName $_.CanonicalName
-        ConvertTo-VcfUpgradePrecheckVsanDiskRow -BaseRow $baseRow -Disk $_ -EsxCliDetail $esxcliDetail -Fallback $fallback
+    $rows = @(foreach ($disk in $disks) {
+        $esxcliDetail = $null
+        $ambiguous = $false
+        try {
+            $esxcliDetail = ConvertTo-VcfUpgradePrecheckVsanDiskEsxCliDetail -EsxCliEntries $EsxCliEntries -CanonicalName $disk.CanonicalName
+        } catch [System.Reflection.AmbiguousMatchException] {
+            $ambiguous = $true
+            $diskDetailFailed = $true
+            Write-LogMessage -Type DEBUG -Message $_.Exception.Message
+        }
+        $row = ConvertTo-VcfUpgradePrecheckVsanDiskRow -BaseRow $baseRow -Disk $disk -EsxCliDetail $esxcliDetail -Fallback $fallback
+        if ($ambiguous -and $row.Status -ne 'Fail') {
+            $row.Status = 'Fail'
+            $row.Issue = 'DiskDetailsUnavailable'
+        }
+        $row
     })
 
     return [PSCustomObject]@{ Rows = $rows; DiskDetailFailed = $diskDetailFailed }
@@ -523,26 +538,42 @@ function Format-VcfUpgradePrecheckVsanDiskGroupCheckDetail {
         [Parameter(Mandatory = $false)] [Int]$StoragePoolHostCount = 0
     )
 
-    $unavailableRows = @($Rows | Where-Object { $_.Issue -eq 'DiskDetailsUnavailable' })
-    $failingRows = @($Rows | Where-Object { $_.Status -eq 'Fail' -and $_.Issue -ne 'DiskDetailsUnavailable' })
-    if ($failingRows.Count -eq 0) {
+    $hasUnavailable = $false
+    $hasFailure = $false
+    $hostsByReason = @{}
+    $reasonCatalog = Get-VcfUpgradePrecheckVsanDiskFailureReasonCatalog
+    $reasonKeys = $reasonCatalog.Keys
+    foreach ($row in $Rows) {
+        if ($row.Issue -eq 'DiskDetailsUnavailable') {
+            $hasUnavailable = $true
+            continue
+        }
+        if ($row.Status -ne 'Fail') { continue }
+        $hasFailure = $true
+        $issues = $row.Issue -split '; '
+        foreach ($reasonKey in $reasonKeys) {
+            if ($issues -notcontains $reasonKey) { continue }
+            if (-not $hostsByReason.ContainsKey($reasonKey)) {
+                $hostsByReason[$reasonKey] = [System.Collections.Generic.List[Object]]::new()
+            }
+            $hostsByReason[$reasonKey].Add($row.Host)
+        }
+    }
+    if (-not $hasFailure) {
         $scope = if ($StoragePoolHostCount -gt 0) { "$DiskGroupCount disk group(s) and $StoragePoolHostCount ESA host storage pool(s)" } else { "$DiskGroupCount disk group(s)" }
-        if ($Rows.Count -eq 0 -or $unavailableRows.Count -gt 0) {
+        if ($Rows.Count -eq 0 -or $hasUnavailable) {
             return "Disk-health assessment is incomplete for $scope."
         }
         return "Checked $scope; collected disk records report no detected faults."
     }
 
-    $reasonCatalog = Get-VcfUpgradePrecheckVsanDiskFailureReasonCatalog
-
-    $messages = @()
-    foreach ($reasonKey in $reasonCatalog.Keys) {
-        $matchingRows = @($failingRows | Where-Object { ($_.Issue -split '; ') -contains $reasonKey })
-        if ($matchingRows.Count -eq 0) { continue }
-        $hostNames = ($matchingRows | ForEach-Object { $_.Host } | Select-Object -Unique) -join '; '
+    $messages = @(foreach ($reasonKey in $reasonKeys) {
+        $affectedHosts = $hostsByReason[$reasonKey]
+        if ($null -eq $affectedHosts) { continue }
+        $hostNames = ($affectedHosts | Select-Object -Unique) -join '; '
         $catalogEntry = $reasonCatalog[$reasonKey]
-        $messages += "$($matchingRows.Count) $($catalogEntry.Text) found on: $hostNames. See $($catalogEntry.Kb)."
-    }
+        "$($affectedHosts.Count) $($catalogEntry.Text) found on: $hostNames. See $($catalogEntry.Kb)."
+    })
 
     return $messages -join ' '
 }
@@ -587,16 +618,32 @@ function ConvertTo-VcfUpgradePrecheckVsanEsaHostRow {
     }
 
     return @($EsxCliEntries | ForEach-Object {
-        $device = [String](Get-VcfUpgradePrecheckEsxCliPropertyValue -InputObject $_ -Name 'Device')
-        $detail = ConvertTo-VcfUpgradePrecheckVsanDiskEsxCliDetailFromEntry -Entry $_
-        $detail.Encryption = Get-VcfUpgradePrecheckEsxCliPropertyValue -InputObject $_ -Name 'Is Encrypted'
         $baseRow = @{
             Host          = $VMHost.Name
-            DiskGroup     = [String](Get-VcfUpgradePrecheckEsxCliPropertyValue -InputObject $_ -Name 'vSAN UUID')
+            DiskGroup     = ''
             DiskGroupType = 'StoragePool'
-            IsMounted     = -not (Test-VcfUpgradePrecheckEsxCliValueIsFalse -Value $detail.IsMounted)
+            IsMounted     = $true
+        }
+        $device = 'Unknown'
+        $detail = $null
+        $ambiguous = $false
+        try {
+            $device = [String](Get-VcfUpgradePrecheckEsxCliPropertyValue -InputObject $_ -Name 'Device')
+            $baseRow.DiskGroup = [String](Get-VcfUpgradePrecheckEsxCliPropertyValue -InputObject $_ -Name 'vSAN UUID')
+            $detail = ConvertTo-VcfUpgradePrecheckVsanDiskEsxCliDetailFromEntry -Entry $_
+            $detail.Encryption = Get-VcfUpgradePrecheckEsxCliPropertyValue -InputObject $_ -Name 'Is Encrypted'
+            $baseRow.IsMounted = -not (Test-VcfUpgradePrecheckEsxCliValueIsFalse -Value $detail.IsMounted)
+        } catch [Reflection.AmbiguousMatchException] {
+            $ambiguous = $true
+            $detail = $null
+            Write-LogMessage -Type DEBUG -Message $_.Exception.Message
         }
         $row = ConvertTo-VcfUpgradePrecheckVsanDiskRow -BaseRow $baseRow -Disk $null -EsxCliDetail $detail -Fallback $fallback -DeviceWhenUnknown $device
+        if ($ambiguous) {
+            $row.Status = 'Fail'
+            $row.Issue = 'DiskDetailsUnavailable'
+            $row.IsMounted = $null
+        }
         $row.Tier = 'Single'
         $row
     })
@@ -783,6 +830,7 @@ function Get-VcfUpgradePrecheckVsanHostDiskResult {
         if ($entries.Count -gt 0) {
             $result.StoragePoolHostCount = 1
             $result.Rows = @(ConvertTo-VcfUpgradePrecheckVsanEsaHostRow -VMHost $WorkItem.VMHost -EsxCliEntries $entries -ClusterConfig $WorkItem.ClusterConfig)
+            if ('DiskDetailsUnavailable' -in $result.Rows.Issue) { $result.DiskDetailFailures++ }
         }
         return $result
     }
@@ -797,7 +845,7 @@ function Get-VcfUpgradePrecheckVsanHostDiskResult {
         if ($matchingConfigs.Count -eq 1) { $clusterConfig = $matchingConfigs[0] }
     }
 
-    $rows = @()
+    $rows = [System.Collections.Generic.List[Object]]::new()
     foreach ($diskGroup in $WorkItem.DiskGroups) {
         $expanded = ConvertTo-VcfUpgradePrecheckVsanDiskGroupRow -DiskGroup $diskGroup -ClusterConfig $clusterConfig -EsxCliEntries $esxCliEntries
         if ($expanded.DiskDetailFailed -or $esxCliQueryFailed) { $result.DiskDetailFailures++ }
@@ -806,9 +854,9 @@ function Get-VcfUpgradePrecheckVsanHostDiskResult {
                 if ($row.Status -ne 'Fail') { $row.Status = 'Fail'; $row.Issue = 'DiskDetailsUnavailable' }
             }
         }
-        $rows += $expanded.Rows
+        $rows.AddRange([Object[]]$expanded.Rows)
     }
-    $result.Rows = @($rows)
+    $result.Rows = $rows.ToArray()
     return $result
 }
 function Test-VcfVsanCheckDiskAndGroup {

@@ -331,7 +331,7 @@ function Initialize-VcfUpgradePrecheckVSphereRun {
         Password for VCenterUser.
 
         .PARAMETER VCenterRootPassword
-        vCenter appliance root password.
+        Optional vCenter appliance root password for Guest OS checks.
 
         .PARAMETER SsoDomain
         SSO domain names to query for password expiry.
@@ -365,16 +365,18 @@ function Initialize-VcfUpgradePrecheckVSphereRun {
         [Parameter(Mandatory = $false)] [AllowNull()] [SecureString]$NsxManagerPassword = $null
     )
 
-    if ([String]::IsNullOrWhiteSpace($VCenterFqdn) -or [String]::IsNullOrWhiteSpace($VCenterUser) -or -not $VCenterPassword -or -not $VCenterRootPassword) {
-        throw [System.ArgumentException]::new('A vSphere run requires VCenterFqdn, VCenterUser, VCenterPassword and VCenterRootPassword.')
+    if ([String]::IsNullOrWhiteSpace($VCenterFqdn) -or [String]::IsNullOrWhiteSpace($VCenterUser) -or -not $VCenterPassword) {
+        throw [System.ArgumentException]::new('A vSphere run requires VCenterFqdn, VCenterUser and VCenterPassword.')
     }
 
     $seedParams = @{
         Context               = $Context
         VCenterFqdn           = $VCenterFqdn
         VCenterCredential     = [PSCredential]::new($VCenterUser, $VCenterPassword)
-        VCenterRootCredential = [PSCredential]::new('root', $VCenterRootPassword)
         SsoDomain             = $SsoDomain
+    }
+    if ($VCenterRootPassword) {
+        $seedParams['VCenterRootCredential'] = [PSCredential]::new('root', $VCenterRootPassword)
     }
     if (-not [String]::IsNullOrWhiteSpace($NsxManagerFqdn)) {
         if ([String]::IsNullOrWhiteSpace($NsxManagerUser) -or -not $NsxManagerPassword) {
@@ -389,11 +391,11 @@ function Test-VcfUpgradePrecheckVSphereCredential {
 
     <#
         .SYNOPSIS
-        Verifies the vCenter SSO, vCenter root and NSX Manager credentials of a vSphere run before any check starts.
+        Verifies vSphere credentials before any check starts.
 
         .DESCRIPTION
-        Logs in to the vCenter with the SSO credential, probes the vCenter appliance with the root
-        credential through guest operations, and logs in to the NSX Manager when one is configured.
+        Logs in to vCenter with the SSO credential, probes the appliance through guest operations
+        when a root credential is supplied, and logs in to NSX Manager when one is supplied.
         A rejected credential is reported as a failure. A root probe that cannot run for a reason
         unrelated to the password (VM not found, VMware Tools not running) is logged as a warning
         and not treated as a failure.
@@ -432,7 +434,7 @@ function Test-VcfUpgradePrecheckVSphereCredential {
     }
 
     & $reportPhase $vcenterPhase 'pending' $null
-    & $reportPhase $rootPhase 'pending' $null
+    if ($Context.VCenterRootCredential) { & $reportPhase $rootPhase 'pending' $null }
     if ($Context.NsxManagerFqdn) { & $reportPhase $nsxPhase 'pending' $null }
 
     $vcenterConnected = $false
@@ -448,7 +450,7 @@ function Test-VcfUpgradePrecheckVSphereCredential {
         & $reportPhase $vcenterPhase 'fail' $_.Exception.Message
     }
 
-    if ($vcenterConnected) {
+    if ($vcenterConnected -and $Context.VCenterRootCredential) {
         $vmName = ($vcenterFqdn -split '\.')[0]
         $rootProbe = Test-VcfUpgradePrecheckApplianceGuestOsCredential -VmName $vmName -VCenterFqdn $vcenterFqdn -Credential $Context.VCenterRootCredential
         if ($rootProbe.Success) {
@@ -461,7 +463,7 @@ function Test-VcfUpgradePrecheckVSphereCredential {
             Write-LogMessage -Type WARNING -Message "Could not verify the vCenter root password for `"$vmName`" - [$($rootProbe.ErrorCategory)] $($rootProbe.ErrorMessage)"
             & $reportPhase $rootPhase 'skipped' "Could not be verified ($($rootProbe.ErrorCategory)); the scan will attempt it."
         }
-    } else {
+    } elseif ($Context.VCenterRootCredential) {
         & $reportPhase $rootPhase 'skipped' 'Not checked because the vCenter login failed.'
     }
 
@@ -712,7 +714,8 @@ function Get-VcfUpgradePrecheckAriaComponentByVmName {
         Objects with VmNames and, when known, Component (for example 'Aria Automation').
 
         .OUTPUTS
-        [Hashtable] keyed by VM name, case-insensitive, with the component name as the value.
+        [Hashtable] keyed by VM name, case-insensitive. VMs with conflicting component labels
+        are omitted so messages use their inventory names.
 
         .EXAMPLE
         $componentByVmName = Get-VcfUpgradePrecheckAriaComponentByVmName -GuestOsEndpointEntries $endpoints
@@ -725,10 +728,18 @@ function Get-VcfUpgradePrecheckAriaComponentByVmName {
     )
 
     $componentByVmName = [Hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+    $ambiguousNames = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in $GuestOsEndpointEntries) {
         if (-not $entry.Component) { continue }
         foreach ($vmName in @($entry.VmNames | Where-Object { $_ })) {
-            $componentByVmName[$vmName] = [String]$entry.Component
+            if ($ambiguousNames.Contains($vmName)) { continue }
+            $component = [String]$entry.Component
+            if ($componentByVmName.ContainsKey($vmName) -and $componentByVmName[$vmName] -ne $component) {
+                $componentByVmName.Remove($vmName)
+                $null = $ambiguousNames.Add($vmName)
+            } else {
+                $componentByVmName[$vmName] = $component
+            }
         }
     }
     return $componentByVmName
@@ -764,6 +775,76 @@ function Get-VcfUpgradePrecheckAriaApplianceLabel {
     }
     return "Aria appliance VM `"$VmName`""
 }
+function Get-VcfUpgradePrecheckAriaCredentialScopeError {
+    <#
+        .SYNOPSIS
+        Checks vCenter login and appliance credential mappings for ambiguity.
+        .DESCRIPTION
+        A VM may appear more than once in the same credential entry. Different entries
+        cannot both claim that VM on the same vCenter.
+        .PARAMETER VCenterFqdn
+        vCenter owning the credential mappings.
+        .PARAMETER UserEntry
+        vCenter login entries for that server.
+        .PARAMETER RootEntry
+        Guest credential entries for that server.
+        .PARAMETER Inventory
+        Configured appliances for the server, with VM names and any known component labels.
+        .OUTPUTS
+        [String] An actionable error, or an empty string for unambiguous mappings.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckAriaCredentialScopeError -VCenterFqdn 'vc.example.com' -UserEntry $logins -RootEntry $roots
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter()] [AllowEmptyCollection()] [Object[]]$Inventory,
+        [Parameter(Mandatory)] [String]$VCenterFqdn,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [Object[]]$UserEntry,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [Object[]]$RootEntry
+    )
+
+    if ($UserEntry.Count -gt 1) {
+        return "Multiple vCenter login entries reference `"$VCenterFqdn`". Configure one credential for this vCenter."
+    }
+    $mapped = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+    $sharedAccounts = [System.Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+    $accountsByVm = @{}
+    foreach ($endpoint in $Inventory) {
+        $account = switch ($endpoint.Component) {
+            'Aria Operations for Networks' { 'support' }
+            { $_ -in 'Aria Automation', 'Aria Operations', 'Aria Operations for Logs', 'VMware Identity Manager (vIDM)' } { 'root' }
+        }
+        foreach ($vmName in @($endpoint.VmNames | Where-Object { $_ })) {
+            if ($account -and $accountsByVm[$vmName] -and $accountsByVm[$vmName] -ne $account) {
+                return "Appliance `"$vmName`" on vCenter `"$VCenterFqdn`" has conflicting guest account requirements. Check its VM assignments."
+            }
+            if ($account -or -not $accountsByVm.ContainsKey($vmName)) { $accountsByVm[$vmName] = $account }
+        }
+    }
+    foreach ($entry in $RootEntry) {
+        $username = if ($entry.Username) { $entry.Username } else { 'root' }
+        $vmNames = @($entry.VmNames | Where-Object { $_ } | Sort-Object -Unique)
+        if ($vmNames.Count -eq 0) {
+            if (-not $sharedAccounts.Add($username)) {
+                return "Multiple shared shell credential entries reference account `"$username`" on vCenter `"$VCenterFqdn`". Supply one password for this account."
+            }
+        }
+        foreach ($vmName in $vmNames) {
+            if ($PSBoundParameters.ContainsKey('Inventory') -and -not $accountsByVm.ContainsKey($vmName)) {
+                return "A shell credential references appliance `"$vmName`", which is not configured on vCenter `"$VCenterFqdn`". Check its VM assignment."
+            }
+            if ($accountsByVm[$vmName] -and $accountsByVm[$vmName] -ne $username) {
+                return "The shell credential for appliance `"$vmName`" on vCenter `"$VCenterFqdn`" must use account `"$($accountsByVm[$vmName])`"."
+            }
+            if (-not $mapped.Add($vmName)) {
+                return "Multiple shell credential entries reference appliance `"$vmName`" in vCenter `"$VCenterFqdn`". Correct the duplicate VM configuration."
+            }
+        }
+    }
+    return ''
+}
 function Get-VcfUpgradePrecheckAriaRootValidationPlan {
 
     <#
@@ -773,7 +854,7 @@ function Get-VcfUpgradePrecheckAriaRootValidationPlan {
         .DESCRIPTION
         Combines the browser-supplied Aria vCenter credentials (CredentialType 'vCenterUser' and
         'vCenterRoot') with the Aria appliance VM names per vCenter. A vCenter is included only
-        when it has a vCenter login, at least one root password and at least one VM name.
+        when it has credentials and VM names or an ambiguous credential mapping to report.
 
         .PARAMETER VCenterCredentialEntries
         Objects with Fqdn, Username, Password, CredentialType and, for roots, an optional VmNames list.
@@ -797,18 +878,24 @@ function Get-VcfUpgradePrecheckAriaRootValidationPlan {
     )
 
     $plan = [System.Collections.Generic.List[Object]]::new()
-    $vcenterFqdns = @($GuestOsEndpointEntries | ForEach-Object { $_.VCenterFqdn } | Where-Object { $_ } | Select-Object -Unique)
+    $vcenterFqdns = @($GuestOsEndpointEntries | ForEach-Object { ([String]$_.VCenterFqdn).TrimEnd('.').ToLowerInvariant() } | Where-Object { $_ } | Select-Object -Unique)
     foreach ($vcenterFqdn in $vcenterFqdns) {
-        $userEntry = $VCenterCredentialEntries | Where-Object { $_.Fqdn -eq $vcenterFqdn -and $_.CredentialType -eq 'vCenterUser' } | Select-Object -First 1
-        $rootEntries = @($VCenterCredentialEntries | Where-Object { $_.Fqdn -eq $vcenterFqdn -and $_.CredentialType -eq 'vCenterRoot' })
-        $inventory = @($GuestOsEndpointEntries | Where-Object { $_.VCenterFqdn -eq $vcenterFqdn })
+        $serverEntries = @($VCenterCredentialEntries | Where-Object { ([String]$_.Fqdn).TrimEnd('.') -eq $vcenterFqdn })
+        $userEntries = @($serverEntries | Where-Object CredentialType -eq 'vCenterUser')
+        $rootEntries = @($serverEntries | Where-Object CredentialType -eq 'vCenterRoot')
+        $inventory = @($GuestOsEndpointEntries | Where-Object { ([String]$_.VCenterFqdn).TrimEnd('.') -eq $vcenterFqdn })
+        $scopeError = Get-VcfUpgradePrecheckAriaCredentialScopeError -Inventory $inventory -VCenterFqdn $vcenterFqdn -UserEntry $userEntries -RootEntry $rootEntries
+        if ($scopeError) {
+            $plan.Add([PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; ScopeError = $scopeError })
+            continue
+        }
         $vmNames = @($inventory | ForEach-Object { $_.VmNames } | Where-Object { $_ } | Select-Object -Unique)
-        if (-not $userEntry -or $rootEntries.Count -eq 0 -or $vmNames.Count -eq 0) {
+        if ($userEntries.Count -eq 0 -or $rootEntries.Count -eq 0 -or $vmNames.Count -eq 0) {
             Write-LogMessage -Type DEBUG -Message "Skipping Aria appliance root credential validation for vCenter `"$vcenterFqdn`" - vCenter login, root password, or VM name(s) not supplied."
             continue
         }
         $componentByVmName = Get-VcfUpgradePrecheckAriaComponentByVmName -GuestOsEndpointEntries $inventory
-        $plan.Add([PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; UserEntry = $userEntry; RootEntries = $rootEntries; VmNames = $vmNames; ComponentByVmName = $componentByVmName })
+        $plan.Add([PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; UserEntry = $userEntries[0]; RootEntries = $rootEntries; VmNames = $vmNames; ComponentByVmName = $componentByVmName })
     }
 
     return $plan.ToArray()
@@ -986,6 +1073,11 @@ function Test-VcfUpgradePrecheckAriaApplianceRootCredential {
     foreach ($vcenterPlan in $Plan) {
         $vcenterFqdn = $vcenterPlan.VCenterFqdn
         $phaseName = "Aria Appliance Root Credential ($vcenterFqdn)"
+        if ($vcenterPlan.ScopeError) {
+            $failures.Add($vcenterPlan.ScopeError)
+            & $reportPhase $phaseName 'fail' $vcenterPlan.ScopeError
+            continue
+        }
         try {
             Connect-VcfUpgradePrecheckAriaVCenterForValidation -Context $Context -Fqdn $vcenterFqdn -UserEntry $vcenterPlan.UserEntry -ConnectivityTimeoutSeconds $ConnectivityTimeoutSeconds
         } catch {
@@ -1000,7 +1092,7 @@ function Test-VcfUpgradePrecheckAriaApplianceRootCredential {
         try {
             $probeResults = @()
             foreach ($rootEntry in $vcenterPlan.RootEntries) {
-                $scopedVmNames = @($rootEntry.VmNames | Where-Object { $_ })
+                $scopedVmNames = @($rootEntry.VmNames | Where-Object { $_ } | Sort-Object -Unique)
                 if ($scopedVmNames.Count -eq 0) {
                     Write-LogMessage -Type DEBUG -Message "Skipping an Aria root credential entry for vCenter `"$vcenterFqdn`" because it names no appliance VMs."
                     continue
@@ -1135,7 +1227,7 @@ function Invoke-VcfUpgradePrecheckVSphereCredentialValidation {
         Password for VCenterUser.
 
         .PARAMETER VCenterRootPassword
-        vCenter appliance root password.
+        Optional vCenter appliance root password to verify.
 
         .PARAMETER NsxManagerFqdn
         Optional NSX Manager FQDN.
@@ -1182,7 +1274,7 @@ function Invoke-VcfUpgradePrecheckVSphereCredentialValidation {
         [Parameter(Mandatory = $true)] [String]$VCenterFqdn,
         [Parameter(Mandatory = $true)] [String]$VCenterUser,
         [Parameter(Mandatory = $true)] [SecureString]$VCenterPassword,
-        [Parameter(Mandatory = $true)] [SecureString]$VCenterRootPassword,
+        [Parameter(Mandatory = $false)] [AllowNull()] [SecureString]$VCenterRootPassword = $null,
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$NsxManagerFqdn = '',
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$NsxManagerUser = '',
         [Parameter(Mandatory = $false)] [AllowNull()] [SecureString]$NsxManagerPassword = $null,
@@ -1282,7 +1374,26 @@ function Resolve-VcfUpgradePrecheckAriaManagementVCenterReference {
     if ($referencingEndpoints.Count -eq 0) { return }
 
     $managementFqdn = Get-VcfUpgradePrecheckPrimaryVCenterFqdn -Context $Context
-    $cacheKey = $managementFqdn.ToLowerInvariant()
+    $cacheKey = $managementFqdn.TrimEnd('.').ToLowerInvariant()
+    $aliasVmKeys = @($Context.AriaVmRootCredentials.Keys | Where-Object { $_.StartsWith("$reference|", [StringComparison]::OrdinalIgnoreCase) })
+    foreach ($key in $aliasVmKeys) {
+        $resolvedKey = $cacheKey + $key.Substring($reference.Length)
+        if ($Context.AriaVmRootCredentials.ContainsKey($resolvedKey)) {
+            throw [System.InvalidOperationException]::new("Multiple shell credential mappings target appliance `"$resolvedKey`". Correct the duplicate VM configuration.")
+        }
+    }
+    $aliasSharedKeys = @($Context.AriaVCenterRootCredentials.Keys | Where-Object { $_ -eq $reference -or $_.StartsWith("$reference|", [StringComparison]::OrdinalIgnoreCase) })
+    foreach ($key in $aliasSharedKeys) {
+        $resolvedKey = $cacheKey + $key.Substring($reference.Length)
+        $aliasCredential = $Context.AriaVCenterRootCredentials[$key]
+        $existingCredential = $null
+        if ($aliasCredential -is [PSCredential] -and $aliasCredential.UserName) {
+            $existingCredential = Get-VcfUpgradePrecheckAriaSharedGuestCredential -Context $Context -Fqdn $managementFqdn -Username $aliasCredential.UserName
+        }
+        if ($existingCredential -or $Context.AriaVCenterRootCredentials.ContainsKey($resolvedKey)) {
+            throw [System.InvalidOperationException]::new("Multiple fallback shell credentials target vCenter `"$managementFqdn`" for the same account. Correct the duplicate vCenter configuration.")
+        }
+    }
     foreach ($endpoint in $referencingEndpoints) {
         $endpoint.VCenterFqdn = $managementFqdn
     }
@@ -1296,16 +1407,13 @@ function Resolve-VcfUpgradePrecheckAriaManagementVCenterReference {
     if ($Context.AllVCenterFqdns) {
         $Context.AllVCenterFqdns = $null
     }
-    if ($Context.AriaVCenterRootCredentials.ContainsKey($reference)) {
-        $Context.AriaVCenterRootCredentials[$cacheKey] = $Context.AriaVCenterRootCredentials[$reference]
-        $Context.AriaVCenterRootCredentials.Remove($reference)
-    }
-    foreach ($key in @($Context.AriaVmRootCredentials.Keys | Where-Object { $_.StartsWith("$reference|", [StringComparison]::OrdinalIgnoreCase) })) {
+    foreach ($key in $aliasSharedKeys) {
         $resolvedKey = $cacheKey + $key.Substring($reference.Length)
-        if ($Context.AriaVmRootCredentials.ContainsKey($resolvedKey) -and $Context.AriaRequiredVmRootCredentials -and
-            ($Context.AriaRequiredVmRootCredentials.ContainsKey($key) -or $Context.AriaRequiredVmRootCredentials.ContainsKey($resolvedKey))) {
-            throw [System.InvalidOperationException]::new("Multiple shell credential mappings target appliance `"$resolvedKey`". Correct the duplicate VM configuration.")
-        }
+        $Context.AriaVCenterRootCredentials[$resolvedKey] = $Context.AriaVCenterRootCredentials[$key]
+        $Context.AriaVCenterRootCredentials.Remove($key)
+    }
+    foreach ($key in $aliasVmKeys) {
+        $resolvedKey = $cacheKey + $key.Substring($reference.Length)
         $Context.AriaVmRootCredentials[$resolvedKey] = $Context.AriaVmRootCredentials[$key]
         $Context.AriaVmRootCredentials.Remove($key)
     }
@@ -1341,23 +1449,33 @@ function Register-VcfUpgradePrecheckAriaVCenterCredential {
     )
 
     foreach ($vCenterCredential in $Entry) {
+        $scopedVmNames = @($vCenterCredential.VmNames | Where-Object { $_ } | Sort-Object -Unique)
+        if ($vCenterCredential.PerApplianceShell -eq $true -and ($vCenterCredential.CredentialType -ne 'vCenterRoot' -or
+            -not $vCenterCredential.Fqdn -or -not $vCenterCredential.Username -or -not $vCenterCredential.Password.Length -or $scopedVmNames.Count -eq 0)) {
+            throw [InvalidOperationException]::new('A required Aria shell credential is incomplete. Supply its vCenter, VM name, guest account and password.')
+        }
         if (-not $vCenterCredential.Fqdn -or -not $vCenterCredential.Password) {
             continue
         }
-        $vCenterCacheKey = $vCenterCredential.Fqdn.ToLowerInvariant()
+        $vCenterCacheKey = $vCenterCredential.Fqdn.TrimEnd('.').ToLowerInvariant()
         $resolvedVCenterCredential = [PSCredential]::new($vCenterCredential.Username, $vCenterCredential.Password)
         if ($vCenterCredential.CredentialType -ne 'vCenterRoot') {
+            if ($Context.AriaVCenterEndpointCredentials.ContainsKey($vCenterCacheKey)) {
+                throw [InvalidOperationException]::new("Multiple vCenter login entries reference `"$vCenterCacheKey`". Configure one credential for this vCenter.")
+            }
             $Context.AriaVCenterEndpointCredentials[$vCenterCacheKey] = $resolvedVCenterCredential
             continue
         }
-        $scopedVmNames = @($vCenterCredential.VmNames | Where-Object { $_ })
         if ($scopedVmNames.Count -eq 0) {
-            $Context.AriaVCenterRootCredentials[$vCenterCacheKey] = $resolvedVCenterCredential
+            $username = $resolvedVCenterCredential.UserName
+            if ($username -and (Get-VcfUpgradePrecheckAriaSharedGuestCredential -Context $Context -Fqdn $vCenterCacheKey -Username $username)) {
+                throw [InvalidOperationException]::new("Multiple shared shell credential entries reference account `"$username`" on vCenter `"$vCenterCacheKey`". Supply one password for this account.")
+            }
+            $Context.AriaVCenterRootCredentials["$vCenterCacheKey|$($username.ToLowerInvariant())"] = $resolvedVCenterCredential
         }
         foreach ($scopedVmName in $scopedVmNames) {
             $vmCacheKey = "$vCenterCacheKey|$($scopedVmName.ToLowerInvariant())"
-            if ($Context.AriaVmRootCredentials.ContainsKey($vmCacheKey) -and
-                ($vCenterCredential.PerApplianceShell -eq $true -or $Context.AriaRequiredVmRootCredentials.ContainsKey($vmCacheKey))) {
+            if ($Context.AriaVmRootCredentials.ContainsKey($vmCacheKey)) {
                 throw [System.InvalidOperationException]::new("Multiple shell credential mappings target appliance `"$scopedVmName`". Correct the duplicate VM configuration.")
             }
             $Context.AriaVmRootCredentials[$vmCacheKey] = $resolvedVCenterCredential
@@ -1397,32 +1515,54 @@ function Initialize-VcfUpgradePrecheckEnvironmentEndpoint {
     if ([String]::IsNullOrWhiteSpace($EnvironmentName)) {
         return $false
     }
-    $matchedEnvironment = @(Get-VcfUpgradePrecheckEnvironment) | Where-Object { $_.Name -eq $EnvironmentName } | Select-Object -First 1
-    if (-not $matchedEnvironment) {
-        return $false
+    $environments = @(Get-VcfUpgradePrecheckEnvironment | Where-Object { $_.Name -eq $EnvironmentName })
+    if ($environments.Count -eq 0) { return $false }
+    if ($environments.Count -gt 1) {
+        throw [InvalidOperationException]::new("Multiple saved environments are named '$EnvironmentName'. Specify a unique environment name.")
     }
+    $matchedEnvironment = $environments[0]
 
+    $opsEndpoints = @(Get-VcfUpgradePrecheckEnvironmentAriaOpsEndpoint -Environment $matchedEnvironment)
+    $otherEndpoints = [Ordered]@{
+        AriaAutomationEndpoints = @(Get-VcfUpgradePrecheckEnvironmentAriaAutomationEndpoint -Environment $matchedEnvironment)
+        AriaOpsForLogsEndpoints = @(Get-VcfUpgradePrecheckEnvironmentAriaOpsForLogsEndpoint -Environment $matchedEnvironment)
+        AriaOpsForNetworksEndpoints = @(Get-VcfUpgradePrecheckEnvironmentAriaOpsForNetworksEndpoint -Environment $matchedEnvironment)
+        VidmEndpoints = @(Get-VcfUpgradePrecheckEnvironmentVidmEndpoint -Environment $matchedEnvironment)
+    }
+    foreach ($list in $otherEndpoints.Values) {
+        $duplicates = @($list | Where-Object Fqdn | Group-Object -Property { ([String]$_.Fqdn).TrimEnd('.') } | Where-Object Count -gt 1)
+        if ($duplicates.Count) {
+            throw [InvalidOperationException]::new("Multiple appliance configurations reference '$($duplicates.Name -join ', ')'. Correct the duplicate endpoint configuration.")
+        }
+    }
+    $opsByFqdn = @{}
+    foreach ($endpoint in $opsEndpoints) {
+        if (-not $endpoint.Fqdn) { continue }
+        $fqdnKey = $endpoint.Fqdn.TrimEnd('.')
+        if ($opsByFqdn.ContainsKey($fqdnKey)) {
+            throw [InvalidOperationException]::new("Multiple Aria Operations endpoints reference '$($endpoint.Fqdn)'. Correct the duplicate endpoint configuration.")
+        }
+        $opsByFqdn[$fqdnKey] = $endpoint
+    }
     $Context.MigrationPath = [String]$matchedEnvironment.MigrationPath
-    $Context.AriaOpsEndpoints = @(Get-VcfUpgradePrecheckEnvironmentAriaOpsEndpoint -Environment $matchedEnvironment)
+    $Context.AriaOpsEndpoints = $opsEndpoints
     foreach ($integration in @($matchedEnvironment.Integrations | Where-Object { $_.Type -eq 'AriaOperations' })) {
         foreach ($configuredEndpoint in @($integration.Endpoints)) {
-            $resolvedEndpoint = $Context.AriaOpsEndpoints | Where-Object { $_.Fqdn -eq $configuredEndpoint.Fqdn } | Select-Object -First 1
+            if (-not $configuredEndpoint.Fqdn) { continue }
+            $resolvedEndpoint = $opsByFqdn[$configuredEndpoint.Fqdn.TrimEnd('.')]
             if (-not $resolvedEndpoint.VCenterFqdn) { continue }
             foreach ($vmName in @($configuredEndpoint.VmNamesCloudProxies | Where-Object { $_ })) {
-                $Context.AriaOpsCollectorVmNames["$($resolvedEndpoint.VCenterFqdn.ToLowerInvariant())|$($vmName.ToLowerInvariant())"] = $true
+                $Context.AriaOpsCollectorVmNames["$($resolvedEndpoint.VCenterFqdn.TrimEnd('.').ToLowerInvariant())|$($vmName.ToLowerInvariant())"] = $true
             }
             foreach ($group in $resolvedEndpoint.ProxyVCenterGroups) {
-                $vCenterKey = $group.VCenterFqdn.ToLowerInvariant()
+                $vCenterKey = $group.VCenterFqdn.TrimEnd('.').ToLowerInvariant()
                 foreach ($vmName in $group.VmNames) {
                     $Context.AriaOpsCollectorVmNames["$vCenterKey|$($vmName.ToLowerInvariant())"] = $true
                 }
             }
         }
     }
-    $Context.AriaAutomationEndpoints = @(Get-VcfUpgradePrecheckEnvironmentAriaAutomationEndpoint -Environment $matchedEnvironment)
-    $Context.AriaOpsForLogsEndpoints = @(Get-VcfUpgradePrecheckEnvironmentAriaOpsForLogsEndpoint -Environment $matchedEnvironment)
-    $Context.AriaOpsForNetworksEndpoints = @(Get-VcfUpgradePrecheckEnvironmentAriaOpsForNetworksEndpoint -Environment $matchedEnvironment)
-    $Context.VidmEndpoints = @(Get-VcfUpgradePrecheckEnvironmentVidmEndpoint -Environment $matchedEnvironment)
+    foreach ($property in $otherEndpoints.Keys) { $Context.$property = $otherEndpoints[$property] }
     return [Bool]$matchedEnvironment.EnableRootCredentialChecks
 }
 function Resolve-VcfUpgradePrecheckStandaloneEndpointCredential {
@@ -1667,6 +1807,8 @@ function Invoke-VcfUpgradePrecheck {
 
         .PARAMETER VsanDatastoreFreeThresholdPercent
         Minimum free percentage for vSAN datastores (default 20).
+        .PARAMETER VmfsMinimumVersion
+        Minimum VMFS major version. Specify 6 to require VMFS6. The default is 5.
 
         .PARAMETER MemoryWarningThresholdPercent
         Memory utilization percentage at or above which the ESX Host Memory Utilization check flags
@@ -1774,6 +1916,7 @@ function Invoke-VcfUpgradePrecheck {
         [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [ValidateScript({ $_ -eq 0 -or $_ -ge 90 })] [Int]$LicenseWarningThresholdDays = 0,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 100)] [Int]$DatastoreFreeThresholdPercent = 10,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 100)] [Int]$VsanDatastoreFreeThresholdPercent = 20,
+        [Parameter()] [ValidateRange(5, 6)] [Int]$VmfsMinimumVersion = 5,
         [Parameter(Mandatory = $false)] [ValidateRange(0, 99)] [Int]$MemoryWarningThresholdPercent = 0,
         [Parameter(Mandatory = $false)] [ValidateRange(0, 99)] [Int]$MemoryCriticalThresholdPercent = 0,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 999)] [Int]$SnapshotSizeWarningGb = 5,
@@ -2057,7 +2200,7 @@ function Invoke-VcfUpgradePrecheck {
                 PasswordWarningThresholdDays = $PasswordWarningThresholdDays; CertificateWarningThresholdDays = $CertificateWarningThresholdDays
                 LicenseWarningThresholdDays = $LicenseWarningThresholdDays
                 MemoryWarningThresholdPercent = $MemoryWarningThresholdPercent; MemoryCriticalThresholdPercent = $MemoryCriticalThresholdPercent
-                DatastoreFreeThresholdPercent = $DatastoreFreeThresholdPercent; VsanDatastoreFreeThresholdPercent = $VsanDatastoreFreeThresholdPercent
+                DatastoreFreeThresholdPercent = $DatastoreFreeThresholdPercent; VsanDatastoreFreeThresholdPercent = $VsanDatastoreFreeThresholdPercent; VmfsMinimumVersion = $VmfsMinimumVersion
                 SnapshotSizeWarningGb = $SnapshotSizeWarningGb; SnapshotSizeCriticalGb = $SnapshotSizeCriticalGb
                 SnapshotCountWarning = $SnapshotCountWarning; SnapshotCountCritical = $SnapshotCountCritical
                 SnapshotAgeWarningHours = $SnapshotAgeWarningHours; SnapshotAgeCriticalHours = $SnapshotAgeCriticalHours

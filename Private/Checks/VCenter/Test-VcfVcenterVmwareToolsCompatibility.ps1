@@ -368,25 +368,13 @@ function Get-VcfUpgradePrecheckVmwareToolsDomainOutcome {
         [Parameter(Mandatory = $true)] [System.Collections.IDictionary]$Targets
     )
 
-    $clusterByHost = @{}
-    $clusterById = @{}
-    $clusterIdByHost = @{}
-    $clusters = Get-View -ViewType ([VMware.Vim.ClusterComputeResource]) -Server $Server -Property Name, Host -ErrorAction Stop
-    foreach ($group in ($clusters | Group-Object -Property Name)) {
-        foreach ($cluster in $group.Group) {
-            $label = if ($group.Count -gt 1) { "$($cluster.Name) ($($cluster.MoRef.Value))" } else { $cluster.Name }
-            foreach ($reference in $cluster.Host) {
-                $clusterByHost[$reference.Value] = $label
-                $clusterIdByHost[$reference.Value] = [String]$cluster.MoRef.Value
-            }
-            if ($cluster.MoRef.Value) { $clusterById[$cluster.MoRef.Value] = $label }
-        }
-    }
-
+    $clusterPlacement = Get-VcfUpgradePrecheckVmClusterPlacement -Server $Server
+    $clusterByHost = $clusterPlacement.ByHost
+    $clusterById = $clusterPlacement.ById
     $cache = @{}
-    $counts = @{ Informational = 0; Pass = 0; Warning = 0; Fail = 0 }
     $vmDetails = [System.Collections.Generic.List[PSObject]]::new()
     $unplacedVms = [System.Collections.Generic.List[PSObject]]::new()
+    $ambiguousPlacement = [System.Collections.Generic.List[PSObject]]::new()
     $coverage = @{}
     Get-VcfUpgradePrecheckVmCompatibilityInventory -Context $Context -Coverage $coverage -Mode Tools -Server $Server | ForEach-Object {
         $vm = Get-VcfUpgradePrecheckVmwareToolsVmDetail -Record $_ -ClusterByHost $clusterByHost -Targets $Targets -VersionCache $cache -MinimumVersions $MinimumVersions
@@ -408,10 +396,12 @@ function Get-VcfUpgradePrecheckVmwareToolsDomainOutcome {
             }
             $vm.Detail = "$($vm.Detail) Could not read VM properties: $($_.MissingPaths -join ', ')."
         }
-        $vm | Add-Member -NotePropertyName ClusterId -NotePropertyValue $clusterIdByHost[[String]$_.HostId]
-        $counts[$vm.Status]++
+        $hostId = [String]$_.HostId
+        $vm | Add-Member -NotePropertyName ClusterId -NotePropertyValue $clusterPlacement.IdByHost[$hostId]
         $vmDetails.Add($vm)
-        if ($_.PoolId -and -not $clusterByHost.ContainsKey([String]$_.HostId)) {
+        if ($clusterByHost.ContainsKey($hostId) -and -not $clusterByHost[$hostId]) {
+            $ambiguousPlacement.Add($vm)
+        } elseif ($_.PoolId -and -not $clusterByHost.ContainsKey($hostId)) {
             $unplacedVms.Add([PSCustomObject]@{ PoolId = $_.PoolId; Detail = $vm })
         }
     }
@@ -420,22 +410,34 @@ function Get-VcfUpgradePrecheckVmwareToolsDomainOutcome {
         $clusterByPool = @{}
         try {
             Get-View -ViewType ([VMware.Vim.ResourcePool]) -Server $Server -Property Owner -ErrorAction Stop | ForEach-Object {
-                if ($_.Owner.Type -eq 'ClusterComputeResource' -and $_.Owner.Value -and $_.MoRef.Value) {
-                    $clusterByPool[$_.MoRef.Value] = [String]$_.Owner.Value
-                }
+                $poolId = [String]$_.MoRef.Value
+                if (-not $poolId) { return }
+                $owner = if ($_.Owner.Type -eq 'ClusterComputeResource') { [String]$_.Owner.Value } else { '' }
+                if (-not $clusterByPool.ContainsKey($poolId)) { $clusterByPool[$poolId] = $owner }
+                elseif ($clusterByPool[$poolId] -cne $owner) { $clusterByPool[$poolId] = $null }
             }
         } catch {
             Write-LogMessage -Type DEBUG -Message "Could not read VM resource pool placement from $($Server.Name): $($_.Exception.Message)"
         }
         foreach ($vm in $unplacedVms) {
             $clusterId = $clusterByPool[$vm.PoolId]
-            if ($clusterId) {
+            if ($clusterByPool.ContainsKey($vm.PoolId) -and $null -eq $clusterId) {
+                $ambiguousPlacement.Add($vm.Detail)
+            } elseif ($clusterId -and $clusterById.ContainsKey($clusterId) -and -not $clusterById[$clusterId]) {
+                $ambiguousPlacement.Add($vm.Detail)
+            } elseif ($clusterId -and $clusterById[$clusterId]) {
                 $vm.Detail.ClusterId = $clusterId
                 $vm.Detail.ClusterName = $clusterById[$clusterId]
             }
         }
     }
-    $status = if ($counts.Fail) { 'Fail' } elseif ($counts.Warning) { 'Warning' } else { 'Pass' }
+    foreach ($vm in $ambiguousPlacement) {
+        $vm.ClusterId = $null
+        $vm.ClusterName = 'Unverified cluster placement'
+        if ($vm.Status -in 'Pass', 'Informational') { $vm.Status = 'Warning' }
+        $vm.Detail = "$($vm.Detail) vCenter returned conflicting cluster placement evidence for this VM.".Trim()
+    }
+    $status = if ('Fail' -in $vmDetails.Status) { 'Fail' } elseif ('Warning' -in $vmDetails.Status) { 'Warning' } else { 'Pass' }
     $detail = "Assessed $($vmDetails.Count) VMs for $($Targets.Keys -join ' and ')."
     if ($coverage.PageError) {
         $status = 'Error'

@@ -97,10 +97,10 @@ function Get-VcfUpgradePrecheckHbaPciIdentity {
 
         .OUTPUTS
         [PSCustomObject] with Vendor, Model, VendorId, DeviceId, SubVendorId, SubDeviceId - all ''
-        if the HBA has no matching PCI device.
+        if the HBA has no unique matching PCI device.
 
         .PARAMETER PciDeviceById
-        Optional invocation-owned PCI address index; duplicate addresses retain their first row.
+        Optional invocation-owned PCI address index with null values for ambiguous addresses.
     #>
 
     [CmdletBinding()]
@@ -116,7 +116,10 @@ function Get-VcfUpgradePrecheckHbaPciIdentity {
 
     $pciDevice = $null
     if ($null -ne $PciDeviceById) { $pciDevice = $PciDeviceById[[String]$Hba.ExtensionData.Pci] }
-    else { $pciDevice = $PciDevices | Where-Object { $_.Id -eq $Hba.ExtensionData.Pci } | Select-Object -First 1 }
+    else {
+        $pciMatches = @($PciDevices | Where-Object { $_.Id -eq $Hba.ExtensionData.Pci })
+        if ($pciMatches.Count -eq 1) { $pciDevice = $pciMatches[0] }
+    }
     if (-not $pciDevice) { return $identity }
 
     $identity.Vendor = $pciDevice.VendorName
@@ -382,7 +385,9 @@ function Get-VcfUpgradePrecheckHostAdapterInventory {
     $pciDeviceById = @{}
     foreach ($device in $pciDevices) {
         $id = [String]$device.Id
-        if ($id -and -not $pciDeviceById.ContainsKey($id)) { $pciDeviceById[$id] = $device }
+        if (-not $id) { continue }
+        if ($pciDeviceById.ContainsKey($id)) { $pciDeviceById[$id] = $null }
+        else { $pciDeviceById[$id] = $device }
     }
     $esxcli = $null
     try {

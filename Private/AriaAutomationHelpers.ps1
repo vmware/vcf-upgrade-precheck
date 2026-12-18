@@ -653,23 +653,7 @@ function Resolve-VcfUpgradePrecheckAriaAutomationEndpointCredential {
         $Context.AriaAutomationEndpointCredentials = @{}
     }
 
-    foreach ($endpoint in @($Endpoints)) {
-        if (-not $endpoint -or $Context.AriaAutomationEndpointCredentials.ContainsKey($endpoint.Fqdn)) {
-            continue
-        }
-
-        $preSupplied = @($PreSuppliedCredentials) | Where-Object { $_ -and $_.Fqdn -eq $endpoint.Fqdn } | Select-Object -First 1
-        if ($preSupplied) {
-            $Context.AriaAutomationEndpointCredentials[$endpoint.Fqdn] = [PSCredential]::new($endpoint.Username, $preSupplied.Password)
-            continue
-        }
-
-        $securePassword = Read-Host -Prompt "Enter the password for $($endpoint.Username)@$($endpoint.Fqdn) (Aria Automation - $($endpoint.Name))" -AsSecureString
-        if ($securePassword.Length -eq 0) {
-            throw [System.InvalidOperationException]::new("Password for Aria Automation endpoint `"$($endpoint.Fqdn)`" must not be empty.")
-        }
-        $Context.AriaAutomationEndpointCredentials[$endpoint.Fqdn] = [PSCredential]::new($endpoint.Username, $securePassword)
-    }
+    Resolve-VcfUpgradePrecheckEndpointApiCredential -Component 'Aria Automation' -CredentialCache $Context.AriaAutomationEndpointCredentials -Endpoints $Endpoints -PreSuppliedCredentials $PreSuppliedCredentials
 }
 function Get-VcfUpgradePrecheckAriaAutomationTarget {
     <#

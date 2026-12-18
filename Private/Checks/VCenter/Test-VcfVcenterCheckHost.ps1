@@ -75,9 +75,8 @@ function Test-VcfVcenterCheckHost {
 
         Evaluates host status:
         - Pass: Assessed hosts are powered on and connected.
-        - Warning: An assessed host is powered on and already in maintenance mode.
+        - Warning: No inventory or usable power state is available, or a host is in maintenance mode.
         - Fail: An assessed host has a confirmed power state that requires action.
-        - Error: No inventory or usable power state is available.
         - Skipped: ESX Host Connectivity owns assessment of unreachable hosts.
 
         Iterates across all vCenter domains using Invoke-VcfUpgradePrecheckPerVCenterCheck and outputs
@@ -106,11 +105,12 @@ function Test-VcfVcenterCheckHost {
         param($Context, $VCenterFqdn)
         $hosts = @(Get-VcfUpgradePrecheckVMHostInventory -Server $VCenterFqdn)
         if ($hosts.Count -eq 0) {
-            return [PSCustomObject]@{ Status = 'Error'; Detail = 'vCenter returned no host inventory; power and connection states could not be assessed.'; HostDetails = @() }
+            return [PSCustomObject]@{ Status = 'Warning'; Detail = 'vCenter returned no host inventory. Verify that the scan account can list hosts, then rerun the check.'; HostDetails = @() }
         }
         $hostDetails = @($hosts | Sort-Object -Property @{Expression = { $_.Parent.Name } }, Name | ForEach-Object {
             $status = 'Pass'
-            if ([String]::IsNullOrWhiteSpace([String]$_.PowerState) -or $_.PowerState -eq 'Unknown') { $status = 'Error' }
+            $unknownPowerState = [String]::IsNullOrWhiteSpace([String]$_.PowerState) -or $_.PowerState -eq 'Unknown'
+            if ($unknownPowerState) { $status = 'Warning' }
             elseif ($_.PowerState -ne 'PoweredOn') { $status = 'Fail' }
             elseif ($_.ConnectionState -eq 'Maintenance') { $status = 'Warning' }
             $row = [ordered]@{
@@ -124,7 +124,7 @@ function Test-VcfVcenterCheckHost {
             if ($unavailableReason) {
                 $row.Status = 'Skipped'
                 $row['NextStep'] = $unavailableReason
-            } elseif ($status -eq 'Error') {
+            } elseif ($unknownPowerState) {
                 $row['NextStep'] = 'Verify the host power state in vCenter and rerun the check.'
             } elseif ($status -ne 'Pass') {
                 $row['NextStep'] = Get-VcfVcenterHostStateNextStep -PowerState $row.PowerState -ConnectionState $row.ConnectionState
@@ -137,10 +137,10 @@ function Test-VcfVcenterCheckHost {
             $hostNames = ($failed | ForEach-Object { "$($_.HostName) (power: $($_.PowerState), connection: $($_.ConnectionState))" }) -join '; '
             return [PSCustomObject]@{ Status = 'Fail'; Detail = "$($failed.Count) of $($hosts.Count) host(s) require power-state action: $hostNames. See the NextStep on each host below."; HostDetails = $hostDetails }
         }
-        $errors = @($hostDetails | Where-Object Status -EQ 'Error')
-        if ($errors.Count -gt 0) {
-            $hostLabel = if ($errors.Count -eq 1) { 'host' } else { 'hosts' }
-            return [PSCustomObject]@{ Status = 'Error'; Detail = "Could not verify the power state of $($errors.Count) $hostLabel."; HostDetails = $hostDetails }
+        $unverified = @($hostDetails | Where-Object { $_.Status -eq 'Warning' -and ([String]::IsNullOrWhiteSpace($_.PowerState) -or $_.PowerState -eq 'Unknown') })
+        if ($unverified.Count -gt 0) {
+            $hostLabel = if ($unverified.Count -eq 1) { 'host' } else { 'hosts' }
+            return [PSCustomObject]@{ Status = 'Warning'; Detail = "Could not verify the power state of $($unverified.Count) $hostLabel."; HostDetails = $hostDetails }
         }
         $maintenance = @($hostDetails | Where-Object Status -EQ 'Warning')
         if ($maintenance.Count -gt 0) {

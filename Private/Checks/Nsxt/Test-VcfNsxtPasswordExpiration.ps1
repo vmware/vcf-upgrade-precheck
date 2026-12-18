@@ -140,6 +140,29 @@ function Get-VcfUpgradePrecheckNsxCredentialExpiration {
 
     return @($task.Elements | Where-Object { $null -ne $_ })
 }
+function Get-VcfUpgradePrecheckNsxExpirationIndex {
+    <#
+        .SYNOPSIS
+        Indexes task results by credential ID and marks repeated IDs as ambiguous.
+        .PARAMETER Expirations
+        Password-expiry results from a single task.
+        .OUTPUTS
+        [System.Collections.Specialized.OrderedDictionary] Indexed expiry evidence.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    Param ([Parameter(Mandatory)] [AllowEmptyCollection()] [Object[]]$Expirations)
+
+    $byId = [Ordered]@{}
+    foreach ($expiration in $Expirations) {
+        $id = [String]$expiration.Id
+        if (-not $id) { continue }
+        if ($byId.Contains($id)) { $byId[$id] = [PSCustomObject]@{ Id = $id; Ambiguous = $true } }
+        else { $byId[$id] = $expiration }
+    }
+    return $byId
+}
 function Resolve-VcfUpgradePrecheckNsxMissingExpiration {
 
     <#
@@ -152,6 +175,7 @@ function Resolve-VcfUpgradePrecheckNsxMissingExpiration {
         element (or with a blank ExpiryDate) for one or more credentials in a large batch,
         even though a smaller request can resolve those credentials. Re-submit only the
         missing credential IDs and replace incomplete records when the retry supplies a date.
+        Repeated result IDs remain unverified in both the original task and its retry.
 
         .PARAMETER Credentials
         The full set of Credential elements for one resource type.
@@ -190,19 +214,15 @@ function Resolve-VcfUpgradePrecheckNsxMissingExpiration {
         [Parameter(Mandatory = $false)] [Hashtable]$RequestParameters = @{ ErrorAction = 'Stop' }
     )
 
-    $byId = [Ordered]@{}
-    foreach ($expiration in $Expirations) {
-        $id = [String]$expiration.Id
-        if ($id -and -not $byId.Contains($id)) { $byId[$id] = $expiration }
-    }
+    $byId = Get-VcfUpgradePrecheckNsxExpirationIndex -Expirations $Expirations
     $missingIds = [Ordered]@{}
     foreach ($credential in $Credentials) {
         $id = [String]$credential.Id
-        if ($id -and [String]::IsNullOrWhiteSpace($byId[$id].Expiry.ExpiryDate)) { $missingIds[$id] = $true }
+        if ($id -and -not $byId[$id].Ambiguous -and [String]::IsNullOrWhiteSpace($byId[$id].Expiry.ExpiryDate)) { $missingIds[$id] = $true }
     }
 
     if ($missingIds.Count -eq 0) {
-        return $Expirations
+        return @($byId.Values)
     }
 
     Write-LogMessage -Type WARNING -Message "Password-expiration task for `"$ResourceType`" returned no expiry date for $($missingIds.Count) credential(s); retrying those credentials in one task."
@@ -211,15 +231,15 @@ function Resolve-VcfUpgradePrecheckNsxMissingExpiration {
         $retryExpirations = @(Get-VcfUpgradePrecheckNsxCredentialExpiration -ResourceType $ResourceType -Ids @($missingIds.Keys) -MaxPollAttempts $MaxPollAttempts -PollDelaySeconds $PollDelaySeconds -CredentialsPerPollAttempt $CredentialsPerPollAttempt -RequestParameters $RequestParameters)
     } catch {
         Write-LogMessage -Type ERROR -Message "Retry of password-expiration lookup for `"$ResourceType`" failed: $($_.Exception.Message)"
-        return $Expirations
+        return @($byId.Values)
     }
 
-    foreach ($expiration in $retryExpirations) {
+    $retryById = Get-VcfUpgradePrecheckNsxExpirationIndex -Expirations $retryExpirations
+    foreach ($expiration in $retryById.Values) {
         $id = [String]$expiration.Id
         if (-not $missingIds.Contains($id)) { continue }
-        if (-not [String]::IsNullOrWhiteSpace($expiration.Expiry.ExpiryDate)) {
+        if ($expiration.Ambiguous -or -not [String]::IsNullOrWhiteSpace($expiration.Expiry.ExpiryDate)) {
             $byId[$id] = $expiration
-            $missingIds.Remove($id)
         } elseif (-not $byId.Contains($id)) {
             $byId[$id] = $expiration
         }
@@ -832,6 +852,7 @@ function Get-VcfUpgradePrecheckManagedNsxPasswordPolicyFinding {
         .DESCRIPTION
         Uses one local-user list per node through each distinct cluster VIP. A failed
         read stops collection for that cluster and leaves a warning in the report.
+        Reports domain discovery failures separately from a successful discovery with no endpoints.
         .PARAMETER Context
         Owning SDDC Manager and NSX connection context.
         .PARAMETER WarningThresholdDays
@@ -847,16 +868,19 @@ function Get-VcfUpgradePrecheckManagedNsxPasswordPolicyFinding {
         [Parameter(Mandatory = $true)] [ValidateRange(1, 365)] [Int]$WarningThresholdDays
     )
 
+    $discoveryDetail = 'SDDC Manager did not supply any NSX cluster endpoints.'
     try {
-        $servers = @(Get-VcfUpgradePrecheckDomain | ForEach-Object -Process { $_.NsxtCluster.VipFqdn } |
+        $servers = @(Get-VcfUpgradePrecheckDomain -ErrorAction Stop | ForEach-Object -Process { $_.NsxtCluster.VipFqdn } |
             Where-Object -FilterScript { -not [String]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
     } catch {
+        Write-LogMessage -Type DEBUG -Message "Could not read SDDC Manager domain inventory for the NSX password lifetime policy: $($_.Exception.Message)"
+        $discoveryDetail = 'The SDDC Manager domain inventory could not be read. Check the SDDC Manager connection and API access, then rerun.'
         $servers = @()
     }
     if ($servers.Count -eq 0) {
         return [PSCustomObject]@{
             Hostname = $Context.SddcManagerFqdn; Username = 'N/A'; 'Expiry Date' = 'Unknown'; 'Days Until' = 'Unknown'
-            Status = 'Warning'; Detail = 'Password lifetime policy could not be verified. SDDC Manager did not supply any NSX cluster endpoints.'
+            Status = 'Warning'; Detail = "Password lifetime policy could not be verified. $discoveryDetail"
         }
     }
 
@@ -1082,16 +1106,13 @@ function Test-VcfNsxtPasswordExpiration {
     $operationsRows = @{}
     $compareOperations = $Context.Mode -eq 'VCF9' -and $null -ne $Operations
     foreach ($group in @(@{ Accounts = $managerCredentials; Expirations = $managerExpirations }, @{ Accounts = $edgeCredentials; Expirations = $edgeExpirations })) {
-        $byId = @{}
-        foreach ($expiration in $group.Expirations) {
-            $id = [String]$expiration.Id
-            if ($id -and -not $byId.ContainsKey($id)) { $byId[$id] = $expiration }
-        }
+        $byId = Get-VcfUpgradePrecheckNsxExpirationIndex -Expirations $group.Expirations
         foreach ($credential in $group.Accounts) {
             $id = [String]$credential.Id
             $match = $byId[$id]
             $row = ConvertTo-VcfUpgradePrecheckNsxCredentialRow -Account $credential -Expiry $match.Expiry -Errors $match.Errors `
                 -Connectivity $connectivityByAccount["$($credential.Resource.ResourceName)|$($credential.Username)"] -WarningThresholdDays $WarningThresholdDays
+            if ($match.Ambiguous) { $row.Detail = 'SDDC Manager returned multiple password expiry records for this credential. The expiry date could not be verified.' }
             $rows.Add($row)
             if ($compareOperations -and $credential.Username -in @('root', 'admin', 'audit')) { $operationsRows[$id] = $row }
         }

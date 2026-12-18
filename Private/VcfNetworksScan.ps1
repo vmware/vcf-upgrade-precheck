@@ -78,6 +78,8 @@ function Get-VcfNetworksCertificateRow {
         Shared UTC observation time.
         .PARAMETER Role
         Platform or Collector.
+        .PARAMETER UpgradeEndpoint
+        The configured platform API endpoint used for upgrade readiness.
         .PARAMETER WarningThresholdDays
         Configured certificate expiration warning window.
         .EXAMPLE
@@ -93,6 +95,7 @@ function Get-VcfNetworksCertificateRow {
         [Parameter(Mandatory = $true)] [String]$Node,
         [Parameter(Mandatory = $true)] [DateTime]$Now,
         [Parameter(Mandatory = $true)] [ValidateSet('Platform', 'Collector')] [String]$Role,
+        [Parameter()] [Switch]$UpgradeEndpoint,
         [Parameter(Mandatory = $true)] [ValidateRange(31, 365)] [Int]$WarningThresholdDays
     )
 
@@ -108,6 +111,10 @@ function Get-VcfNetworksCertificateRow {
         $row.Evidence = 'Served HTTPS certificate'
         $health = Get-VcfUpgradePrecheckX509CertificateHealth -Certificate $leaf -HostName $Address -Now $Now -WarningThresholdDays $WarningThresholdDays
         foreach ($field in @('ExpiryDate', 'DaysRemaining', 'Finding', 'Status')) { $row.$field = $health.$field }
+        if ($UpgradeEndpoint -and $Role -eq 'Platform' -and $leaf.NotBefore -lt $leaf.NotAfter -and
+            ($Now -gt $leaf.NotAfter.ToUniversalTime() -or $Now -lt $leaf.NotBefore.ToUniversalTime())) {
+            $row.PSTypeNames.Insert(0, 'VcfUpgradePrecheck.NetworksUpgradeCertificateOutsideValidity')
+        }
     } catch {
         $transportError = $_.Exception.GetBaseException()
         $isTransportError = $transportError -is [Net.Sockets.SocketException] -or
@@ -213,8 +220,8 @@ function Test-VcfNetworksCertificateExpiration {
         .SYNOPSIS
         Checks the active HTTPS certificates of Networks platforms and collectors.
         .DESCRIPTION
-        Reads node inventory once. Falls back to the configured platform endpoint when
-        inventory is unavailable or omits the platform, retaining any coverage warning.
+        Probes the configured platform endpoint for upgrade readiness and reads node
+        inventory once for per-node certificate findings.
         .PARAMETER Fqdn
         Configured Networks platform endpoint.
         .PARAMETER Session
@@ -247,9 +254,9 @@ function Test-VcfNetworksCertificateExpiration {
         }
     }
     $probe = @{ Now = [DateTime]::UtcNow; WarningThresholdDays = $WarningThresholdDays }
-    if ('PLATFORM_VM' -notin $nodes.node_type) {
-        Get-VcfNetworksCertificateRow @probe -Address $Fqdn -Node $Fqdn -Role Platform
-    }
+    Get-VcfNetworksCertificateRow @probe -Address $Fqdn -Node $Fqdn -Role Platform -UpgradeEndpoint
+    $configuredAddress = $null
+    [void][IPAddress]::TryParse($Fqdn, [Ref]$configuredAddress)
     $seenAddresses = [Collections.Generic.HashSet[IPAddress]]::new()
     $installedInventory = $null
     $installedInventoryRequested = $false
@@ -270,6 +277,7 @@ function Test-VcfNetworksCertificateExpiration {
             }
             continue
         }
+        if ($role -eq 'Platform' -and $configuredAddress -and $configuredAddress.Equals($address)) { continue }
         $row = Get-VcfNetworksCertificateRow @probe -Address ([String]$address) -Node $nodeName -Role $role
         if ($role -eq 'Collector' -and $row.Address -and -not $row.Evidence -and $row.Status -in @('Skipped', 'Warning')) {
             if (-not $installedInventoryRequested) {
@@ -793,8 +801,12 @@ function Invoke-VcfUpgradePrecheckVcf9NetworksCheck {
                 } catch {
                     if ($descriptor.Id -ne 'vcf_networks_certificate_expiration') {
                         $finding = Get-VcfUpgradePrecheckVcf9CredentialFailureMessage -Name $component -Fqdn $appliance.Fqdn -Detail $_.Exception.Message
-                        New-VcfUpgradePrecheckResult @parameters -Status Error -Exception $finding -CompletedAt (Get-Date) `
-                            -Remediation "Verify network access and the configured Networks credentials for $($appliance.Fqdn), then rerun the check."
+                        $action = "Verify network access and the configured Networks credentials for $($appliance.Fqdn), then rerun the check."
+                        if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_) {
+                            New-VcfUpgradePrecheckResult @parameters -Status Warning -Detail $finding -Remediation $action -CompletedAt (Get-Date)
+                        } else {
+                            New-VcfUpgradePrecheckResult @parameters -Status Error -Exception $finding -Remediation $action -CompletedAt (Get-Date)
+                        }
                         continue
                     }
                 }
@@ -820,10 +832,12 @@ function Invoke-VcfUpgradePrecheckVcf9NetworksCheck {
                 elseif ($rows.Status -contains 'Warning') { $status = 'Warning' }
                 elseif ($rows.Count -eq 0 -or @($rows | Where-Object Status -ne 'Skipped').Count -eq 0) { $status = 'Skipped' }
                 if ($status -eq 'Skipped') { $parameters.SkipReasonTag = 'No enabled data sources' }
-                $result = New-VcfUpgradePrecheckResult @parameters -Status $status -Rows $rows -CompletedAt (Get-Date)
-                if ($descriptor.Id -eq 'vcf_networks_certificate_expiration' -and $status -eq 'Fail') {
-                    $result.Blocking = $rows.Where({ $_.Status -eq 'Fail' -and $_.Evidence -ne 'Installed HTTPS certificate' }).Count -gt 0
+                $certificateImpact = @{}
+                if ($descriptor.Id -eq 'vcf_networks_certificate_expiration') {
+                    $certificateImpact.Blocking = $rows.Where({ $_.PSTypeNames[0] -eq 'VcfUpgradePrecheck.NetworksUpgradeCertificateOutsideValidity' }).Count -gt 0
+                    if ($certificateImpact.Blocking) { $certificateImpact.BlockedUpgradeSteps = @("$component ($($appliance.Fqdn))") }
                 }
+                $result = New-VcfUpgradePrecheckResult @parameters @certificateImpact -Status $status -Rows $rows -CompletedAt (Get-Date)
                 if ($descriptor.Id -eq 'vcf_networks_node_health') {
                     $missingNodes = @($rows.Where({ $_.PSTypeNames[0] -eq 'VcfUpgradePrecheck.NetworksMissingNode' }))
                     if ($missingNodes.Count -gt 0) {
