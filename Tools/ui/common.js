@@ -589,7 +589,7 @@
     // single "Value" column instead.
     // TEST-EXTRACT-ROWSTABLECOLUMNS-START (see Tests/vcf-upgrade-precheck-ui.rows-table-columns.test.js)
     function isReportIdentityField(name) {
-        return /^\s*(?:vm|cluster|host)[\s_-]*id\s*$/i.test(name);
+        return /^\s*(?:vm|cluster|host|datastore)[\s_-]*id\s*$/i.test(name);
     }
 
     VcfUpgradePrecheckUI.partnerTableColumns = function (columns) {

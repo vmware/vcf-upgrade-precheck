@@ -283,7 +283,8 @@ function Test-VcfVcenterVerifyCertificateExpirationdate {
         .DESCRIPTION
         Reports one result per selected vCenter domain. Checks ESX validity over time and host
         identity. VCF 9 fails a host identity mismatch and warns at fewer than 30 whole days.
-        Other modes warn on identity mismatch and fail at 30 whole days or fewer.
+        Other modes warn on identity mismatch and fail at 30 whole days or fewer. Failed certificate
+        rows identify their affected upgrade steps.
         .PARAMETER Context
         Environment, vCenter credentials, and selected domains.
         .PARAMETER DisplayName
@@ -365,7 +366,15 @@ function Test-VcfVcenterVerifyCertificateExpirationdate {
         } catch {
             $status = 'Fail'; $detail = 'Could not connect or collect certificate evidence from this vCenter.'
         }
-        [PSCustomObject]@{ VCenterFqdn = $server; Status = $status; Detail = $detail; Rows = $rows; StartedAt = $iterationStartedAt; CompletedAt = Get-Date }
+        $failedEntityTypes = @($rows | Where-Object Status -EQ 'Fail' | Select-Object -ExpandProperty EntityType)
+        $blockedSteps = @(
+            if ('VCenter' -in $failedEntityTypes) { 'vCenter upgrade' }
+            if ('EsxHost' -in $failedEntityTypes) { 'ESX upgrade' }
+        )
+        [PSCustomObject]@{
+            VCenterFqdn = $server; Status = $status; Detail = $detail; Rows = $rows
+            BlockedUpgradeSteps = $blockedSteps; StartedAt = $iterationStartedAt; CompletedAt = Get-Date
+        }
     }
     return New-VcfUpgradePrecheckPerDomainResult -Context $Context -PerVCenterOutcome @($outcomes) -CheckId $checkId -Area vCenter `
         -StartedAt $startedAt -DisplayName $DisplayName

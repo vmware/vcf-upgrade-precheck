@@ -335,8 +335,14 @@ function Test-VcfNetworksRecentBackup {
             $findings.Add('Could not verify whether scheduled backups are enabled.')
         }
     } catch {
-        $row.Status = 'Error'
-        $findings.Add('Could not read the backup configuration.')
+        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Session.Fqdn -Evidence 'Networks backup configuration'
+        if ($outage) {
+            $row.Status = $outage.Status
+            $findings.Add("$($outage.Detail) $($outage.Remediation)")
+        } else {
+            $row.Status = 'Error'
+            $findings.Add('Could not read the backup configuration.')
+        }
     }
     try {
         $backup = Get-VcfUpgradePrecheckAriaOpsForNetworksBackupStatus -Session $Session
@@ -375,8 +381,14 @@ function Test-VcfNetworksRecentBackup {
         if ($row.Status -ne 'Error') { $row.Status = 'Warning' }
         $findings.Add('Could not verify the latest backup job or its timestamp.')
     } catch {
-        $row.Status = 'Error'
-        $findings.Add('Could not verify the latest backup job or its timestamp.')
+        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Session.Fqdn -Evidence 'Networks latest backup job'
+        if ($outage) {
+            if ($row.Status -ne 'Error') { $row.Status = $outage.Status }
+            $findings.Add("$($outage.Detail) $($outage.Remediation)")
+        } else {
+            $row.Status = 'Error'
+            $findings.Add('Could not verify the latest backup job or its timestamp.')
+        }
     }
     if ($findings.Count -eq 0) { $findings.Add('Scheduled backups are enabled and the last backup succeeded within 24 hours.') }
     $row.Finding = $findings -join ' '
@@ -800,6 +812,11 @@ function Invoke-VcfUpgradePrecheckVcf9NetworksCheck {
                     $session = Connect-VcfUpgradePrecheckAriaOpsForNetworksEndpoint -Context $context -Fqdn $appliance.Fqdn -Credential $credential
                 } catch {
                     if ($descriptor.Id -ne 'vcf_networks_certificate_expiration') {
+                        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $appliance.Fqdn -Evidence 'Networks login'
+                        if ($outage) {
+                            New-VcfUpgradePrecheckResult @parameters @outage -CompletedAt (Get-Date)
+                            continue
+                        }
                         $finding = Get-VcfUpgradePrecheckVcf9CredentialFailureMessage -Name $component -Fqdn $appliance.Fqdn -Detail $_.Exception.Message
                         $action = "Verify network access and the configured Networks credentials for $($appliance.Fqdn), then rerun the check."
                         if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_) {
@@ -821,6 +838,11 @@ function Invoke-VcfUpgradePrecheckVcf9NetworksCheck {
                             'vcf_networks_resource_alert' { Test-VcfNetworksResourceAlert -Session $session }
                         })
                 } catch {
+                    $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $appliance.Fqdn -Evidence $descriptor.DisplayName
+                    if ($outage) {
+                        New-VcfUpgradePrecheckResult @parameters @outage -CompletedAt (Get-Date)
+                        continue
+                    }
                     $finding = "Could not read $($descriptor.DisplayName) from $($appliance.Fqdn). Verify API access and review the appliance health in VCF Operations for Networks."
                     New-VcfUpgradePrecheckResult @parameters -Status Error -Exception $finding -CompletedAt (Get-Date) `
                         -Remediation "Verify that the scan account can read the data for $($descriptor.DisplayName) on $($appliance.Fqdn), then rerun the check."

@@ -1,6 +1,6 @@
 # VCF Upgrade PreCheck release notes
 
-## 1.0.0.1024 : 2026-12-18
+## 1.0.0.1025 : 2026-12-18
 
 ### Highlights
 
@@ -28,6 +28,8 @@
 - **vCenter checks.** License Upgrade Readiness runs in standalone vSphere scans and skips vCenter 8.x. When VMware Tools is unavailable, the database consistency check explains how to restore access. [vCenter License Upgrade Readiness](CHECK_REFERENCE.md#vcenter-license-upgrade-readiness)
 - **Report performance.** VCF Upgrade PreCheck does less processing when you filter or sort results, compare scans, or export HTML.
 - **Log downloads and browser sessions.** **Collect Logs** explains where to find the downloaded ZIP and how to share it separately. If your browser session expires, the page shows you how to reopen VCF Upgrade PreCheck.
+
+## 1.0.0.1024 : <SKIPPED>
 
 ## 1.0.0.1023 : 2026-12-15
 

@@ -930,7 +930,9 @@
     .rerun-issues-hint { margin: var(--space-1) 0 0 22px; color: var(--muted); font-size: var(--fs-sm); }
     .domain-field-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-weight: 700; }
     .domain-discover-row { margin-top: var(--space-2); }
-    .domain-discover-row button { font-weight: 600; cursor: pointer; }
+    .domain-discover-row button, #one-time-checks-open { font-weight: 600; }
+    .domain-discover-row button:not(:disabled), #one-time-checks-open:not(:disabled) { cursor: pointer; }
+    #one-time-checks-open { margin-top: var(--space-2); }
     .field input, .field select {
         background: var(--bg);
         color: var(--text);
@@ -1320,19 +1322,6 @@
     .scan-running > .chk-count { margin-bottom: 0; }
     .scan-launch-actions.scan-cancellable { display: flex; margin-top: var(--space-6); }
     .scan-cancellable #health-check-button { width: auto; min-width: 100px; min-height: 44px; }
-    .launcher-actions .one-time-checks-action {
-        grid-column: 1 / -1;
-        justify-self: start;
-        width: auto;
-        margin: 0;
-        padding: var(--space-2) 0;
-        border: none;
-        background: none;
-        color: var(--accent);
-        font-size: var(--fs-sm);
-        font-weight: 500;
-    }
-    #scan-launch-actions.scan-cancellable .one-time-checks-action { display: none; }
     #one-time-checks-panel { scroll-margin-top: var(--space-4); }
     #one-time-checks-panel h3 { margin: 0; }
     #one-time-checks-list { max-height: min(40vh, 420px); }
@@ -2865,6 +2854,7 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                     <div class="checks-card-note">Checks run where supported by the selected environments.</div>
                     <div class="card-header-hint">Expand to search, filter, and select checks</div>
                 </div>
+                <button type="button" id="one-time-checks-open" aria-controls="one-time-checks-panel" aria-expanded="false" disabled>Choose checks for one run…</button>
                 <div class="card-body" id="checks-card-body">
                     <div class="field">
                         <label>Component
@@ -2908,6 +2898,25 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                     <div class="chk-list" id="check-checkboxes"></div>
                 </div>
             </div>
+            <section class="card hidden" id="one-time-checks-panel" aria-labelledby="one-time-checks-title">
+                <div class="card-body">
+                    <h3 id="one-time-checks-title">Choose checks for one run</h3>
+                    <p class="chk-count" id="one-time-checks-scope"></p>
+                    <p class="chk-count hidden" id="one-time-checks-rerun">Previous findings filter is off for this run.</p>
+                    <label class="search-label" for="one-time-checks-search">Search checks</label>
+                    <div class="chk-search-row">
+                        <input type="search" class="search-input" id="one-time-checks-search" placeholder="Search by check name or component">
+                        <button type="button" class="filter-chip" id="one-time-checks-selected" aria-pressed="false">Show selected</button>
+                    </div>
+                    <div class="chk-list" id="one-time-checks-list"></div>
+                    <p class="chk-count hidden" id="one-time-checks-empty" role="status"></p>
+                    <div class="launcher-actions">
+                        <span class="chk-count" id="one-time-checks-count" role="status">0 selected</span>
+                        <button type="button" class="secondary" id="one-time-checks-cancel">Cancel</button>
+                        <button type="button" id="one-time-checks-run" disabled>Run checks once</button>
+                    </div>
+                </div>
+            </section>
         </div>
         <div id="extension-attention-setup" class="status-box hidden" role="status"></div>
         <details id="extension-diagnostics-panel" class="card hidden">
@@ -2935,27 +2944,7 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                 <button type="button" id="health-check-button" class="secondary" disabled aria-describedby="selected-scan-hint scan-environment-required" title="Verify credentials, then run only the health checks currently selected in Health checks.">Run Selected Checks (0)</button>
                 <p class="scan-action-hint" id="selected-scan-hint">Runs your current selection.</p>
             </div>
-            <button type="button" id="one-time-checks-open" class="chk-mini-link one-time-checks-action" aria-controls="one-time-checks-panel" aria-expanded="false" disabled>Choose checks for one run…</button>
         </div>
-        <section class="card hidden" id="one-time-checks-panel" aria-labelledby="one-time-checks-title">
-            <div class="card-body">
-                <h3 id="one-time-checks-title">Choose checks for one run</h3>
-                <p class="chk-count" id="one-time-checks-scope"></p>
-                <p class="chk-count hidden" id="one-time-checks-rerun">Previous findings filter is off for this run.</p>
-                <label class="search-label" for="one-time-checks-search">Search checks</label>
-                <div class="chk-search-row">
-                    <input type="search" class="search-input" id="one-time-checks-search" placeholder="Search by check name or component">
-                    <button type="button" class="filter-chip" id="one-time-checks-selected" aria-pressed="false">Show selected</button>
-                </div>
-                <div class="chk-list" id="one-time-checks-list"></div>
-                <p class="chk-count hidden" id="one-time-checks-empty" role="status"></p>
-                <div class="launcher-actions">
-                    <span class="chk-count" id="one-time-checks-count" role="status">0 selected</span>
-                    <button type="button" class="secondary" id="one-time-checks-cancel">Cancel</button>
-                    <button type="button" id="one-time-checks-run" disabled>Run checks once</button>
-                </div>
-            </div>
-        </section>
         <div id="launcher-status-box" class="status-box hidden">
             <div id="launcher-status-content">
                 <div class="status-progress-row">

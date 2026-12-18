@@ -66,6 +66,11 @@ function Test-VcfFleetManagerStatus {
     try {
         $health = Invoke-VcfUpgradePrecheckFleetManagerApi -Connection $Connection -Path '/lcm/health/api/v2/status'
     } catch {
+        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $target -Evidence 'Fleet Manager service health'
+        if ($outage) {
+            return New-VcfUpgradePrecheckResult @outage -CheckId $checkId -TargetComponent $target -TargetType 'VCF Fleet Manager' `
+                -Component 'VCF Fleet Manager' -EnvironmentType VCF9 -StartedAt $startedAt -CompletedAt (Get-Date)
+        }
         return New-VcfUpgradePrecheckResult -CheckId $checkId -Status Fail -TargetComponent $target -TargetType 'VCF Fleet Manager' `
             -Component 'VCF Fleet Manager' -EnvironmentType VCF9 -StartedAt $startedAt -CompletedAt (Get-Date) `
             -Exception 'Could not read Fleet Manager service health. Check its connection and credentials.'

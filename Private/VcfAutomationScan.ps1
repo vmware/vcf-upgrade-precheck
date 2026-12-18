@@ -65,6 +65,7 @@ function Invoke-VcfUpgradePrecheckVcf9AutomationCheck {
     $targets = @($Endpoint | Where-Object Type -ceq 'VCF Automation')
     $connection = $null
     $failure = ''
+    $loginOutage = $null
     $absent = $targets.Count -eq 0 -and $null -eq $Automation
     if (-not $absent) {
         try {
@@ -78,7 +79,10 @@ function Invoke-VcfUpgradePrecheckVcf9AutomationCheck {
         } catch [ArgumentException] {
             $failure = 'VCF Automation provider credentials are missing or do not match the saved endpoint. Configure a provider account in the system domain and verify the endpoint identity.'
         } catch {
-            $failure = Get-VcfUpgradePrecheckVcf9CredentialFailureMessage -Name 'VCF Automation' -Fqdn $Automation.Fqdn -Detail $_.Exception.Message
+            $loginOutage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Automation.Fqdn -Evidence 'Automation provider login'
+            if (-not $loginOutage) {
+                $failure = Get-VcfUpgradePrecheckVcf9CredentialFailureMessage -Name 'VCF Automation' -Fqdn $Automation.Fqdn -Detail $_.Exception.Message
+            }
         }
     }
     try {
@@ -89,6 +93,8 @@ function Invoke-VcfUpgradePrecheckVcf9AutomationCheck {
             $resultArgs = @{ CheckId = $selected.Id; TargetComponent = $target; TargetType = 'VCF Automation'; Component = 'VCF Automation'; EnvironmentType = $EnvironmentType }
             if ($absent) {
                 New-VcfUpgradePrecheckResult @resultArgs -Status Skipped -SkipReasonTag 'VCF Automation not configured' -Detail 'No VCF Automation endpoint is configured.'
+            } elseif ($loginOutage) {
+                New-VcfUpgradePrecheckResult @resultArgs @loginOutage
             } elseif ($failure -ne '') {
                 New-VcfUpgradePrecheckResult @resultArgs -Status Fail -Detail $failure
             } else {
@@ -96,7 +102,11 @@ function Invoke-VcfUpgradePrecheckVcf9AutomationCheck {
                 $override = Resolve-VcfUpgradePrecheckWarningThresholdOverride -CheckId $selected.Id -CertificateWarningThresholdDays $CertificateWarningThresholdDays
                 if ($null -ne $override) { $checkArgs.WarningThresholdDays = $override.Days }
                 try { $results = @(& $selected.Function @checkArgs) }
-                catch { $results = @(New-VcfUpgradePrecheckResult @resultArgs -Status Fail -Detail 'Automation certificate evidence could not be verified.') }
+                catch {
+                    $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $target -Evidence 'Automation certificate inventory'
+                    if (-not $outage) { $outage = @{ Status = 'Fail'; Detail = 'Automation certificate evidence could not be verified.' } }
+                    $results = @(New-VcfUpgradePrecheckResult @resultArgs @outage)
+                }
                 $results
             }
             Write-VcfUpgradePrecheckCheckCompletion -CheckId $selected.Id

@@ -66,6 +66,8 @@ function Test-VcfOpsLogForwarderConfiguration {
             throw [IO.InvalidDataException]::new('Log Management returned no forwarder inventory array.')
         }
     } catch {
+        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $resultArgs.TargetComponent -Evidence 'Operations log forwarder inventory'
+        if ($outage) { return New-VcfUpgradePrecheckResult @resultArgs @outage -CompletedAt (Get-Date) }
         return New-VcfUpgradePrecheckResult @resultArgs -Status Error -Exception $_.Exception.Message -CompletedAt (Get-Date)
     }
     if ($forwarders.Count -eq 0) {
