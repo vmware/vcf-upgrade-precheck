@@ -285,6 +285,8 @@ function Test-VcfAutomationClusterHealth {
         if ($null -eq $inventory -or $null -eq $inventory.Products) { throw [IO.InvalidDataException]::new('Fleet inventory is incomplete.') }
         $products = @($inventory.Products | Where-Object Id -ieq 'vra')
     } catch {
+        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Connection.Fqdn -Evidence 'Fleet Manager Automation inventory'
+        if ($outage) { return New-VcfUpgradePrecheckResult @resultArgs @outage -CompletedAt (Get-Date) }
         return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
             -Exception 'Could not read Fleet Manager inventory to identify Automation primary VIPs. Verify Fleet connectivity and credentials; Automation health could not be verified.'
     }

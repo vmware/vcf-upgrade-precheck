@@ -326,6 +326,8 @@ function Test-VcfOpsLicenseUtilization {
             if ($null -ne $row) { $rows.Add($row) }
         }
     } catch {
+        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Fqdn -Evidence 'Operations license utilization'
+        if ($outage) { return New-VcfUpgradePrecheckResult @resultArgs @outage -CompletedAt (Get-Date) }
         return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
             -Exception 'Could not read VCF Operations license utilization. Check API access and response compatibility.'
     }

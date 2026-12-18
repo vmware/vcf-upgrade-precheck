@@ -288,7 +288,7 @@ function Test-VcfVsanHclCompliance {
                 $unverifiedHosts = @($hostDetails | Where-Object Status -EQ 'Warning')
                 if ($unverifiedHosts.Count -gt 0) {
                     if ($status -eq 'Pass') { $status = 'Warning' }
-                    $detail += " Could not verify vSAN device usage for $($unverifiedHosts.Count) host(s). Verify vCenter access and scan account permissions, then rerun the check."
+                    $detail += " Could not verify vSAN device usage for $($unverifiedHosts.Count) host(s). Review the affected host details, restore access to the reported data, then rerun the check."
                 }
                 $collectionErrors = @($hostDetails | Where-Object Status -EQ 'Error')
                 if ($collectionErrors.Count -gt 0) {
@@ -467,6 +467,8 @@ function Get-VcfUpgradePrecheckVsanHclHostDetail {
             }
             $collectionError = Protect-VcfUpgradePrecheckLogMessage -Message "vSAN usage collection failed for '$($VMHost.Name)': $($_.Exception.Message)"
             if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_) { $collectionStatus = 'Warning' }
+            $usageFailure = Get-VcfExceptionDetail -ErrorRecord $_
+            Write-LogMessage -Type DEBUG -FileOnly -Message "vSAN usage collection on host '$($VMHost.Name)' (cluster ID '$($identity.ClusterId)'). Error ID: $($_.FullyQualifiedErrorId). Exception types: $($usageFailure.ExceptionTypes). $($usageFailure.FullDetail)"
             Write-LogMessage -Type $collectionStatus -Message $collectionError
         }
     }

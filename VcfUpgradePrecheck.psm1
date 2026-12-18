@@ -223,7 +223,7 @@ if (Test-Path -LiteralPath $checksPath) {
 
 # Module constants - set once at load time, never mutate.
 $Script:VcfUpgradePrecheckModuleLoaded = $true
-$Script:VcfUpgradePrecheckVersion      = '1.0.0.1024'
+$Script:VcfUpgradePrecheckVersion      = '1.0.0.1025'
 
 # Environment variable that stores the active base directory (set by Initialize-VcfUpgradePrecheck).
 $Script:VCF_UPGRADE_PRECHECK_ENV_VAR     = 'VcfUpgradePrecheckBaseDirectory'

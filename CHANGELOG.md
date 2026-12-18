@@ -1,5 +1,9 @@
 # VCF Upgrade PreCheck release notes
 
+## 1.0.0.1025 : 2026-12-18
+
+- Timely, minor change.
+
 ## 1.0.0.1024 : 2026-12-18
 
 ### Highlights

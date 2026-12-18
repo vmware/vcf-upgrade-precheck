@@ -230,6 +230,7 @@ function Test-VcfVsanInaccessibleObject {
         Evaluates vSAN object health and storage policy compliance:
         - Pass: All objects report healthy or remoteAccessible; reported applicable policies are compliant.
         - Warning: Every unhealthy or non-compliant object is actively resyncing; the backlog GB and ETA are reported.
+        - Warning: HTTP 503 prevented collection of vSAN object inventory.
         - Fail: One or more objects report a known health fault or non-compliant policy that is not actively resyncing.
         - Fail: Object identity, health, or reported compliance evidence cannot be classified.
         - Skipped: No vSAN objects are found in the target vCenter inventory.
@@ -253,7 +254,7 @@ function Test-VcfVsanInaccessibleObject {
     #>
 
     [CmdletBinding()]
-    [OutputType([PSObject])]
+    [OutputType([PSObject[]])]
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Context,
         [Parameter(Mandatory = $false)] [String]$DisplayName = ''
@@ -262,7 +263,20 @@ function Test-VcfVsanInaccessibleObject {
     return Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'vsan_inaccessible_object' -Area vSAN -DisplayName $DisplayName -Body {
         param($Context, $VCenterFqdn)
 
-        $vsanObjects = @(Get-VcfUpgradePrecheckVsanObjectInventory -Server $VCenterFqdn)
+        try {
+            $vsanObjects = @(Get-VcfUpgradePrecheckVsanObjectInventory -Server $VCenterFqdn)
+        } catch {
+            $failure = Get-VcfExceptionDetail -ErrorRecord $_
+            if (-not (Test-VcfUpgradePrecheckHttpServiceUnavailable -ExceptionDetail $failure)) { throw }
+
+            Write-LogMessage -Type DEBUG -FileOnly -Message "[$VCenterFqdn] vSAN object health assessment is unverified because inventory collection returned HTTP 503."
+            return [PSCustomObject]@{
+                Status = 'Warning'
+                Detail = "The vSAN object inventory request to $VCenterFqdn returned HTTP 503 (Service Unavailable). Object health and storage policy compliance could not be verified."
+                Remediation = "Check the vSAN Health service on $VCenterFqdn and review its logs around the scan time. Rerun this check when the service is responding."
+                Rows = @()
+            }
+        }
 
         if ($vsanObjects.Count -eq 0) {
             return [PSCustomObject]@{ Status = 'Skipped'; Detail = 'vCenter returned no vSAN objects to assess.'; SkipReasonTag = 'no vSAN objects'; Rows = @() }

@@ -790,9 +790,9 @@ correct the entry in <strong>Credential Check</strong> and try
 again.</li>
 </ol>
 <p>The recommended scan includes the readiness checks that apply to your
-environment. To run only those checks, open <strong>Customize
-Checks</strong>, select the checks below, then select <strong>Run
-Selected Checks</strong>.</p>
+environment. To run just the applicable checks below, select
+<strong>Choose checks for one run…</strong> in the <strong>Health
+checks</strong> card and pick them from the list.</p>
 <table>
 <thead>
 <tr>
@@ -833,11 +833,19 @@ Logs restarts</a></p>
 <a id="rerun-checks-that-need-follow-up"></a>
 <a id="discover-workload-domains-optional"></a></p>
 <h3 id="health-checks">Health checks</h3>
-<p>To run a few specific checks, select <strong>Choose checks for one
-run…</strong> in <strong>Run Scan</strong>. Search for and select the
-checks you need, then use the run button to confirm the count. The scan
-uses your selected environments and domains regardless of previous
-findings. Your regular selection and saved defaults stay intact.</p>
+<p>The one-time picker starts with zero checks selected.</p>
+<ol type="1">
+<li>In <strong>Run Scan</strong>, select your environment and enter the
+requested passwords. In the <strong>Health checks</strong> card, select
+<strong>Choose checks for one run…</strong>.</li>
+<li>Search by check name or component and select the checks you want,
+including any individual optional diagnostics.</li>
+<li>Select <strong>Run 1 check once</strong> for a single check. For
+multiple checks, the button shows how many you selected.</li>
+</ol>
+<p>The scan uses your selected environments and domains regardless of
+previous findings. Your regular selection and saved defaults stay
+intact.</p>
 <p>Use <strong>Customize Checks</strong> to change the regular check
 selection. Use <strong>Choose domains…</strong> to limit a VCF 5.2, 9.0,
 or 9.1 scan to specific workload domains. Select multiple environments
@@ -868,8 +876,9 @@ checks, the appliance VM also needs running VMware Tools.</p>
 9.1</strong> environment. Enter the requested passwords, including the
 management VSP password.</li>
 <li>Select <strong>Run Recommended Scan</strong>. For a one-time scan,
-select <strong>Choose checks for one run…</strong> and pick the
-infrastructure or VCF Management Services checks you need.</li>
+select <strong>Choose checks for one run…</strong> in the <strong>Health
+checks</strong> card and pick the infrastructure or VCF Management
+Services checks you need.</li>
 <li>Review the results after <strong>Credential Check</strong> passes
 and the scan runs.</li>
 </ol>

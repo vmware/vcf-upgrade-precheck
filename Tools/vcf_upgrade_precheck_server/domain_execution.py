@@ -40,7 +40,10 @@ from .report_evidence import result_check_id, result_matches_plan, scope_exclusi
 from .run_recovery import completed_ids, has_conflicting_manager_evidence, scope_identity, summarize, write_report
 from .permissions import private_directories
 
-SHARED_CHECKS = frozenset({"password_complexity", "cross_component_time_skew", "vcenter_snapshot_size"})
+SHARED_CHECKS = frozenset({
+    "password_complexity", "cross_component_time_skew", "vcenter_snapshot_size",
+    "vcenter_operations_plugin_prerequisite",
+})
 DOMAIN_AREAS = frozenset({"ESX", "vCenter", "vSAN"})
 logger = logging.getLogger("VcfUpgradePrecheck-Server")
 

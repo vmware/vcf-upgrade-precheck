@@ -165,6 +165,8 @@ function Test-VcfOpsIdentityBrokerHealth {
             throw [IO.InvalidDataException]::new('VCF Operations did not return an Identity Broker inventory list.')
         }
     } catch {
+        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $resultArgs.TargetComponent -Evidence 'Identity Broker inventory'
+        if ($outage) { return New-VcfUpgradePrecheckResult @resultArgs @outage -CompletedAt (Get-Date) }
         return New-VcfUpgradePrecheckResult @resultArgs -Status Error -Exception 'Could not read the Identity Broker inventory. Check the VCF Operations connection and your account permissions.' -CompletedAt (Get-Date)
     }
     if ($inventory.Count -eq 0) {
@@ -172,11 +174,13 @@ function Test-VcfOpsIdentityBrokerHealth {
     }
 
     $realms = $null
+    $realmOutage = $null
     try {
         Assert-VcfUpgradePrecheckPowerCliCommand -CommandName 'Invoke-VcfOpsGetSsoRealmList' -ModuleName 'VMware.Sdk.Vcf.Ops'
         $realms = (Invoke-VcfOpsGetSsoRealmList -Server $Connection -ErrorAction Stop)._SsoRealms
     } catch {
-        Write-LogMessage -Type DEBUG -Message 'Could not read SSO realms for the Identity Broker health check.'
+        $realmOutage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Fqdn -Evidence 'Operations SSO realms'
+        if (-not $realmOutage) { Write-LogMessage -Type DEBUG -Message 'Could not read SSO realms for the Identity Broker health check.' }
     }
     $discoveryByUrl = [Collections.Generic.Dictionary[String, Hashtable]]::new([StringComparer]::Ordinal)
     $rows = foreach ($broker in $inventory) {
@@ -203,6 +207,8 @@ function Test-VcfOpsIdentityBrokerHealth {
             $realmFindings = @(Get-VcfOpsIdentityBrokerRealmFinding -BrokerId $brokerId -Realm $realms)
         } elseif ($realms -is [Collections.IList]) {
             $realmFindings[0].Finding = 'VCF Operations did not report a valid broker ID for matching SSO realms.'
+        } elseif ($realmOutage) {
+            $realmFindings = @(@{ Status = $realmOutage.Status; Finding = "$($realmOutage.Detail) $($realmOutage.Remediation)" })
         }
 
         $key = "$($broker.Fqdn)|$($broker.OidcConfigurationUrl)"

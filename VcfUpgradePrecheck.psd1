@@ -27,7 +27,7 @@
 # =============================================================================
 @{
     RootModule           = 'VcfUpgradePrecheck.psm1'
-    ModuleVersion        = '1.0.0.1024'
+    ModuleVersion        = '1.0.0.1025'
     GUID                 = 'd3090cf6-fa1f-407d-a962-625baf6d56fb'
     Author               = 'VCF'
     CompanyName          = 'Broadcom'
