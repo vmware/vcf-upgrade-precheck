@@ -601,10 +601,7 @@
             ? "Workload domains already discovered for the selected environment(s). Change the environment selection to re-discover."
             : "Optional: verify credentials and choose which workload domains to scan.";
         VcfUpgradePrecheckUI.refreshScanActionAvailability();
-        var customize = document.getElementById("customize-checks-link");
-        if (!customize.dataset.readyTitle) customize.dataset.readyTitle = customize.title;
-        customize.disabled = noneSelected || !VcfUpgradePrecheckUI.initialLoadComplete;
-        customize.title = noneSelected ? NO_ENVIRONMENT_SELECTED_TITLE : customize.dataset.readyTitle;
+        document.getElementById("customize-checks-link").disabled = !VcfUpgradePrecheckUI.initialLoadComplete;
         if (VcfUpgradePrecheckUI.environments.length > 0 && noneSelected) {
             testButton.disabled = true;
             testButton.title = NO_ENVIRONMENT_SELECTED_TITLE;

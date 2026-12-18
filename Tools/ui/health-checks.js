@@ -456,7 +456,16 @@
         container.innerHTML = "";
 
         if (selectedAreas.length === 0) {
-            container.appendChild(VcfUpgradePrecheckUI.el("div", "checkbox-group-empty", "No components selected."));
+            var empty = VcfUpgradePrecheckUI.el("div", "checkbox-group-empty", "No components selected. Select a component to search its checks. ");
+            var searchAll = VcfUpgradePrecheckUI.el("button", "chk-mini-link one-time-search-all", "Search all checks for one run");
+            searchAll.type = "button";
+            searchAll.setAttribute("aria-controls", "one-time-checks-panel");
+            searchAll.addEventListener("click", function () {
+                openOneTimeChecks(searchAll, document.getElementById("check-search-input").value);
+            });
+            empty.appendChild(searchAll);
+            container.appendChild(empty);
+            applyCheckFilter();
             updateChecksCardSummary();
             return;
         }
@@ -666,15 +675,19 @@
         });
     }
 
+    var checksCard = document.getElementById("checks-card");
     var oneTimeOpenButton = document.getElementById("one-time-checks-open");
     var oneTimePanel = document.getElementById("one-time-checks-panel");
     var oneTimeSearch = document.getElementById("one-time-checks-search");
     var oneTimeList = document.getElementById("one-time-checks-list");
     var oneTimeSelectedButton = document.getElementById("one-time-checks-selected");
     var oneTimeRunButton = document.getElementById("one-time-checks-run");
+    var oneTimeRunControl = document.getElementById("one-time-checks-run-control");
     var oneTimeCheckIds = new Set();
     var oneTimeOpen = false;
+    var oneTimeTrigger = null;
     var oneTimeEnvironmentKey = null;
+    var oneTimeHasEnvironment = false;
 
     function updatePlacementFields() {
         var placementId = "vcenter_adoption_appliance_placement";
@@ -706,7 +719,7 @@
         oneTimeList.classList.toggle("hidden", !hasResults);
         var count = oneTimeCheckIds.size;
         document.getElementById("one-time-checks-count").textContent = count + " selected";
-        oneTimeRunButton.disabled = count === 0;
+        oneTimeRunButton.disabled = count === 0 || !oneTimeHasEnvironment;
         oneTimeRunButton.textContent = count ? "Run " + count + (count === 1 ? " check once" : " checks once") : "Run checks once";
     }
 
@@ -716,7 +729,7 @@
         var reason = "";
         if (check.executionAvailable === false) reason = "Unavailable in VCF Upgrade PreCheck";
         else if (!supportsSelectedVcf9Modes(check, modes)) reason = "Doesn’t apply to the selected environments";
-        else if (requiresRoot && (!guestModes.length || !supportsSelectedVcf9Modes(check, guestModes))) {
+        else if (requiresRoot && modes.length && (!guestModes.length || !supportsSelectedVcf9Modes(check, guestModes))) {
             reason = "Enable Guest OS checks in an applicable environment";
         }
         var row = VcfUpgradePrecheckUI.el("div", "chk-item-row");
@@ -731,13 +744,21 @@
         label.appendChild(input);
         label.appendChild(document.createTextNode(name));
         row.appendChild(label);
+        var descriptionIds = [];
         var detail = reason || partialEnvironmentLabel(check, modes);
         if (detail) {
-            var description = VcfUpgradePrecheckUI.el("span", "chk-scope-note", detail);
-            description.id = "one-time-check-detail-" + check.id;
-            input.setAttribute("aria-describedby", description.id);
+            var scopeNote = VcfUpgradePrecheckUI.el("span", "chk-scope-note", detail);
+            scopeNote.id = "one-time-check-detail-" + check.id;
+            descriptionIds.push(scopeNote.id);
+            row.appendChild(scopeNote);
+        }
+        if (check.description) {
+            var description = VcfUpgradePrecheckUI.el("span", "chk-item-description", check.description);
+            description.id = "one-time-check-description-" + check.id;
+            descriptionIds.push(description.id);
             row.appendChild(description);
         }
+        if (descriptionIds.length) input.setAttribute("aria-describedby", descriptionIds.join(" "));
         return row;
     }
 
@@ -762,14 +783,17 @@
 
     VcfUpgradePrecheckUI.refreshOneTimeChecks = function () {
         var environments = selectedRunEnvironments();
-        var canOpen = VcfUpgradePrecheckUI.initialLoadComplete && environments.length > 0 && !VcfUpgradePrecheckUI.skipAllChecks;
+        var canOpen = VcfUpgradePrecheckUI.initialLoadComplete && !VcfUpgradePrecheckUI.skipAllChecks;
         var busy = VcfUpgradePrecheckUI.scanActionsBusy();
         var visible = canOpen && oneTimeOpen && !busy;
         oneTimeOpenButton.disabled = !canOpen || busy;
-        oneTimeOpenButton.classList.toggle("hidden", Boolean(VcfUpgradePrecheckUI.skipAllChecks) || visible);
+        oneTimeOpenButton.classList.toggle("hidden", Boolean(VcfUpgradePrecheckUI.skipAllChecks));
         oneTimeOpenButton.setAttribute("aria-expanded", String(visible));
         oneTimePanel.classList.toggle("hidden", !visible);
+        checksCard.classList.toggle("one-time-picker-open", visible);
+        checksCard.classList.toggle("one-time-picker-unavailable", !canOpen || busy);
         if (!visible) return;
+        oneTimeHasEnvironment = environments.length > 0;
         var environmentKey = JSON.stringify(environments.map(function (env) {
             return [env.id, env.name, env.environmentType, env.enableRootCredentialChecks];
         }));
@@ -782,12 +806,15 @@
             var domainScope = document.getElementById("domain-scope-label").textContent.replace(/^Scope: /, "");
             scope += " · " + (domainScope || "All domains");
         }
-        document.getElementById("one-time-checks-scope").textContent = scope;
+        var environmentRequired = oneTimeHasEnvironment ? "" : "Select an environment above to start the scan.";
+        oneTimeRunControl.title = environmentRequired;
+        document.getElementById("one-time-checks-scope").textContent = scope || environmentRequired;
         document.getElementById("one-time-checks-rerun").classList.toggle("hidden", !document.getElementById("rerun-issues").checked);
     };
 
     VcfUpgradePrecheckUI.closeOneTimeChecks = function () {
         oneTimeOpen = false;
+        oneTimeTrigger = null;
         oneTimeCheckIds.clear();
         oneTimeEnvironmentKey = null;
         oneTimeSearch.value = "";
@@ -798,17 +825,28 @@
         updatePlacementFields();
     };
 
-    oneTimeOpenButton.addEventListener("click", function () {
+    function openOneTimeChecks(trigger, search) {
+        if (oneTimeOpenButton.disabled) return;
         oneTimeOpen = true;
+        oneTimeTrigger = trigger;
+        oneTimeSearch.value = search;
         VcfUpgradePrecheckUI.refreshOneTimeChecks();
         oneTimePanel.scrollIntoView({ block: "start" });
         oneTimeSearch.focus({ preventScroll: true });
+    }
+    oneTimeOpenButton.addEventListener("click", function (event) {
+        event.stopPropagation();
+        openOneTimeChecks(oneTimeOpenButton, "");
     });
     document.getElementById("one-time-checks-cancel").addEventListener("click", function () {
+        var trigger = oneTimeTrigger;
         VcfUpgradePrecheckUI.closeOneTimeChecks();
-        oneTimeOpenButton.focus();
+        (trigger && trigger.isConnected ? trigger : oneTimeOpenButton).focus();
     });
-    oneTimeSearch.addEventListener("input", filterOneTimeChecks);
+    oneTimeSearch.addEventListener("input", function () {
+        oneTimeList.scrollTop = 0;
+        filterOneTimeChecks();
+    });
     oneTimeSelectedButton.addEventListener("click", function () {
         var active = this.getAttribute("aria-pressed") !== "true";
         this.setAttribute("aria-pressed", String(active));

@@ -33,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+from functools import partial
 
 from vcf_upgrade_precheck_server.powershell import POWERSHELL_SCRIPT_COMMAND, powershell_script_env
 
@@ -212,9 +213,9 @@ def _start_credential_writer(process, credential_input):
     process.stdin = None
 
 
-def launch_scan_process(launcher_args, *, credential_input=None, env=None, on_admit=None, **kwargs):
+def launch_scan_process(launcher_args, *, credential_input=None, env=None, on_admit=None, spawn=None, **kwargs):
     """Launch a PowerShell scan with named parameters passed in the environment."""
-    executable, _, _, _, script, *script_args = launcher_args
+    _, _, _, _, script, *script_args = launcher_args
     parameters = {}
     tokens = iter(script_args)
     switches = {"-SkipAllChecks", "-DisableGuestOsChecks", "-WarnOnE1000Adapters", "-Production", "-AllowInsecureTls"}
@@ -224,17 +225,18 @@ def launch_scan_process(launcher_args, *, credential_input=None, env=None, on_ad
             raise ValueError(f"Missing value for PowerShell launcher parameter {name}")
         parameters[name.removeprefix("-")] = value
     environment = powershell_script_env(env or os.environ, script, parameters)
-    command = (executable, *POWERSHELL_SCRIPT_COMMAND[1:])
-    return _launch_scan_command(command, credential_input=credential_input, env=environment,
-                                on_admit=on_admit, **kwargs)
+    if spawn is None:
+        spawn = partial(subprocess.Popen, POWERSHELL_SCRIPT_COMMAND)
+    return _launch_with_admission(spawn, credential_input=credential_input, env=environment,
+                                  on_admit=on_admit, **kwargs)
 
 
-def _launch_scan_command(command, *, credential_input=None, env, on_admit=None, **kwargs):
+def _launch_with_admission(spawn, *, credential_input=None, env, on_admit=None, **kwargs):
     """Start the child and deliver the Windows admission line and credentials in order."""
     run_id = env.get("VCF_UPGRADE_PRECHECK_SUPERVISED_RUN")
     windows_job = sys.platform == "win32" and run_id
     if not windows_job and credential_input is None:
-        return subprocess.Popen(command, env=env, **kwargs)
+        return spawn(env=env, **kwargs)
     job = _scan_memory_job(env) if windows_job else None
     process = None
     try:
@@ -243,7 +245,7 @@ def _launch_scan_command(command, *, credential_input=None, env, on_admit=None, 
             env[GATE_ENV] = run_id
             env.pop("VCF_UPGRADE_PRECHECK_SCAN_MEMORY_BUDGET_BYTES", None)
         kwargs["stdin"] = subprocess.PIPE
-        process = subprocess.Popen(command, env=env, **kwargs)
+        process = spawn(env=env, **kwargs)
         if job is not None:
             job.assign(process.pid)
             process._vcf_memory_job = job
