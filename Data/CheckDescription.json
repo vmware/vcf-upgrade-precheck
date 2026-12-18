@@ -58,7 +58,7 @@
         "Hotfix Version Alias Coverage": "Compares hotfix builds with the BOM and registered aliases. Verified unexempted version drift warns. Drift with an unknown exemption fails.",
         "SDDC Manager Manifest Target Release": "Checks whether the active manifest lists an SDDC Manager release for the target. A missing entry warns. Manifest lookup errors can stop compatibility checks before component upgrades. See KB 458864.",
         "SDDC Manager Platform Lock Table": "A stale resource lock can stop SDDC Manager, vCenter, NSX, or ESX upgrades. Match the lock to the planned task before naming a blocker. See KB 418563.",
-        "SDDC Manager Bundle Download Status": "An invalid download record can prevent SDDC Manager from loading upgrade bundles. Identify the affected component from the bundle. See KB 441889.",
+        "SDDC Manager Bundle Download Status": "Lists bundles with a download status other than SUCCESS for review in Bundle Management.",
         "SDDC Manager Certificate Expiration": "Checks SDDC Manager certificate expiry. The 30-day threshold reports readiness. Verify which lifecycle task uses the certificate before assigning an upgrade block.",
         "Disconnected SDDC Manager Service Accounts": "Reports cached SDDC Manager service-account connectivity. A cached error needs live verification against the account and planned upgrade task.",
         "SDDC Manager Credential Connectivity": "Reports SDDC Manager’s cached credential status. Compare the affected account with the native task to confirm an upgrade failure.",

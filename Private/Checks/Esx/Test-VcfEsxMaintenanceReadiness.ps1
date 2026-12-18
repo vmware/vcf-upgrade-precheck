@@ -1289,7 +1289,8 @@ function Get-VcfUpgradePrecheckEsxMaintenanceHostRow {
     if (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $Server -VMHost $vmHost) {
         $configurationParameters = @{}
         if ($null -ne $CollectionState -and $CollectionState.ContainsKey('HostConfiguration')) { $configurationParameters.Snapshot = $CollectionState.HostConfiguration }
-        $findings += @(Get-VcfUpgradePrecheckEsxHostConfigurationFinding -IncludeHostnameSyntax:($Context.Mode -eq 'VCF9') -Server $Server -VMHost $vmHost @configurationParameters)
+        $includePasswordAging = $Context.Mode -in @('VCF9', 'VCF9.1')
+        $findings += @(Get-VcfUpgradePrecheckEsxHostConfigurationFinding -IncludeHostnameSyntax:($Context.Mode -eq 'VCF9') -IncludePasswordAging:$includePasswordAging -Server $Server -VMHost $vmHost @configurationParameters)
         $findings += @(Get-VcfUpgradePrecheckEsxEamFinding -Inventory $CollectionState.EamInventory -Server $Server -UpgradeReadiness:($Context.Mode -eq 'VCF9') -VMHost $vmHost)
         $findings += @(Get-VcfUpgradePrecheckEsxRebootFinding -Server $Server -Snapshot $CollectionState.RebootSnapshot -VMHost $vmHost)
     }

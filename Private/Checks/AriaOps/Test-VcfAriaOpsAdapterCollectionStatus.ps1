@@ -39,19 +39,18 @@ function Test-VcfAriaOpsAdapterCollectionStatus {
         adapter instance, calls Get-VcfUpgradePrecheckAriaOpsAdapterResource to retrieve its monitored
         resources and inspects their ResourceStatusStates entries for that adapter instance's Id.
         An adapter instance is considered healthy if at least one of its resources reports
-        ResourceStatus 'DATA_RECEIVING' or 'OLD_DATA_RECEIVING'; it is flagged if every associated
-        resource reports a down/no-data status (e.g. 'COLLECTOR_DOWN', 'NO_DATA_RECEIVING',
-        'DOWN', 'ERROR'). Adapter instances with no associated resources are reported separately
+        ResourceStatus 'DATA_RECEIVING' or 'OLD_DATA_RECEIVING' and all associated resources
+        have known collection states. Adapter instances with no associated resources are reported separately
         as Skipped and do not count as a failure on their own.
 
         Outcome behavior:
         - Skipped: No Aria Operations instance is known, or no adapter has associated resources.
         - Pass: Returns 'Pass' for a target if every adapter instance with at least one resource
-          is collecting data.
+          is collecting data and all resource states are known.
         - Fail: Returns 'Fail' for a target if one or more adapter instances report no resource
           in a collecting state.
         - Fail: Returns 'Fail' for a target if connecting or querying it fails, or the API
-          returns missing or incomplete adapter inventory or no usable collection state.
+          returns missing or incomplete adapter inventory or an unknown resource collection state.
 
         Builds a detailed breakdown table ('Rows') of every adapter instance's Name,
         AdapterKindKey, ResourceCount, receiving/nonreceiving/unknown counts, and Status.
@@ -134,7 +133,7 @@ function Test-VcfAriaOpsAdapterCollectionStatus {
         $incomplete = $null -in $response.AdapterInstancesInfoDto
         $status = if ($incomplete -or 'Fail' -in $states -or 'Error' -in $states) { 'Fail' } elseif ($activeRows.Count -eq 0) { 'Skipped' } else { 'Pass' }
         if ($status -eq 'Pass') {
-            $detail = "All $($activeRows.Count) $component adapter instance(s) with monitored resources have at least one resource receiving data."
+            $detail = "All $($activeRows.Count) $component adapter instance(s) with monitored resources have known collection states and at least one resource receiving data."
         } elseif ($status -eq 'Skipped') {
             $detail = 'No adapter instances have associated monitored resources.'
         } else {

@@ -97,9 +97,10 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
     $verifyPath = 'Check the installed and target releases in the Broadcom Upgrade Path Matrix.'
     if ($InteropComponent -eq 'VRNI' -and ($DestinationVersion -match '^9\.1(?:\.|$)' -or $DestinationVersion -eq 'latest')) {
         $isReady = $interopVerdict -eq 'Compatible'
-        $status = 'Fail'
+        $status = 'Warning'
         $reason = "$unverifiedPath $verifyPath"
         if ($interopVerdict -eq 'Incompatible') {
+            $status = 'Fail'
             $reason = Get-VcfUpgradePrecheckInteropMatrixFailureReason -Component VRNI -InstalledVersion $InstalledVersion -DestinationVersion $DestinationVersion
             if (-not $reason) { $reason = "The direct upgrade from $Component $InstalledVersion to $DestinationVersion is unsupported. $verifyPath" }
         }
@@ -300,7 +301,7 @@ function Invoke-VcfUpgradePrecheckAriaLifecycleStatus {
         $result = New-VcfUpgradePrecheckResult -CheckId $CheckId -Status $verdict.Status `
             -TargetComponent $target.Fqdn -Detail $verdict.Detail -Rows @($verdict.Row) `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $Component
-        if ($verdict.Status -eq 'Fail') {
+        if ($verdict.Status -in @('Fail', 'Warning')) {
             $references = $result.Remediation
             if ($isAriaOps910Target -and $installedVersion -eq '8.18.7') {
                 $references = "$references `u{00B7} [8.18.7 upgrade path](https://knowledge.broadcom.com/external/article/455088)"

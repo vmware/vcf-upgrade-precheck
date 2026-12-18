@@ -417,8 +417,8 @@ function Get-VcfAriaOpsForNetworksPlatformCertificateAssessment {
         $namesByHost = (@($outcome.Rows) | Group-Object -Property { ([String]$_.NodeName).Trim().TrimEnd('.') } -AsHashTable -AsString) ?? @{}
         foreach ($reportRow in $reportRows) {
             $nameRows = $namesByHost[([String]$reportRow.EntityName).Trim().TrimEnd('.')]
-            if ($reportRow.ContainsNamesStatus -ne 'Unverified' -and $nameRows.Count -eq 1 -and $nameRows[0].NameDetail) {
-                $reportRow | Add-Member -NotePropertyName NameDetail -NotePropertyValue $nameRows[0].NameDetail
+            if ($reportRow.ContainsNamesStatus -ne 'Unverified' -and $nameRows.Count -eq 1) {
+                $reportRow | Add-Member -NotePropertyMembers @{ NameDetail = $nameRows[0].NameDetail; Thumbprint = $nameRows[0].Thumbprint }
             }
         }
         $collectionError = $evaluation.ReadError
@@ -439,7 +439,8 @@ function ConvertTo-VcfAriaOpsForNetworksCertificateReportRow {
         .DESCRIPTION
         Matches an exact platform FQDN, inventory ID, or IP address. A short hostname also
         matches the first DNS label when it identifies exactly one inventoried platform.
-        Retains evidence without a matching row and preserves multiple certificates per node.
+        Combines matching findings for the same certificate presented by aliases of one platform.
+        Retains unmatched evidence and distinct certificates per node.
         .OUTPUTS
         [PSCustomObject[]] Report rows with platform and Fleet validation statuses.
     #>
@@ -473,9 +474,19 @@ function ConvertTo-VcfAriaOpsForNetworksCertificateReportRow {
             if (-not $matched.Contains($node)) { [PSCustomObject]@{ Platform = $null; Fleet = $node } }
         }
     )
+    $reportedCertificates = @{}
     foreach ($pair in $pairs) {
         $platform = $pair.Platform
         $fleet = $pair.Fleet
+        if ($fleet -and $platform.Thumbprint) {
+            $expiryDay = $platform.ExpiryDate
+            if ($expiryDay -is [DateTime]) { $expiryDay = $expiryDay.ToUniversalTime().ToString('yyyy-MM-dd') }
+            if (-not $reportedCertificates.ContainsKey($fleet)) {
+                $reportedCertificates[$fleet] = [System.Collections.Generic.HashSet[String]]::new()
+            }
+            $finding = @($platform.Thumbprint, $expiryDay, $platform.DaysRemaining, $platform.ExpiryStatus, $platform.ContainsNamesStatus, $platform.NameDetail) -join "`n"
+            if (-not $reportedCertificates[$fleet].Add($finding)) { continue }
+        }
         $status = if ($fleet.Status -eq 'Fail' -or $platform.OverallStatus -eq 'Fail') { 'Fail' }
         elseif ($platform.OverallStatus -eq 'Warning') { 'Warning' }
         elseif ($fleet.Status -eq 'Not assessed') { 'Not assessed' }

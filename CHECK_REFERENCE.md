@@ -34,8 +34,8 @@ Maximum number of checks by environment type, counted from the check catalog:
 | vSphere 8.x without Aria | 85 | 3 |
 | VCF 5.2 with Aria | 173 | 11 |
 | VCF 5.2 without Aria | 104 | 8 |
-| VCF 9.0 | 121 | 21 |
-| VCF 9.1 | 80 | 14 |
+| VCF 9.0 | 121 | 20 |
+| VCF 9.1 | 82 | 14 |
 
 “Without Aria” excludes checks in the Aria Suite area. An exclusive check applies to only one environment type.
 
@@ -109,7 +109,7 @@ Each check lists the source environments supported by the check catalog. Whether
 #### Aria Operations Adapter Collection Status
 
 * **Source environments:** vSphere 8.x with Aria, VCF 5.2 with Aria
-* **Purpose:** Checks every configured Aria Operations adapter using its associated resource collection states. An adapter passes when at least one resource reports `DATA_RECEIVING` or `OLD_DATA_RECEIVING`. An adapter with known nonreceiving states and no receiving resources fails. Unavailable inventory or unknown collection evidence reports Error; adapters with no monitored resources are Skipped.
+* **Purpose:** Checks every configured Aria Operations adapter using its associated resource collection states. An adapter passes when every resource has a known state and at least one reports `DATA_RECEIVING` or `OLD_DATA_RECEIVING`. Unknown states, unavailable inventory, and adapters with monitored resources but none receiving data fail. Empty adapters are skipped.
 * **Blocks upgrade?** No
 * **Informational only check?** No
 * **Notes:**
@@ -469,7 +469,7 @@ Each check lists the source environments supported by the check catalog. Whether
 #### Aria Operations for Networks Version
 
 * **Source environments:** vSphere 8.x with Aria, VCF 5.2 with Aria
-* **Purpose:** Requires one installed product release across all platforms and collectors and an explicit supported path to the resolved VCF 9.1 target. Use Fleet Lifecycle in VCF Operations for the upgrade.
+* **Purpose:** Requires one installed product release across all platforms and collectors and an explicit supported path to the resolved VCF 9.1 target. A confirmed incompatible pair fails. An unverified direct path warns and shows a verified intermediate path when available. Use Fleet Lifecycle in VCF Operations for the upgrade.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
 * **Notes:**
@@ -951,7 +951,7 @@ Cluster-wide metadata remains batched, and image inventory keeps its representat
 
 * **Source environments:** vSphere 8.x, VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Simulates evacuation of each clustered ESX host through its owning vCenter's REST/JSON API. Each request evaluates one host against current compute capacity, reservations, vMotion compatibility, and affinity constraints. Requests run concurrently using the shared host worker pool.
-* **Blocks upgrade?** Yes, for reported evacuation faults, stopped vpxa/ntpd services, a disabled or invalid password-aging policy, invalid VCF 9.0 host inventory names, or a verified NSX-managed host requiring reboot.
+* **Blocks upgrade?** Yes, for reported evacuation faults, stopped vpxa/ntpd services, a disabled or invalid password-aging policy for VCF 9 host upgrades through VCF Operations, invalid VCF 9.0 host inventory names, or a verified NSX-managed host requiring reboot.
 * **Informational only check?** No
 * **Notes:**
   * Pass requires an explicit evacuation recommendation for the selected host. The check preserves confirmed faults when a host assessment reports a collection error. A collection error without a confirmed blocker reports Error. A disconnected or NotResponding host is skipped and points to ESX Host Connectivity. Hosts already in maintenance mode and recommendation warnings report Warning.
@@ -960,7 +960,7 @@ Cluster-wide metadata remains batched, and image inventory keeps its representat
     This service finding remains independent when evacuation cannot be simulated, including hosts already in maintenance mode. It does not start or restart services. The result reflects vCenter's observation of host service state; it is not an independent direct-host process probe.
 * Shares one owned host view read across `vpxa`, `ntpd`, and `Security.PasswordMaxDays`. A stopped `ntpd` service fails the native NTP-service prerequisite independently of clock synchronization. For intentional PTP, verify the exact upgrade requirements before changing time protocols.
 
-  A positive, finite whole-number password maximum age passes. The check fails for `99999` (no expiration) and for zero, negative, missing, duplicate, or malformed settings. The value `99999` can cause password validation to fail during ESX host upgrades in VCF Operations. Set a finite maximum age in the host’s **Advanced System Settings**. The KB uses `9999` days as an example. [Troubleshoot host upgrade password validation (KB 454682)](https://knowledge.broadcom.com/external/article/454682)
+  The password-aging prerequisite applies to VCF 9 environments. A positive, finite whole-number password maximum age passes. The check fails for `99999` (no expiration) and for zero, negative, missing, duplicate, or malformed settings. The value `99999` can cause password validation to fail during ESX host upgrades in VCF Operations. Set a finite maximum age in the host’s **Advanced System Settings**. The KB uses `9999` days as an example. [Troubleshoot host upgrade password validation (KB 454682)](https://knowledge.broadcom.com/external/article/454682)
 
     This is configured password aging policy, **not** the root account’s expiration date or days remaining. Review supported host policy and credential-management requirements; do not rotate credentials solely to change this policy finding. No extra root credential, SSH, service restart, or policy change is performed.
 * VCF 9.0 also checks the owning vCenter's host inventory name against the native FQDN syntax prerequisite. Invalid names fail; unavailable owned evidence reports Error. Labels must contain 1–63 ASCII letters, digits or hyphens, without leading or trailing hyphens; the final label must contain 2–63 letters. IP literals, single labels and trailing dots fail this prerequisite.
@@ -1113,11 +1113,11 @@ If the VM is undersized, add a 1 TB disk in vCenter. Wait 10–15 minutes and ch
 
 #### VCF Automation Cluster Health
 
-* **Source environments:** VCF 9.0
-* **Purpose:** Reads background platform and Automation service health checks from each distinct cluster primary VIP discovered through Fleet Manager, using HTTPS port 30006 without Automation provider credentials.
+* **Source environments:** VCF 9.0, VCF 9.1
+* **Purpose:** Reads background platform and Automation service health checks over HTTPS port 30006 without Automation provider credentials. VCF 9.0 resolves cluster endpoints through Fleet Manager primary VIP records. VCF 9.1 uses Automation endpoints registered in Fleet Lifecycle.
 * **Blocks upgrade?** Yes. Resolve failing checks and obtain complete health evidence before upgrading.
 * **Informational only check?** No
-* **Notes:** HTTP `200` passes only when every returned health state is Boolean `true` and both platform and Automation checks are present. HTTP `218` means some checks fail; `503` means all fail. Both fail the check. Missing, malformed, or contradictory evidence also fails. Unreachable services and TLS certificate validation failures produce Error results with actionable guidance. The check skips only when verified Fleet inventory lists no Automation deployment. Missing or ambiguous primary VIP metadata fails.
+* **Notes:** HTTP `200` passes only when every returned health state is Boolean `true` and both platform and Automation checks are present. HTTP `218` means some checks fail. A health response with HTTP `503` means all checks fail. Missing or inconsistent health evidence prevents a pass. Unreachable services and TLS certificate validation failures warn. The check skips when verified Fleet inventory lists no Automation deployment. Missing or ambiguous endpoint metadata fails.
 
   Findings show readable service names, native check identifiers, interpreted conditions, and specific actions rather than full service JSON. Failing and unverified checks appear first. Last-checked and failure-transition times are shown in UTC when available; these are background observations, not evidence of a fresh live test. Healthy checks do not display historical errors.
 
@@ -1162,7 +1162,7 @@ If the VM is undersized, add a 1 TB disk in vCenter. Wait 10–15 minutes and ch
 #### VCF Operations Adapter Collection Status
 
 * **Source environments:** VCF 9.0, VCF 9.1
-* **Purpose:** Checks collection evidence for every configured adapter through the public Operations APIs. An adapter passes when at least one resource reports `DATA_RECEIVING` or `OLD_DATA_RECEIVING`; known nonreceiving states with no receiving resources fail. Missing inventory or unknown evidence reports Error. Empty adapters are Skipped.
+* **Purpose:** Checks collection evidence for every configured adapter through the public Operations APIs. An adapter passes when every resource has a known state and at least one reports `DATA_RECEIVING` or `OLD_DATA_RECEIVING`. Unknown states, unavailable inventory, and adapters with monitored resources but none receiving data fail. Empty adapters are skipped.
 * **Blocks upgrade?** No
 * **Informational only check?** No
 * **Notes:** Runs once across the Operations instance and reports receiving, nonreceiving, and unknown counts for each adapter. These counts are observations per adapter; the same resource can belong to several adapters. Review Operations alerts for individual resource collection failures.
@@ -1446,11 +1446,11 @@ Use the domain ID in the finding to confirm the saved release. If the target is 
 
 #### VCF Core Component Upgrade Path
 
-* **Source environments:** VCF 5.2, VCF 9.0
-* **Purpose:** Validates the installed release of each core component (SDDC Manager, vCenter, ESX and NSX) against the resolved target release in the shipped Broadcom upgrade-path matrix. Reports once per SDDC Manager domain, with components grouped by installed release and ESX hosts listed under their cluster. Incompatible pairs fail and name the component, its targets and the minimum compatible release. Pairs the matrix cannot confirm report Error.
+* **Source environments:** VCF 5.2, VCF 9.0, VCF 9.1
+* **Purpose:** Validates the installed release of each core component (SDDC Manager, vCenter, ESX and NSX) against the resolved target release in the shipped Broadcom upgrade-path matrix. Reports once per SDDC Manager domain, with components grouped by installed release and ESX hosts listed under their cluster. Incompatible pairs fail and name the component, its targets and the minimum compatible release. The domain reports Error if any applicable component path remains unverified, including a disconnected ESX host. A confirmed incompatibility still fails the domain.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
-* **Notes:** VCF 5.2 and VCF 9.0. Reads installed releases through read-only APIs. NSX releases come from SDDC Manager. VxRail-managed hosts are not covered.
+* **Notes:** Reads installed releases through read-only APIs. NSX releases come from SDDC Manager. VxRail-managed hosts are outside the check scope.
 * **Remediation:** Upgrade each named component to the minimum compatible release, or choose a different target release. Verify the exact installed and target releases in the [Broadcom Upgrade Path Matrix](https://interopmatrix.broadcom.com/Upgrade) and choose supported intermediate upgrades. Restore API access if an installed release could not be read.
 
 #### VCF 9.1 Upgrade Sequence
@@ -1970,9 +1970,9 @@ Check for conflicting appliance updates and Reduced Downtime Upgrade (RDU) opera
 * **Informational only check?** No
 * **VCF 9 ESX policy:** The inventory hostname must match a certificate common name or DNS subject alternative name exactly. A mismatch or an invalid validity period fails. Fewer than 30 whole days remaining warns.
 * **Other environments:** Standard hostname matching applies to ESX. A mismatch warns, and 30 whole days or fewer remaining fails. The configurable expiry warning defaults to 45 days.
-* **Evidence:** Each responding host is queried through its owning vCenter using the existing PowerCLI certificate wrapper. Disconnected hosts, absent or duplicate results, wrong inventory entities, and malformed certificates report Error. One host's collection failure does not discard other findings.
+* **Evidence:** Each responding host is queried through its owning vCenter using the existing PowerCLI certificate wrapper. Disconnected hosts are skipped. Absent or duplicate results, wrong inventory entities, malformed data, and failed queries warn. One host's collection failure does not discard other findings.
 
-  Known failures take precedence over errors, then warnings; all rows remain visible. Selected domains are filtered before connecting. No direct ESX credentials are required.
+  Confirmed failures take precedence over warnings and identify the affected upgrade steps. All rows remain visible. Selected domains are filtered before connecting. No direct ESX credentials are required.
 * **VCF 9 renewal context:** Verifies the owning domain, active vCenter HTTPS leaf SHA256 and matching expiration. ESX rows use the certificate already retrieved through the owning vCenter and require a unique SHA256 match in a complete Operations snapshot. Reports renewal setting, state and outcome separately.
 
   Failed enabled renewal warns when the certificate otherwise passes; enabled renewal never suppresses critical or expired findings. Unavailable, mismatched or duplicate evidence stays Unknown. No host TLS probes or additional host credentials are required; Operations credentials remain outside host workers.

@@ -110,7 +110,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -138,7 +138,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -187,7 +187,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -272,6 +272,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -385,7 +392,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -413,7 +420,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -462,7 +469,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -547,6 +554,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -660,7 +674,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -688,7 +702,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -737,7 +751,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -822,6 +836,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -935,7 +956,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -963,7 +984,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -1012,7 +1033,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -1097,6 +1118,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -1210,7 +1238,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -1238,7 +1266,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -1287,7 +1315,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -1372,6 +1400,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -1485,7 +1520,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -1513,7 +1548,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -1562,7 +1597,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -1647,6 +1682,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -1760,7 +1802,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -1788,7 +1830,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -1837,7 +1879,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -1922,6 +1964,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -2035,7 +2084,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -2063,7 +2112,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -2112,7 +2161,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -2197,6 +2246,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -2310,7 +2366,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -2338,7 +2394,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -2387,7 +2443,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -2472,6 +2528,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -2585,7 +2648,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -2613,7 +2676,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -2662,7 +2725,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -2747,6 +2810,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -2860,7 +2930,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -2888,7 +2958,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -2937,7 +3007,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -3022,6 +3092,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -3135,7 +3212,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -3163,7 +3240,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -3212,7 +3289,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -3297,6 +3374,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -3410,7 +3494,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -3438,7 +3522,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -3487,7 +3571,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -3572,6 +3656,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -3685,7 +3776,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -3713,7 +3804,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -3762,7 +3853,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -3849,13 +3940,20 @@
           "gaDate": 1795478400000,
           "status": 1,
           "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
+          "status": 1,
+          "footnotes": ""
         }
       ]
     },
     {
       "id": 18609,
       "version": "9.0.0.0",
-      "gaDate": 1750118400000,
+      "gaDate": 1797206400000,
       "genGuided": true,
       "techGuided": true,
       "releases": [
@@ -3960,7 +4058,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": null,
           "footnotes": null
         },
@@ -3988,7 +4086,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -4037,7 +4135,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -4122,6 +4220,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -4235,7 +4340,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -4263,7 +4368,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -4312,7 +4417,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -4397,6 +4502,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -4510,7 +4622,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -4538,7 +4650,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -4587,7 +4699,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -4672,6 +4784,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -4785,7 +4904,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": 1,
           "footnotes": ""
         },
@@ -4813,7 +4932,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -4862,7 +4981,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -4949,13 +5068,20 @@
           "gaDate": 1795478400000,
           "status": 1,
           "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
+          "status": 1,
+          "footnotes": ""
         }
       ]
     },
     {
       "id": 19214,
       "version": "9.1.0.0",
-      "gaDate": 1778544000000,
+      "gaDate": 1797465600000,
       "genGuided": true,
       "techGuided": true,
       "releases": [
@@ -5060,7 +5186,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": null,
           "footnotes": null
         },
@@ -5088,7 +5214,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": null,
           "footnotes": null
         },
@@ -5137,7 +5263,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -5224,6 +5350,13 @@
           "gaDate": 1795478400000,
           "status": null,
           "footnotes": null
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
+          "status": 1,
+          "footnotes": ""
         }
       ]
     },
@@ -5335,9 +5468,9 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U3f to target version 9.0.0.0 is not supported, as the source version's release date (2025-07-15) is after the target version's release date (2025-06-17), making it a newer release."
+          "gaDate": 1797206400000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 18678,
@@ -5363,7 +5496,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -5412,7 +5545,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -5497,6 +5630,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -5610,9 +5750,9 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U2e to target version 9.0.0.0 is not supported, as the source version's release date (2025-07-15) is after the target version's release date (2025-06-17), making it a newer release."
+          "gaDate": 1797206400000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 18678,
@@ -5638,7 +5778,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -5687,7 +5827,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -5772,6 +5912,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -5885,7 +6032,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": null,
           "footnotes": null
         },
@@ -5913,7 +6060,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -5962,7 +6109,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -6047,6 +6194,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -6160,9 +6314,9 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U3g to target version 9.0.0.0 is not supported, as the source version's release date (2025-07-29) is after the target version's release date (2025-06-17), making it a newer release."
+          "gaDate": 1797206400000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 18678,
@@ -6188,7 +6342,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -6237,7 +6391,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -6322,6 +6476,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -6435,7 +6596,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": null,
           "footnotes": null
         },
@@ -6463,7 +6624,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -6512,7 +6673,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -6597,6 +6758,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -6710,9 +6878,9 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U3h to target version 9.0.0.0 is not supported, as the source version's release date (2025-12-15) is after the target version's release date (2025-06-17), making it a newer release."
+          "gaDate": 1797206400000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 18678,
@@ -6738,7 +6906,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -6787,7 +6955,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -6874,13 +7042,20 @@
           "gaDate": 1795478400000,
           "status": 1,
           "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
+          "status": 1,
+          "footnotes": ""
         }
       ]
     },
     {
       "id": 19798,
       "version": "9.0.2.0",
-      "gaDate": 1768867200000,
+      "gaDate": 1797552000000,
       "genGuided": true,
       "techGuided": true,
       "releases": [
@@ -6985,7 +7160,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": null,
           "footnotes": null
         },
@@ -7013,7 +7188,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -7062,7 +7237,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -7147,6 +7322,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -7260,9 +7442,9 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U3i to target version 9.0.0.0 is not supported, as the source version's release date (2026-02-24) is after the target version's release date (2025-06-17), making it a newer release."
+          "gaDate": 1797206400000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 18678,
@@ -7288,7 +7470,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         },
@@ -7337,9 +7519,9 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U3i to target version 9.0.2.0 is not supported, as the source version's release date (2026-02-24) is after the target version's release date (2026-01-20), making it a newer release."
+          "gaDate": 1797552000000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 19942,
@@ -7423,6 +7605,13 @@
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
           "status": 2,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
+          "status": 1,
           "footnotes": ""
         }
       ]
@@ -7535,9 +7724,9 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U3j to target version 9.0.0.0 is not supported, as the source version's release date (2026-05-27) is after the target version's release date (2025-06-17), making it a newer release."
+          "gaDate": 1797206400000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 18678,
@@ -7563,9 +7752,9 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U3j to target version 9.1.0.0 is not supported, as the source version's release date (2026-05-27) is after the target version's release date (2026-05-12), making it a newer release."
+          "gaDate": 1797465600000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 19262,
@@ -7612,9 +7801,9 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U3j to target version 9.0.2.0 is not supported, as the source version's release date (2026-05-27) is after the target version's release date (2026-01-20), making it a newer release."
+          "gaDate": 1797552000000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 19942,
@@ -7698,6 +7887,13 @@
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
           "status": 2,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
+          "status": 1,
           "footnotes": ""
         }
       ]
@@ -7810,7 +8006,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": null,
           "footnotes": null
         },
@@ -7838,7 +8034,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": null,
           "footnotes": null
         },
@@ -7887,7 +8083,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -7974,6 +8170,13 @@
           "gaDate": 1795478400000,
           "status": null,
           "footnotes": null
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
+          "status": 1,
+          "footnotes": ""
         }
       ]
     },
@@ -8085,7 +8288,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": null,
           "footnotes": null
         },
@@ -8113,7 +8316,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": null,
           "footnotes": null
         },
@@ -8162,7 +8365,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -8249,6 +8452,13 @@
           "gaDate": 1795478400000,
           "status": null,
           "footnotes": null
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
+          "status": 1,
+          "footnotes": ""
         }
       ]
     },
@@ -8360,7 +8570,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": null,
           "footnotes": null
         },
@@ -8388,7 +8598,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": null,
           "footnotes": null
         },
@@ -8437,7 +8647,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -8524,6 +8734,13 @@
           "gaDate": 1795478400000,
           "status": null,
           "footnotes": null
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
+          "status": 1,
+          "footnotes": ""
         }
       ]
     },
@@ -8635,9 +8852,9 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U3m to target version 9.0.0.0 is not supported, as the source version's release date (2026-11-19) is after the target version's release date (2025-06-17), making it a newer release."
+          "gaDate": 1797206400000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 18678,
@@ -8663,9 +8880,9 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U3m to target version 9.1.0.0 is not supported, as the source version's release date (2026-11-19) is after the target version's release date (2026-05-12), making it a newer release."
+          "gaDate": 1797465600000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 19262,
@@ -8712,9 +8929,9 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U3m to target version 9.0.2.0 is not supported, as the source version's release date (2026-11-19) is after the target version's release date (2026-01-20), making it a newer release."
+          "gaDate": 1797552000000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 19942,
@@ -8799,6 +9016,13 @@
           "gaDate": 1795478400000,
           "status": null,
           "footnotes": null
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
+          "status": 1,
+          "footnotes": ""
         }
       ]
     },
@@ -8910,7 +9134,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": null,
           "footnotes": null
         },
@@ -8938,9 +9162,9 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 9.0.2.0100 to target version 9.1.0.0 is not supported, as the source version's release date (2026-07-29) is after the target version's release date (2026-05-12), making it a newer release."
+          "gaDate": 1797465600000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 19262,
@@ -8987,7 +9211,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -9072,6 +9296,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -9185,9 +9416,9 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U2f to target version 9.0.0.0 is not supported, as the source version's release date (2026-08-03) is after the target version's release date (2025-06-17), making it a newer release."
+          "gaDate": 1797206400000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 18678,
@@ -9213,9 +9444,9 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U2f to target version 9.1.0.0 is not supported, as the source version's release date (2026-08-03) is after the target version's release date (2026-05-12), making it a newer release."
+          "gaDate": 1797465600000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 19262,
@@ -9262,9 +9493,9 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U2f to target version 9.0.2.0 is not supported, as the source version's release date (2026-08-03) is after the target version's release date (2026-01-20), making it a newer release."
+          "gaDate": 1797552000000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 19942,
@@ -9347,6 +9578,13 @@
           "id": 34707,
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
+          "status": 1,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
           "status": 1,
           "footnotes": ""
         }
@@ -9460,9 +9698,9 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U3k to target version 9.0.0.0 is not supported, as the source version's release date (2026-07-29) is after the target version's release date (2025-06-17), making it a newer release."
+          "gaDate": 1797206400000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 18678,
@@ -9488,9 +9726,9 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U3k to target version 9.1.0.0 is not supported, as the source version's release date (2026-07-29) is after the target version's release date (2026-05-12), making it a newer release."
+          "gaDate": 1797465600000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 19262,
@@ -9537,9 +9775,9 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 8.0U3k to target version 9.0.2.0 is not supported, as the source version's release date (2026-07-29) is after the target version's release date (2026-01-20), making it a newer release."
+          "gaDate": 1797552000000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 19942,
@@ -9623,6 +9861,295 @@
           "version": "9.0.2.0200",
           "gaDate": 1795478400000,
           "status": 2,
+          "footnotes": ""
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
+          "status": 1,
+          "footnotes": ""
+        }
+      ]
+    },
+    {
+      "id": 21771,
+      "version": "9.1.2.0",
+      "gaDate": 1795478400000,
+      "genGuided": true,
+      "techGuided": true,
+      "releases": [
+        {
+          "id": 5890,
+          "version": "8.0",
+          "gaDate": 1665446400000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 6427,
+          "version": "8.0U1",
+          "gaDate": 1681776000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 9998,
+          "version": "8.0a",
+          "gaDate": 1670457600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 16831,
+          "version": "8.0c",
+          "gaDate": 1680134400000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 16987,
+          "version": "8.0U2",
+          "gaDate": 1695254400000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 17055,
+          "version": "8.0b",
+          "gaDate": 1676332800000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 17061,
+          "version": "8.0U1c",
+          "gaDate": 1690416000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 17102,
+          "version": "8.0U1a",
+          "gaDate": 1685577600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 17707,
+          "version": "8.0U3",
+          "gaDate": 1719273600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 17732,
+          "version": "8.0U2b",
+          "gaDate": 1709164800000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 18112,
+          "version": "8.0U1d",
+          "gaDate": 1709596800000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 18349,
+          "version": "8.0U2c",
+          "gaDate": 1716249600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 18419,
+          "version": "8.0U3b",
+          "gaDate": 1726531200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 18603,
+          "version": "8.0U3c",
+          "gaDate": 1733961600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 18609,
+          "version": "9.0.0.0",
+          "gaDate": 1797206400000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 18678,
+          "version": "8.0U3d",
+          "gaDate": 1741046400000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 18680,
+          "version": "8.0U2d",
+          "gaDate": 1741046400000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19021,
+          "version": "8.0U3e",
+          "gaDate": 1744243200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19214,
+          "version": "9.1.0.0",
+          "gaDate": 1797465600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19262,
+          "version": "8.0U3f",
+          "gaDate": 1752537600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19264,
+          "version": "8.0U2e",
+          "gaDate": 1752537600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19494,
+          "version": "9.0.0.0100",
+          "gaDate": 1752537600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19497,
+          "version": "8.0U3g",
+          "gaDate": 1753747200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19588,
+          "version": "9.0.1.0",
+          "gaDate": 1759104000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19651,
+          "version": "8.0U3h",
+          "gaDate": 1765756800000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19798,
+          "version": "9.0.2.0",
+          "gaDate": 1797552000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 19942,
+          "version": "8.0U3i",
+          "gaDate": 1771891200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20175,
+          "version": "8.0U3j",
+          "gaDate": 1779840000000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20809,
+          "version": "9.1.0.0100",
+          "gaDate": 1780617600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 20814,
+          "version": "9.1.1.0",
+          "gaDate": 1788393600000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21324,
+          "version": "9.1.0.0200",
+          "gaDate": 1783900800000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21436,
+          "version": "8.0U3m",
+          "gaDate": 1795046400000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21544,
+          "version": "9.0.2.0100",
+          "gaDate": 1785283200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21545,
+          "version": "8.0U2f",
+          "gaDate": 1785715200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21549,
+          "version": "8.0U3k",
+          "gaDate": 1785283200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 21771,
+          "version": "9.1.2.0",
+          "gaDate": 1795478400000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 34224,
+          "version": "9.1.1.0100",
+          "gaDate": 1791763200000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 34707,
+          "version": "9.0.2.0200",
+          "gaDate": 1795478400000,
+          "status": null,
+          "footnotes": null
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
+          "status": 1,
           "footnotes": ""
         }
       ]
@@ -9735,7 +10262,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": null,
           "footnotes": null
         },
@@ -9763,7 +10290,7 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
+          "gaDate": 1797465600000,
           "status": null,
           "footnotes": null
         },
@@ -9812,7 +10339,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -9899,6 +10426,13 @@
           "gaDate": 1795478400000,
           "status": null,
           "footnotes": null
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
+          "status": 1,
+          "footnotes": ""
         }
       ]
     },
@@ -10010,7 +10544,7 @@
         {
           "id": 18609,
           "version": "9.0.0.0",
-          "gaDate": 1750118400000,
+          "gaDate": 1797206400000,
           "status": null,
           "footnotes": null
         },
@@ -10038,9 +10572,9 @@
         {
           "id": 19214,
           "version": "9.1.0.0",
-          "gaDate": 1778544000000,
-          "status": 2,
-          "footnotes": "Upgrading VMware ESX from source version 9.0.2.0200 to target version 9.1.0.0 is not supported, as the source version's release date (2026-11-24) is after the target version's release date (2026-05-12), making it a newer release."
+          "gaDate": 1797465600000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 19262,
@@ -10087,7 +10621,7 @@
         {
           "id": 19798,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -10174,6 +10708,13 @@
           "gaDate": 1795478400000,
           "status": null,
           "footnotes": null
+        },
+        {
+          "id": 35121,
+          "version": "9.1.2.0100",
+          "gaDate": 1797465600000,
+          "status": 1,
+          "footnotes": ""
         }
       ]
     }

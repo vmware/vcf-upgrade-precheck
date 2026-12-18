@@ -323,7 +323,7 @@ function Get-VcfUpgradePrecheckUpgradePathDetail {
         .SYNOPSIS
         Builds the result detail, naming each component that fails its upgrade path.
         .DESCRIPTION
-        Passing results carry the scope statement alone. Failing results list each failed component and installed release with its targets.
+        The detail identifies incomplete coverage and lists failed components by installed release and target.
         .PARAMETER Entry
         Evaluated upgrade-path entries for one domain.
         .PARAMETER Scope
@@ -338,12 +338,15 @@ function Get-VcfUpgradePrecheckUpgradePathDetail {
     [OutputType([String])]
     Param (
         [Parameter(Mandatory = $true)] [Object[]]$Entry,
-        [Parameter(Mandatory = $false)] [String]$Scope = 'Each SDDC Manager, vCenter, ESX and NSX release was compared with its resolved target in the shipped matrix. Package capacity, hardware compatibility and cross-product interoperability need separate validation.',
+        [Parameter(Mandatory = $false)] [String]$Scope = 'Assessed SDDC Manager, vCenter, ESX and NSX releases were compared with their resolved targets in the shipped matrix. Package capacity, hardware compatibility and cross-product interoperability need separate validation.',
         [Parameter(Mandatory = $true)] [String]$VcfDestinationRelease
     )
 
-    $unverifiedCount = @($Entry | Where-Object Status -EQ 'Error').Count
-    if ($unverifiedCount -gt 0) { $Scope = "Upgrade path is unverified for $unverifiedCount component or inventory entries. $Scope" }
+    $unverifiedCount = @($Entry | Where-Object Status -in @('Error', 'Skipped')).Count
+    if ($unverifiedCount -gt 0) {
+        $entryLabel = if ($unverifiedCount -eq 1) { 'entry' } else { 'entries' }
+        $Scope = "Upgrade path is unverified for $unverifiedCount component or inventory $entryLabel. $Scope"
+    }
     $failed = @($Entry | Where-Object Status -EQ 'Fail')
     if ($failed.Count -eq 0) { return $Scope }
     $items = @(foreach ($group in @($failed | Group-Object -Property Component, InstalledVersion)) {
@@ -453,15 +456,19 @@ function Get-VcfUpgradePrecheckUpgradePathDomainResult {
         }
         $status = 'Pass'
         if ('Fail' -in $entries.Status) { $status = 'Fail' }
-        elseif ('Error' -in $entries.Status) { $status = 'Error' }
+        elseif ('Error' -in $entries.Status -or 'Skipped' -in $entries.Status) { $status = 'Error' }
         $vcenters = @($byDomain[$name] | Where-Object { $_.Component -ceq 'VCENTER' })
         $targetComponent = [String]$Context.SddcManagerFqdn
-        if ($vcenters.Count -eq 1) { $targetComponent = [String]$vcenters[0].Target }
+        $targetType = 'SDDC Manager'
+        if ($vcenters.Count -eq 1 -and $vcenters[0].Target) {
+            $targetComponent = [String]$vcenters[0].Target
+            $targetType = 'vCenter'
+        }
         $domainMatches = @($Snapshot.AllDomains | Where-Object { $_.Name -ceq $name })
         $domainType = ''
         if ($domainMatches.Count -eq 1) { $domainType = [String]$domainMatches[0].Type }
         $blockedSteps = @($entries | Where-Object Status -eq 'Fail' | Select-Object -ExpandProperty Component -Unique | ForEach-Object { "$_ upgrade" })
-        $results.Add((New-VcfUpgradePrecheckResult -CheckId 'sddc_component_upgrade_path' -DisplayName $DisplayName -TargetComponent $targetComponent -Domain $name -DomainType $domainType -EnvironmentType ([String]$Context.Mode) -Status $status -BlockedUpgradeSteps $blockedSteps -HostDetails $entries -HostDetailsLabel 'Components' -Detail (Get-VcfUpgradePrecheckUpgradePathDetail -Entry $entries -VcfDestinationRelease $VcfDestinationRelease) -Destination $VcfDestinationRelease -StartedAt $StartedAt -CompletedAt (Get-Date)))
+        $results.Add((New-VcfUpgradePrecheckResult -CheckId 'sddc_component_upgrade_path' -DisplayName $DisplayName -TargetComponent $targetComponent -TargetType $targetType -Domain $name -DomainType $domainType -EnvironmentType ([String]$Context.Mode) -Status $status -BlockedUpgradeSteps $blockedSteps -HostDetails $entries -HostDetailsLabel 'Components' -Detail (Get-VcfUpgradePrecheckUpgradePathDetail -Entry $entries -VcfDestinationRelease $VcfDestinationRelease) -Destination $VcfDestinationRelease -StartedAt $StartedAt -CompletedAt (Get-Date)))
     }
     return $results.ToArray()
 }

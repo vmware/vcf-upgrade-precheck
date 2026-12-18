@@ -96,7 +96,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -273,7 +273,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -450,7 +450,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -627,7 +627,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -804,7 +804,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -981,7 +981,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -1158,7 +1158,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -1335,7 +1335,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -1512,7 +1512,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -1689,7 +1689,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -1866,7 +1866,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -2043,7 +2043,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": 1,
           "footnotes": ""
         },
@@ -2129,7 +2129,7 @@
     {
       "id": 19808,
       "version": "9.0.2.0",
-      "gaDate": 1768867200000,
+      "gaDate": 1797552000000,
       "genGuided": true,
       "techGuided": true,
       "releases": [
@@ -2220,7 +2220,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -2397,9 +2397,9 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
-          "status": 2,
-          "footnotes": "Upgrading SDDC Manager from source version 5.2.3.0 to target version 9.0.2.0 is not supported, as the source version's release date (2026-02-24) is after the target version's release date (2026-01-20), making it a newer release."
+          "gaDate": 1797552000000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 19852,
@@ -2574,9 +2574,9 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
-          "status": 2,
-          "footnotes": "Upgrading SDDC Manager from source version 5.2.4.0 to target version 9.0.2.0 is not supported, as the source version's release date (2026-05-26) is after the target version's release date (2026-01-20), making it a newer release."
+          "gaDate": 1797552000000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 19852,
@@ -2751,7 +2751,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -2928,7 +2928,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -3105,7 +3105,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -3282,7 +3282,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -3459,7 +3459,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -3636,7 +3636,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },
@@ -3813,9 +3813,9 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
-          "status": 2,
-          "footnotes": "Upgrading SDDC Manager from source version 5.2.5.0 to target version 9.0.2.0 is not supported, as the source version's release date (2026-11-19) is after the target version's release date (2026-01-20), making it a newer release."
+          "gaDate": 1797552000000,
+          "status": null,
+          "footnotes": null
         },
         {
           "id": 19852,
@@ -3990,7 +3990,7 @@
         {
           "id": 19808,
           "version": "9.0.2.0",
-          "gaDate": 1768867200000,
+          "gaDate": 1797552000000,
           "status": null,
           "footnotes": null
         },

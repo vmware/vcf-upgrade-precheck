@@ -340,7 +340,7 @@ function Get-VcfUpgradePrecheckEsxHostConfigurationSnapshot {
 function Get-VcfUpgradePrecheckEsxHostConfigurationFinding {
     <#
         .SYNOPSIS
-        Shares one owned host view read across vpxa, ntpd and password-aging prerequisites.
+        Shares one owned host view read across vpxa, ntpd and applicable password-aging prerequisites.
         .DESCRIPTION
         Requires one matching HostSystem view. Collection errors produce independent unavailable
         findings without inferring service state or policy from connection state or defaults.
@@ -350,6 +350,8 @@ function Get-VcfUpgradePrecheckEsxHostConfigurationFinding {
         Optional centrally collected configuration; missing entries stay unverified without new requests.
         .PARAMETER IncludeHostnameSyntax
         Adds the verified VCF 9.0 native inventory-name syntax predicate.
+        .PARAMETER IncludePasswordAging
+        Adds the VCF Operations host-upgrade password-aging prerequisite.
         .PARAMETER VMHost
         Inventory host and its managed object reference.
         .EXAMPLE
@@ -362,6 +364,7 @@ function Get-VcfUpgradePrecheckEsxHostConfigurationFinding {
     [OutputType([Object[]])]
     Param (
         [Parameter(Mandatory = $false)] [Switch]$IncludeHostnameSyntax,
+        [Parameter(Mandatory = $false)] [Switch]$IncludePasswordAging,
         [Parameter(Mandatory = $true)] [String]$Server,
         [Parameter()] [Hashtable]$Snapshot,
         [Parameter(Mandatory = $true)] [PSObject]$VMHost
@@ -382,7 +385,7 @@ function Get-VcfUpgradePrecheckEsxHostConfigurationFinding {
     $rows = @(
         Get-VcfUpgradePrecheckEsxServiceFinding -FaultType VpxaService -HostName $VMHost.Name -Key vpxa -Service $services
         Get-VcfUpgradePrecheckEsxServiceFinding -FaultType NtpService -HostName $VMHost.Name -Key ntpd -Service $services
-        Get-VcfUpgradePrecheckEsxPasswordAgingFinding -HostName $VMHost.Name -Option $options
+        if ($IncludePasswordAging) { Get-VcfUpgradePrecheckEsxPasswordAgingFinding -HostName $VMHost.Name -Option $options }
     )
     if ($IncludeHostnameSyntax) { $rows += Get-VcfUpgradePrecheckEsxHostnameSyntaxFinding -HostName $VMHost.Name }
     if ($null -eq $view) {

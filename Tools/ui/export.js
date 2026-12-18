@@ -311,7 +311,7 @@
         var errorCount = Number((report.summary || {}).error || 0);
         var statusText = errorCount > 0
             ? "\u26A0 Completed with " + errorCount + " check error" + (errorCount === 1 ? "" : "s")
-            : "Success - all checks completed";
+            : "Scan completed";
         var execution = report.execution || {};
         var incompleteExecution = execution.invalidResultCount || execution.incompleteEvidence || execution.invalidScope || ["cancelled", "failed", "running"].includes(execution.status) ||
             VcfUpgradePrecheckUI.unassessedCheckCount(execution) > 0;
@@ -353,7 +353,7 @@
             ["Total Execution Time", elapsed]
         );
         if (counts.length) rows.push([scannedLabel, counts.join(", ")]);
-        rows.push(["Run Status", statusText, errorCount > 0 || incompleteExecution ? "var(--warning-text)" : "var(--pass-text)"]);
+        rows.push(["Run Status", statusText, errorCount > 0 || incompleteExecution ? "var(--warning-text)" : "inherit"]);
 
         var el = VcfUpgradePrecheckUI.el;
         var table = el("table", "run-meta");

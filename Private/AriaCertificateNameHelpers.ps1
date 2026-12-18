@@ -207,7 +207,7 @@ function Get-VcfUpgradePrecheckAriaCertificateNameResult {
             $overall = 'Pass'
             if (@($health.ExpiryStatus, $nameResult) -contains 'Fail') { $overall = 'Fail' }
             elseif (@($health.ExpiryStatus, $nameResult) -contains 'Warning') { $overall = 'Warning' }
-            $rows.Add([PSCustomObject]@{ NodeName = $hostName; Certificate = $label; ExpiryDate = $health.ExpiryDate; DaysRemaining = $health.DaysRemaining; ExpiryResult = $health.ExpiryStatus; IssuedTo = $issuedTo; ContainsNamesStatus = $nameResult; NameDetail = $nameDetail; Status = $overall; IssuedBy = $certificate.Issuer })
+            $rows.Add([PSCustomObject]@{ NodeName = $hostName; Certificate = $label; ExpiryDate = $health.ExpiryDate; DaysRemaining = $health.DaysRemaining; ExpiryResult = $health.ExpiryStatus; IssuedTo = $issuedTo; ContainsNamesStatus = $nameResult; NameDetail = $nameDetail; Status = $overall; IssuedBy = $certificate.Issuer; Thumbprint = $certificate.GetCertHashString([System.Security.Cryptography.HashAlgorithmName]::SHA256) })
         } catch {
             $unreadable.Add([PSCustomObject]@{ Host = $hostName; Message = $_.Exception.Message })
             $rows.Add([PSCustomObject]@{ NodeName = $hostName; Certificate = $label; ExpiryDate = $null; DaysRemaining = 'Unknown'; ExpiryResult = 'Fail'; IssuedTo = ''; ContainsNamesStatus = 'Fail'; NameDetail = "Could not read the HTTPS certificate: $($_.Exception.Message)"; Status = 'Fail'; IssuedBy = '' })

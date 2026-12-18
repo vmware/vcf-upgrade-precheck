@@ -4288,7 +4288,7 @@
     };
 
     VcfUpgradePrecheckUI.hostCountNoun = function (label) {
-        if (label === "Disks" || label === "Certificates" || label === "VMs") return label;
+        if (["Certificates", "Components", "Disks", "VMs"].includes(label)) return label;
         return /Nodes$/i.test(label || "") ? "Nodes" : "Hosts";
     };
 

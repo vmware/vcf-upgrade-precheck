@@ -400,7 +400,8 @@ function Get-VcfUpgradePrecheckOperationsAdapterRow {
         .EXAMPLE
         Get-VcfUpgradePrecheckOperationsAdapterRow -Adapter $adapter -Resources $resources
         .NOTES
-        Pass requires at least one receiving resource. Empty adapters are skipped; unknown evidence cannot prove failure.
+        Pass requires at least one receiving resource and a known state for every resource.
+        Empty adapters are skipped.
     #>
 
     [CmdletBinding()]
@@ -424,7 +425,7 @@ function Get-VcfUpgradePrecheckOperationsAdapterRow {
             default { $unknown++ }
         }
     }
-    $status = if ($Resources.Count -eq 0) { 'Skipped' } elseif ($receiving -gt 0) { 'Pass' } else { 'Fail' }
+    $status = if ($Resources.Count -eq 0) { 'Skipped' } elseif ($receiving -gt 0 -and $unknown -eq 0) { 'Pass' } else { 'Fail' }
     return [PSCustomObject]@{
         Name = [String]$Adapter.ResourceKey.Name; AdapterKindKey = [String]$Adapter.ResourceKey.AdapterKindKey
         ResourceCount = $Resources.Count; Receiving = $receiving; NotReceiving = $notReceiving; Unknown = $unknown; Status = $status

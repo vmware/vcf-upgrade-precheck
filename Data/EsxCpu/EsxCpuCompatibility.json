@@ -66,6 +66,16 @@
     ]
   },
   {
+    "Series": "AMD EPYC™ 9006 SP7 Server CPUs",
+    "Vendor": "AMD",
+    "NumberPatterns": [
+      "\\b9[0-9A-Za-z]{2}6[A-Za-z]?\\b"
+    ],
+    "SupportedEsx": [
+      "9.1"
+    ]
+  },
+  {
     "Series": "Intel Atom C3000 Series",
     "Vendor": "Intel",
     "NumberPatterns": [

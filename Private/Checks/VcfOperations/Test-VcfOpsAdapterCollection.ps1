@@ -33,7 +33,7 @@ function Test-VcfOpsAdapterCollection {
         Checks collection evidence for every VCF Operations adapter instance.
         .DESCRIPTION
         Reads configured adapters and all associated resource pages. An adapter passes when at least
-        one resource is receiving data. Resource counts preserve partial collection observations.
+        one resource is receiving data and every resource has a known collection state.
         .PARAMETER Connection
         Authenticated Operations SDK connection.
         .PARAMETER Fqdn
@@ -82,7 +82,7 @@ function Test-VcfOpsAdapterCollection {
     $activeRows = @($rows | Where-Object { $_.Status -ne 'Skipped' })
     $status = if ($incomplete -or 'Fail' -in $states) { 'Fail' } elseif ($activeRows.Count -eq 0) { 'Skipped' } else { 'Pass' }
     if ($status -eq 'Pass') {
-        $detail = "All $($activeRows.Count) configured adapters with monitored resources have at least one resource receiving data."
+        $detail = "All $($activeRows.Count) configured adapters with monitored resources have known collection states and at least one resource receiving data."
     } elseif ($status -eq 'Skipped') {
         $detail = 'No configured adapters have associated monitored resources.'
     } else {

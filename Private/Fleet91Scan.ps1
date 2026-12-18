@@ -852,6 +852,7 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
                 CheckId = $descriptor.Id; DisplayName = $descriptor.DisplayName; TargetComponent = $target
                 TargetType = 'Management VSP'; Component = 'VCF Management Services'; EnvironmentType = 'VCF9.1'; StartedAt = Get-Date
             }
+            if ($descriptor.Id -eq 'vcf_automation_cluster_health') { $result.Component = 'VCF Automation' }
             if ($descriptor.Id -eq 'fleet91_runtime_worker_sizing' -and $DisableGuestOsChecks) {
                 New-VcfUpgradePrecheckResult @result -Status Skipped -SkipReasonTag 'GuestOS checks disabled' `
                     -Detail 'Runtime worker sizing requires a control-plane guest read.' -CompletedAt (Get-Date)
@@ -869,22 +870,26 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
                 continue
             }
             try {
-                if ($descriptor.Id -ne 'fleet91_patch_readiness' -and $registrationFailure) { throw $registrationFailure }
-                $rows = @(switch ($descriptor.Id) {
-                    'fleet91_runtime_health' { Test-VcfFleet91RuntimeHealth -Connection $connection -ExpectedManagerFqdn $ExpectedManagerFqdn -Instance $registrations -Operations $Operations }
-                    'fleet91_runtime_backup' { Test-VcfFleet91RuntimeBackup -Connection $connection -Instance $registrations }
-                    'fleet91_runtime_worker_sizing' { Test-VcfFleet91RuntimeWorkerSizing -Connection $connection -Instance $registrations -SddcManager $SddcManager -RuntimeGuestCredentialByFqdn $RuntimeGuestCredentialByFqdn }
-                    'fleet91_patch_readiness' { Test-VcfFleet91PatchReadiness -Connection $connection -PlanId $PlanId }
-                    'fleet91_networks_xl_storage' { Test-VcfFleet91NetworksXlStorage -Connection $connection -Instance $registrations -SddcManager $SddcManager }
-                })
-                if ($rows.Count -eq 1 -and $rows[0].Status -eq 'Skipped') {
-                    $finding = New-VcfUpgradePrecheckResult @result -Status Skipped -SkipReasonTag 'No 9.1 XL Platform nodes' -Detail $rows[0].Finding -CompletedAt (Get-Date)
+                if ($descriptor.Id -eq 'vcf_automation_cluster_health') {
+                    $finding = @(Invoke-VcfUpgradePrecheckFleet91AutomationHealth -Connection $connection)
                 } else {
-                    $status = 'Pass'
-                    if ($rows.Status -contains 'Fail') { $status = 'Fail' }
-                    elseif ($rows.Count -eq 0 -or $rows.Status -contains 'Error') { $status = 'Error' }
-                    elseif ($rows.Status -contains 'Warning') { $status = 'Warning' }
-                    $finding = New-VcfUpgradePrecheckResult @result -Status $status -Rows $rows -CompletedAt (Get-Date)
+                    if ($descriptor.Id -ne 'fleet91_patch_readiness' -and $registrationFailure) { throw $registrationFailure }
+                    $rows = @(switch ($descriptor.Id) {
+                        'fleet91_runtime_health' { Test-VcfFleet91RuntimeHealth -Connection $connection -ExpectedManagerFqdn $ExpectedManagerFqdn -Instance $registrations -Operations $Operations }
+                        'fleet91_runtime_backup' { Test-VcfFleet91RuntimeBackup -Connection $connection -Instance $registrations }
+                        'fleet91_runtime_worker_sizing' { Test-VcfFleet91RuntimeWorkerSizing -Connection $connection -Instance $registrations -SddcManager $SddcManager -RuntimeGuestCredentialByFqdn $RuntimeGuestCredentialByFqdn }
+                        'fleet91_patch_readiness' { Test-VcfFleet91PatchReadiness -Connection $connection -PlanId $PlanId }
+                        'fleet91_networks_xl_storage' { Test-VcfFleet91NetworksXlStorage -Connection $connection -Instance $registrations -SddcManager $SddcManager }
+                    })
+                    if ($rows.Count -eq 1 -and $rows[0].Status -eq 'Skipped') {
+                        $finding = New-VcfUpgradePrecheckResult @result -Status Skipped -SkipReasonTag 'No 9.1 XL Platform nodes' -Detail $rows[0].Finding -CompletedAt (Get-Date)
+                    } else {
+                        $status = 'Pass'
+                        if ($rows.Status -contains 'Fail') { $status = 'Fail' }
+                        elseif ($rows.Count -eq 0 -or $rows.Status -contains 'Error') { $status = 'Error' }
+                        elseif ($rows.Status -contains 'Warning') { $status = 'Warning' }
+                        $finding = New-VcfUpgradePrecheckResult @result -Status $status -Rows $rows -CompletedAt (Get-Date)
+                    }
                 }
             } catch {
                 $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $target -Evidence $descriptor.DisplayName
