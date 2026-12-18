@@ -622,7 +622,7 @@
         "vSphere"
       ],
       "requiresConnections": [],
-      "validationCriteria": "Each adapter with monitored resources needs at least one resource receiving data. Adapters with no monitored resources skip. An adapter with unverified collection reports Fail and causes the overall check to fail.",
+      "validationCriteria": "Each adapter with monitored resources needs at least one resource receiving data and a known collection state for every resource. An adapter with unverified collection reports Fail and causes the overall check to fail. Empty adapters skip.",
       "remediation": "Check adapter configuration, credentials and reachability under Data Sources > Integrations. Follow [collection monitoring guidance](https://techdocs.broadcom.com/us/en/vmware-cis/aria/aria-operations/8-18/vmware-aria-operations-configuration-guide-8-18/-configuring-administration-settings/collection-status.html)."
     },
     "aria_ops_certificate_expiration": {
@@ -1883,7 +1883,8 @@
       "blockingComponent": ["SDDC Manager", "vCenter", "ESX", "NSX"],
       "supportedEnvironmentTypes": [
         "VCF5",
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "SddcManager",
@@ -2492,8 +2493,7 @@
       "function": "Test-VcfSddcInvalidBundleCheck",
       "area": "SDDC Manager",
       "displayName": "SDDC Manager Bundle Download Status",
-      "blocking": true,
-      "blockingComponent": ["SDDC Manager"],
+      "blocking": false,
       "supportedEnvironmentTypes": [
         "VCF5"
       ],
@@ -2502,9 +2502,9 @@
         "VCenter"
       ],
       "requiresSddcManagerRootCredential": true,
-      "information": "Bundles with a download status other than SUCCESS can stop SDDC Manager from loading upgrade bundles. Resolve them before you upgrade.",
-      "validationCriteria": "Every bundle in the SDDC Manager LCM database has a download status of SUCCESS. A bundle left in another status, such as FAILED, PENDING, or DOWNLOAD_PENDING after an interrupted download, can stop SDDC Manager from loading the bundle list. You then can't view or manage upgrade bundles, which can block the upgrade.",
-      "remediation": "Follow [KB 441889](https://knowledge.broadcom.com/external/article/441889) to clean up the listed bundles. If an upgrade shows the \u201cLcmException - LCM crashed during bundle download\u201d banner, clean them up first."
+      "information": "The LCM database shows each bundle's download status. Bundle Management provides the context needed to identify failed or stalled downloads required for the upgrade.",
+      "validationCriteria": "An empty query result passes. Bundles with a download status other than SUCCESS produce a warning and remain visible for review. Query and collection failures are reported separately.",
+      "remediation": "Open Bundle Management in SDDC Manager. Verify the status of the bundles required for the upgrade and review failed or stalled downloads. If Bundle Management shows the \u201cLcmException - LCM crashed during bundle download\u201d banner, use [Broadcom KB 441889](https://knowledge.broadcom.com/external/article/441889/lcmexception-lcm-crashed-during-bundle.html) to confirm which bundle IDs need cleanup."
     },
     "sddc_hcl_database_freshness": {
       "function": "Test-VcfSddcHclDatabaseFreshness",
@@ -3962,13 +3962,14 @@
       "blocking": true,
       "blockingComponent": ["VCF Automation"],
       "supportedEnvironmentTypes": [
-        "VCF9"
+        "VCF9",
+        "VCF9.1"
       ],
       "requiresConnections": [
         "FleetManager"
       ],
       "information": "Reads previously collected health observations from each Automation cluster over HTTPS on port 30006. The request uses no Automation provider credentials.",
-      "validationCriteria": "All reported platform checks must pass. A VCF 9.1 target requires all twelve migration health checks. Missing or inconsistent health findings fail. Connection or TLS validation failures report Warning. The check skips when verified Fleet inventory shows no Automation deployment.",
+      "validationCriteria": "All reported Automation and platform checks must pass. An upgrade from VCF 9.0 to VCF 9.1 requires all twelve migration health checks. Missing or inconsistent health findings fail. Connection or TLS validation failures report Warning. The check skips when verified Fleet inventory shows no Automation deployment.",
       "remediation": "If the endpoint is unreachable, verify that the VCF Upgrade PreCheck workstation can reach the Automation health service on TCP port 30006. Resolve the reported conditions using [Automation platform health guidance (KB 389510)](https://knowledge.broadcom.com/external/article/389510/vcf-services-platform-cluster-health-che.html). Rerun after maintenance. If core or service failures persist after about 60 minutes, collect a support bundle and contact Broadcom Support."
     },
     "vcf_automation_certificate_expiration": {

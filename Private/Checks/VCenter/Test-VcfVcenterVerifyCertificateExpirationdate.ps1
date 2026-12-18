@@ -77,21 +77,25 @@ function Get-VcfUpgradePrecheckMachineCertificateHealthRow {
     $ownedCertificate = $null
     $renewalFingerprint = ''
     try {
-        if ($null -eq $CertificateInfo) { throw [System.InvalidOperationException]::new('No certificate was returned.') }
+        if ($null -eq $CertificateInfo) { throw [IO.InvalidDataException]::new('The certificate query returned no records.') }
         if ([String]$CertificateInfo.EntityType -ne $EntityType) {
-            throw [System.InvalidOperationException]::new('Certificate entity type does not match the requested inventory entity.')
+            throw [IO.InvalidDataException]::new('The certificate record has the wrong inventory entity type.')
         }
         if ($EntityType -eq 'EsxHost') {
             $returnedName = [String]$CertificateInfo.Entity.Name
             if ($returnedName.TrimEnd('.') -ne $EntityName.TrimEnd('.')) {
-                throw [System.InvalidOperationException]::new('Certificate belongs to a different inventory host.')
+                throw [IO.InvalidDataException]::new('The certificate record belongs to a different inventory host.')
             }
             $leaf = $CertificateInfo.Certificate
             if ($leaf -isnot [System.Security.Cryptography.X509Certificates.X509Certificate2]) {
                 if ([String]::IsNullOrWhiteSpace($CertificateInfo.CertificatePEM)) {
-                    throw [System.InvalidOperationException]::new('Host certificate has no readable X.509 or PEM evidence.')
+                    throw [IO.InvalidDataException]::new('The host certificate record contains no X.509 certificate or PEM data.')
                 }
-                $ownedCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem($CertificateInfo.CertificatePEM)
+                try {
+                    $ownedCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem($CertificateInfo.CertificatePEM)
+                } catch [System.Security.Cryptography.CryptographicException] {
+                    throw [IO.InvalidDataException]::new('The host certificate record contains unreadable PEM data.', $_.Exception)
+                }
                 $leaf = $ownedCertificate
             }
             if ($IncludeRenewalIdentity) { $renewalFingerprint = $leaf.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) }
@@ -104,7 +108,7 @@ function Get-VcfUpgradePrecheckMachineCertificateHealthRow {
                 $expiry = $CertificateInfo.NotValidAfter
             } elseif (-not [DateTime]::TryParse([String]$CertificateInfo.NotValidAfter, [Globalization.CultureInfo]::InvariantCulture,
                     [Globalization.DateTimeStyles]::RoundtripKind, [Ref]$expiry)) {
-                throw [System.InvalidOperationException]::new('vCenter certificate expiration is missing or malformed.')
+                throw [IO.InvalidDataException]::new('The vCenter certificate expiration date is missing or malformed.')
             }
             $expiry = $expiry.ToUniversalTime()
             $startEvidence = $CertificateInfo.PSObject.Properties['NotValidBefore']?.Value
@@ -113,11 +117,11 @@ function Get-VcfUpgradePrecheckMachineCertificateHealthRow {
                     $validFrom = $startEvidence
                 } elseif (-not [DateTime]::TryParse([String]$startEvidence, [Globalization.CultureInfo]::InvariantCulture,
                         [Globalization.DateTimeStyles]::RoundtripKind, [Ref]$validFrom)) {
-                    throw [System.InvalidOperationException]::new('vCenter certificate start date is malformed.')
+                    throw [IO.InvalidDataException]::new('The vCenter certificate start date is malformed.')
                 }
                 $validFrom = $validFrom.ToUniversalTime()
             }
-            if ($expiry -le $validFrom) { throw [System.InvalidOperationException]::new('Certificate validity interval is inconsistent.') }
+            if ($expiry -le $validFrom) { throw [IO.InvalidDataException]::new('The certificate expiration date must be later than its start date.') }
             $nowUtc = $Now.ToUniversalTime()
             $row.ExpiryDate = $expiry
             $row.DaysRemaining = [Math]::Floor(($expiry - $nowUtc).TotalDays)
@@ -137,9 +141,13 @@ function Get-VcfUpgradePrecheckMachineCertificateHealthRow {
                 $row.Detail += " Valid from: $($validFrom.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture))."
             }
         }
+    } catch [IO.InvalidDataException] {
+        $row.Status = 'Fail'; $row.Finding = 'Incomplete certificate evidence'
+        $row.Detail = "Could not verify the certificate for $EntityName. $($_.Exception.Message)"
     } catch {
         $row.Status = 'Fail'; $row.Finding = 'Incomplete certificate evidence'
-        $row.Detail = "Could not evaluate certificate evidence for $EntityName. Verify the returned entity and certificate data."
+        $row.Detail = "Could not evaluate the certificate for $EntityName. Check the debug log for the error."
+        Write-LogMessage -Type DEBUG -FileOnly -Message "Certificate evaluation failed for ${EntityName}: $($_.Exception.Message)"
     } finally {
         if ($null -ne $ownedCertificate) { $ownedCertificate.Dispose() }
     }
@@ -247,11 +255,18 @@ function Get-VcfUpgradePrecheckVCenterMachineCertificateRow {
     $rows = [System.Collections.Generic.List[Object]]::new()
     $arguments = @{ Now = $Now; WarningThresholdDays = $WarningThresholdDays }
     $certificate = $null
+    $retrievalDetail = ''
     try {
         $certificates = @(Get-VcfUpgradePrecheckMachineCertificate -Server $Server -VCenterOnly)
         if ($certificates.Count -eq 1) { $certificate = $certificates[0] }
-    } catch { Write-LogMessage -Type DEBUG -Message "Certificate retrieval failed for vCenter $Server." }
-    $rows.Add((Get-VcfUpgradePrecheckMachineCertificateHealthRow @arguments -CertificateInfo $certificate -Cluster 'N/A' -EntityName $Server -EntityType VCenter))
+        elseif ($certificates.Count -gt 1) { $retrievalDetail = "The machine SSL certificate query for $Server returned $($certificates.Count) records instead of one." }
+    } catch {
+        $retrievalDetail = "The machine SSL certificate query for $Server failed. Check the debug log for the error."
+        Write-LogMessage -Type DEBUG -FileOnly -Message "Certificate retrieval failed for vCenter ${Server}: $($_.Exception.Message)"
+    }
+    $vCenterRow = Get-VcfUpgradePrecheckMachineCertificateHealthRow @arguments -CertificateInfo $certificate -Cluster 'N/A' -EntityName $Server -EntityType VCenter
+    if ($retrievalDetail) { $vCenterRow.Detail = $retrievalDetail }
+    $rows.Add($vCenterRow)
     try {
         $vmHosts = @(Get-VcfUpgradePrecheckVMHostInventory -Server $Server)
     } catch {

@@ -456,12 +456,16 @@ function Get-VcfUpgradePrecheckUpgradePathDomainResult {
         elseif ('Error' -in $entries.Status) { $status = 'Error' }
         $vcenters = @($byDomain[$name] | Where-Object { $_.Component -ceq 'VCENTER' })
         $targetComponent = [String]$Context.SddcManagerFqdn
-        if ($vcenters.Count -eq 1) { $targetComponent = [String]$vcenters[0].Target }
+        $targetType = 'SDDC Manager'
+        if ($vcenters.Count -eq 1 -and $vcenters[0].Target) {
+            $targetComponent = [String]$vcenters[0].Target
+            $targetType = 'vCenter'
+        }
         $domainMatches = @($Snapshot.AllDomains | Where-Object { $_.Name -ceq $name })
         $domainType = ''
         if ($domainMatches.Count -eq 1) { $domainType = [String]$domainMatches[0].Type }
         $blockedSteps = @($entries | Where-Object Status -eq 'Fail' | Select-Object -ExpandProperty Component -Unique | ForEach-Object { "$_ upgrade" })
-        $results.Add((New-VcfUpgradePrecheckResult -CheckId 'sddc_component_upgrade_path' -DisplayName $DisplayName -TargetComponent $targetComponent -Domain $name -DomainType $domainType -EnvironmentType ([String]$Context.Mode) -Status $status -BlockedUpgradeSteps $blockedSteps -HostDetails $entries -HostDetailsLabel 'Components' -Detail (Get-VcfUpgradePrecheckUpgradePathDetail -Entry $entries -VcfDestinationRelease $VcfDestinationRelease) -Destination $VcfDestinationRelease -StartedAt $StartedAt -CompletedAt (Get-Date)))
+        $results.Add((New-VcfUpgradePrecheckResult -CheckId 'sddc_component_upgrade_path' -DisplayName $DisplayName -TargetComponent $targetComponent -TargetType $targetType -Domain $name -DomainType $domainType -EnvironmentType ([String]$Context.Mode) -Status $status -BlockedUpgradeSteps $blockedSteps -HostDetails $entries -HostDetailsLabel 'Components' -Detail (Get-VcfUpgradePrecheckUpgradePathDetail -Entry $entries -VcfDestinationRelease $VcfDestinationRelease) -Destination $VcfDestinationRelease -StartedAt $StartedAt -CompletedAt (Get-Date)))
     }
     return $results.ToArray()
 }

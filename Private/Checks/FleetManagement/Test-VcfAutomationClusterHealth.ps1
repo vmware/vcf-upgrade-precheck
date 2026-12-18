@@ -190,6 +190,8 @@ function Test-VcfUpgradePrecheckAutomationClusterEndpoint {
         response raises an exception. Native JSON is excluded from the findings.
         .PARAMETER AllowInsecureTls
         Applies the configured scan certificate exception.
+        .PARAMETER EnvironmentType
+        Installed fleet release family recorded on the finding.
         .PARAMETER RequireUpgradeCoverage
         Requires all twelve platform checks used by the native 9.0-to-9.1 upgrade profile.
         .PARAMETER HostName
@@ -206,13 +208,14 @@ function Test-VcfUpgradePrecheckAutomationClusterEndpoint {
     [OutputType([PSCustomObject])]
     Param (
         [Parameter()] [Switch]$AllowInsecureTls,
+        [Parameter()] [ValidateSet('VCF9', 'VCF9.1')] [String]$EnvironmentType = 'VCF9',
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$HostName,
         [Parameter()] [Switch]$RequireUpgradeCoverage
     )
 
     $resultArgs = @{
         CheckId = 'vcf_automation_cluster_health'; TargetComponent = $HostName; TargetType = 'VCF Automation'
-        Component = 'VCF Automation'; EnvironmentType = 'VCF9'; StartedAt = Get-Date
+        Component = 'VCF Automation'; EnvironmentType = $EnvironmentType; StartedAt = Get-Date
     }
     try { $response = Get-VcfUpgradePrecheckAutomationHealthResponse -HostName $HostName -AllowInsecureTls:$AllowInsecureTls } catch [Net.Http.HttpRequestException] {
         return New-VcfUpgradePrecheckResult @resultArgs -Status Warning -CompletedAt (Get-Date) `
@@ -246,6 +249,53 @@ function Test-VcfUpgradePrecheckAutomationClusterEndpoint {
     if ($missing.Count -gt 0) { $detail = "$detail Required VCF 9.1 upgrade platform checks are missing: $($missing -join ', ')." }
     if ($status -eq 'Fail') { $detail = "$detail Review the actions below and KB 389510. Failures may occur during maintenance; rerun after it completes before proceeding with an upgrade." }
     return New-VcfUpgradePrecheckResult @resultArgs -Status $status -Rows $rows -Detail $detail -CompletedAt (Get-Date)
+}
+function Invoke-VcfUpgradePrecheckFleet91AutomationHealth {
+    <#
+        .SYNOPSIS
+        Checks the platform health endpoint of each registered VCF Automation instance.
+        .PARAMETER Connection
+        Authenticated Fleet Lifecycle session used to read registered components.
+        .OUTPUTS
+        [Object[]] Per-endpoint health findings, or one finding for unavailable inventory or verified absence.
+        .EXAMPLE
+        Invoke-VcfUpgradePrecheckFleet91AutomationHealth -Connection $connection
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Object[]])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Connection
+    )
+
+    $resultArgs = @{
+        CheckId = 'vcf_automation_cluster_health'; TargetComponent = $Connection.Origin.Host
+        TargetType = 'Management VSP'; Component = 'VCF Automation'; EnvironmentType = 'VCF9.1'; StartedAt = Get-Date
+    }
+    $components = @(Get-VcfUpgradePrecheckFleet91RegisteredComponent -Connection $Connection)
+    if ($components | Where-Object { [String]::IsNullOrWhiteSpace([String]$_.componentType) }) {
+        return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -Detail 'Fleet Lifecycle returned components without a type. Automation inventory could not be verified.' -CompletedAt (Get-Date)
+    }
+    $automation = @($components | Where-Object componentType -eq 'VCFA')
+    if ($automation.Count -eq 0) {
+        return New-VcfUpgradePrecheckResult @resultArgs -Status Skipped -SkipReasonTag 'VCF Automation not deployed' -Detail 'Fleet Lifecycle reports no registered VCF Automation component.' -CompletedAt (Get-Date)
+    }
+    $visited = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($component in $automation) {
+        $hostname = ([String]$component.fqdn).Trim().TrimEnd('.')
+        if ([Uri]::CheckHostName($hostname) -eq [UriHostNameType]::Unknown) {
+            New-VcfUpgradePrecheckResult @resultArgs -Status Fail -Detail "Fleet Lifecycle returned no valid health endpoint for Automation component '$($component.id)'." -CompletedAt (Get-Date)
+        } elseif ($visited.Add($hostname)) {
+            try {
+                Test-VcfUpgradePrecheckAutomationClusterEndpoint -HostName $hostname -EnvironmentType VCF9.1 -AllowInsecureTls:$Connection.AllowInsecureTls
+            } catch [IO.InvalidDataException] {
+                $endpoint = $resultArgs.Clone()
+                $endpoint.TargetComponent = $hostname
+                $endpoint.TargetType = 'VCF Automation'
+                New-VcfUpgradePrecheckResult @endpoint -Status Error -Detail $_.Exception.Message -CompletedAt (Get-Date)
+            }
+        }
+    }
 }
 function Test-VcfAutomationClusterHealth {
     <#

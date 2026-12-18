@@ -5467,7 +5467,7 @@ function Format-VcfUpgradePrecheckHtmlHostDetailCard {
         emitted at all). Must include a HostName property, used as the <summary> label.
 
         .PARAMETER HostDetailsLabel
-        The result's HostDetailsLabel. Accepts 'Disks', 'VMs', and labels ending in 'Nodes' as count nouns.
+        The result's HostDetailsLabel. Accepts 'Certificates', 'Components', 'Disks', 'VMs', and labels ending in 'Nodes' as count nouns.
 
         .OUTPUTS
         [String] the concatenated <details>...</details> markup, or an empty string when
@@ -5485,7 +5485,7 @@ function Format-VcfUpgradePrecheckHtmlHostDetailCard {
         return ''
     }
 
-    $countNoun = if ($HostDetailsLabel -in @('Disks', 'VMs')) { $HostDetailsLabel } else { 'Hosts' }
+    $countNoun = if ($HostDetailsLabel -in @('Certificates', 'Components', 'Disks', 'VMs')) { $HostDetailsLabel } else { 'Hosts' }
     if ($HostDetailsLabel -match 'Nodes$') { $countNoun = 'Nodes' }
     $sb = [System.Text.StringBuilder]::new()
     $null = $sb.Append((Format-VcfUpgradePrecheckHtmlHostSummaryBar -HostDetails $HostDetails -CountNoun $countNoun))

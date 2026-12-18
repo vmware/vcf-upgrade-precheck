@@ -73,7 +73,7 @@ function Test-VcfVcenterCRL {
             if ($countLines.Count -gt 1) {
                 return [PSCustomObject]@{ Status = 'Fail'; Detail = 'vecs-cli returned multiple entry counts for TRUSTED_ROOT_CRLS. The count could not be verified.'; Rows = @() }
             }
-            if ($countLines.Count -ne 1 -or $countLines[0] -notmatch '^\s*Number of entries\s*:\s*(\d+)\s*$' -or
+            if ($countLines.Count -ne 1 -or $countLines[0] -notmatch '^\s*Number of entries(?:\s+in store)?\s*:\s*(\d+)\s*$' -or
                 -not [Int32]::TryParse($Matches[1], [ref]$entryCount)) {
                 return [PSCustomObject]@{ Status = 'Fail'; Detail = 'Could not parse vecs-cli output for the TRUSTED_ROOT_CRLS entry count.'; Rows = @() }
             }

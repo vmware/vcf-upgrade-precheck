@@ -391,7 +391,7 @@ For management API connections, check **Insecure TLS Settings** under **Advanced
 
 \* Every ESX server in each cluster
 
-For **VCF Automation Cluster Health**, allow outbound TCP 30006 and return traffic from the workstation to each Automation cluster’s health service. The check connects to the Automation FQDN discovered by Fleet Manager, or the primary virtual IP address when the FQDN is unavailable. An unreachable endpoint reports **Error** with network guidance. Certificate validation follows the scan’s TLS setting.
+For **VCF Automation Cluster Health**, allow the scan workstation to reach each Automation health service on TCP port 30006. In VCF 9.1, the check uses the Automation endpoint registered in Fleet Lifecycle. In VCF 9.0, it uses the hostname from Fleet Manager or falls back to the primary virtual IP address. The check warns if it can’t reach the endpoint or validate its certificate under the scan’s TLS setting.
 
 ### Access rights
 
@@ -648,7 +648,7 @@ Start a new PowerShell session afterward.
 
 ## Troubleshoot
 
-Use the symptom to find the next step. Follow the [support disclosure procedure](#support-disclosure-procedure) before sharing diagnostics, logs, or findings.
+Use the symptom to find the next step. Review the [support sharing guidance](#support-disclosure-procedure) before sharing diagnostics, logs, or findings.
 
 ### Fix a PowerCLI module import error
 
@@ -715,35 +715,30 @@ Open the engine log for check results or component connections. Open the server 
 
 ### Collect logs
 
-Select **Collect Logs** to prepare a support ZIP. The ZIP can include endpoint names and IP addresses, environment names and topology, service account usernames, and logs and error messages.
+Select **Collect Logs**, then **Save ZIP to this device**. The ZIP can contain endpoint names and IP addresses, environment names and topology, service account usernames, logs, and error messages.
 
-Select **Scrub identifying details in the ZIP** to replace endpoint names and IP addresses in the ZIP. Your original logs and findings stay intact. Other identifying details can remain, and dated logs can include details about other environments even when you filter the findings.
+Before saving, select **Scrub identifying details in the ZIP** to replace endpoint names and IP addresses with dummy values. Scrubbing is best effort. Other identifying details can remain, and dated logs can include details from other environments even when you filter the findings.
 
 To look up a scrubbed value, open `scrub-info.json` in the ZIP and find `lookupFile`. Open that relative path from your local VCF Upgrade PreCheck workspace. The file is in `LogBundleMappings` and maps replacement values to the original values. Keep this private file separate from the ZIP.
 
-Review every file before sharing. Share the ZIP securely and only with Broadcom or an authorized Broadcom partner. Follow the [support disclosure procedure](#support-disclosure-procedure) for transfer and cleanup.
+See [Share a support ZIP](#support-disclosure-procedure) before sending the files.
 
 <a id="security-operating-requirements"></a>
 
 ## Local browser access and support exports
 
-VCF Upgrade PreCheck limits access to local scan data and records actions such as support exports.
-
 <a id="how-the-local-browser-connection-protects-credentials"></a>
 
 ### How the session token controls browser access
 
-The local server listens on `127.0.0.1`, so browser traffic stays on the workstation. Each time the server starts, it generates a random session token. Your browser gets the token from the sign-in URL and uses it to view scan results or start scans. Keep the sign-in URL private because anyone who has it can sign in from the workstation.
+The server listens on `127.0.0.1` and generates a random session token each time it starts. Keep the sign-in URL private. Anyone with the URL can use it on the same workstation to start scans or view results.
 
 <a id="local-event-evidence-and-shared-use"></a>
 
 Local audit records identify the server’s operating system account and record actions and support exports. Use the run queue and findings to verify whether a scan finished.
 
-### Support disclosure procedure
+<a id="support-disclosure-procedure"></a>
 
-1. Get the data owner’s approval for the recipient, support purpose, protected transfer, and deletion date.
-2. In **Collect Logs**, select **Scrub identifying details in the ZIP**, then select **Save ZIP to this device**.
-3. Inspect every file in the downloaded archive. Remove residual sensitive data and unrelated environment details, then review the final package again.
-4. Send the approved package through your organization’s encrypted support channel. Record the transfer and follow the agreed retention and deletion requirements.
+### Share a support ZIP
 
-Keep the local lookup files separate from the archive.
+Review the files before sharing, even if you scrubbed the ZIP. Follow your company’s InfoSec policies and share the ZIP only with Broadcom or an authorized Broadcom partner.

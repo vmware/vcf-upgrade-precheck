@@ -34,8 +34,8 @@ Maximum number of checks by environment type, counted from the check catalog:
 | vSphere 8.x without Aria | 85 | 3 |
 | VCF 5.2 with Aria | 173 | 11 |
 | VCF 5.2 without Aria | 104 | 8 |
-| VCF 9.0 | 121 | 21 |
-| VCF 9.1 | 80 | 14 |
+| VCF 9.0 | 121 | 20 |
+| VCF 9.1 | 82 | 14 |
 
 “Without Aria” excludes checks in the Aria Suite area. An exclusive check applies to only one environment type.
 
@@ -109,7 +109,7 @@ Each check lists the source environments supported by the check catalog. Whether
 #### Aria Operations Adapter Collection Status
 
 * **Source environments:** vSphere 8.x with Aria, VCF 5.2 with Aria
-* **Purpose:** Checks every configured Aria Operations adapter using its associated resource collection states. An adapter passes when at least one resource reports `DATA_RECEIVING` or `OLD_DATA_RECEIVING`. An adapter with known nonreceiving states and no receiving resources fails. Unavailable inventory or unknown collection evidence reports Error; adapters with no monitored resources are Skipped.
+* **Purpose:** Checks every configured Aria Operations adapter using its associated resource collection states. An adapter passes when every resource has a known state and at least one reports `DATA_RECEIVING` or `OLD_DATA_RECEIVING`. Unknown states, unavailable inventory, and adapters with monitored resources but none receiving data fail. Empty adapters are skipped.
 * **Blocks upgrade?** No
 * **Informational only check?** No
 * **Notes:**
@@ -1113,11 +1113,11 @@ If the VM is undersized, add a 1 TB disk in vCenter. Wait 10–15 minutes and ch
 
 #### VCF Automation Cluster Health
 
-* **Source environments:** VCF 9.0
-* **Purpose:** Reads background platform and Automation service health checks from each distinct cluster primary VIP discovered through Fleet Manager, using HTTPS port 30006 without Automation provider credentials.
+* **Source environments:** VCF 9.0, VCF 9.1
+* **Purpose:** Reads background platform and Automation service health checks over HTTPS port 30006 without Automation provider credentials. VCF 9.0 resolves cluster endpoints through Fleet Manager primary VIP records. VCF 9.1 uses Automation endpoints registered in Fleet Lifecycle.
 * **Blocks upgrade?** Yes. Resolve failing checks and obtain complete health evidence before upgrading.
 * **Informational only check?** No
-* **Notes:** HTTP `200` passes only when every returned health state is Boolean `true` and both platform and Automation checks are present. HTTP `218` means some checks fail; `503` means all fail. Both fail the check. Missing, malformed, or contradictory evidence also fails. Unreachable services and TLS certificate validation failures produce Error results with actionable guidance. The check skips only when verified Fleet inventory lists no Automation deployment. Missing or ambiguous primary VIP metadata fails.
+* **Notes:** HTTP `200` passes only when every returned health state is Boolean `true` and both platform and Automation checks are present. HTTP `218` means some checks fail. A health response with HTTP `503` means all checks fail. Missing or inconsistent health evidence prevents a pass. Unreachable services and TLS certificate validation failures warn. The check skips when verified Fleet inventory lists no Automation deployment. Missing or ambiguous endpoint metadata fails.
 
   Findings show readable service names, native check identifiers, interpreted conditions, and specific actions rather than full service JSON. Failing and unverified checks appear first. Last-checked and failure-transition times are shown in UTC when available; these are background observations, not evidence of a fresh live test. Healthy checks do not display historical errors.
 
@@ -1162,7 +1162,7 @@ If the VM is undersized, add a 1 TB disk in vCenter. Wait 10–15 minutes and ch
 #### VCF Operations Adapter Collection Status
 
 * **Source environments:** VCF 9.0, VCF 9.1
-* **Purpose:** Checks collection evidence for every configured adapter through the public Operations APIs. An adapter passes when at least one resource reports `DATA_RECEIVING` or `OLD_DATA_RECEIVING`; known nonreceiving states with no receiving resources fail. Missing inventory or unknown evidence reports Error. Empty adapters are Skipped.
+* **Purpose:** Checks collection evidence for every configured adapter through the public Operations APIs. An adapter passes when every resource has a known state and at least one reports `DATA_RECEIVING` or `OLD_DATA_RECEIVING`. Unknown states, unavailable inventory, and adapters with monitored resources but none receiving data fail. Empty adapters are skipped.
 * **Blocks upgrade?** No
 * **Informational only check?** No
 * **Notes:** Runs once across the Operations instance and reports receiving, nonreceiving, and unknown counts for each adapter. These counts are observations per adapter; the same resource can belong to several adapters. Review Operations alerts for individual resource collection failures.
@@ -1446,11 +1446,11 @@ Use the domain ID in the finding to confirm the saved release. If the target is 
 
 #### VCF Core Component Upgrade Path
 
-* **Source environments:** VCF 5.2, VCF 9.0
+* **Source environments:** VCF 5.2, VCF 9.0, VCF 9.1
 * **Purpose:** Validates the installed release of each core component (SDDC Manager, vCenter, ESX and NSX) against the resolved target release in the shipped Broadcom upgrade-path matrix. Reports once per SDDC Manager domain, with components grouped by installed release and ESX hosts listed under their cluster. Incompatible pairs fail and name the component, its targets and the minimum compatible release. Pairs the matrix cannot confirm report Error.
 * **Blocks upgrade?** Yes
 * **Informational only check?** No
-* **Notes:** VCF 5.2 and VCF 9.0. Reads installed releases through read-only APIs. NSX releases come from SDDC Manager. VxRail-managed hosts are not covered.
+* **Notes:** Reads installed releases through read-only APIs. NSX releases come from SDDC Manager. VxRail-managed hosts are outside the check scope.
 * **Remediation:** Upgrade each named component to the minimum compatible release, or choose a different target release. Verify the exact installed and target releases in the [Broadcom Upgrade Path Matrix](https://interopmatrix.broadcom.com/Upgrade) and choose supported intermediate upgrades. Restore API access if an installed release could not be read.
 
 #### VCF 9.1 Upgrade Sequence

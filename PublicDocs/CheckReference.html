@@ -529,11 +529,11 @@ catalog:</p>
 <tr>
 <td>VCF 9.0</td>
 <td>121</td>
-<td>21</td>
+<td>20</td>
 </tr>
 <tr>
 <td>VCF 9.1</td>
-<td>80</td>
+<td>82</td>
 <td>14</td>
 </tr>
 </tbody>
@@ -746,11 +746,10 @@ Adapter Collection Status</h4>
 with Aria</li>
 <li><strong>Purpose:</strong> Checks every configured Aria Operations
 adapter using its associated resource collection states. An adapter
-passes when at least one resource reports <code>DATA_RECEIVING</code> or
-<code>OLD_DATA_RECEIVING</code>. An adapter with known nonreceiving
-states and no receiving resources fails. Unavailable inventory or
-unknown collection evidence reports Error; adapters with no monitored
-resources are Skipped.</li>
+passes when every resource has a known state and at least one reports
+<code>DATA_RECEIVING</code> or <code>OLD_DATA_RECEIVING</code>. Unknown
+states, unavailable inventory, and adapters with monitored resources but
+none receiving data fail. Empty adapters are skipped.</li>
 <li><strong>Blocks upgrade?</strong> No</li>
 <li><strong>Informational only check?</strong> No</li>
 <li><strong>Notes:</strong>
@@ -3087,23 +3086,23 @@ storage to an XL Platform appliance (KB 454602)</a></p>
 <h4 id="vcf-automation-cluster-health">VCF Automation Cluster
 Health</h4>
 <ul>
-<li><p><strong>Source environments:</strong> VCF 9.0</p></li>
+<li><p><strong>Source environments:</strong> VCF 9.0, VCF 9.1</p></li>
 <li><p><strong>Purpose:</strong> Reads background platform and
-Automation service health checks from each distinct cluster primary VIP
-discovered through Fleet Manager, using HTTPS port 30006 without
-Automation provider credentials.</p></li>
+Automation service health checks over HTTPS port 30006 without
+Automation provider credentials. VCF 9.0 resolves cluster endpoints
+through Fleet Manager primary VIP records. VCF 9.1 uses Automation
+endpoints registered in Fleet Lifecycle.</p></li>
 <li><p><strong>Blocks upgrade?</strong> Yes. Resolve failing checks and
 obtain complete health evidence before upgrading.</p></li>
 <li><p><strong>Informational only check?</strong> No</p></li>
 <li><p><strong>Notes:</strong> HTTP <code>200</code> passes only when
 every returned health state is Boolean <code>true</code> and both
 platform and Automation checks are present. HTTP <code>218</code> means
-some checks fail; <code>503</code> means all fail. Both fail the check.
-Missing, malformed, or contradictory evidence also fails. Unreachable
-services and TLS certificate validation failures produce Error results
-with actionable guidance. The check skips only when verified Fleet
-inventory lists no Automation deployment. Missing or ambiguous primary
-VIP metadata fails.</p>
+some checks fail. A health response with HTTP <code>503</code> means all
+checks fail. Missing or inconsistent health evidence prevents a pass.
+Unreachable services and TLS certificate validation failures warn. The
+check skips when verified Fleet inventory lists no Automation
+deployment. Missing or ambiguous endpoint metadata fails.</p>
 <p>Findings show readable service names, native check identifiers,
 interpreted conditions, and specific actions rather than full service
 JSON. Failing and unverified checks appear first. Last-checked and
@@ -3230,10 +3229,10 @@ Collection Status</h4>
 <li><strong>Source environments:</strong> VCF 9.0, VCF 9.1</li>
 <li><strong>Purpose:</strong> Checks collection evidence for every
 configured adapter through the public Operations APIs. An adapter passes
-when at least one resource reports <code>DATA_RECEIVING</code> or
-<code>OLD_DATA_RECEIVING</code>; known nonreceiving states with no
-receiving resources fail. Missing inventory or unknown evidence reports
-Error. Empty adapters are Skipped.</li>
+when every resource has a known state and at least one reports
+<code>DATA_RECEIVING</code> or <code>OLD_DATA_RECEIVING</code>. Unknown
+states, unavailable inventory, and adapters with monitored resources but
+none receiving data fail. Empty adapters are skipped.</li>
 <li><strong>Blocks upgrade?</strong> No</li>
 <li><strong>Informational only check?</strong> No</li>
 <li><strong>Notes:</strong> Runs once across the Operations instance and
@@ -3911,7 +3910,7 @@ identities.</p></li>
 <h4 id="vcf-core-component-upgrade-path">VCF Core Component Upgrade
 Path</h4>
 <ul>
-<li><strong>Source environments:</strong> VCF 5.2, VCF 9.0</li>
+<li><strong>Source environments:</strong> VCF 5.2, VCF 9.0, VCF 9.1</li>
 <li><strong>Purpose:</strong> Validates the installed release of each
 core component (SDDC Manager, vCenter, ESX and NSX) against the resolved
 target release in the shipped Broadcom upgrade-path matrix. Reports once
@@ -3921,9 +3920,9 @@ name the component, its targets and the minimum compatible release.
 Pairs the matrix cannot confirm report Error.</li>
 <li><strong>Blocks upgrade?</strong> Yes</li>
 <li><strong>Informational only check?</strong> No</li>
-<li><strong>Notes:</strong> VCF 5.2 and VCF 9.0. Reads installed
-releases through read-only APIs. NSX releases come from SDDC Manager.
-VxRail-managed hosts are not covered.</li>
+<li><strong>Notes:</strong> Reads installed releases through read-only
+APIs. NSX releases come from SDDC Manager. VxRail-managed hosts are
+outside the check scope.</li>
 <li><strong>Remediation:</strong> Upgrade each named component to the
 minimum compatible release, or choose a different target release. Verify
 the exact installed and target releases in the <a
