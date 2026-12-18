@@ -923,16 +923,15 @@
     .env-callout { padding: var(--space-2) var(--space-3); border-left: 3px solid var(--accent); border-radius: var(--radius-sm); background: var(--soft-accent); font-size: var(--fs-sm); color: var(--text); }
     #env-step-0 > * + * { margin-top: var(--space-5); }
     .field { display: flex; flex-direction: column; gap: var(--space-1); flex: 1; min-width: 160px; }
-    .field label { font-size: var(--fs-sm); color: var(--muted); }
+    .field label, .checks-component-label { font-size: var(--fs-sm); color: var(--muted); }
     .field label.rerun-issues-label { font-size: var(--fs-sm) !important; color: var(--text); }
     .rerun-issues-field { margin-bottom: var(--space-3); }
     .rerun-issues-field.rerun-unavailable { display: none; }
     .rerun-issues-hint { margin: var(--space-1) 0 0 22px; color: var(--muted); font-size: var(--fs-sm); }
     .domain-field-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-weight: 700; }
     .domain-discover-row { margin-top: var(--space-2); }
-    .domain-discover-row button, #one-time-checks-open { font-weight: 600; }
-    .domain-discover-row button:not(:disabled), #one-time-checks-open:not(:disabled) { cursor: pointer; }
-    #one-time-checks-open { margin-top: var(--space-2); }
+    .domain-discover-row button { font-weight: 600; }
+    .domain-discover-row button:not(:disabled) { cursor: pointer; }
     .field input, .field select {
         background: var(--bg);
         color: var(--text);
@@ -1067,8 +1066,7 @@
     }
     .card-header { display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none; }
     .card-header-toggle { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-    #checks-card-header { display: grid; grid-template-columns: minmax(0, 1fr) auto 14px; gap: var(--space-2); align-items: start; }
-    #checks-card-header > .card-header-hint { grid-column: 1 / -1; margin-top: 0; }
+    #checks-card-header { display: grid; grid-template-columns: max-content minmax(0, 1fr) 14px; gap: var(--space-2); align-items: center; }
     #checks-card-header::after { grid-column: 3; grid-row: 1; margin-left: 0; justify-self: end; align-self: center; }
     .checks-card-note { grid-column: 1 / -1; margin: 0; color: var(--text); font-size: var(--fs-sm); font-weight: 400; line-height: 1.5; }
     .card-header h2 { font-size: var(--fs-lg); font-weight: 600; margin: 0; }
@@ -1224,6 +1222,7 @@
         font-size: var(--fs-sm);
         color: var(--muted);
         line-height: 1.45;
+        overflow-wrap: anywhere;
     }
     #checks-card input[type="checkbox"] { width: 16px; height: 16px; margin: var(--space-1) 0 0; flex-shrink: 0; }
     .chk-tag {
@@ -1247,7 +1246,8 @@
     .chk-optional-control input { margin: 0; }
     .check-type-selection { display: flex; align-items: center; gap: var(--space-2); }
     .chk-root-hint { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--warning-text); margin-bottom: var(--space-2); }
-    .chk-header-summary { display: flex; align-items: center; gap: var(--space-2); }
+    .chk-header-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+    .chk-header-summary > button:not(:disabled) { cursor: pointer; }
     .chk-root-excluded-hint { position: relative; font-size: var(--fs-sm); color: var(--warning-text); border: 1px solid var(--warning-text); border-radius: var(--radius-sm); padding: var(--space-1) var(--space-2); }
     .chk-root-excluded-hint[data-tooltip]::after {
         content: attr(data-tooltip);
@@ -1322,13 +1322,16 @@
     .scan-running > .chk-count { margin-bottom: 0; }
     .scan-launch-actions.scan-cancellable { display: flex; margin-top: var(--space-6); }
     .scan-cancellable #health-check-button { width: auto; min-width: 100px; min-height: 44px; }
-    #one-time-checks-panel { scroll-margin-top: var(--space-4); }
+    #one-time-checks-panel { display: flex; flex-direction: column; gap: var(--space-3); scroll-margin-top: var(--space-4); }
+    #checks-card.one-time-picker-open > :is(#checks-card-header, #checks-card-body),
+    #checks-card.one-time-picker-unavailable .one-time-search-all { display: none; }
     #one-time-checks-panel h3 { margin: 0; }
     #one-time-checks-list { max-height: min(40vh, 420px); }
     #one-time-checks-panel .chk-subgroup-divider { margin-bottom: var(--space-2); }
     #one-time-checks-panel .launcher-actions { align-items: center; justify-content: flex-end; }
-    #one-time-checks-panel .card-body { margin-top: 0; }
     #one-time-checks-panel .chk-count { margin: 0; }
+    #one-time-checks-run-control[title]:not([title=""]) { cursor: not-allowed; }
+    #one-time-checks-run-control[title]:not([title=""]) > button:disabled { pointer-events: none; }
     .scan-action-hint { margin: 0; font-size: var(--fs-sm); color: var(--muted); line-height: 1.5; }
     .prerequisite-notice.prerequisite-active {
         display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
@@ -2010,14 +2013,14 @@
         .step-nav button, .sizing-step-nav button, .chk-toggle-all-button { min-height: 44px; }
         .launcher-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
         .launcher-actions > button, .launcher-scan-action button { width: 100%; min-height: 44px; }
+        #one-time-checks-run-control > button { width: 100%; min-height: 44px; }
         #run-scan-select-row .run-scan-select-label { flex: 1 0 100%; }
         #run-scan-select-row button { flex: 1; }
         #checks-card-header { grid-template-columns: minmax(0, 1fr) 14px; }
         #checks-card-header > :first-child { grid-column: 1; grid-row: 1; }
         #checks-card-header::after { grid-column: 2; grid-row: 1; }
-        #checks-card-header > .chk-header-summary { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; }
+        #checks-card-header > .chk-header-summary { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; }
         #checks-card-header > .checks-card-note { grid-row: 3; }
-        #checks-card-header > .card-header-hint { grid-row: 4; }
         .checks-toolbar-group .filter-chip { max-width: 100%; white-space: normal; text-align: left; }
         .checkbox-group-item { min-height: 36px; }
         .env-row-header { flex-wrap: wrap; }
@@ -2840,28 +2843,47 @@ input[aria-invalid="true"] { border-color: var(--fail); }
         </div>
 
         <div class="launcher-row">
-            <div class="card collapsed" id="checks-card">
+            <div class="card collapsed one-time-picker-unavailable" id="checks-card">
                 <div class="card-header" id="checks-card-header">
                     <div>
                         <h3><button type="button" class="card-header-toggle" id="checks-card-toggle" aria-expanded="false" aria-controls="checks-card-body">Health checks</button></h3>
                     </div>
                     <span class="chk-header-summary">
                         <span class="chk-count" id="checks-card-summary"></span>
-                        <button type="button" class="chk-mini-link" id="customize-checks-link" aria-controls="checks-card-body" aria-expanded="false" title="Open Health checks to search, filter, and select individual checks.">Customize Checks</button>
+                        <button type="button" id="customize-checks-link" aria-controls="checks-card-body" aria-expanded="false" title="Change the regular check selection. Select an environment before starting the scan." disabled>Customize Checks</button>
+                        <button type="button" id="one-time-checks-open" aria-controls="one-time-checks-panel" aria-expanded="false" title="Pick checks for one scan without changing your regular selection. Select an environment before starting the scan." disabled>Run specific checks</button>
                         <span class="chk-root-excluded-hint hidden" id="checks-card-root-hint" tabindex="0" data-tooltip="No saved environment has guest OS checks enabled. Enable them in an environment to include guest OS checks.">GuestOS checks off</span>
                         <span class="chk-root-excluded-hint hidden" id="checks-card-custom-defaults-hint" tabindex="0" data-tooltip="Your saved defaults are selected. Use Select: Recommended to select all relevant checks.">Loaded from saved defaults</span>
                     </span>
                     <div class="checks-card-note">Checks run where supported by the selected environments.</div>
-                    <div class="card-header-hint">Expand to search, filter, and select checks</div>
                 </div>
-                <button type="button" id="one-time-checks-open" aria-controls="one-time-checks-panel" aria-expanded="false" disabled>Choose checks for one run…</button>
+                <section class="hidden" id="one-time-checks-panel" aria-labelledby="one-time-checks-title">
+                    <h3 id="one-time-checks-title">Run specific checks</h3>
+                    <p class="chk-count" id="one-time-checks-scope" role="status"></p>
+                    <p class="chk-count hidden" id="one-time-checks-rerun">Previous findings filter is off for this run.</p>
+                    <label class="search-label" for="one-time-checks-search">Search all health checks</label>
+                    <div class="chk-search-row">
+                        <input type="search" class="search-input" id="one-time-checks-search" placeholder="Search by check name, component, or description">
+                        <button type="button" class="filter-chip" id="one-time-checks-selected" aria-pressed="false">Show selected</button>
+                    </div>
+                    <div class="chk-list" id="one-time-checks-list"></div>
+                    <p class="chk-count hidden" id="one-time-checks-empty" role="status"></p>
+                    <div class="launcher-actions">
+                        <span class="chk-count" id="one-time-checks-count" role="status">0 selected</span>
+                        <button type="button" class="secondary" id="one-time-checks-cancel">Cancel</button>
+                        <span id="one-time-checks-run-control">
+                            <button type="button" id="one-time-checks-run" aria-describedby="one-time-checks-scope" disabled>Run checks once</button>
+                        </span>
+                    </div>
+                </section>
                 <div class="card-body" id="checks-card-body">
                     <div class="field">
-                        <label>Component
+                        <div class="checks-component-label">
+                            <span id="check-components-label">Component</span>
                             <button type="button" class="chk-mini-link" id="select-all-areas-button">Select all</button>
                             <button type="button" class="chk-mini-link" id="select-no-areas-button">Select none</button>
-                        </label>
-                        <div class="checkbox-group" id="component-checkboxes"></div>
+                        </div>
+                        <div class="checkbox-group" id="component-checkboxes" role="group" aria-labelledby="check-components-label"></div>
                     </div>
                     <div class="check-type-selection" id="check-type-selection">
                         <label class="chk-optional-control" for="include-optional-diagnostics"><input type="checkbox" id="include-optional-diagnostics"> Include optional diagnostics</label>
@@ -2898,25 +2920,6 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                     <div class="chk-list" id="check-checkboxes"></div>
                 </div>
             </div>
-            <section class="card hidden" id="one-time-checks-panel" aria-labelledby="one-time-checks-title">
-                <div class="card-body">
-                    <h3 id="one-time-checks-title">Choose checks for one run</h3>
-                    <p class="chk-count" id="one-time-checks-scope"></p>
-                    <p class="chk-count hidden" id="one-time-checks-rerun">Previous findings filter is off for this run.</p>
-                    <label class="search-label" for="one-time-checks-search">Search checks</label>
-                    <div class="chk-search-row">
-                        <input type="search" class="search-input" id="one-time-checks-search" placeholder="Search by check name or component">
-                        <button type="button" class="filter-chip" id="one-time-checks-selected" aria-pressed="false">Show selected</button>
-                    </div>
-                    <div class="chk-list" id="one-time-checks-list"></div>
-                    <p class="chk-count hidden" id="one-time-checks-empty" role="status"></p>
-                    <div class="launcher-actions">
-                        <span class="chk-count" id="one-time-checks-count" role="status">0 selected</span>
-                        <button type="button" class="secondary" id="one-time-checks-cancel">Cancel</button>
-                        <button type="button" id="one-time-checks-run" disabled>Run checks once</button>
-                    </div>
-                </div>
-            </section>
         </div>
         <div id="extension-attention-setup" class="status-box hidden" role="status"></div>
         <details id="extension-diagnostics-panel" class="card hidden">

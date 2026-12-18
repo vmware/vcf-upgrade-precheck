@@ -790,9 +790,9 @@ correct the entry in <strong>Credential Check</strong> and try
 again.</li>
 </ol>
 <p>The recommended scan includes the readiness checks that apply to your
-environment. To run just the applicable checks below, select
-<strong>Choose checks for one run…</strong> in the <strong>Health
-checks</strong> card and pick them from the list.</p>
+environment. To run just the applicable checks below, select <strong>Run
+specific checks</strong> in the <strong>Health checks</strong> card and
+pick them from the list.</p>
 <table>
 <thead>
 <tr>
@@ -835,23 +835,33 @@ Logs restarts</a></p>
 <h3 id="health-checks">Health checks</h3>
 <p>The one-time picker starts with zero checks selected.</p>
 <ol type="1">
-<li>In <strong>Run Scan</strong>, select your environment and enter the
-requested passwords. In the <strong>Health checks</strong> card, select
-<strong>Choose checks for one run…</strong>.</li>
-<li>Search by check name or component and select the checks you want,
-including any individual optional diagnostics.</li>
-<li>Select <strong>Run 1 check once</strong> for a single check. For
-multiple checks, the button shows how many you selected.</li>
+<li>In <strong>Run Scan</strong>, select <strong>Run specific
+checks</strong> in the <strong>Health checks</strong> card. You can open
+the picker before selecting an environment.</li>
+<li>In <strong>Search all health checks</strong>, search by check name,
+component, or description. The description below each check explains
+what it assesses. Select the checkbox for the check you want, such as
+<strong>VMware Tools Compatibility</strong>. You can also select
+individual optional diagnostics.</li>
+<li>Select your environment and enter the requested passwords. Select
+<strong>Run 1 check once</strong> for a single check. For multiple
+checks, the button shows how many you selected.</li>
 </ol>
+<p>If the one-time <strong>Run</strong> button is disabled because no
+environment is selected, hover over it to see what’s required.</p>
+<p>If you already entered a search under <strong>Customize
+Checks</strong> and no components are selected, select <strong>Search
+all checks for one run</strong> to carry that search into the one-time
+picker.</p>
 <p>The scan uses your selected environments and domains regardless of
 previous findings. Your regular selection and saved defaults stay
 intact.</p>
 <p>Use <strong>Customize Checks</strong> to change the regular check
-selection. Use <strong>Choose domains…</strong> to limit a VCF 5.2, 9.0,
-or 9.1 scan to specific workload domains. Select multiple environments
-to queue one scan per environment. After a fix, select <strong>Rerun
-only previous errors, warnings, and failures</strong> in <strong>Health
-checks</strong>.</p>
+selection before or after choosing an environment. Use <strong>Choose
+domains…</strong> to limit a VCF 5.2, 9.0, or 9.1 scan to specific
+workload domains. Select multiple environments to queue one scan per
+environment. After a fix, select <strong>Rerun only previous errors,
+warnings, and failures</strong> in <strong>Health checks</strong>.</p>
 <h2 id="scan-an-installed-vcf-91-fleet">Scan an installed VCF 9.1
 fleet</h2>
 <p>Use this workflow after you <a
@@ -876,7 +886,7 @@ checks, the appliance VM also needs running VMware Tools.</p>
 9.1</strong> environment. Enter the requested passwords, including the
 management VSP password.</li>
 <li>Select <strong>Run Recommended Scan</strong>. For a one-time scan,
-select <strong>Choose checks for one run…</strong> in the <strong>Health
+select <strong>Run specific checks</strong> in the <strong>Health
 checks</strong> card and pick the infrastructure or VCF Management
 Services checks you need.</li>
 <li>Review the results after <strong>Credential Check</strong> passes

@@ -235,7 +235,7 @@ VCF Upgrade PreCheck connects to management endpoints over HTTPS. Scans require 
 2. In **Run Scan**, select your environment and enter the requested passwords. See [Access rights](#access-rights) for the required accounts.
 3. Select **Run Recommended Scan**. VCF Upgrade PreCheck verifies endpoints and credentials before scanning. If validation fails, correct the entry in **Credential Check** and try again.
 
-The recommended scan includes the readiness checks that apply to your environment. To run just the applicable checks below, select **Choose checks for one run…** in the **Health checks** card and pick them from the list.
+The recommended scan includes the readiness checks that apply to your environment. To run just the applicable checks below, select **Run specific checks** in the **Health checks** card and pick them from the list.
 
 | Source environment | Readiness checks                                                        |
 | ------------------ | ----------------------------------------------------------------------- |
@@ -255,13 +255,17 @@ For a VCF 9.0 upgrade, compare the expected Fleet imports from your report with 
 
 The one-time picker starts with zero checks selected.
 
-1. In **Run Scan**, select your environment and enter the requested passwords. In the **Health checks** card, select **Choose checks for one run…**.
-2. Search by check name or component and select the checks you want, including any individual optional diagnostics.
-3. Select **Run 1 check once** for a single check. For multiple checks, the button shows how many you selected.
+1. In **Run Scan**, select **Run specific checks** in the **Health checks** card. You can open the picker before selecting an environment.
+2. In **Search all health checks**, search by check name, component, or description. The description below each check explains what it assesses. Select the checkbox for the check you want, such as **VMware Tools Compatibility**. You can also select individual optional diagnostics.
+3. Select your environment and enter the requested passwords. Select **Run 1 check once** for a single check. For multiple checks, the button shows how many you selected.
+
+If the one-time **Run** button is disabled because no environment is selected, hover over it to see what’s required.
+
+If you already entered a search under **Customize Checks** and no components are selected, select **Search all checks for one run** to carry that search into the one-time picker.
 
 The scan uses your selected environments and domains regardless of previous findings. Your regular selection and saved defaults stay intact.
 
-Use **Customize Checks** to change the regular check selection. Use **Choose domains…** to limit a VCF 5.2, 9.0, or 9.1 scan to specific workload domains. Select multiple environments to queue one scan per environment. After a fix, select **Rerun only previous errors, warnings, and failures** in **Health checks**.
+Use **Customize Checks** to change the regular check selection before or after choosing an environment. Use **Choose domains…** to limit a VCF 5.2, 9.0, or 9.1 scan to specific workload domains. Select multiple environments to queue one scan per environment. After a fix, select **Rerun only previous errors, warnings, and failures** in **Health checks**.
 
 ## Scan an installed VCF 9.1 fleet
 
@@ -274,7 +278,7 @@ Use this workflow after you [add the installed fleet](#add-an-installed-vcf-91-f
 VCF Upgrade PreCheck uses the credentials stored in SDDC Manager to sign in to vCenter and NSX Manager. If vCenter answers on port 443 but `/sdk` is unavailable, restore the vCenter API before retrying. If you supply an SDDC Manager root password for guest OS checks, the appliance VM also needs running VMware Tools.
 
 1. In **Run Scan**, select the saved **VCF 9.1** environment. Enter the requested passwords, including the management VSP password.
-2. Select **Run Recommended Scan**. For a one-time scan, select **Choose checks for one run…** in the **Health checks** card and pick the infrastructure or VCF Management Services checks you need.
+2. Select **Run Recommended Scan**. For a one-time scan, select **Run specific checks** in the **Health checks** card and pick the infrastructure or VCF Management Services checks you need.
 3. Review the results after **Credential Check** passes and the scan runs.
 
 To assess a specific Fleet Lifecycle patch plan, use `Invoke-VcfUpgradePrecheckVcf9Check` in PowerShell. Pass the existing plan’s universally unique identifier (UUID) to `-FleetPlanId`. See **VCF 9.1 Fleet Patch Readiness** in the [check reference](CHECK_REFERENCE.md) for the other parameters and assessment criteria.
