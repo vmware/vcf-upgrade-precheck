@@ -89,8 +89,6 @@ function Test-VcfOpsUpgradePath {
         return New-VcfUpgradePrecheckResult @resultArgs -Status $status -BlockedUpgradeSteps $blockedSteps -Rows @($row) -CompletedAt (Get-Date) `
             -Detail "$note This validates the Operations release path; target-package capacity, management packs and cross-product interoperability require separate validation."
     } catch {
-        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $resultArgs.TargetComponent -Evidence 'Operations source release and upgrade path'
-        if ($outage) { return New-VcfUpgradePrecheckResult @resultArgs @outage -CompletedAt (Get-Date) }
         return New-VcfUpgradePrecheckResult @resultArgs -Status Error -CompletedAt (Get-Date) `
             -Exception 'Could not verify the Operations source release and target upgrade path. Check API access and the selected destination release, then rerun.'
     }

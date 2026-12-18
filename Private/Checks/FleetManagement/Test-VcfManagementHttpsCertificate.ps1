@@ -156,7 +156,6 @@ function Test-VcfManagementHttpsCertificate {
         Checks configured VCF9 management HTTPS certificates and verified renewal metadata.
         .DESCRIPTION
         Runs once per environment using Fleet authentication for read-only locker metadata.
-        Failed certificate rows identify the affected upgrade steps.
         Operations and Automation API credentials are unnecessary; only saved HTTPS endpoints
         are inspected. Does not assess Operations' registered trust-certificate inventory.
         .PARAMETER Connection
@@ -191,7 +190,6 @@ function Test-VcfManagementHttpsCertificate {
     $detail = "Checked $($rows.Count) management HTTPS endpoints. Renewal requires exact leaf/component matches and never overrides expiry. Chain trust and node/transport endpoints require separate validation."
     $renewalSummary = Get-VcfUpgradePrecheckCertificateRenewalSummary -Row $rows
     if ($renewalSummary) { $detail = "$detail $renewalSummary" }
-    $blockedSteps = @($rows | Where-Object Status -EQ 'Fail' | Select-Object -ExpandProperty Component -Unique | ForEach-Object { "$_ upgrade" })
-    return New-VcfUpgradePrecheckResult @resultArgs -Status $status -Rows $rows -BlockedUpgradeSteps $blockedSteps -CompletedAt (Get-Date) -Detail $detail
+    return New-VcfUpgradePrecheckResult @resultArgs -Status $status -Rows $rows -CompletedAt (Get-Date) -Detail $detail
 }
 #endregion

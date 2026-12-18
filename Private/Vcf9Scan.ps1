@@ -694,29 +694,17 @@ function Invoke-VcfUpgradePrecheckVcf9OperationsCheck {
             } catch {
                 if ($publishingResult) { throw }
                 $publishingResult = $true
-                $outcome = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $target -Evidence $selectedCheck.DisplayName
-                if ($outcome) {
-                    New-VcfUpgradePrecheckResult @outcome -CheckId $selectedCheck.Id -TargetComponent $target `
-                        -TargetType 'VCF Operations' -Component 'VCF Operations' -EnvironmentType $EnvironmentType
-                } else {
-                    New-VcfUpgradePrecheckResult -CheckId $selectedCheck.Id -Status Error -TargetComponent $target `
-                        -TargetType 'VCF Operations' -Component 'VCF Operations' -EnvironmentType $EnvironmentType `
-                        -Remediation "Rerun $($selectedCheck.DisplayName) for $target. If the check still fails to complete, share the check name, target, and scan logs with Broadcom Support." `
-                        -Exception 'The VCF Operations check could not be completed.'
-                }
+                New-VcfUpgradePrecheckResult -CheckId $selectedCheck.Id -Status Error -TargetComponent $target `
+                    -TargetType 'VCF Operations' -Component 'VCF Operations' -EnvironmentType $EnvironmentType `
+                    -Remediation "Rerun $($selectedCheck.DisplayName) for $target. If the check still fails to complete, share the check name, target, and scan logs with Broadcom Support." `
+                    -Exception 'The VCF Operations check could not be completed.'
                 $publishingResult = $false
             }
             Write-VcfUpgradePrecheckCheckCompletion -CheckId $selectedCheck.Id
         }
     } catch {
         if ($publishingResult) { throw }
-        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $target -Evidence 'VCF Operations login'
         foreach ($selectedCheck in $Check) {
-            if ($outage) {
-                New-VcfUpgradePrecheckResult @outage -CheckId $selectedCheck.Id -TargetComponent $target `
-                    -TargetType 'VCF Operations' -Component 'VCF Operations' -EnvironmentType $EnvironmentType
-                continue
-            }
             if ($null -eq $connection -and (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_)) {
                 New-VcfUpgradePrecheckResult -CheckId $selectedCheck.Id -Status Warning -TargetComponent $target `
                     -TargetType 'VCF Operations' -Component 'VCF Operations' -EnvironmentType $EnvironmentType `
@@ -823,29 +811,17 @@ function Invoke-VcfUpgradePrecheckVcf9FleetCheck {
             } catch {
                 if ($publishingResult) { throw }
                 $publishingResult = $true
-                $outcome = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $target -Evidence $selectedCheck.DisplayName
-                if ($outcome) {
-                    New-VcfUpgradePrecheckResult @outcome -CheckId $selectedCheck.Id -TargetComponent $target `
-                        -TargetType 'VCF Fleet Manager' -Component 'VCF Fleet Manager' -EnvironmentType VCF9
-                } else {
-                    New-VcfUpgradePrecheckResult -CheckId $selectedCheck.Id -Status Error -TargetComponent $target `
-                        -TargetType 'VCF Fleet Manager' -Component 'VCF Fleet Manager' -EnvironmentType VCF9 `
-                        -Remediation $checkFailureAction `
-                        -Exception 'The Fleet Manager check could not be completed.'
-                }
+                New-VcfUpgradePrecheckResult -CheckId $selectedCheck.Id -Status Error -TargetComponent $target `
+                    -TargetType 'VCF Fleet Manager' -Component 'VCF Fleet Manager' -EnvironmentType VCF9 `
+                    -Remediation $checkFailureAction `
+                    -Exception 'The Fleet Manager check could not be completed.'
                 $publishingResult = $false
             }
             Write-VcfUpgradePrecheckCheckCompletion -CheckId $selectedCheck.Id
         }
     } catch {
         if ($publishingResult) { throw }
-        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $target -Evidence 'VCF Fleet Manager login'
         foreach ($selectedCheck in $Check) {
-            if ($outage) {
-                New-VcfUpgradePrecheckResult @outage -CheckId $selectedCheck.Id -TargetComponent $target `
-                    -TargetType 'VCF Fleet Manager' -Component 'VCF Fleet Manager' -EnvironmentType VCF9
-                continue
-            }
             if ($null -eq $connection -and (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_)) {
                 New-VcfUpgradePrecheckResult -CheckId $selectedCheck.Id -Status Warning -TargetComponent $target `
                     -TargetType 'VCF Fleet Manager' -Component 'VCF Fleet Manager' -EnvironmentType VCF9 `

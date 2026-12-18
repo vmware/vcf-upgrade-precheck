@@ -1533,8 +1533,7 @@ function Get-VcfUpgradePrecheckVsanObjectInventory {
         .DESCRIPTION
         Iterates clusters individually (rather than one flat Get-Cluster | Get-VsanObject pipeline)
         so each returned object can be tagged with its owning cluster's ID and display name.
-        Get-VsanObject output carries no owning cluster reference. On collection failure, records
-        the operation and cluster context before propagating the error.
+        Get-VsanObject output carries no owning cluster reference.
 
         .PARAMETER Server
         The connected vCenter FQDN.
@@ -1544,27 +1543,14 @@ function Get-VcfUpgradePrecheckVsanObjectInventory {
     Param (
         [Parameter(Mandatory = $true)] [String]$Server
     )
-
-    $operation = 'Get-Cluster'
-    $timer = [Diagnostics.Stopwatch]::StartNew()
-    try {
-        $clusters = Get-Cluster -Server $Server -ErrorAction Stop
-        return @(
-            foreach ($cluster in $clusters) {
-                $clusterName = $cluster.Name
-                $clusterId = [String]$cluster.Id
-                $operation = "Get-VsanObject for cluster '$clusterName' ($clusterId)"
-                $timer.Restart()
-                $cluster | Get-VsanObject -ErrorAction Stop | ForEach-Object {
-                    $_ | Add-Member -NotePropertyMembers @{ ClusterName = $clusterName; ClusterId = $clusterId } -Force -PassThru
-                }
-            }
-        )
-    } catch {
-        $failure = Get-VcfExceptionDetail -ErrorRecord $_
-        Write-LogMessage -Type DEBUG -FileOnly -Message "[$Server] $operation failed after $($timer.ElapsedMilliseconds) ms. Error ID: $($_.FullyQualifiedErrorId). Exception types: $($failure.ExceptionTypes). $($failure.FullDetail)"
-        throw
-    }
+    $clusters = Get-Cluster -Server $Server -ErrorAction Stop
+    return @($clusters | ForEach-Object {
+        $clusterName = $_.Name
+        $clusterId = [String]$_.Id
+        $_ | Get-VsanObject -ErrorAction Stop | ForEach-Object {
+            $_ | Add-Member -NotePropertyMembers @{ ClusterName = $clusterName; ClusterId = $clusterId } -Force -PassThru
+        }
+    })
 }
 function Get-VcfUpgradePrecheckVsanResyncSummary {
     <#

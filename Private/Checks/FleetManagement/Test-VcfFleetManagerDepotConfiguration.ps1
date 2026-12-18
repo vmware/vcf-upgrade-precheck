@@ -64,8 +64,6 @@ function Test-VcfFleetManagerDepotConfiguration {
         $response = Invoke-VcfUpgradePrecheckFleetManagerApi -Connection $Connection -Path '/lcm/lcops/api/depot-configuration'
         $configurations = @($response | Where-Object { $null -ne $_ })
     } catch {
-        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Connection.Fqdn -Evidence 'Fleet Manager depot configuration'
-        if ($outage) { return New-VcfUpgradePrecheckResult @resultArgs @outage -CompletedAt (Get-Date) }
         return New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
             -Exception 'Could not read Fleet Manager depot configuration. Check its connection and credentials.'
     }

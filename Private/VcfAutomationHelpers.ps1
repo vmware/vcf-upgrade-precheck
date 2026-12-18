@@ -74,9 +74,6 @@ function Connect-VcfUpgradePrecheckVcfAutomation {
         $message = 'Could not connect to VCF Automation.'
         $failureDetail = Get-VcfExceptionDetail -ErrorRecord $_
         $statusCode = $failureDetail.HttpStatusCode
-        if (Test-VcfUpgradePrecheckHttpServiceUnavailable -ExceptionDetail $failureDetail) {
-            throw [InvalidOperationException]::new('VCF Automation provider login returned HTTP 503.', $_.Exception)
-        }
         if ($null -ne $statusCode) {
             $message = "VCF Automation provider login failed (HTTP $statusCode)."
             if ($statusCode -in @(401, 403)) {

@@ -203,14 +203,7 @@ function Test-VcfAutomationCertificateExpiration {
                 foreach ($row in @(ConvertTo-VcfUpgradePrecheckAutomationCertificateRow -Item $item -Store $store -Now $now -WarningThresholdDays $WarningThresholdDays)) { $rows.Add($row) }
             }
         } catch {
-            $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Connection.Fqdn -Evidence "Automation certificate store $store"
-            $status = 'Fail'
-            $finding = 'Certificate inventory unavailable or incomplete. Verify provider permissions, connectivity and TLS trust, then rerun.'
-            if ($outage) {
-                $status = $outage.Status
-                $finding = "$($outage.Detail) $($outage.Remediation)"
-            }
-            $rows.Add([PSCustomObject]@{ Store = $store; Name = ''; CertificateId = ''; Usage = 'Unknown'; Subject = ''; Issuer = ''; Thumbprint = ''; ExpiryDate = $null; DaysRemaining = $null; Finding = $finding; Status = $status })
+            $rows.Add([PSCustomObject]@{ Store = $store; Name = ''; CertificateId = ''; Usage = 'Unknown'; Subject = ''; Issuer = ''; Thumbprint = ''; ExpiryDate = $null; DaysRemaining = $null; Finding = 'Certificate inventory unavailable or incomplete. Verify provider permissions, connectivity and TLS trust, then rerun.'; Status = 'Fail' })
         }
     }
     $status = if ('Fail' -in $rows.Status) { 'Fail' } elseif ('Warning' -in $rows.Status) { 'Warning' } else { 'Pass' }

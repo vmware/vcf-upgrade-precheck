@@ -2623,7 +2623,6 @@ function Get-VcfUpgradePrecheckVCenterCollectionFailure {
     <#
         .SYNOPSIS
         Classifies known vCenter collection failures and preserves unexpected exceptions.
-        Reports structured and PowerCLI-wrapped HTTP 503 as unverified evidence.
         .PARAMETER Failure
         The caught PowerShell error record.
         .PARAMETER Target
@@ -2654,10 +2653,6 @@ function Get-VcfUpgradePrecheckVCenterCollectionFailure {
         if ($exception -is [TimeoutException] -and $exception.Message.StartsWith('A previous host worker batch is still stopping;', [StringComparison]::Ordinal)) {
             return [PSCustomObject]@{ Status = 'Warning'; Detail = $exception.Message; Remediation = 'Wait for the previous host workers to stop, then rerun the check.' }
         }
-    }
-    if ($Target -and $Evidence) {
-        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $Failure -Target $Target -Evidence $Evidence
-        if ($outage) { return [PSCustomObject]$outage }
     }
     $collectionAction = "Review the collection error for $Evidence on $Target. Verify that the scan account can read the required data, then rerun the check."
     if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $Failure) {
@@ -3295,7 +3290,6 @@ function Test-VcfUpgradePrecheckRemoteEvidenceUnavailable {
         if ([Int]$status -in 401, 403, 408, 429, 500, 502, 503, 504) { return $true }
         if ($exception.Message -match '(?i)\bauthentication (failed|failure)\b|\binvalid credentials\b|\blogin rejected\b|\bHTTP\s*\(?\s*(401|403|408|429|50[0234])\b') { return $true }
     }
-    if (Test-VcfUpgradePrecheckHttpServiceUnavailable -ExceptionDetail (Get-VcfExceptionDetail -ErrorRecord $Failure)) { return $true }
     return (Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $Failure) -ne 'Unknown'
 }
 function Connect-VcfUpgradePrecheckVIServerWithRetry {
@@ -3988,28 +3982,19 @@ function Connect-VcfUpgradePrecheckNsxManager {
             Connect-NsxServer -Server $Fqdn -Credential $credential -ErrorAction Stop
         }
     } catch {
-        $loginFailure = $_
-        $detail = $loginFailure.Exception.Message
-        $unavailable = Test-VcfUpgradePrecheckHttpServiceUnavailable -ExceptionDetail (Get-VcfExceptionDetail -ErrorRecord $loginFailure)
-        if ($unavailable) {
-            Write-LogMessage -Type WARNING -Message "NSX Manager $Fqdn returned HTTP 503 during login."
-        } else {
-            Write-LogMessage -Type ERROR -Message "Authentication failed: NSX Manager `"$Fqdn`" - $detail"
-        }
+        $detail = $_.Exception.Message
+        Write-LogMessage -Type ERROR -Message "Authentication failed: NSX Manager `"$Fqdn`" - $detail"
         try {
             Disconnect-NsxServer -Server $Fqdn -Force -ErrorAction Stop
         } catch {
             Write-LogMessage -Type DEBUG -Message "No NSX Manager session to clear for `"$Fqdn`" after the failed login."
         }
-        $reason = if ($unavailable) {
-            "NSX Manager $Fqdn returned HTTP 503 during login. Check service availability."
-        } elseif ($detail -match '40[13]|Forbidden|Unauthorized') {
+        $reason = if ($detail -match '40[13]|Forbidden|Unauthorized') {
             "Login failed (HTTP 401/403). Check the username and password, and make sure the account isn't locked."
         } else {
             "Failed to connect to NSX Manager `"$Fqdn`". Verify network connectivity and that NSX Manager is reachable."
         }
         $Context.UnreachableNsxManagers[$Fqdn] = $reason
-        if ($unavailable) { throw [System.InvalidOperationException]::new($reason, $loginFailure.Exception) }
         throw [System.InvalidOperationException]::new($reason)
     }
 

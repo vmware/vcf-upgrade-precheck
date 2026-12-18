@@ -451,7 +451,9 @@
                     document.getElementById("launcher-progress-text").textContent = "Run failed - did not complete";
                     setLauncherError("Scan interrupted for " + failedNames + ". " + failedChecks + " " + failureReasons +
                         " " + VcfUpgradePrecheckUI.processFailureGuidance);
-                    VcfUpgradePrecheckUI.showErrorNotification("Scan incomplete for " + failedNames + ". " +
+                    VcfUpgradePrecheckUI.showErrorNotification("The scan did not complete for: " + failedNames + ". " +
+                        failedChecks + " " +
+                        (failureReasons ? "Reason - " + failureReasons + " " : "") +
                         VcfUpgradePrecheckUI.processFailureGuidance, true);
                 } else if (VcfUpgradePrecheckUI.lastQueue.some(function (item) { return (item.crashedCheckIds || []).length > 0; })) {
                     document.getElementById("launcher-progress-text").textContent = "Run finished with unassessed checks";

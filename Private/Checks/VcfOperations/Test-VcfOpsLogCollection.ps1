@@ -175,8 +175,6 @@ function Test-VcfOpsLogCollection {
             }
         }
     } catch {
-        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $resultArgs.TargetComponent -Evidence 'Operations log collection evidence'
-        if ($outage) { return New-VcfUpgradePrecheckResult @resultArgs @outage -Rows $rows.ToArray() -CompletedAt (Get-Date) }
         return New-VcfUpgradePrecheckResult @resultArgs -Status Error -Rows $rows.ToArray() -Exception $_.Exception.Message -CompletedAt (Get-Date)
     }
 

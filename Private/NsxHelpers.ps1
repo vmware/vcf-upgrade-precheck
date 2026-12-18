@@ -112,11 +112,6 @@ function Invoke-VcfUpgradePrecheckNsxtCheck {
     try {
         Connect-VcfUpgradePrecheckNsxManager -Context $Context -Fqdn $nsxFqdn
     } catch {
-        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $nsxFqdn -Evidence 'NSX Manager login'
-        if ($outage) {
-            return New-VcfUpgradePrecheckResult @outage -CheckId $CheckId -TargetComponent $nsxFqdn `
-                -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resolvedDisplayName
-        }
         return New-VcfUpgradePrecheckResult -CheckId $CheckId -Status Fail `
             -TargetComponent $nsxFqdn -Exception $_.Exception.Message `
             -Remediation "Verify network access and authentication for NSX Manager $nsxFqdn from the scan runner, then rerun the check." `
@@ -126,11 +121,6 @@ function Invoke-VcfUpgradePrecheckNsxtCheck {
     try {
         $outcome = & $Body $Context $nsxFqdn
     } catch {
-        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $nsxFqdn -Evidence $resolvedDisplayName
-        if ($outage) {
-            return New-VcfUpgradePrecheckResult @outage -CheckId $CheckId -TargetComponent $nsxFqdn `
-                -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resolvedDisplayName
-        }
         if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_) {
             return New-VcfUpgradePrecheckResult -CheckId $CheckId -Status Warning -TargetComponent $nsxFqdn `
                 -Detail "Could not verify $resolvedDisplayName on NSX Manager $nsxFqdn." `

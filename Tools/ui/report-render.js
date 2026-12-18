@@ -3,7 +3,9 @@
 (function () {
     // ---- Report rendering (tiles + result rows) ----
 
-    VcfUpgradePrecheckUI.processFailureGuidance = "Select Collect Logs before you rerun the scan. If it fails again, select Report Issue.";
+    VcfUpgradePrecheckUI.processFailureGuidance = "Completed findings are preserved, but some checks remain unassessed. " +
+        "Select Collect Logs before rerunning the affected environment. Review the Error results before relying on this report. " +
+        "If the failure repeats, select Report Issue and attach the log bundle.";
 
     VcfUpgradePrecheckUI.processFailureCheckText = function (checkIds, results) {
         var ids = Array.from(new Set(checkIds || []));
@@ -767,7 +769,7 @@
         var phaseLabel = phases.length === 1 ? " phase" : " phases";
         return {
             label: label,
-            title: "Resolve this issue before starting the " + upgradeTargetList.format(phases) + phaseLabel + " of the upgrade."
+            title: "Resolve this issue before starting the " + upgradeTargetList.format(phases) + phaseLabel + " of the VCF 9.1 upgrade."
         };
     }
 

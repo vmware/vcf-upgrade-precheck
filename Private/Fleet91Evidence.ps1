@@ -168,14 +168,8 @@ function Get-VcfUpgradePrecheckFleet91NativeFinding {
             throw [IO.InvalidDataException]::new('Fleet Lifecycle returned a different precheck task or state.')
         }
     } catch {
-        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Origin.Host -Evidence "saved precheck task $($row.TaskId)"
-        if ($outage) {
-            $row.Status = $outage.Status
-            $row.Finding = "$($outage.Detail) $($outage.Remediation)"
-        } else {
-            $row.Status = 'Error'
-            $row.Finding = 'Could not verify the saved precheck task. Refresh the selected plan and retry.'
-        }
+        $row.Status = 'Error'
+        $row.Finding = 'Could not verify the saved precheck task. Refresh the selected plan and retry.'
         return $row
     }
     $row.NativeState = $task.status
@@ -342,14 +336,8 @@ function Invoke-VcfUpgradePrecheckFleet91Evidence {
                         $finding = 'Fleet Lifecycle cannot confirm that Logs is running. Restore Logs before Networks inventory sync. See KB 452169.'
                     }
                 } catch {
-                    $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $FleetUri.Host -Evidence "Logs health for $fqdn"
-                    if ($outage) {
-                        $status = $outage.Status
-                        $finding = "$($outage.Detail) $($outage.Remediation)"
-                    } else {
-                        $status = 'Error'
-                        $finding = 'Could not verify Logs health from Fleet Lifecycle. See KB 452169.'
-                    }
+                    $status = 'Error'
+                    $finding = 'Could not verify Logs health from Fleet Lifecycle. See KB 452169.'
                 }
             }
             [PSCustomObject]@{ Component = $type; Fqdn = $fqdn; ImportEndpoint = $importEndpoint; Status = $status; Finding = $finding }
@@ -412,10 +400,6 @@ function Get-VcfUpgradePrecheckSddcSavedPrecheck {
             throw [IO.InvalidDataException]::new('SDDC Manager did not return the selected precheck.')
         }
     } catch {
-        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target ([String]$Connection.Name) -Evidence "saved SDDC Manager precheck $PrecheckId"
-        if ($outage) {
-            return [PSCustomObject]@{ UpgradeId = $UpgradeId; TaskId = $PrecheckId; Status = $outage.Status; Finding = "$($outage.Detail) $($outage.Remediation)" }
-        }
         return [PSCustomObject]@{ UpgradeId = $UpgradeId; TaskId = $PrecheckId; Status = 'Error'; Finding = 'Could not read the saved precheck from the owning SDDC Manager.' }
     }
     $manifestEvidence = ''

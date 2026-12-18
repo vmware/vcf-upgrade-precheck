@@ -86,8 +86,7 @@ function Invoke-VcfUpgradePrecheckFleet91Get {
         [Parameter()] [ValidateRange(1, 315)] [Int]$TimeoutSeconds = 30
     )
 
-    $resourcePath = $Path.Split('?', 2)[0]
-    return Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "Fleet Lifecycle GET $resourcePath on $($Connection.Origin.Host)" -ReadOnly -Request {
+    return Invoke-VcfUpgradePrecheckHttpRequestWithRetry -Operation "Fleet Lifecycle read at $($Connection.Origin.Host)" -ReadOnly -Request {
         Invoke-RestMethod -Uri ([Uri]::new($Connection.Origin, $Path)) -Method Get -Authentication Bearer -Token $Connection.Token `
             -MaximumRedirection 0 -SkipCertificateCheck:$Connection.AllowInsecureTls -ConnectionTimeoutSeconds $TimeoutSeconds -ErrorAction Stop
     }
@@ -194,7 +193,6 @@ function Get-VcfUpgradePrecheckFleet91RegisteredComponent {
     )
 
     $cache = $Connection.RegisteredComponents
-    if ($cache.Unavailable) { throw $cache.Unavailable }
     if ($cache.Failed) { throw [IO.InvalidDataException]::new('Fleet Lifecycle component inventory could not be verified.') }
     if ($null -ne $cache.Items) { return $cache.Items }
     try {
@@ -202,12 +200,7 @@ function Get-VcfUpgradePrecheckFleet91RegisteredComponent {
         if ($null -ne $cache) { $cache.Items = $components }
         return $components
     } catch {
-        if ($null -ne $cache) {
-            $cache.Failed = $true
-            if (Test-VcfUpgradePrecheckHttpServiceUnavailable -ExceptionDetail (Get-VcfExceptionDetail -ErrorRecord $_)) {
-                $cache.Unavailable = $_
-            }
-        }
+        if ($null -ne $cache) { $cache.Failed = $true }
         throw
     }
 }
@@ -373,10 +366,8 @@ function Test-VcfFleet91RuntimeHealth {
     )
 
     $fleetHealth = $null
-    $healthOutage = $null
     try { $fleetHealth = Invoke-VcfUpgradePrecheckFleet91Get -Connection $Connection -Path '/fleet-lcm/v1/health' } catch {
-        $healthOutage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Connection.Origin.Host -Evidence 'Fleet Lifecycle service health'
-        if (-not $healthOutage) { Write-LogMessage -Type DEBUG -Message 'Could not read Fleet Lifecycle service health.' }
+        Write-LogMessage -Type DEBUG -Message 'Could not read Fleet Lifecycle service health.'
     }
     $components = @(Get-VcfUpgradePrecheckFleet91RegisteredComponent -Connection $Connection)
     $runtimeById = @{}
@@ -386,14 +377,12 @@ function Test-VcfFleet91RuntimeHealth {
     $rows = [Collections.Generic.List[Object]]::new()
     $registeredNodes = [Collections.Generic.List[Object]]::new()
     $fleetState = 'Error'
-    if ($healthOutage) { $fleetState = $healthOutage.Status }
     if ($fleetHealth.up -is [Bool]) {
         $fleetState = if ($fleetHealth.up) { 'Pass' } else { 'Fail' }
     }
     $fleetFinding = switch ($fleetState) {
         'Pass' { 'Fleet Lifecycle reports healthy.' }
         'Fail' { 'Fleet Lifecycle reports that the service is down.' }
-        'Warning' { "$($healthOutage.Detail) $($healthOutage.Remediation)" }
         default { 'Fleet Lifecycle returned no usable health status.' }
     }
     $rows.Add([PSCustomObject]@{ Target = $Connection.Origin.Host; Check = 'Fleet Lifecycle'; Status = $fleetState; Finding = $fleetFinding })
@@ -671,13 +660,7 @@ function Test-VcfFleet91RuntimeBackup {
             try {
                 $backups = @(Get-VcfUpgradePrecheckFleet91Page -Connection $Connection -ListProperty backups -Path $path)
             } catch {
-                $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Connection.Origin.Host -Evidence "Fleet Lifecycle restore points for $target"
-                if ($outage) {
-                    $row.Status = $outage.Status
-                    $row.Finding = "$($outage.Detail) $($outage.Remediation)"
-                } else {
-                    $row.Finding = Get-VcfUpgradePrecheckFleet91RestorePointQueryFinding -ErrorRecord $_ -Target $target
-                }
+                $row.Finding = Get-VcfUpgradePrecheckFleet91RestorePointQueryFinding -ErrorRecord $_ -Target $target
                 $row
                 continue
             }
@@ -778,12 +761,7 @@ function Test-VcfFleet91PatchReadiness {
     try {
         $bundles = @(Get-VcfUpgradePrecheckFleet91Page -Connection $Connection -ListProperty elements -Path "/fleet-lcm/v1/upgrade-plans/$PlanId/bundles")
     } catch {
-        $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Connection.Origin.Host -Evidence 'Fleet Lifecycle patch bundle requirements'
-        if ($outage) {
-            [PSCustomObject]@{ Component = 'Fleet depot'; Status = $outage.Status; Finding = "$($outage.Detail) $($outage.Remediation)" }
-        } else {
-            [PSCustomObject]@{ Component = 'Fleet depot'; Status = 'Error'; Finding = 'Could not verify bundle requirements for the selected plan.' }
-        }
+        [PSCustomObject]@{ Component = 'Fleet depot'; Status = 'Error'; Finding = 'Could not verify bundle requirements for the selected plan.' }
         return
     }
     $bundleCount = 0
@@ -829,7 +807,7 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
     $connectionFailure = "Could not connect to Management VSP $($FleetManager.Fqdn). Check the management runtime connection."
     $connectionUnavailable = $false
     $registrations = @()
-    $registrationFailure = $null
+    $hasRegistrationError = $false
     $target = [String]$FleetManager.Fqdn
     try {
         try {
@@ -837,7 +815,7 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
             $connection = Connect-VcfUpgradePrecheckFleet91 -Fqdn $target -Credential $credential -AllowInsecureTls:$AllowInsecureTls
             if ($Check.Id | Where-Object { $_ -in @('fleet91_runtime_health', 'fleet91_runtime_backup', 'fleet91_runtime_worker_sizing', 'fleet91_networks_xl_storage') }) {
                 try { $registrations = @(Get-VcfUpgradePrecheckFleet91Registration -Connection $connection) }
-                catch { $registrationFailure = $_ }
+                catch { $hasRegistrationError = $true }
             }
         } catch {
             $connectionUnavailable = Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_
@@ -869,7 +847,9 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
                 continue
             }
             try {
-                if ($descriptor.Id -ne 'fleet91_patch_readiness' -and $registrationFailure) { throw $registrationFailure }
+                if ($descriptor.Id -ne 'fleet91_patch_readiness' -and $hasRegistrationError) {
+                    throw [IO.InvalidDataException]::new('Fleet Lifecycle registration coverage could not be verified.')
+                }
                 $rows = @(switch ($descriptor.Id) {
                     'fleet91_runtime_health' { Test-VcfFleet91RuntimeHealth -Connection $connection -ExpectedManagerFqdn $ExpectedManagerFqdn -Instance $registrations -Operations $Operations }
                     'fleet91_runtime_backup' { Test-VcfFleet91RuntimeBackup -Connection $connection -Instance $registrations }
@@ -887,12 +867,7 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
                     $finding = New-VcfUpgradePrecheckResult @result -Status $status -Rows $rows -CompletedAt (Get-Date)
                 }
             } catch {
-                $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $target -Evidence $descriptor.DisplayName
-                if ($outage) {
-                    $finding = New-VcfUpgradePrecheckResult @result @outage -CompletedAt (Get-Date)
-                } else {
-                    $finding = New-VcfUpgradePrecheckResult @result -Status Error -Exception 'Could not read Fleet Lifecycle data. Check the management runtime connection and open Build > Lifecycle in VCF Operations.' -CompletedAt (Get-Date)
-                }
+                $finding = New-VcfUpgradePrecheckResult @result -Status Error -Exception 'Could not read Fleet Lifecycle data. Check the management runtime connection and open Build > Lifecycle in VCF Operations.' -CompletedAt (Get-Date)
             }
             $finding
             Write-VcfUpgradePrecheckCheckCompletion -CheckId $descriptor.Id
