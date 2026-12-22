@@ -30,6 +30,24 @@ RESULT_VERDICTS = ("pass", "warning", "fail", "error", "skipped")
 DIAGNOSTIC_CHECK_IDS = frozenset({
     "domain_scope_validation", "sddc_manager_connection", "sddc_manager_root_validation", "scan_execution",
 })
+LEGACY_PER_VCENTER_CHECK_IDS = frozenset({
+    "esx_host_connectivity", "vsan_check_disk_and_group", "vsan_inaccessible_object",
+})
+DIRECT_VCENTER_DISCOVERY_CHECK_IDS = frozenset({
+    "esx_boot_storage_readiness", "esx_hardware_detail", "esx_image_profile", "esx_io_device_compatibility",
+    "esx_lockdown_status", "esx_maintenance_readiness", "esx_server_compatibility", "esx_stored_credential_validity",
+    "vcenter_CRL", "vcenter_detect_hcxplugin", "vcenter_detect_iwa", "vcenter_machine_id_check",
+    "vcenter_password_policy_expiry", "vcenter_port_mirroring_uplink_traffic", "vcenter_root_credentials_validity",
+    "vcenter_upgrade_placement_capacity", "vcenter_uplink_netflow_readiness", "vcenter_verify_certificate_expirationdate",
+    "vcenter_vmdir_database_size_check", "vcenter_vmdir_local_state_check", "vcenter_vum_db_consistency",
+    "vcenter_workload_domain_cluster_folder", "vsan_hcl_compliance",
+})
+
+
+def is_per_vcenter_result(row):
+    check_id = result_check_id(row)
+    return (row.get("PerVCenter") is True or check_id in LEGACY_PER_VCENTER_CHECK_IDS
+            or (check_id in DIRECT_VCENTER_DISCOVERY_CHECK_IDS and result_verdict(row) == "error"))
 
 
 def result_verdict(row):
@@ -40,6 +58,12 @@ def result_verdict(row):
         if verdict in RESULT_VERDICTS:
             return verdict
     return None
+
+
+def is_unavailable_evidence(row):
+    detail = row.get("Detail")
+    return (row.get("EvidenceUnavailable") is True
+            or (isinstance(detail, str) and detail.startswith("The vCenter API rejected the session.")))
 
 
 def result_check_id(row):

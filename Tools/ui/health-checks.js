@@ -9,12 +9,7 @@
     VcfUpgradePrecheckUI.loadChecks = function () {
         return VcfUpgradePrecheckUI.fetchJson("/api/checks").then(function (data) {
             VcfUpgradePrecheckUI.checksByArea = data.areas || {};
-            scanChecksByArea = {};
-            Object.keys(VcfUpgradePrecheckUI.checksByArea).forEach(function (area) {
-                scanChecksByArea[area] = (VcfUpgradePrecheckUI.checksByArea[area] || []).filter(function (check) {
-                    return check.id !== "fleet91_patch_readiness";
-                });
-            });
+            scanChecksByArea = VcfUpgradePrecheckUI.checksByArea;
             oneTimeEnvironmentKey = null;
             var currentChecks = new Set(Object.values(scanChecksByArea).flat().map(function (check) { return check.id; }));
             oneTimeCheckIds.forEach(function (checkId) {

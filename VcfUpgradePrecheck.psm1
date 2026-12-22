@@ -173,6 +173,8 @@ $privateFiles = @(
     'Fleet91Evidence.ps1'
     'Fleet91NetworksStorage.ps1'
     'Fleet91RuntimeWorkerSizing.ps1'
+    'Fleet91PodCapacity.ps1'
+    'Fleet91Readiness.ps1'
     'Fleet91Scan.ps1'
     'Vcf91SourceReadiness.ps1'
     'CertificateHelpers.ps1'
@@ -223,7 +225,7 @@ if (Test-Path -LiteralPath $checksPath) {
 
 # Module constants - set once at load time, never mutate.
 $Script:VcfUpgradePrecheckModuleLoaded = $true
-$Script:VcfUpgradePrecheckVersion      = '1.0.0.1025'
+$Script:VcfUpgradePrecheckVersion      = '1.0.0.1026'
 
 # Environment variable that stores the active base directory (set by Initialize-VcfUpgradePrecheck).
 $Script:VCF_UPGRADE_PRECHECK_ENV_VAR     = 'VcfUpgradePrecheckBaseDirectory'

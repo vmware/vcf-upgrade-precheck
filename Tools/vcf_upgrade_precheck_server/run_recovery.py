@@ -38,7 +38,8 @@ from pathlib import Path
 from .json_utils import _load_latest_findings_json
 from .permissions import private_file
 from .report_evidence import (
-    RESULT_VERDICTS, is_blocking_failure, is_valid_result, result_check_id, result_matches_plan, result_verdict,
+    RESULT_VERDICTS, is_blocking_failure, is_per_vcenter_result, is_unavailable_evidence, is_valid_result,
+    result_check_id, result_matches_plan, result_verdict,
     scope_exclusions,
 )
 
@@ -134,20 +135,26 @@ def scope_identity(value):
 
 
 def _row_manager_candidates(row, scopes):
+    recorded_manager = scope_identity(row.get("ExecutionManager"))
     instance = scope_identity(row.get("InstanceName"))
     component = scope_identity(row.get("Component"))
     target = scope_identity(row.get("TargetComponent"))
     by_instance = set()
     by_component = set()
     by_target = set()
+    by_recorded_manager = set()
     for index, (host, aliases, suffixes) in enumerate(scopes):
+        if recorded_manager and recorded_manager == host:
+            by_recorded_manager.add(index)
         if instance in aliases:
             by_instance.add(index)
         if component.endswith(suffixes):
             by_component.add(index)
         if target and target == host:
             by_target.add(index)
-    matches = [owners for owners in (by_instance, by_component, by_target) if owners]
+    if recorded_manager and not by_recorded_manager:
+        return None
+    matches = [owners for owners in (by_recorded_manager, by_instance, by_component, by_target) if owners]
     if not matches:
         return set()
     return set.intersection(*matches) or None
@@ -198,12 +205,29 @@ def scope_completed_check_ids(report, planned, excluded_areas=()):
             and (not isinstance(row.get("Area"), str) or row["Area"] not in excluded_areas)}
 
 
+def incomplete_vcenter_check_ids(rows, vcenters):
+    """Identify checks that lack outcomes for one or more planned vCenters."""
+    expected = {scope_identity(host) for host in vcenters}
+    if not expected:
+        return set()
+    coverage = {}
+    for row in rows:
+        if not is_per_vcenter_result(row) or row.get("ProcessFailure"):
+            continue
+        targets = coverage.setdefault(row["CheckId"], set())
+        target = scope_identity(row.get("TargetComponent"))
+        if target in expected and not is_unavailable_evidence(row):
+            targets.add(target)
+    return {check for check, targets in coverage.items() if not expected.issubset(targets)}
+
+
 def completed_ids(item, report):
     """A manager-scoped check is complete only after every selected manager returned evidence."""
     planned = set(item["checkIds"])
     rows = [row for row in report.get("results", []) if is_valid_result(row) and row["CheckId"] in planned]
+    incomplete_vcenter_checks = incomplete_vcenter_check_ids(rows, item.get("_plannedVCenterFqdns", []))
     if item.get("environmentType") not in {"VCF9", "VCF9.1"}:
-        return scope_completed_check_ids(report, planned) | {row["CheckId"] for row in rows}
+        return (scope_completed_check_ids(report, planned) | {row["CheckId"] for row in rows}) - incomplete_vcenter_checks
     environment_ids = set(item.get("environmentCheckIds", []))
     managers = item.get("vcf9Run", {}).get("sddcManagers", [])
     identities = {}
@@ -216,7 +240,7 @@ def completed_ids(item, report):
     return {check_id for check_id, targets in identities.items()
             if check_id in environment_ids or (managers and len(targets) == len(managers) and
                 (check_id != "vcenter_snapshot_size" or any(row.get("CheckId") == check_id and
-                 row.get("Component") == "Fleet Appliances" for row in rows)))}
+                 row.get("Component") == "Fleet Appliances" for row in rows)))} - incomplete_vcenter_checks
 
 
 def launch_completion_failure(item, report, catalog):
@@ -333,10 +357,41 @@ def crash_recovery_plan(item, report, active, crashes, *, allow_retry=True):
             "crashRetryCounts": attempts, "retryingCheckId": active if retrying else None}
 
 
-def retry_report_seed(report, retry_check_ids):
-    """Remove findings and scope decisions for checks the next attempt will reassess."""
+def _assessed_vcenter_key(row):
+    if (is_valid_result(row) and is_per_vcenter_result(row) and not row.get("ProcessFailure")
+            and not is_unavailable_evidence(row) and result_verdict(row) in {"pass", "warning", "fail"}):
+        if target := scope_identity(row.get("TargetComponent")):
+            return row["CheckId"], target
+    return None
+
+
+def unsuperseded_vcenter_findings(results, retained):
+    """Keep earlier evidence until the retry assesses the same check and vCenter."""
+    if not retained:
+        return []
+    assessed = set()
+    decisive = set()
+    for row in results:
+        if key := _assessed_vcenter_key(row):
+            assessed.add(key)
+            if result_verdict(row) != "warning":
+                decisive.add(key)
+    return [row for row in retained if (key := _assessed_vcenter_key(row))
+            and key not in (decisive if is_blocking_failure(row) else assessed)]
+
+
+def retry_report_seed(report, retry_check_ids, *, vcenters=(), retained=()):
+    """Retry selected checks while keeping previous endpoint evidence available for reporting."""
     retry_ids = set(retry_check_ids)
     seed = {**report, "results": [row for row in report["results"] if result_check_id(row) not in retry_ids]}
+    seed.pop("retainedVCenterResults", None)
+    expected = {scope_identity(host) for host in vcenters}
+    if expected:
+        findings = unsuperseded_vcenter_findings(report["results"], retained)
+        findings.extend(row for row in report["results"]
+                        if (key := _assessed_vcenter_key(row)) and key[0] in retry_ids and key[1] in expected)
+        if findings:
+            seed["retainedVCenterResults"] = findings
     scope = report.get("scope")
     if isinstance(scope, dict) and isinstance(scope.get("checkOutcomes"), list):
         observations = [row for row in scope["checkOutcomes"] if result_check_id(row) not in retry_ids]

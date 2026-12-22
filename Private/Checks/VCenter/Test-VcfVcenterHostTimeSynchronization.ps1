@@ -58,7 +58,7 @@ function Get-VcfVcenterHostTimeVerification {
         .SYNOPSIS
         Verifies time services through bounded native host diagnostics.
         .DESCRIPTION
-        Resolves unique date-time systems in batches and runs TestTimeService sequentially.
+        Resolves unique date-time systems in batches and runs TestTimeService sequentially. A host diagnostic failure is recorded for that host. A failed batch lookup, vCenter connection failure, or pending worker cleanup stops further requests.
         A collection failure stops further requests; remaining hosts retain unknown evidence.
         The diagnostic does not change host time configuration and requires Host.Config.DateTime.
         .PARAMETER Reference
@@ -90,11 +90,19 @@ function Get-VcfVcenterHostTimeVerification {
     for ($offset = 0; $offset -lt $unique.Count -and -not $failed; $offset += $batchSize) {
         $last = [Math]::Min($offset + $batchSize, $unique.Count) - 1
         $batch = @($unique[$offset..$last])
+        $views = @{}
         try {
-            $views = @{}
             foreach ($view in @(Get-View -Id $batch -Property DateTimeInfo -Server $Server -ErrorAction Stop)) { $views[[String]$view.MoRef.Value] = $view }
+        } catch {
             foreach ($item in $batch) {
-                $view = $views[[String]$item.Value]
+                $results[[String]$item.Value].Error = "Live verification unavailable: $($_.Exception.Message)"
+            }
+            break
+        }
+        foreach ($item in $batch) {
+            $key = [String]$item.Value
+            try {
+                $view = $views[$key]
                 if ($null -eq $view) { throw [System.InvalidOperationException]::new('Host date-time system view was not returned.') }
                 $response = @(Invoke-VcfUpgradePrecheckWithTimeout -TimeoutSeconds 30 -OperationName 'HostDateTimeSystem.TestTimeService' -ArgumentList @($view) -ScriptBlock {
                     Param ($View)
@@ -103,12 +111,15 @@ function Get-VcfVcenterHostTimeVerification {
                 if ($response.Count -ne 1 -or $response[0].WorkingNormally -isnot [Bool]) {
                     throw [System.FormatException]::new('Host time diagnostic returned no unique Boolean result.')
                 }
-                $results[[String]$item.Value] = [PSCustomObject]@{ WorkingNormally = $response[0].WorkingNormally; Report = (@($response[0].Report) -join '; '); Error = '' }
-            }
-        } catch {
-            $failed = $true
-            foreach ($item in $batch) {
-                if ($null -eq $results[[String]$item.Value].WorkingNormally) { $results[[String]$item.Value].Error = "Live verification unavailable: $($_.Exception.Message)" }
+                $results[$key] = [PSCustomObject]@{ WorkingNormally = $response[0].WorkingNormally; Report = (@($response[0].Report) -join '; '); Error = '' }
+            } catch {
+                $results[$key].Error = "Live verification unavailable: $($_.Exception.Message)"
+                $collection = Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_
+                $cleanupPending = $_.Exception -is [TimeoutException] -and $_.Exception.Message.StartsWith('A previous host worker batch is still stopping', [StringComparison]::Ordinal)
+                if ($cleanupPending -or $collection.Status -eq 'Fail' -or (Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_) -ne 'Unknown') {
+                    $failed = $true
+                    break
+                }
             }
         }
     }

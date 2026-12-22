@@ -120,6 +120,29 @@
                 VcfUpgradePrecheckUI.appendComponentPasswordField(credentialsRow, rootField);
             }
         });
+        if (environment.environmentType === "VCF9.1") {
+            var planField = VcfUpgradePrecheckUI.el("div", "field");
+            var planInput = VcfUpgradePrecheckUI.el("input", "rs-fleet-plan-id");
+            planInput.id = "rs-fleet-plan-id-" + environment.id;
+            planInput.type = "text";
+            planInput.autocomplete = "off";
+            planInput.spellcheck = false;
+            planInput.value = saved ? saved.fleetPlanId : "";
+            var planLabel = VcfUpgradePrecheckUI.el("label", null, "Fleet Lifecycle upgrade plan ID (Optional)");
+            planLabel.htmlFor = planInput.id;
+            var planHelp = VcfUpgradePrecheckUI.el("small", "field-help",
+                "This ID identifies a saved VCF 9.1 patch plan. Required only for VCF 9.1 Fleet Patch Readiness. ");
+            var planApiLink = VcfUpgradePrecheckUI.el("a", null, "Get Upgrade Plans API");
+            planApiLink.href = "https://developer.broadcom.com/xapis/vcf-fleet-lcm-service-apis/latest/fleet-lcm/v1/upgrade-plans/get/";
+            planApiLink.target = "_blank";
+            planApiLink.rel = "noopener noreferrer";
+            planHelp.append("Copy the plan’s ", VcfUpgradePrecheckUI.el("code", null, "id"),
+                " from the Management VSP using the ", planApiLink, ".");
+            planHelp.id = planInput.id + "-help";
+            planInput.setAttribute("aria-describedby", planHelp.id);
+            planField.append(planLabel, planInput, planHelp);
+            credentialsRow.appendChild(planField);
+        }
         row.appendChild(credentialsRow);
         credentialsRow.addEventListener("input", function (event) {
             VcfUpgradePrecheckUI.clearRejectedCredentialInput(event.target);
@@ -257,7 +280,8 @@
                 integrationPasswords: integrationPasswords,
                 ariaVCenterPasswords: ariaVCenterPasswords,
                 vcf9Passwords: vcf9Passwords,
-                vcf9RootPasswords: vcf9RootPasswords
+                vcf9RootPasswords: vcf9RootPasswords,
+                fleetPlanId: row.querySelector(".rs-fleet-plan-id")?.value || ""
             };
         });
 
@@ -951,7 +975,18 @@
                     if (input.dataset.role === "sddc_manager" && rootPassword) credential.rootPassword = rootPassword;
                     return credential;
                 });
-                return { environmentId: environmentId, credentials: vcf9Credentials };
+                var item = { environmentId: environmentId, credentials: vcf9Credentials };
+                if (!forDiscovery && entry.checks.some(function (check) { return check.id === "fleet91_patch_readiness"; })) {
+                    var plan = row.querySelector(".rs-fleet-plan-id");
+                    var planId = plan && plan.value.trim();
+                    if (!planId || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(planId) ||
+                        planId === "00000000-0000-0000-0000-000000000000") {
+                        if (plan) plan.focus();
+                        throw new Error("Enter a valid Fleet Lifecycle upgrade plan ID for " + entry.environment.name + ".");
+                    }
+                    item.fleetPlanId = planId;
+                }
+                return item;
             }
             var passwordInput = row.querySelector(".rs-password");
             var rootInput = row.querySelector(".rs-root-password");

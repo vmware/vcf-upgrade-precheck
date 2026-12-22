@@ -5,11 +5,11 @@
         return JSON.stringify(report, null, 2);
     }
 
-    function reportExportBasename(timestamp, environmentId, fallbackName) {
+    function reportExportBasename(timestamp, environmentId, fallbackName, savedName) {
         var environment = (VcfUpgradePrecheckUI.environments || []).filter(function (item) {
             return item.id === environmentId;
         })[0];
-        var rawName = (environment && environment.name) || fallbackName || "";
+        var rawName = (typeof savedName === "string" && savedName.trim()) || (environment && environment.name) || fallbackName || "";
         var name = rawName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 120);
         return "vcf-upgrade-precheck-" + (name ? name + "-" : "") + timestamp;
     }
@@ -141,6 +141,9 @@
         var anchorId = index != null ? " id=\"check-" + index + "\"" : "";
         var sortStyle = sortRanks ? " style=\"--sort-severity:" + sortRanks.severity + ";--sort-alpha:" + sortRanks.alphabetical + "\"" : "";
         var filterAttrs = " data-status=\"" + VcfUpgradePrecheckUI.escapeHtml(result.status) + "\" data-blocking=\"" + (result.blocking ? "true" : "false") + "\" data-area=\"" + VcfUpgradePrecheckUI.escapeHtml(result.area) + "\" data-name=\"" + VcfUpgradePrecheckUI.escapeHtml(result.displayName || result.checkId) + "\"" + exportDomainAttr(result, domainIndexByKey);
+        filterAttrs += Object.entries(VcfUpgradePrecheckUI.supervisorResultAttributes(result)).map(function ([name, value]) {
+            return ' data-' + name + '="' + escape(String(value)) + '"';
+        }).join("");
         var durationHtml = typeof result.durationMs === "number"
             ? "<div class=\"check-duration-badge\">" + VcfUpgradePrecheckUI.escapeHtml(VcfUpgradePrecheckUI.formatCheckDuration(result.durationMs)) + "</div>"
             : "";
@@ -247,7 +250,7 @@
 
     // These functions cannot reference VcfUpgradePrecheckUI because the standalone report embeds them via toString().
     function buildExportChipFilterScript(nonce) {
-        return "<script nonce=\"" + nonce + "\">(" + VcfUpgradePrecheckUI.installStatusFilter.toString() + ")(document," + VcfUpgradePrecheckUI.skipGroupTitle.toString() + ");(" + VcfUpgradePrecheckUI.installSummaryChipFilter.toString() + ")(document);(" + VcfUpgradePrecheckUI.installReportSearch.toString() + ")(document);(" + VcfUpgradePrecheckUI.installExpandAllToggle.toString() + ")(document);(" + VcfUpgradePrecheckUI.installUpgradeCopy.toString() + ")(document);(" + VcfUpgradePrecheckUI.localizeInteropSnapshotTimes.toString() + ")(document);(" + VcfUpgradePrecheckUI.installBackupCheckLinks.toString() + ")(document);<\/script>";
+        return "<script nonce=\"" + nonce + "\">(" + VcfUpgradePrecheckUI.groupSupervisorResults.toString() + ")(document.getElementById('results')," + VcfUpgradePrecheckUI.supervisorResultLabel.toString() + ");(" + VcfUpgradePrecheckUI.installStatusFilter.toString() + ")(document," + VcfUpgradePrecheckUI.skipGroupTitle.toString() + ");(" + VcfUpgradePrecheckUI.installSummaryChipFilter.toString() + ")(document);(" + VcfUpgradePrecheckUI.installReportSearch.toString() + ")(document);(" + VcfUpgradePrecheckUI.installExpandAllToggle.toString() + ")(document);(" + VcfUpgradePrecheckUI.installUpgradeCopy.toString() + ")(document);(" + VcfUpgradePrecheckUI.localizeInteropSnapshotTimes.toString() + ")(document);(" + VcfUpgradePrecheckUI.installBackupCheckLinks.toString() + ")(document);<\/script>";
     }
 
     function buildExportHeaderHtml(report) {
@@ -392,17 +395,11 @@
             "<tfoot><tr><td>Total check time</td><td>" + VcfUpgradePrecheckUI.formatDurationCompact(breakdown.totalMs) + "</td><td></td></tr></tfoot></table><p>Skipped checks are excluded.</p></details>";
     }
 
-    function buildExportDomainScopeHtml(results) {
-        var seen = {};
-        var names = [];
-        results.forEach(function (result) {
-            if (result.domain && !seen[result.domain]) {
-                seen[result.domain] = true;
-                names.push(result.domain);
-            }
-        });
+    function buildExportDomainScopeHtml(domainTiles) {
+        var names = domainTiles.filter(function (tile) { return tile[0] !== VcfUpgradePrecheckUI.NON_DOMAIN_KEY; })
+            .map(function (tile) { return tile[1]; });
         if (names.length === 0) return "";
-        return "<div id=\"domain-scope-summary\" class=\"mb-4\"><div>Showing results for: " + VcfUpgradePrecheckUI.escapeHtml(names.sort().join(", ")) + "</div></div>";
+        return "<div id=\"domain-scope-summary\" class=\"mb-4\"><div>Showing results for: " + VcfUpgradePrecheckUI.escapeHtml(names.join(", ")) + "</div></div>";
     }
 
     function buildExportReadinessHtml(evidence, resultIndexes, delta) {
@@ -490,13 +487,16 @@
             VcfUpgradePrecheckUI.buildReportRunSummary({
                 ...report, summary: evidence.summary, execution: evidence.execution, results: evidence.rawResults
             }).map(function (section) { return section.outerHTML; }).join("") +
-            buildExportTimingHtml(results) + buildExportDomainScopeHtml(results) + buildExportReadinessHtml(evidence, resultIndexes, delta) +
+            buildExportTimingHtml(results) + buildExportDomainScopeHtml(domainTiles) + buildExportReadinessHtml(evidence, resultIndexes, delta) +
             buildNotesHtml(notes, report.runId, onlyScan) +
             buildExportTilesHtml(evidence.summary, results, (report.scope || {}).excludedAreas, domainTiles) +
             '<div class="results-toolbar">' + buildExportSortControlHtml("severity") + buildExportSearch() + '</div>' +
             '<details class="filter-hidden-summary" id="filter-hidden-summary" hidden><summary id="filter-hidden-summary-text"></summary>' +
             '<ul id="filter-hidden-summary-list"></ul></details>' +
-            "<div id=\"results\">" + cards.join("") + "<div class=\"results-showing\">Showing " + results.length + " of " + results.length + " checks</div></div>" +
+            '<div id="results" data-vcenter="' + VcfUpgradePrecheckUI.escapeHtml(report.vcenterFqdn || "") +
+            '" data-vcenter-version="' + VcfUpgradePrecheckUI.escapeHtml(report.vcenterVersion || "") +
+            '" data-destination="' + VcfUpgradePrecheckUI.escapeHtml(report.scope?.requestedVcfDestinationRelease || "") + '">' +
+            cards.join("") + "<div class=\"results-showing\">Showing " + results.length + " of " + results.length + " checks</div></div>" +
             extensionDiagnosticsToHtml(report.extensionDiagnostics) +
             "</main></div>" +
             buildExportChipFilterScript(nonce) + "</body></html>";
@@ -508,7 +508,7 @@
     }
 
     async function downloadReportHtml(report, environmentId, name, options) {
-        var base = reportExportBasename(VcfUpgradePrecheckUI.formatTimestampForFilename(), environmentId, name);
+        var base = reportExportBasename(VcfUpgradePrecheckUI.formatTimestampForFilename(), environmentId, name, report.environmentName);
         var notes = null;
         if (options.includeNotes) {
             if (!await VcfUpgradePrecheckUI.confirmNotebookExport([{ environmentId: environmentId, runId: report.runId }], options.onlyScan)) return;
@@ -605,7 +605,7 @@
                 var report = item.report || await fetchEnvironmentReport(item);
                 var notes = notesOptionsForExport.includeNotes ? await loadExportNotes(report, item.environmentId, notesOptionsForExport) : null;
                 var delta = await VcfUpgradePrecheckUI.getReportReadinessDelta(report, item.environmentId);
-                var base = reportExportBasename(timestamp, item.environmentId, item.name);
+                var base = reportExportBasename(timestamp, item.environmentId, item.name, report.environmentName);
                 var folder = base;
                 for (var suffix = 2; usedFolders[folder]; suffix++) folder = base + "-" + suffix;
                 usedFolders[folder] = true;
@@ -643,7 +643,7 @@
     function exportZip() {
         var report = VcfUpgradePrecheckUI.currentReport;
         if (!report) return;
-        var filename = reportExportBasename(VcfUpgradePrecheckUI.formatTimestampForFilename(), VcfUpgradePrecheckUI.reportEnvironmentId) + ".zip";
+        var filename = reportExportBasename(VcfUpgradePrecheckUI.formatTimestampForFilename(), VcfUpgradePrecheckUI.reportEnvironmentId, "", report.environmentName) + ".zip";
         return downloadReportZip([{ report: report, runId: report.runId, environmentId: VcfUpgradePrecheckUI.reportEnvironmentId }], filename, true, reportZipButton,
             document.getElementById("export-zip-status"), document.getElementById("export-zip-error"));
     }

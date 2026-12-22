@@ -305,6 +305,9 @@ function ConvertTo-VcfUpgradePrecheckReportJson {
         .PARAMETER VCenterVersion
         The release of that vCenter; omitted from the report when empty.
 
+        .PARAMETER VcfDestinationRelease
+        Requested upgrade release or family, omitted when the caller uses per-check defaults.
+
         .PARAMETER EnvironmentType
         The environment type the run executed against (e.g. 'VCF5', 'vSphere'), recorded in the
         scope block so the UI can explain out-of-scope areas.
@@ -350,7 +353,8 @@ function ConvertTo-VcfUpgradePrecheckReportJson {
         [Parameter(Mandatory = $false)] [AllowEmptyCollection()] [Object[]]$ScopeObservation = @(),
         [Parameter(Mandatory = $false)] [AllowNull()] [PSObject]$ScanInventory = $null,
         [Parameter(Mandatory = $false)] [AllowEmptyCollection()] [Object[]]$ExtensionDiagnostics = @(),
-        [Parameter()] [AllowEmptyString()] [String]$EnvironmentName = ''
+        [Parameter()] [AllowEmptyString()] [String]$EnvironmentName = '',
+        [Parameter()] [AllowEmptyString()] [String]$VcfDestinationRelease = ''
     )
 
     $scope = [Ordered]@{
@@ -360,6 +364,7 @@ function ConvertTo-VcfUpgradePrecheckReportJson {
         checkOutcomes   = @($ScopeObservation)
     }
     if ($null -ne $ScanInventory) { $scope['inventory'] = $ScanInventory }
+    if (-not [String]::IsNullOrWhiteSpace($VcfDestinationRelease)) { $scope['requestedVcfDestinationRelease'] = $VcfDestinationRelease.Trim() }
 
     if ($null -eq $Results) { $Results = @() }
     $evidence = Get-VcfUpgradePrecheckReportEvidence -Results $Results
@@ -2068,7 +2073,12 @@ function Get-VcfUpgradePrecheckReportFilterScript {
         throw [System.InvalidOperationException]::new('Cannot extract report script: installBackupCheckLinks was not found.')
     }
     $backupLinkScript = $backupLinkRegion.Substring($backupLinkStart, $backupLinkEnd + 1 - $backupLinkStart)
-    return "$chipFilter($searchScript)(document);($expandScript)(document);($copyScript)(document);($statusScript)(document,$skipTitleScript);($interopTimeScript)(document);($backupLinkScript)(document);"
+    $supervisorRegion = Get-VcfUpgradePrecheckUiSourceRegion -Name 'SUPERVISORGROUPS'
+    if (-not $supervisorRegion.Contains('VcfUpgradePrecheckUI.groupSupervisorResults = function (root, supervisorResultLabel)')) {
+        throw [System.InvalidOperationException]::new('Cannot extract report script: groupSupervisorResults was not found.')
+    }
+    $supervisorScript = "(function () { var VcfUpgradePrecheckUI = {}; $supervisorRegion VcfUpgradePrecheckUI.groupSupervisorResults(document.getElementById('results'), VcfUpgradePrecheckUI.supervisorResultLabel); })();"
+    return "$chipFilter$supervisorScript($searchScript)(document);($expandScript)(document);($copyScript)(document);($statusScript)(document,$skipTitleScript);($interopTimeScript)(document);($backupLinkScript)(document);"
 }
 function Get-VcfUpgradePrecheckReportContentSecurityPolicy {
 
@@ -2251,8 +2261,8 @@ function Get-VcfUpgradePrecheckHtmlDomainKey {
 
         .DESCRIPTION
         Mirrors VcfUpgradePrecheckUI.resultDomainKey in Tools/ui/filters.js: a result without a Domain maps
-        to the Non-Domain Components key; otherwise the key is the Domain, prefixed by the
-        VCF Operations environment name (InstanceName) when the result carries one.
+        to the Non-Domain Components key. Domain results use the owning SDDC Manager when known
+        and fall back to the VCF Operations instance name for older reports.
 
         .PARAMETER Result
         The VcfUpgradePrecheck.Result object.
@@ -2267,11 +2277,11 @@ function Get-VcfUpgradePrecheckHtmlDomainKey {
         [Parameter(Mandatory = $true)] [PSObject]$Result
     )
 
-    $domain = if ($Result.PSObject.Properties['Domain']) { [String]$Result.Domain } else { '' }
+    $domain = ([String]$Result.Domain).Trim()
     if (-not $domain) { return '__non_domain__' }
-    $instanceName = if ($Result.PSObject.Properties['InstanceName']) { [String]$Result.InstanceName } else { '' }
-    if ($instanceName) { return $instanceName + [char]0x1F + $domain }
-    return $domain
+    $scope = ([String]$Result.ExecutionManager).Trim() -replace '\.$', ''
+    if (-not $scope) { $scope = [String]$Result.InstanceName }
+    return "domain:$($scope.ToLowerInvariant())$([Char]0x1F)$($domain.ToLowerInvariant())"
 }
 function Get-VcfUpgradePrecheckHtmlNonDomainTooltip {
 
@@ -2339,16 +2349,23 @@ function Get-VcfUpgradePrecheckHtmlDomainTile {
     )
 
     $byKey = @{}
+    $labelCounts = [Collections.Generic.Dictionary[String, Int]]::new([StringComparer]::Ordinal)
     $hasNonDomain = $false
     foreach ($result in $Results) {
         $key = Get-VcfUpgradePrecheckHtmlDomainKey -Result $result
         if ($key -eq '__non_domain__') { $hasNonDomain = $true; continue }
         if ($byKey.ContainsKey($key)) { continue }
-        $instanceName = if ($result.PSObject.Properties['InstanceName']) { [String]$result.InstanceName } else { '' }
-        $label = if ($instanceName) { "${instanceName}: $($result.Domain)" } else { [String]$result.Domain }
-        $byKey[$key] = [PSCustomObject]@{ Key = $key; Label = $label; Tooltip = ''; IsManagement = ($result.DomainType -eq 'MANAGEMENT') }
+        $manager = [String]$result.ExecutionManager
+        $prefix = [String]$result.InstanceName
+        if (-not $prefix) { $prefix = $manager }
+        $label = if ($prefix) { "${prefix}: $($result.Domain)" } else { [String]$result.Domain }
+        $labelCounts[$label] = 1 + $labelCounts[$label]
+        $byKey[$key] = [PSCustomObject]@{ Key = $key; Label = $label; Manager = $manager; IsManagement = ($result.DomainType -eq 'MANAGEMENT') }
     }
     if ($byKey.Count -eq 0) { return @() }
+    foreach ($entry in $byKey.Values) {
+        if ($entry.Manager -and $labelCounts[$entry.Label] -gt 1) { $entry.Label += " ($($entry.Manager))" }
+    }
 
     $entries = [System.Collections.Generic.List[Object]]::new()
     $entries.AddRange([Object[]]@($byKey.Values))
@@ -2411,6 +2428,8 @@ function Format-VcfUpgradePrecheckHtmlSummaryTile {
         .PARAMETER Results
         Array of VcfUpgradePrecheck.Result objects, used to compute the per-area tile counts.
 
+        .PARAMETER DomainTile
+        Precomputed domain tiles for the report.
         .PARAMETER ScopeExclusion
         The report's scope.excludedAreas entries (area/reason/hint). Each excluded area with no
         results is rendered as a Not in scope tile. Components render in the downloaded report's
@@ -2427,6 +2446,7 @@ function Format-VcfUpgradePrecheckHtmlSummaryTile {
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Summary,
         [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$Results,
+        [Parameter()] [AllowEmptyCollection()] [Object[]]$DomainTile,
         [Parameter()] [AllowNull()] [AllowEmptyCollection()] [Object[]]$ScopeExclusion = @()
     )
 
@@ -2464,7 +2484,8 @@ function Format-VcfUpgradePrecheckHtmlSummaryTile {
     }
     $extraAreas = @(@($areaCounts.Keys) | Where-Object { $knownAreas -notcontains $_ } | Sort-Object -Unique)
 
-    $domainTiles = @(Get-VcfUpgradePrecheckHtmlDomainTile -Results $Results)
+    $domainTiles = $DomainTile
+    if (-not $PSBoundParameters.ContainsKey('DomainTile')) { $domainTiles = @(Get-VcfUpgradePrecheckHtmlDomainTile -Results $Results) }
     $scopeLabel = if ($domainTiles.Count -gt 0) { 'Filter by component or domain' } else { 'Filter by component' }
     $null = $sb.Append('<details class="report-scope-filters" id="report-scope-filters" open><summary class="result-sort-option">').Append($scopeLabel).Append('<span class="report-scope-filter-state">Active</span></summary>')
     $null = $sb.Append('<div class="tiles-section"><p class="tiles-section-label">By component</p><div class="tiles area-tiles" id="area-tiles">')
@@ -2651,8 +2672,8 @@ function Format-VcfUpgradePrecheckHtmlDomainScopeSummary {
         .DESCRIPTION
         Mirrors buildExportDomainScopeHtml() in Tools/ui/export.js.
 
-        .PARAMETER Results
-        The report's result objects.
+        .PARAMETER DomainTile
+        The report's domain filter tiles.
 
         .OUTPUTS
         [String] the markup, or an empty string when no result carries a domain.
@@ -2661,18 +2682,12 @@ function Format-VcfUpgradePrecheckHtmlDomainScopeSummary {
     [CmdletBinding()]
     [OutputType([String])]
     Param (
-        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$Results
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$DomainTile
     )
 
-    $names = [System.Collections.Generic.List[String]]::new()
-    foreach ($result in $Results) {
-        $domain = [String]$result.domain
-        if ($domain -and -not $names.Contains($domain)) { $names.Add($domain) }
-    }
+    $names = @($DomainTile | Where-Object Key -CNE '__non_domain__' | ForEach-Object Label)
     if ($names.Count -eq 0) { return '' }
-    $sorted = $names.ToArray()
-    [Array]::Sort($sorted, [StringComparer]::Ordinal)
-    return '<div id="domain-scope-summary" class="mb-4"><div>Showing results for: ' + (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value ($sorted -join ', ')) + '</div></div>'
+    return '<div id="domain-scope-summary" class="mb-4"><div>Showing results for: ' + (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value ($names -join ', ')) + '</div></div>'
 }
 function Get-VcfUpgradePrecheckUpgradeReviewAction {
 
@@ -2810,7 +2825,9 @@ function Get-VcfUpgradePrecheckBackupRestoreEntry {
                 } elseif ($row.Result -ceq 'Pass' -and $row.LastBackupStatus -cin @('COMPLETED', 'SUCCESS')) {
                     $state = 'Passing'
                 }
-                [PSCustomObject]@{ Name = $row.Component; State = $state }
+                $target = [String]$row.Target
+                if (-not $target -and $row.Component -ceq 'Fleet Manager (Management Node)') { $target = [String]$Result.TargetComponent }
+                [PSCustomObject]@{ Name = $row.Component; State = $state; Target = $target; UseResultTarget = $false }
             }
             return
         }
@@ -2846,7 +2863,7 @@ function Get-VcfUpgradePrecheckBackupRestoreEntry {
             $hasSuccessfulHistory = -not ($expectedRows | Where-Object { $_ -cnotin $successfulRows })
             if ($hasSuccessfulHistory) { [PSCustomObject]@{ Name = $name; State = 'Passing' } }
             if ($notConfigured) { [PSCustomObject]@{ Name = $name; State = 'Not configured' } }
-            if (-not ($hasSuccessfulHistory -or $notConfigured)) { [PSCustomObject]@{ Name = $name; State = $state } }
+            if (-not $hasSuccessfulHistory) { [PSCustomObject]@{ Name = $name; State = $state } }
             return
         }
         'vcenter_recent_backup' {
@@ -2854,20 +2871,26 @@ function Get-VcfUpgradePrecheckBackupRestoreEntry {
             $missingSchedule = $rows | Where-Object { $_.Type -ceq 'Backup configuration' -and $_.Status -ceq 'Not configured' } | Select-Object -First 1
             if ($hasSuccessfulJob) { [PSCustomObject]@{ Name = 'vCenter'; State = 'Passing' } }
             if ($missingSchedule) { [PSCustomObject]@{ Name = 'vCenter'; State = 'Not configured' } }
-            if (-not ($hasSuccessfulJob -or $missingSchedule)) {
+            if (-not $hasSuccessfulJob) {
                 [PSCustomObject]@{ Name = 'vCenter'; State = $state }
             }
             return
         }
         'vcf_networks_recent_backup' {
-            if ($rows | Where-Object { $_.'Backup Schedule' -cin @('Disabled', 'Not configured') } | Select-Object -First 1) {
-                $state = 'Not configured'
-            } elseif ($hasPassed -and ($rows | Where-Object {
-                $_.'Backup Schedule' -ceq 'Enabled' -and $_.'Last Backup Status' -cin @('SUCCESS', 'COMPLETED')
-            } | Select-Object -First 1)) {
-                $state = 'Passing'
-            }
-            return [PSCustomObject]@{ Name = 'VCF Operations for Networks'; State = $state }
+            $name = 'VCF Operations for Networks'
+            $scheduleMissing = $rows | Where-Object { $_.'Backup Schedule' -cin @('Disabled', 'Not configured') } | Select-Object -First 1
+            $recent = $rows | Where-Object {
+                ($_.'Latest Backup Verified' -is [Bool] -and $_.'Latest Backup Verified') -or (
+                    -not $_.PSObject.Properties['Latest Backup Verified'] -and
+                    $_.'Last Backup Status' -cin @('SUCCESS', 'COMPLETED') -and -not $_.'Failed Components' -and
+                    ($hasPassed -or ($_.Status -ceq 'Warning' -and
+                        ($_.'Age (Hours)' -is [Double] -or $_.'Age (Hours)' -is [Decimal] -or $_.'Age (Hours)' -is [Int] -or $_.'Age (Hours)' -is [Long]) -and
+                        $_.'Age (Hours)' -ge 0 -and $_.'Age (Hours)' -lt 24))
+                )
+            } | Select-Object -First 1
+            if ($scheduleMissing) { [PSCustomObject]@{ Name = $name; State = 'Review schedule' } }
+            if ($recent) { [PSCustomObject]@{ Name = $name; State = 'Passing' }; return }
+            return [PSCustomObject]@{ Name = $name; State = $state }
         }
         'aria_ops_for_networks_recent_backup' {
             if ($rows | Where-Object { $_.Setting -ceq 'File Server Type' -and $_.Value -ceq 'Not configured' } | Select-Object -First 1) {
@@ -2911,6 +2934,7 @@ function Format-VcfUpgradePrecheckHtmlBackupRestore {
     $groups = [ordered]@{
         'Passing' = '<strong>Test restores for backups that passed VCF Upgrade PreCheck.</strong> Confirm you can retrieve the backup and any required passphrase while the source system is offline. Test the restore in an isolated environment. Verify that the restored service or configuration works.'
         'Not configured' = '<strong>Application-level backups are not configured.</strong> Confirm the backup method is supported for each component and planned upgrade. Verify you can retrieve a current backup while the source is offline and test an isolated restore.'
+        'Review schedule' = '<strong>Scheduled Networks backups are off or unconfigured.</strong> Review the backup schedule for these appliances.'
         'Verify' = "<strong>Confirm a current backup.</strong> VCF Upgrade PreCheck couldn’t confirm a passing backup. Find a current backup in your backup system and test a restore."
     }
     $sources = @{
@@ -2928,16 +2952,30 @@ function Format-VcfUpgradePrecheckHtmlBackupRestore {
     }
     $sortedResults = $null
     foreach ($result in $Results) {
-        $target = @($result.Domain, $result.TargetComponent).Where({ $_ }) -join ' / '
+        $target = @(@($result.Domain, $result.TargetComponent).Where({ $_ }) | Select-Object -Unique) -join ' / '
         foreach ($entry in (Get-VcfUpgradePrecheckBackupRestoreEntry -Result $result)) {
             $label = $entry.Name
             $entryTarget = $target
-            if ($entry.Target) { $entryTarget = $entry.Target }
+            $domainKey = ([String]$result.Domain).ToLowerInvariant()
+            $addressKey = [String]$result.TargetComponent
+            if ($entry.Target -or $entry.UseResultTarget -eq $false) {
+                $entryTarget = $entry.Target
+                $domainKey = ''
+                $addressKey = [String]$entry.Target
+            }
             if ($entryTarget -and -not $entry.ProductOnly) { $label += " ($entryTarget)" }
+            if ($entry.ProductOnly) { $domainKey = ''; $addressKey = '' }
+            if ($addressKey.Trim() -match '^[a-z0-9_-]+(\.[a-z0-9_-]+)*\.?$') {
+                $addressKey = $addressKey.Trim().TrimEnd('.').ToLowerInvariant()
+            }
+            $key = ConvertTo-Json -InputObject @($entry.Name, $domainKey, $addressKey) -Compress
             $state = $entry.State
-            if (-not $items.Contains($label)) { $items[$label] = @{} }
-            $actions = $items[$label]
-            if ($actions.ContainsKey($state)) { continue }
+            if (-not $items.Contains($key)) { $items[$key] = @{} }
+            $actions = $items[$key]
+            $failedVerification = $state -ceq 'Verify' -and ($result.Status -in @('Fail', 'Error') -or
+                ($result.CheckId -ceq 'vcenter_recent_backup' -and $result.Rows.Status -ccontains 'FAILED'))
+            if ($actions.ContainsKey($state) -and (-not $failedVerification -or $actions['FailedVerification'])) { continue }
+            if ($failedVerification) { $actions['FailedVerification'] = $true }
             $encodedLabel = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $label
             $row = "<strong>$encodedLabel</strong>"
             $source = $sources[$entry.Name]
@@ -2955,7 +2993,8 @@ function Format-VcfUpgradePrecheckHtmlBackupRestore {
     if ($items.Count -eq 0) { return '' }
     $sections = foreach ($state in $groups.Keys) {
         $rows = foreach ($actions in $items.Values) {
-            if ($state -ceq 'Verify' -and ($actions['Passing'] -or $actions['Not configured'])) { continue }
+            if ($state -ceq 'Passing' -and $actions['FailedVerification']) { continue }
+            if ($state -ceq 'Verify' -and -not $actions['FailedVerification'] -and ($actions['Passing'] -or $actions['Not configured'])) { continue }
             if ($actions[$state]) { $actions[$state] }
         }
         if ($rows) {
@@ -3036,6 +3075,50 @@ function Format-VcfUpgradePrecheckHtmlUpgradeReview {
     }
     return $html + (Format-VcfUpgradePrecheckHtmlBackupRestore -Results $Results)
 }
+function Get-VcfUpgradePrecheckReportScopeKey {
+
+    <#
+        .SYNOPSIS
+        Identifies a finding by check, endpoint, and recorded manager or legacy labels.
+        .PARAMETER Result
+        Finding for comparison.
+        .PARAMETER UseExecutionManager
+        Include the recorded manager address when available.
+        .PARAMETER IgnoreDomain
+        Build the equivalent key for a finding without a recorded domain name.
+        .OUTPUTS
+        [String] Finding scope key.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Result,
+        [Parameter()] [Switch]$UseExecutionManager,
+        [Parameter()] [Switch]$IgnoreDomain
+    )
+
+    $target = [String]$result.TargetComponent
+    $address = $target.Trim() -replace '\.$', ''
+    if ($address -match '[.:]' -and [Uri]::CheckHostName($address) -ne [UriHostNameType]::Unknown) {
+        $target = $address.ToLowerInvariant()
+    }
+    $instance = [String]$result.InstanceName
+    $component = [String]$result.Component
+    $manager = ([String]$result.ExecutionManager).Trim()
+    $managerKey = $manager -replace '\.$', ''
+    if ($UseExecutionManager -and $managerKey) {
+        $suffix = if ($instance) { " ($instance)" } else { " ($manager)" }
+        if ($component.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase)) {
+            $component = $component.Substring(0, $component.Length - $suffix.Length)
+        }
+        $instance = ''
+    }
+    if (-not $UseExecutionManager) { $managerKey = '' }
+    $domain = if ($IgnoreDomain) { '' } else { ([String]$Result.Domain).Trim().ToLowerInvariant() }
+    $scope = @($Result.CheckId, $domain, $target, $instance, $component, $managerKey.ToLowerInvariant())
+    return [String]::Join('', @($scope | ForEach-Object { "$(([String]$_).Length):$_" }))
+}
 function Get-VcfUpgradePrecheckReportScopeCount {
 
     <#
@@ -3043,6 +3126,10 @@ function Get-VcfUpgradePrecheckReportScopeCount {
         Counts valid verdicts, unknown verdicts, issues, blocking failures, and passes by finding scope.
         .PARAMETER Results
         Findings to compare with another run.
+        .PARAMETER ScopeAliases
+        Maps unambiguous legacy finding keys to their recorded manager keys.
+        .PARAMETER DomainAliases
+        Maps findings without a domain to the unique named scope for their endpoint.
         .OUTPUTS
         [Collections.Generic.Dictionary[String,Object]] Verdict counts keyed by check and scope.
     #>
@@ -3050,27 +3137,34 @@ function Get-VcfUpgradePrecheckReportScopeCount {
     [CmdletBinding()]
     [OutputType([Collections.Generic.Dictionary[String,Object]])]
     Param (
-        [Parameter(Mandatory)] [AllowEmptyCollection()] [Object[]]$Results
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [Object[]]$Results,
+        [Parameter(Mandatory)] [Collections.Generic.Dictionary[String,String]]$ScopeAliases,
+        [Parameter(Mandatory)] [Collections.Generic.Dictionary[String,String]]$DomainAliases
     )
 
     $countsByScope = [Collections.Generic.Dictionary[String,Object]]::new([StringComparer]::Ordinal)
     foreach ($result in $Results) {
         if ($result.CheckId -isnot [String] -or [String]::IsNullOrWhiteSpace($result.CheckId)) { continue }
-        $scope = @($result.CheckId, $result.Domain, $result.TargetComponent, $result.InstanceName, $result.Component)
-        $key = [String]::Join('', @($scope | ForEach-Object { "$(([String]$_).Length):$_" }))
+        $key = Get-VcfUpgradePrecheckReportScopeKey -Result $result -UseExecutionManager
+        if ($ScopeAliases.ContainsKey($key) -and $ScopeAliases[$key]) { $key = $ScopeAliases[$key] }
+        if ($DomainAliases.ContainsKey($key) -and $DomainAliases[$key]) { $key = $DomainAliases[$key] }
         if (-not $countsByScope.ContainsKey($key)) {
-            $countsByScope[$key] = [PSCustomObject]@{ CheckId = $result.CheckId; Valid = 0; Invalid = 0; Issues = 0; Blocking = 0; Passes = 0 }
+            $countsByScope[$key] = [PSCustomObject]@{ CheckId = $result.CheckId; Valid = 0; Assessed = 0; Invalid = 0; Issues = 0; Blocking = 0; Passes = 0 }
         }
         $counts = $countsByScope[$key]
         if ($result.Status -isnot [String] -or $result.Status -notin 'Pass', 'Warning', 'Fail', 'Error', 'Skipped') {
             $counts.Invalid++
             continue
         }
+        if ($result.Status -ieq 'Skipped') { continue }
         $counts.Valid++
+        $unavailable = ($result.EvidenceUnavailable -is [Bool] -and $result.EvidenceUnavailable) -or
+            ([String]$result.Detail).StartsWith('The vCenter API rejected the session.', [StringComparison]::Ordinal)
+        if ($result.Status -ine 'Error' -and -not $unavailable) { $counts.Assessed++ }
         if ($result.Status -in 'Warning', 'Fail', 'Error') {
             $counts.Issues++
             if ($result.Status -ieq 'Fail' -and (Test-VcfUpgradePrecheckReportBlockingFlag -Value $result.Blocking)) { $counts.Blocking++ }
-        } elseif ($result.Status -ieq 'Pass') {
+        } elseif ($result.Status -ieq 'Pass' -and -not $unavailable) {
             $counts.Passes++
         }
     }
@@ -3096,8 +3190,35 @@ function Compare-VcfUpgradePrecheckReport {
         [Parameter(Mandatory)] [AllowEmptyCollection()] [Object[]]$Previous
     )
 
-    $currentScopes = Get-VcfUpgradePrecheckReportScopeCount -Results $Current
-    $previousScopes = Get-VcfUpgradePrecheckReportScopeCount -Results $Previous
+    $findings = $Current + $Previous
+    $scopeAliases = [Collections.Generic.Dictionary[String,String]]::new([StringComparer]::Ordinal)
+    foreach ($finding in $findings) {
+        if ([String]::IsNullOrWhiteSpace([String]$finding.ExecutionManager)) { continue }
+        $legacyKey = Get-VcfUpgradePrecheckReportScopeKey -Result $finding
+        $ownerKey = Get-VcfUpgradePrecheckReportScopeKey -Result $finding -UseExecutionManager
+        if ($scopeAliases.TryAdd($legacyKey, $ownerKey)) { continue }
+        if ($scopeAliases[$legacyKey] -cne $ownerKey) { $scopeAliases[$legacyKey] = '' }
+    }
+    $domainAliases = [Collections.Generic.Dictionary[String,String]]::new([StringComparer]::Ordinal)
+    foreach ($finding in $findings) {
+        if ($finding.CheckId -isnot [String] -or -not $finding.CheckId.Trim() -or [String]::IsNullOrWhiteSpace([String]$finding.Domain)) { continue }
+        $target = ([String]$finding.TargetComponent).Trim().TrimEnd('.')
+        if ($target -notmatch '[.:]' -or [Uri]::CheckHostName($target) -eq [UriHostNameType]::Unknown) { continue }
+        $domainKey = Get-VcfUpgradePrecheckReportScopeKey -Result $finding -UseExecutionManager
+        $unassignedKeys = @(Get-VcfUpgradePrecheckReportScopeKey -Result $finding -UseExecutionManager -IgnoreDomain)
+        if ($finding.ExecutionManager -and ($finding.InstanceName -or $finding.Component)) {
+            $unassignedKeys += Get-VcfUpgradePrecheckReportScopeKey -Result $finding -IgnoreDomain
+        }
+        if ($scopeAliases.ContainsKey($domainKey) -and $scopeAliases[$domainKey]) {
+            $domainKey = $scopeAliases[$domainKey]
+        }
+        foreach ($unassignedKey in $unassignedKeys) {
+            if ($domainAliases.TryAdd($unassignedKey, $domainKey)) { continue }
+            if ($domainAliases[$unassignedKey] -cne $domainKey) { $domainAliases[$unassignedKey] = '' }
+        }
+    }
+    $currentScopes = Get-VcfUpgradePrecheckReportScopeCount -Results $Current -ScopeAliases $scopeAliases -DomainAliases $domainAliases
+    $previousScopes = Get-VcfUpgradePrecheckReportScopeCount -Results $Previous -ScopeAliases $scopeAliases -DomainAliases $domainAliases
     $previousIds = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
     foreach ($scope in $previousScopes.Values) {
         if ($scope.Valid) { $null = $previousIds.Add($scope.CheckId) }
@@ -3107,8 +3228,14 @@ function Compare-VcfUpgradePrecheckReport {
         if ($scope.Valid -and $previousIds.Contains($scope.CheckId)) { $null = $sharedIds.Add($scope.CheckId) }
     }
 
-    $delta = [PSCustomObject]@{ resolved = 0; new = 0; blockingResolved = 0; blockingNew = 0 }
+    $comparedIds = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+    $delta = [PSCustomObject]@{ comparedChecks = 0; resolved = 0; new = 0; blockingResolved = 0; blockingNew = 0; unverified = 0 }
     $empty = [PSCustomObject]@{ Valid = 0; Invalid = 0; Issues = 0; Blocking = 0; Passes = 0 }
+    foreach ($entry in $previousScopes.GetEnumerator()) {
+        if ($entry.Value.Issues -and -not $currentScopes[$entry.Key].Assessed) {
+            $delta.unverified += $entry.Value.Issues
+        }
+    }
     foreach ($entry in $currentScopes.GetEnumerator()) {
         $now = $entry.Value
         if (-not $sharedIds.Contains($now.CheckId)) { continue }
@@ -3117,13 +3244,232 @@ function Compare-VcfUpgradePrecheckReport {
         $issueChange = $now.Issues - $before.Issues
         $blockingChange = $now.Blocking - $before.Blocking
         $resolved = [Math]::Min([Math]::Max(0, -$issueChange), [Math]::Max(0, $now.Passes - $before.Passes))
+        if ($now.Valid -and $before.Valid) { $null = $comparedIds.Add($now.CheckId) }
+        if ($now.Assessed) { $delta.unverified += [Math]::Max(0, -$issueChange - $resolved) }
         $otherIssueDecrease = [Math]::Max(0, $blockingChange - $issueChange)
         $delta.resolved += $resolved
         $delta.blockingResolved += [Math]::Max(0, $resolved - $otherIssueDecrease)
         $delta.new += [Math]::Max(0, [Math]::Max($issueChange, $blockingChange))
         $delta.blockingNew += [Math]::Max(0, $blockingChange)
     }
+    $delta.comparedChecks = $comparedIds.Count
     return $delta
+}
+function Add-VcfUpgradePrecheckReportComparisonVersion {
+
+    <#
+        .SYNOPSIS
+        Records a target version under its component or selection and owner.
+        .PARAMETER Targets
+        The target versions collected so far.
+        .PARAMETER Key
+        The component or selection being compared.
+        .PARAMETER Manager
+        The recorded SDDC Manager address, or an empty string for unscoped evidence.
+        .PARAMETER Version
+        The requested or resolved target version.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Void])]
+    Param (
+        [Parameter(Mandatory)] [Hashtable]$Targets,
+        [Parameter(Mandatory)] [String]$Key,
+        [Parameter()] [AllowEmptyString()] [String]$Manager,
+        [Parameter(Mandatory)] [String]$Version
+    )
+
+    if (-not $Targets.ContainsKey($Key)) { $Targets[$Key] = @{} }
+    if ($Version -notin $Targets[$Key][$Manager]) { $Targets[$Key][$Manager] += @($Version) }
+}
+function Get-VcfUpgradePrecheckReportComparisonTarget {
+
+    <#
+        .SYNOPSIS
+        Collects the recorded release selections and resolved upgrade-path targets.
+        .DESCRIPTION
+        Keeps target evidence comparable even when both scans requested the latest release.
+        .PARAMETER Report
+        Saved findings with scope metadata and upgrade-path rows.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckReportComparisonTarget -Report $report
+        .NOTES
+        Reports without target evidence leave the corresponding comparison keys empty.
+        .OUTPUTS
+        [Hashtable] Target versions by selection or component and manager.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Hashtable])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Report
+    )
+
+    $targets = @{}
+    $requested = ([String]$Report.scope.requestedVcfDestinationRelease).Trim()
+    if ($requested) { Add-VcfUpgradePrecheckReportComparisonVersion -Targets $targets -Key 'requested' -Version $requested }
+    $pathChecks = @('sddc_component_upgrade_path', 'vsphere_component_upgrade_path', 'vcf_management_appliance_upgrade_path')
+    foreach ($result in $Report.results) {
+        if ($result.CheckId -cnotin $pathChecks) { continue }
+        $requested = ([String]$result.Destination).Trim()
+        $manager = ([String]$result.ExecutionManager).Trim() -replace '\.$', ''
+        $selectionKey = "$($result.CheckId):requested"
+        if ($requested) { Add-VcfUpgradePrecheckReportComparisonVersion -Targets $targets -Key $selectionKey -Manager $manager -Version $requested }
+        foreach ($entry in @($result.HostDetails) + @($result.Rows)) {
+            $component = [String]$entry.Component
+            $version = ([String]$entry.DestinationVersion).Trim()
+            if (-not $component -or -not $version) { continue }
+            Add-VcfUpgradePrecheckReportComparisonVersion -Targets $targets -Key $component -Manager $manager -Version $version
+        }
+    }
+    return $targets
+}
+function Test-VcfUpgradePrecheckReportComparisonTargetChanged {
+
+    <#
+        .SYNOPSIS
+        Detects target version differences for scopes both runs recorded.
+        .PARAMETER Current
+        Target versions from the current report.
+        .PARAMETER Previous
+        Target versions from the baseline.
+        .OUTPUTS
+        [Boolean] Whether a comparable target changed.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Boolean])]
+    Param (
+        [Parameter(Mandatory)] [Hashtable]$Current,
+        [Parameter(Mandatory)] [Hashtable]$Previous
+    )
+
+    foreach ($key in $Current.Keys) {
+        if (-not $Previous.ContainsKey($key)) { continue }
+        $now = $Current[$key]
+        $before = $Previous[$key]
+        if (@($now.Keys).Where({ $_ }, 'First').Count -and @($before.Keys).Where({ $_ }, 'First').Count) {
+            foreach ($manager in $now.Keys) {
+                if ($before.ContainsKey($manager) -and (Compare-Object -ReferenceObject $before[$manager] -DifferenceObject $now[$manager])) {
+                    return $true
+                }
+            }
+        } else {
+            $previousVersions = @($before.Values | ForEach-Object { $_ } | Sort-Object -Unique)
+            $currentVersions = @($now.Values | ForEach-Object { $_ } | Sort-Object -Unique)
+            if (Compare-Object -ReferenceObject $previousVersions -DifferenceObject $currentVersions) { return $true }
+        }
+    }
+    return $false
+}
+function Get-VcfUpgradePrecheckReportEndpoint {
+
+    <#
+        .SYNOPSIS
+        Returns distinct canonical endpoints from a saved report field.
+        .PARAMETER Value
+        An endpoint or comma-separated endpoint list.
+        .OUTPUTS
+        [String[]] Report endpoint addresses.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String[]])]
+    Param (
+        [Parameter()] [AllowNull()] [AllowEmptyString()] [String]$Value
+    )
+
+    $addresses = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in ($Value -split ',')) {
+        $address = $entry.Trim().TrimEnd('.')
+        if ($address -and $addresses.Add($address)) { $address }
+    }
+}
+function Read-VcfUpgradePrecheckReadinessArchive {
+
+    <#
+        .SYNOPSIS
+        Reads a comparison archive, returning no report when its findings cannot be used.
+        .PARAMETER File
+        The archived findings file.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSObject])]
+    Param ([Parameter(Mandatory)] [IO.FileInfo]$File)
+
+    try {
+        $report = Get-Content -LiteralPath $File.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -Depth 100 -ErrorAction Stop
+        if ($report.runId -is [String] -and $report.runId -and $report.results -is [Collections.IList]) { return $report }
+    } catch {
+        return
+    }
+}
+function Get-VcfUpgradePrecheckReadinessArchiveMetadata {
+
+    <#
+        .SYNOPSIS
+        Reuses small comparison metadata while its archive size and timestamp match.
+        .DESCRIPTION
+        The Python server shares this cache format. A cache miss or write failure falls back to the archive.
+        .PARAMETER File
+        The archived findings file.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSObject])]
+    Param ([Parameter(Mandatory)] [IO.FileInfo]$File)
+
+    $cachePath = "$($File.FullName).readiness"
+    $journalPath = "$($File.FullName).journal"
+    $cacheLimit = 64KB
+    $version = @($File.Length, $File.LastWriteTimeUtc.Ticks)
+    $cacheable = -not [IO.File]::Exists($journalPath)
+    if ($cacheable -and [IO.File]::Exists($cachePath)) {
+        try {
+            $info = [IO.FileInfo]::new($cachePath)
+            if ($info.Length -le $cacheLimit -and -not ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                $cache = Get-Content -LiteralPath $cachePath -Raw -ErrorAction Stop | ConvertFrom-Json -Depth 8 -ErrorAction Stop
+                if ($cache.schema -eq 1 -and $cache.source -is [Array] -and $cache.source.Count -eq 2 -and
+                    $cache.source[0] -eq $version[0] -and $cache.source[1] -eq $version[1] -and
+                    $cache.report.runId -is [String] -and $cache.report.runId) { return $cache.report }
+            }
+        } catch {
+            Write-LogMessage -Type DEBUG -Message "Could not read comparison metadata for '$($File.Name)'. Rebuilding from findings."
+        }
+    }
+    $report = Read-VcfUpgradePrecheckReadinessArchive -File $File
+    if ($null -eq $report) { return }
+    $metadata = [Ordered]@{ runId = $report.runId }
+    foreach ($key in @('completedAt', 'environmentName', 'sddcManagerFqdn', 'vcenterFqdn')) {
+        $value = $report.$key
+        if ($value -is [DateTime] -or $value -is [DateTimeOffset]) { $value = $value.ToString('o') }
+        if ($value -is [String]) { $metadata[$key] = $value }
+    }
+    if ($report.execution.status -is [String]) { $metadata.execution = @{ status = $report.execution.status } }
+    $temporaryPath = Join-Path -Path $File.DirectoryName -ChildPath ".readiness-$([Guid]::NewGuid()).tmp"
+    try {
+        $File.Refresh()
+        if ($cacheable -and -not [IO.File]::Exists($journalPath) -and $File.Length -eq $version[0] -and
+            $File.LastWriteTimeUtc.Ticks -eq $version[1]) {
+            $json = ConvertTo-Json -InputObject @{ schema = 1; source = $version; report = $metadata } -Depth 5 -Compress
+            $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+            if ($bytes.Length -le $cacheLimit) {
+                $options = [IO.FileStreamOptions]::new()
+                $options.Mode = [IO.FileMode]::CreateNew
+                $options.Access = [IO.FileAccess]::Write
+                if (-not $IsWindows) { $options.UnixCreateMode = [IO.UnixFileMode]'UserRead, UserWrite' }
+                $stream = [IO.FileStream]::new($temporaryPath, $options)
+                try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+                [IO.File]::Move($temporaryPath, $cachePath, $true)
+            }
+        }
+    } catch {
+        Write-LogMessage -Type DEBUG -Message "Could not cache comparison metadata for '$($File.Name)'."
+    } finally {
+        if ([IO.File]::Exists($temporaryPath)) { Remove-Item -LiteralPath $temporaryPath -ErrorAction SilentlyContinue }
+    }
+    return [PSCustomObject]$metadata
 }
 function Get-VcfUpgradePrecheckSavedReportDelta {
 
@@ -3148,21 +3494,77 @@ function Get-VcfUpgradePrecheckSavedReportDelta {
     if (-not $Report.runId -or $Report.results -isnot [Collections.IList]) { return }
     try {
         $current = Get-Item -LiteralPath $FindingsPath -ErrorAction Stop
-        $previousFile = Get-ChildItem -LiteralPath $current.DirectoryName -File -Filter '*.json' -ErrorAction Stop |
+        $currentTime = [DateTimeOffset]::MinValue
+        $currentCompletedAt = $Report.completedAt
+        if ($currentCompletedAt -is [DateTime] -or $currentCompletedAt -is [DateTimeOffset]) { $currentCompletedAt = $currentCompletedAt.ToString('o') }
+        $hasCurrentTime = [DateTimeOffset]::TryParse([String]$currentCompletedAt, [Ref]$currentTime)
+        $currentTicks = $currentTime.UtcDateTime.Ticks
+        $currentTicks -= $currentTicks % 10
+        $endpointFields = @('sddcManagerFqdn', 'vcenterFqdn')
+        $currentEndpoints = @{}
+        foreach ($property in $endpointFields) {
+            $addresses = @(Get-VcfUpgradePrecheckReportEndpoint -Value $Report.$property)
+            if ($addresses.Count) { $currentEndpoints[$property] = $addresses }
+        }
+        [IO.FileInfo[]]$candidates = @(Get-ChildItem -LiteralPath $current.DirectoryName -File -Filter '*.json' -ErrorAction Stop |
             Where-Object {
                 $_.Name -match '^(?:run-.*|.*-findings)\.json$' -and $_.Name -ne $current.Name -and
-                -not $_.Name.Contains([String]$Report.runId, [StringComparison]::OrdinalIgnoreCase) -and
-                -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $_.LastWriteTimeUtc -le $current.LastWriteTimeUtc
-            } |
-            Sort-Object -Property @{ Expression = 'LastWriteTimeUtc'; Descending = $true }, @{ Expression = { $_.Name -like '*-findings.json' }; Descending = $true }, Name |
-            Select-Object -First 1
-        if (-not $previousFile) { return }
-        $previous = Get-Content -LiteralPath $previousFile.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -Depth 100 -ErrorAction Stop
-        if (-not $previous.runId -or $previous.runId -eq $Report.runId -or $previous.results -isnot [Collections.IList]) { return }
-        foreach ($property in 'environmentName', 'sddcManagerFqdn', 'vcenterFqdn') {
-            if ($previous.$property -and $Report.$property -and $previous.$property -ine $Report.$property) { return }
+                -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+                ($hasCurrentTime -or $_.LastWriteTimeUtc -le $current.LastWriteTimeUtc)
+            })
+        [Array]::Sort($candidates, [Comparison[IO.FileInfo]]{
+            param($left, $right)
+            $archiveOrder = ($right.Name -like '*-findings.json').CompareTo(($left.Name -like '*-findings.json'))
+            if ($archiveOrder) { return $archiveOrder }
+            $modifiedOrder = $right.LastWriteTimeUtc.CompareTo($left.LastWriteTimeUtc)
+            if ($modifiedOrder) { return $modifiedOrder }
+            return [String]::CompareOrdinal($left.Name, $right.Name)
+        })
+        $seenRuns = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+        $null = $seenRuns.Add([String]$Report.runId)
+        $baselines = @(foreach ($file in $candidates) {
+            $candidate = Get-VcfUpgradePrecheckReadinessArchiveMetadata -File $file
+            if ($null -eq $candidate -or $seenRuns.Contains($candidate.runId)) { continue }
+            if ($candidate.environmentName -and $Report.environmentName -and $candidate.environmentName -ine $Report.environmentName) { continue }
+            $disjointEndpoints = $false
+            foreach ($property in $endpointFields) {
+                if (-not $currentEndpoints.ContainsKey($property)) { continue }
+                $addresses = @(Get-VcfUpgradePrecheckReportEndpoint -Value $candidate.$property)
+                if ($addresses.Count -eq 0) { continue }
+                $disjointEndpoints = $addresses.Where({ $_ -in $currentEndpoints[$property] }, 'First').Count -eq 0
+                break
+            }
+            if ($disjointEndpoints) { continue }
+            $null = $seenRuns.Add($candidate.runId)
+            if ($candidate.execution.status -in @('cancelled', 'failed', 'running')) { continue }
+            $candidateTicks = $file.LastWriteTimeUtc.Ticks
+            if ($hasCurrentTime) {
+                $candidateTime = [DateTimeOffset]::MinValue
+                $completedAt = $candidate.completedAt
+                if ($completedAt -is [DateTime] -or $completedAt -is [DateTimeOffset]) { $completedAt = $completedAt.ToString('o') }
+                if (-not [DateTimeOffset]::TryParse([String]$completedAt, [Ref]$candidateTime)) { continue }
+                $candidateTicks = $candidateTime.UtcDateTime.Ticks
+                $candidateTicks -= $candidateTicks % 10
+                if ($candidateTicks -ge $currentTicks) { continue }
+            }
+            [PSCustomObject]@{ File = $file; Ticks = $candidateTicks; RunId = $candidate.runId }
+        })
+        $previous = $null
+        foreach ($baseline in ($baselines | Sort-Object -Property Ticks -Descending -Stable)) {
+            $candidate = Read-VcfUpgradePrecheckReadinessArchive -File $baseline.File
+            if ($candidate.runId -ceq $baseline.RunId -and $candidate.execution.status -notin @('cancelled', 'failed', 'running')) {
+                $previous = $candidate
+                break
+            }
         }
-        return Compare-VcfUpgradePrecheckReport -Current @($Report.results) -Previous @($previous.results)
+        if ($null -eq $previous) { return }
+        $currentTargets = Get-VcfUpgradePrecheckReportComparisonTarget -Report $Report
+        $baselineTargets = Get-VcfUpgradePrecheckReportComparisonTarget -Report $previous
+        $targetChanged = Test-VcfUpgradePrecheckReportComparisonTargetChanged -Current $currentTargets -Previous $baselineTargets
+        $delta = [PSCustomObject]@{ targetChanged = $true }
+        if (-not $targetChanged) { $delta = Compare-VcfUpgradePrecheckReport -Current @($Report.results) -Previous @($previous.results) }
+        $delta | Add-Member -NotePropertyName previousRunId -NotePropertyValue ([String]$previous.runId)
+        return $delta
     } catch {
         Write-LogMessage -Type DEBUG -Message "Could not compare the current report with the previous run: $($_.Exception.Message)"
     }
@@ -3185,6 +3587,13 @@ function Format-VcfUpgradePrecheckHtmlReadinessDelta {
     )
 
     if ($null -eq $Delta) { return '' }
+    $comparison = 'Since the last run'
+    if ($Delta.previousRunId -is [String] -and -not [String]::IsNullOrWhiteSpace($Delta.previousRunId)) {
+        $comparison = "Compared with run $(ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Delta.previousRunId)"
+    }
+    if ($Delta.targetChanged -eq $true) {
+        return "<p class=`"readiness-delta`">${comparison}: upgrade target changed. Finding counts aren’t comparable.</p>"
+    }
     foreach ($property in 'resolved', 'new', 'blockingResolved', 'blockingNew') {
         $value = $Delta.$property
         if (($value -isnot [Int] -and $value -isnot [Long]) -or $value -lt 0) { return '' }
@@ -3196,8 +3605,14 @@ function Format-VcfUpgradePrecheckHtmlReadinessDelta {
     if ($Delta.blockingNew -gt 0) { $parts.Add("$([Long]$Delta.blockingNew) new blocking") }
     if ($otherResolved -gt 0) { $parts.Add("$otherResolved other resolved") }
     if ($otherNew -gt 0) { $parts.Add("$otherNew other new") }
-    $text = if ($parts.Count -gt 0) { $parts -join ' · ' } else { 'no change' }
-    return "<p class=`"readiness-delta`">Since the last run: $text.</p>"
+    if ($Delta.unverified -gt 0) {
+        $suffix = if ($Delta.unverified -eq 1) { '' } else { 's' }
+        $parts.Add("$([Long]$Delta.unverified) previous finding$suffix unverified")
+    }
+    $text = 'no change'
+    if ($Delta.comparedChecks -eq 0) { $text = 'no comparable checks' }
+    if ($parts.Count -gt 0) { $text = $parts -join ' · ' }
+    return "<p class=`"readiness-delta`">${comparison}: $text.</p>"
 }
 function Format-VcfUpgradePrecheckHtmlReadinessSummary {
 
@@ -3291,6 +3706,9 @@ function Format-VcfUpgradePrecheckHtmlRunSummary {
         and report labels above it mirror buildExportRunSummaryHtml() in Tools/ui/export.js
         and use the shared stylesheet.
 
+        .PARAMETER DomainTile
+        Domain filter tiles shared by the heading and scope filters.
+
         .PARAMETER Evidence
         Optional verified results and verdict counts used by the saved report.
 
@@ -3304,6 +3722,7 @@ function Format-VcfUpgradePrecheckHtmlRunSummary {
     [CmdletBinding()]
     [OutputType([String])]
     Param (
+        [Parameter()] [AllowEmptyCollection()] [Object[]]$DomainTile,
         [Parameter()] [PSObject]$Evidence,
         [Parameter(Mandatory = $true)] [PSObject]$Report
     )
@@ -3327,10 +3746,11 @@ function Format-VcfUpgradePrecheckHtmlRunSummary {
     $summary = $Evidence.Summary
     $incompleteEvidence = $Evidence.InvalidCount -gt 0 -or $Evidence.IncompleteDetails
     $scopeExclusion = if ($Report.PSObject.Properties['scope'] -and $Report.scope) { @($Report.scope.excludedAreas) } else { @() }
+    if (-not $PSBoundParameters.ContainsKey('DomainTile')) { $DomainTile = @(Get-VcfUpgradePrecheckHtmlDomainTile -Results $Evidence.Results) }
     $preTilesHtml = (Format-VcfUpgradePrecheckHtmlTimingBreakdown -Results $Evidence.Results) +
-        (Format-VcfUpgradePrecheckHtmlDomainScopeSummary -Results $Evidence.Results) +
+        (Format-VcfUpgradePrecheckHtmlDomainScopeSummary -DomainTile $DomainTile) +
         (Format-VcfUpgradePrecheckHtmlReadinessSummary -Delta $Report.readinessDelta -Execution $execution -FleetHealth:($Report.scope.environmentType -eq 'VCF9.1') -IncompleteEvidence:$incompleteEvidence -Results $Evidence.Results -Summary $summary)
-    $tilesHtml = Format-VcfUpgradePrecheckHtmlSummaryTile -Summary $summary -Results $Evidence.Results -ScopeExclusion $scopeExclusion
+    $tilesHtml = Format-VcfUpgradePrecheckHtmlSummaryTile -Summary $summary -Results $Evidence.Results -ScopeExclusion $scopeExclusion -DomainTile $DomainTile
 
     $toolErrorCount = [Int]$summary.error
     $runStatusText = if ($toolErrorCount -gt 0) {
@@ -4069,6 +4489,7 @@ function Get-VcfUpgradePrecheckHtmlColumnLabel {
         MinimumDirectUpgradeVersion = 'Minimum source version'
         ReadyforUpgrade = 'Upgrade ready'
         InstalledVersion = 'Installed version'
+        SupervisorName = 'Supervisor name'
         DestinationVersion = 'Target version'
         FailureReason = 'Failure reason'
         ExpectedBomVersion = 'Expected BOM'
@@ -4164,7 +4585,7 @@ function Add-VcfUpgradePrecheckHtmlRowsTableCell {
         $errorList = if ($column -eq 'Error') { Format-VcfUpgradePrecheckHtmlErrorCell -Value $cellText } else { '' }
         $cellHtml = if ($errorList) { $errorList } else { ConvertTo-VcfUpgradePrecheckHtmlRemediationEncoded -BroadcomOnly -Value $cellText }
         if ($column -in 'Detail', 'Action' -and $cellText -notmatch 'https://knowledge\.broadcom\.com') {
-            $cellHtml = $cellHtml -creplace '(?<!\[)\bKB (454682|327195)\b', '<a href="https://knowledge.broadcom.com/external/article/$1" target="_blank" rel="noopener noreferrer">KB $1</a>'
+            $cellHtml = $cellHtml -creplace '(?<!\[)\bKB (454682|327195|314657)\b', '<a href="https://knowledge.broadcom.com/external/article/$1" target="_blank" rel="noopener noreferrer">KB $1</a>'
         }
         $null = $Table.Append('<td').Append($dataLabel).Append($classAttribute).Append('>').Append($cellHtml).Append('</td>')
     }
@@ -6173,6 +6594,9 @@ function Get-VcfUpgradePrecheckHtmlTargetComponentText {
     }
     $targetComponentText = $Result.TargetComponent
     if ([String]::IsNullOrWhiteSpace($targetComponentText)) { return $targetComponentText }
+    if ($Result.CheckId -in @('esx_host_connectivity', 'vsan_check_disk_and_group') -and $Result.TargetType -ieq 'esx') {
+        return "vCenter: $targetComponentText"
+    }
     $friendlyNames = @{
         'ariaautomation' = 'Aria Automation'
         'ariaoperations' = 'Aria Operations'
@@ -6233,6 +6657,12 @@ function Format-VcfUpgradePrecheckHtmlResultRow {
         'esx_stored_credential_validity' { return Format-VcfUpgradePrecheckHtmlStoredCredentialValidity -Rows $Rows }
         'vsan_witnessnode_version' { return Format-VcfUpgradePrecheckHtmlWitnessVersion -Rows $Rows }
         'vcenter_check_drs_and_affinity_rule' { return Format-VcfUpgradePrecheckHtmlClusterRule -Rows $Rows }
+        'vcenter_supervisor_health' {
+            $Rows = @(foreach ($row in $Rows) {
+                if ($row -is [Collections.IDictionary]) { $row = [PSCustomObject]$row }
+                $row | Select-Object -Property '*' -ExcludeProperty Supervisor
+            })
+        }
         'vsan_health_check' { return Format-VcfUpgradePrecheckHtmlVsanHealth -Rows $Rows -SkylineDetails $Result.HostDetails }
         'vsan_resync_headroom' { return Format-VcfUpgradePrecheckHtmlVsanResyncHeadroom -Rows $Rows }
         'sddc_version_alias_check' { return Format-VcfUpgradePrecheckHtmlComponentFinding -Rows $Rows -Kind 'Version' }
@@ -6857,7 +7287,20 @@ function Format-VcfUpgradePrecheckHtmlResultCard {
     $null = $sb.Append('" data-blocking="').Append($blockingAttr).Append('" data-area="').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Result.Area))
     $domainKey = Get-VcfUpgradePrecheckHtmlDomainKey -Result $Result
     $domainAttr = if ($DomainIndexByKey.ContainsKey($domainKey)) { '" data-domain="' + $DomainIndexByKey[$domainKey] } else { '' }
-    $null = $sb.Append('" data-name="').Append($encodedLabel).Append($domainAttr).Append('" style="--sort-severity:').Append($Index).Append(';--sort-alpha:').Append($AlphabeticalRank).Append('"><summary class="result-summary">').Append($infoIconHtml)
+    $null = $sb.Append('" data-name="').Append($encodedLabel).Append($domainAttr).Append('"')
+    if ($Result.Area -eq 'vCenter' -and $Result.TargetComponent -and $Result.CheckId -in @('vcenter_detect_vsphere_supervisor',
+            'vcenter_vsphere_supervisor_cluster_version', 'vcenter_supervisor_health', 'vcenter_supervisor_upgrade_path', 'vcenter_vkr_compatibility')) {
+        $owner = if ($Result.ExecutionManager) { $Result.ExecutionManager } else { $Result.InstanceName }
+        $noSupervisor = $Result.Status -eq 'Skipped' -and $Result.Detail -cmatch '^No Supervisor(?:/Workload Management cluster)? is enabled(?: on this vCenter)?\.$|^vSphere Supervisor is not deployed \(no Supervisor clusters found\)\.$'
+        $attributes = [Ordered]@{
+            'supervisor-check' = $Result.CheckId; 'vcenter' = $Result.TargetComponent; 'vcenter-version' = $Result.VCenterVersion
+            'manager' = $owner; 'scope' = $Result.Domain; 'no-supervisor' = ([String]$noSupervisor).ToLowerInvariant()
+        }
+        foreach ($attribute in $attributes.Keys) {
+            $null = $sb.Append(' data-').Append($attribute).Append('="').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $attributes[$attribute])).Append('"')
+        }
+    }
+    $null = $sb.Append(' style="--sort-severity:').Append($Index).Append(';--sort-alpha:').Append($AlphabeticalRank).Append('"><summary class="result-summary">').Append($infoIconHtml)
     $null = $sb.Append($statusMarkup.Badge)
     $null = $sb.Append('<span class="result-name"><span class="result-name-text" title="').Append($encodedLabel).Append('">').Append($encodedLabel).Append('</span>')
     $null = $sb.Append($scopeHtml).Append($optionalDiagnosticHtml).Append($skipReasonHtml).Append($statusMarkup.Impact).Append('</span>')
@@ -7109,10 +7552,12 @@ function Format-VcfUpgradePrecheckHtmlDocument {
     $toolVersionHtml = if ($Report.toolVersion) { '<span class="version-badge">' + (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Report.toolVersion) + '</span>' } else { '' }
     $null = $sb.Append('<body').Append($bodyClass).Append('><header><div class="header-title"><h1>VCF Upgrade PreCheck</h1>').Append($toolVersionHtml).Append('</div></header>')
     $null = $sb.Append('<div id="top" class="export-layout"><main>')
-    $null = $sb.Append((Format-VcfUpgradePrecheckHtmlRunSummary -Report $Report -Evidence $evidence))
+    $null = $sb.Append((Format-VcfUpgradePrecheckHtmlRunSummary -Report $Report -Evidence $evidence -DomainTile $domainTiles))
     $null = $sb.Append('<div class="results-toolbar">').Append((Format-VcfUpgradePrecheckHtmlSortControl)).Append((Format-VcfUpgradePrecheckHtmlSearch)).Append('</div>')
     $null = $sb.Append('<details class="filter-hidden-summary" id="filter-hidden-summary" hidden><summary id="filter-hidden-summary-text"></summary><ul id="filter-hidden-summary-list"></ul></details>')
-    $null = $sb.Append('<div id="results">')
+    $null = $sb.Append('<div id="results" data-vcenter="').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Report.vcenterFqdn))
+    $null = $sb.Append('" data-vcenter-version="').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Report.vcenterVersion))
+    $null = $sb.Append('" data-destination="').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Report.scope.requestedVcfDestinationRelease)).Append('">')
     if ($null -ne $Writer) { $Writer.Write($sb.ToString()); $null = $sb.Clear() }
     $skippedCount = $evidence.Summary.skipped
     $firstSkippedIndex = $results.Count - $skippedCount

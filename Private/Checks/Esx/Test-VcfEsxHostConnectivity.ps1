@@ -145,7 +145,7 @@ function Test-VcfEsxHostConnectivity {
             if ($skippedCount -eq $hostDetails.Count) { $status = 'Skipped' }
             if ($failedCount -gt 0) {
                 $status = 'Fail'
-                $detail = "vCenter inventory review: $failedCount of $($hostDetails.Count) ESX hosts failed connectivity validation: $($failureSample -join ', ')."
+                $detail = "This check flagged $failedCount of $($hostDetails.Count) ESX hosts for connection issues. Review $($failureSample -join ', ') in vCenter."
                 if ($failedCount -gt $failureSample.Count) { $detail += " See Hosts for all $failedCount failures." }
                 if ($skippedCount -gt 0) { $detail += " Another $skippedCount unavailable host(s) were already reported by an earlier check." }
             }

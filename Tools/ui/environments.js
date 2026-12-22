@@ -202,7 +202,7 @@
         return Array.from(entries.values());
     }
 
-    function vcf9FleetComponentSummary(products, action) {
+    function vcf9FleetComponentSummary(products, action, endpoints = {}) {
         var ordered = (products || []).slice().sort(function (left, right) {
             function priority(product) {
                 var id = String(product.Id || product.id || "").toLowerCase();
@@ -214,6 +214,12 @@
             var name = product.Name || product.name || product.Id || product.id || "Unknown component";
             var id = String(product.Id || product.id || "").toLowerCase();
             var status = id === "vrops" ? "already configured" : id === "vra" ? "shown below" : "not configured here";
+            if (id === "vrni") {
+                var address = String(product.Fqdn || product.fqdn || product.Address || product.address || "").trim().toLowerCase().replace(/\.$/, "");
+                if (address && (endpoints.vcf_ops_for_networks || []).some(function (endpoint) {
+                    return endpoint.fqdn.trim().toLowerCase().replace(/\.$/, "") === address;
+                })) status = "shown below";
+            }
             return name + " (" + status + ")";
         });
         if (!components.length) return "No management components were reported.";
@@ -1333,7 +1339,7 @@
                     });
                     vcf9Discovery.fleet = true;
                     vcf9Discovery.fleetRefreshPending = false;
-                    vcf9Discovery.messages.fleet = vcf9FleetComponentSummary(data.result.Products);
+                    vcf9Discovery.messages.fleet = vcf9FleetComponentSummary(data.result.Products, "Discovered", formEndpointState);
                     if (!data.result.AutomationFqdn && savedAutomation && savedAutomation.fqdn) {
                         vcf9Discovery.messages.fleet += " Automation was not found; the existing FQDN is retained for review.";
                     }
@@ -2207,7 +2213,7 @@
             vcf9Discovery.messages.operations = "VCF Operations: " + (formEndpointState.vcf_ops[0] || {}).fqdn + " · " +
                 managers.length + " SDDC Manager" + (managers.length === 1 ? "" : "s") + " · " +
                 environmentRoleDisplayName("fleet_management", formEnvironmentType) + ": " + (formEndpointState.fleet_management[0] || {}).fqdn;
-            vcf9Discovery.messages.fleet = vcf9FleetComponentSummary(formVcf9Products, "Saved");
+            vcf9Discovery.messages.fleet = vcf9FleetComponentSummary(formVcf9Products, "Saved", formEndpointState);
         }
         renderEnvironmentEndpoints();
         document.getElementById("env-form-root-checks").checked = environment ? !!environment.enableRootCredentialChecks : true;

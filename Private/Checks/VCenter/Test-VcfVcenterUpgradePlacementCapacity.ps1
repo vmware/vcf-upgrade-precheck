@@ -682,6 +682,8 @@ function Get-VcfUpgradePrecheckVcenterPlacementAppliance {
         Current environment and connections.
         .PARAMETER InventoryCache
         Check-local plain identity indexes and VM counts keyed by server.
+        .PARAMETER RequireGuestIpAddress
+        Requires the literal IP to match a VMware Tools address. Ignores guest hostname matches.
         .PARAMETER Servers
         Owning-vCenter candidates, including the management vCenter for non-colocated appliances.
         .PARAMETER VCenterFqdn
@@ -699,6 +701,7 @@ function Get-VcfUpgradePrecheckVcenterPlacementAppliance {
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Context,
         [Parameter(Mandatory = $true)] [Hashtable]$InventoryCache,
+        [Parameter()] [Switch]$RequireGuestIpAddress,
         [Parameter(Mandatory = $true)] [String[]]$Servers,
         [Parameter(Mandatory = $true)] [String]$VCenterFqdn
     )
@@ -706,8 +709,9 @@ function Get-VcfUpgradePrecheckVcenterPlacementAppliance {
     $identity = $VCenterFqdn.Trim().TrimEnd('.').Trim([Char[]]'[]')
     $parsedAddress = $null
     $keys = [Collections.Generic.List[String]]::new()
-    $keys.Add("host:$identity")
+    if (-not $RequireGuestIpAddress) { $keys.Add("host:$identity") }
     if ([Net.IPAddress]::TryParse($identity, [Ref]$parsedAddress)) { $keys.Add("ip:$parsedAddress") }
+    if ($keys.Count -eq 0) { throw [ArgumentException]::new('A literal appliance IP address is required.') }
     $matchedItem = [System.Collections.Generic.List[Object]]::new()
     $incompleteServers = [Collections.Generic.List[String]]::new()
     foreach ($server in @($Servers | Select-Object -Unique)) {
@@ -716,7 +720,8 @@ function Get-VcfUpgradePrecheckVcenterPlacementAppliance {
             $InventoryCache[$server] = Get-VcfUpgradePrecheckVcenterPlacementInventory -Server $server
         }
         $inventory = $InventoryCache[$server]
-        if ($inventory.Incomplete.PageError -or $inventory.Incomplete.Hostname -or ($parsedAddress -and $inventory.Incomplete.Address)) { $incompleteServers.Add($server) }
+        if ($inventory.Incomplete.PageError -or (-not $RequireGuestIpAddress -and $inventory.Incomplete.Hostname) -or
+            ($parsedAddress -and $inventory.Incomplete.Address)) { $incompleteServers.Add($server) }
         $matchedIds = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
         foreach ($key in $keys) {
             foreach ($vmId in $InventoryCache[$server].Identities[$key]) { $null = $matchedIds.Add($vmId) }
@@ -733,6 +738,21 @@ function Get-VcfUpgradePrecheckVcenterPlacementAppliance {
     $resolved = @(Get-VM -Id $match.Id -Server $match.Server -ErrorAction Stop)
     if ($resolved.Count -ne 1 -or [String]$resolved[0].Id -cne $match.Id) {
         throw [InvalidOperationException]::new('The placement appliance could not be resolved uniquely on its owning vCenter.')
+    }
+    if ($RequireGuestIpAddress) {
+        $guest = $resolved[0].ExtensionData.Guest
+        $addresses = @($guest.IpAddress) + @($guest.Net | ForEach-Object IpAddress)
+        $stillMatches = $false
+        foreach ($address in $addresses) {
+            $currentAddress = $null
+            if ([Net.IPAddress]::TryParse([String]$address, [Ref]$currentAddress) -and $parsedAddress.Equals($currentAddress)) {
+                $stillMatches = $true
+                break
+            }
+        }
+        if (-not $stillMatches) {
+            throw [InvalidOperationException]::new('The resolved VM no longer reports the registered appliance IP address.')
+        }
     }
     return [PSCustomObject]@{ Server = $match.Server; VM = $resolved[0] }
 }

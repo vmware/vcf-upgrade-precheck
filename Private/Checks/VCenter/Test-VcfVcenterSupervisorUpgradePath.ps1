@@ -122,7 +122,7 @@ function Get-VcfUpgradePrecheckSupervisorUpgradePathRow {
 
     <#
         .SYNOPSIS
-        Evaluates one Supervisor release against the shipped upgrade-path matrix for a target service release.
+        Evaluates one Supervisor release against the shipped upgrade data for a target service release.
 
         .DESCRIPTION
         Passes when the Supervisor already runs the target service release or later, or when the matrix lists a
@@ -172,11 +172,11 @@ function Get-VcfUpgradePrecheckSupervisorUpgradePathRow {
             $blocksVcenter = $true
             $note = 'Upgrade this Supervisor to Kubernetes 1.33 or later before upgrading vCenter to 9.1.2.0 (build 25946533).'
         } elseif (!$Matrix -or @($Matrix.upgradeProducts).Count -eq 0) {
-            $note = 'The shipped Supervisor upgrade-path matrix is unavailable, so the upgrade path could not be confirmed.'
+            $note = 'The shipped Broadcom Product Interoperability Matrix is unavailable for Supervisor, so the upgrade path could not be confirmed.'
         } elseif ($installedService -ge $MinimumServiceVersion) {
             $status = 'Pass'; $note = "The Supervisor already runs Supervisor service release $installedService."
         } elseif ($sources.Count -ne 1) {
-            $note = 'This Supervisor release is not in the shipped Broadcom upgrade-path matrix. Review the current matrix before proceeding.'
+            $note = 'This Supervisor release is not in the shipped Broadcom Product Interoperability Matrix. Review the current matrix before proceeding.'
         } elseif (Test-VcfUpgradePrecheckSupervisorReleaseReachable -MinimumServiceVersion $MinimumServiceVersion -SourceProduct $sources[0]) {
             $status = 'Pass'; $note = "The shipped matrix confirms a direct upgrade to Supervisor service release $MinimumServiceVersion or later."
         } else {
@@ -185,7 +185,7 @@ function Get-VcfUpgradePrecheckSupervisorUpgradePathRow {
             if ($steps.Count -gt 0) {
                 $note = "No direct upgrade to Supervisor service release $MinimumServiceVersion or later. Upgrade the Supervisor to one of $($steps -join ', ') first."
             } else {
-                $note = "No direct upgrade to Supervisor service release $MinimumServiceVersion or later, and no compatible intermediate release has one. Review the current Broadcom upgrade-path matrix."
+                $note = "No direct upgrade to Supervisor service release $MinimumServiceVersion or later, and no compatible intermediate release has one. Review the current Broadcom Product Interoperability Matrix."
             }
         }
     }

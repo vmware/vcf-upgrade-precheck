@@ -519,6 +519,9 @@
         color: var(--muted);
     }
     .result-detail.open { display: block; padding-top: var(--space-3); }
+    .result-row:not(.filter-hidden):has(> .check-note-count:not([hidden])) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+    .result-row > .check-note-count { align-self: center; margin-right: var(--space-4); color: var(--accent); white-space: nowrap; }
+    .result-row > :is(.check-note-action, .result-detail) { grid-column: 1 / -1; min-width: 0; }
     .check-note-action { display: none; align-items: center; justify-content: flex-end; padding-inline: var(--space-4); }
     .result-row:has(> .result-detail.open) > .check-note-action { display: flex; }
     .check-note-action + .result-detail.open { margin-top: 0; padding-top: var(--space-1); }
@@ -578,6 +581,17 @@
     .skip-group-body { display: none; padding: 0 var(--space-4) var(--space-4) var(--space-4); border-top: 1px solid var(--border); }
     .skip-group-body.open { display: block; padding-top: var(--space-3); }
     .skip-group-body .result-row:last-child { margin-bottom: 0; }
+    .supervisor-group > .result-summary { list-style: none; }
+    .supervisor-group > .result-summary::-webkit-details-marker { display: none; }
+    .supervisor-group[open] > .result-summary > .result-chevron { transform: rotate(180deg); }
+    .supervisor-group-body {
+        display: flex;
+        flex-direction: column;
+        padding: var(--space-3) var(--space-4);
+        border-top: 1px solid var(--border);
+    }
+    .supervisor-group-body > :last-child { margin-bottom: 0; }
+    .supervisor-group-body > .result-row > .result-summary .result-domain { display: none; }
     .check-result-footer {
         display: flex;
         justify-content: space-between;
@@ -1918,11 +1932,12 @@
     @media print {
         body { zoom: 100% !important; }
         header, .launcher, #environment-report-download { display: none; }
-        .report-scope-filters::details-content, .readiness-backup::details-content, .export-layout details.result-row::details-content { content-visibility: visible; block-size: auto; }
+        .report-scope-filters::details-content, .readiness-backup::details-content, .supervisor-group::details-content,
+        .export-layout details.result-row::details-content { content-visibility: visible; block-size: auto; }
         .run-incomplete-banner button, .report-empty-state button { display: none; }
         .result-detail, .skip-group-body { display: block !important; padding-top: var(--space-3); }
         .result-row { break-inside: avoid; margin-bottom: var(--space-2); }
-        .skip-group { break-inside: auto; }
+        .skip-group, .supervisor-group { break-inside: auto; }
     }
     /* Exported standalone HTML only (see buildHtmlExportContent) - the live app never renders
        .export-layout, but this stylesheet is captured verbatim into the export via
@@ -1973,8 +1988,8 @@
     .export-sort-input:checked + .result-sort-option { border-color: var(--accent); color: var(--accent); font-weight: 700; }
     .export-sort-input:focus-visible + .result-sort-option { outline: 2px solid var(--accent); outline-offset: 2px; }
     .export-layout #results { display: flex; flex-direction: column; }
-    .export-layout :is(#results, .skip-group-body) > .result-row { order: var(--sort-severity, 0); }
-    .export-layout:has(#export-sort-alphabetical:checked) :is(#results, .skip-group-body) > .result-row { order: var(--sort-alpha, 0); }
+    .export-layout :is(#results, .skip-group-body, .supervisor-group-body) > .result-row { order: var(--sort-severity, 0); }
+    .export-layout:has(#export-sort-alphabetical:checked) :is(#results, .skip-group-body, .supervisor-group-body) > .result-row { order: var(--sort-alpha, 0); }
     .tiles-section-label, #environment-form-wrap #environment-form-title,
     .host-details h4, .host-detail-field summary { text-transform: none; letter-spacing: normal; }
     @media (min-width: 601px) {
@@ -2093,7 +2108,7 @@
         #check-note-composer { position: static; width: 100%; max-height: 44vh; margin-top: var(--space-2); }
     }
     @media print {
-        #check-note-composer, .result-row > .check-note-action { display: none !important; }
+        #check-note-composer, .result-row > :is(.check-note-action, .check-note-count) { display: none !important; }
     }
 input[aria-invalid="true"] { border-color: var(--fail); }
 .scan-password-error { color: var(--fail); font-size: var(--fs-sm); margin-top: var(--space-2); }
@@ -2636,7 +2651,7 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                                 <input type="number" id="aria-ops-alert-lookback-days-input" min="1" max="365" step="1" value="30">
                             </div>
                         </div>
-                        <div class="field-help" id="alert-alarm-window-hint">The scan uses the start date for active Critical and Immediate alerts in Aria Operations. For open NSX Manager alarms, it uses the last reported date.</div>
+                        <div class="field-help" id="alert-alarm-window-hint">The scan uses the start date for active Critical or Immediate alerts in VCF Operations or Aria Operations. For open NSX Manager alarms, it uses the last reported date.</div>
                     </details>
                     <details class="settings-group settings-group-collapsible" id="data-settings-group">
                         <summary class="settings-group-title">Data updates<span class="settings-group-hint">optional, off by default</span><span class="settings-group-hint settings-group-state" id="data-settings-state"></span></summary>
@@ -2674,7 +2689,7 @@ input[aria-invalid="true"] { border-color: var(--fail); }
                         <div class="field data-update-column" id="interop-update-field">
                             <div class="checkbox-row data-update-heading">
                                 <span>Interoperability data</span>
-                                <span class="result-info-icon" id="interop-update-info-icon" tabindex="0" data-tooltip="The Broadcom Interoperability Matrix of which product versions work together. VCF Upgrade PreCheck compares your versions against it. Built-in data ships with VCF Upgrade PreCheck. Downloaded data comes from the online update channel."></span>
+                                <span class="result-info-icon" id="interop-update-info-icon" tabindex="0" data-tooltip="Broadcom Product Interoperability Matrix data identifies which product versions work together. VCF Upgrade PreCheck compares your versions against that data. Built-in data ships with VCF Upgrade PreCheck. Downloaded data comes from the online update channel."></span>
                                 <button type="button" id="interop-update-apply-button" class="hidden">Update interoperability data</button>
                                 <button type="button" id="interop-update-revert-button" class="hidden">Revert to previous</button>
                             </div>

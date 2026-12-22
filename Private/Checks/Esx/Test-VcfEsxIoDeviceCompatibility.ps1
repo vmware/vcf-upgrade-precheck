@@ -25,6 +25,40 @@
 # IN THE SOFTWARE.
 #
 # =============================================================================
+function Test-VcfUpgradePrecheckEsxBnxtnetFirmwareIssue {
+
+    <#
+        .SYNOPSIS
+        Identifies reported OEM firmware in the scope of KB 460367.
+        .DESCRIPTION
+        Requires Broadcom BCM57-series identity, bnxtnet, and an affected installed ESX release.
+        .PARAMETER Adapter
+        NIC inventory with model, PCI identity, driver, and reported firmware.
+        .PARAMETER CurrentEsxVersion
+        Installed ESX version.
+        .EXAMPLE
+        Test-VcfUpgradePrecheckEsxBnxtnetFirmwareIssue -Adapter $adapter -CurrentEsxVersion '9.1.2'
+        .NOTES
+        Dell packages and HPE or Lenovo device firmware use separate version formats.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Bool])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Adapter,
+        [Parameter()] [AllowEmptyString()] [String]$CurrentEsxVersion
+    )
+
+    if ($CurrentEsxVersion -notmatch '^(?:8\.0\.3|9\.1)(?:[.\s-]|$)' -or $Adapter.Driver -ine 'bnxtnet' -or
+        ([String]$Adapter.VendorId -replace '^0x', '') -ne '14e4' -or
+        $Adapter.Model -notmatch '\bBCM57[0-9]{3}\b') { return $false }
+    $firmware = ([String]$Adapter.FirmwareVersion).Trim()
+    switch ([String]$Adapter.SubVendorId -replace '^0x', '') {
+        '1028' { return (ConvertTo-VcfUpgradePrecheckEsxIoNicFirmware -DriverName bnxtnet -FirmwareVersion $firmware) -in @('38.11.70.00', '38.11.91.00') }
+        { $_ -in @('103c', '17aa') } { return $firmware -match '^238\.1\.\d+(?:\.\d+)*(?:\s+/\s*pkg\s+\S+)?$' }
+    }
+    return $false
+}
 function Get-VcfUpgradePrecheckEsxIoDeviceRow {
 
     <#
@@ -73,6 +107,8 @@ function Get-VcfUpgradePrecheckEsxIoDeviceRow {
         -DriverName $Adapter.Driver -DriverVersion $Adapter.DriverVersion -FirmwareVersion $firmware `
         -DeviceKind $Category -CurrentEsxVersion $CurrentEsxVersion
 
+    $firmwareAdvisory = $Category -eq 'Network' -and
+        (Test-VcfUpgradePrecheckEsxBnxtnetFirmwareIssue -Adapter $Adapter -CurrentEsxVersion ([String]$CurrentEsxVersion))
     Write-LogMessage -Type DEBUG -Message "ESX IO identity: adapter=$($Adapter.Name) vendorId=$($Adapter.VendorId) deviceId=$($Adapter.DeviceId) subVendorId=$($Adapter.SubVendorId) subDeviceId=$($Adapter.SubDeviceId) target=$EsxVersion"
     return [PSCustomObject]@{
         Source            = $verdict.Source
@@ -95,6 +131,7 @@ function Get-VcfUpgradePrecheckEsxIoDeviceRow {
         SupportedDriver   = @($verdict.SupportedDriver) -join ', '
         SupportedFirmware = @($verdict.SupportedFirmware) -join ', '
         FirmwareEvaluated = $verdict.FirmwareEvaluated
+        FirmwareAdvisory  = $firmwareAdvisory
     }
 }
 function Test-VcfUpgradePrecheckEsxIoPeripheral {
@@ -194,6 +231,13 @@ function Get-VcfUpgradePrecheckEsxIoDeviceHostDetail {
     $hostName = $VMHost.Name
     $clusterName = Get-VcfUpgradePrecheckVMHostClusterName -VMHost $VMHost
     $identity = Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $VMHost
+    $unavailable = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -VMHost $VMHost
+    if ($unavailable) {
+        return [PSCustomObject]@{
+            HostName = $hostName; HostId = $identity.HostId; ClusterName = $clusterName; ClusterId = $identity.ClusterId
+            Status = 'Warning'; DeviceCount = 0; Note = $unavailable; Devices = @(); Unreachable = $true
+        }
+    }
     $hardware = (Get-VcfUpgradePrecheckHostPlatformInventory -Context $Context -VMHost $VMHost).Hardware
     $server = Resolve-VcfUpgradePrecheckEsxServerCompatibility -Vendor $hardware.Vendor -Model $hardware.Model -EsxVersion $EsxDestinationVersion
     if ($server.Status -eq 'NotCertified') {
@@ -238,7 +282,7 @@ function Get-VcfUpgradePrecheckEsxIoDeviceHostDetail {
     })
     $sortRank = @{ FirmwareNotCertified = 0; NotCertifiedForRelease = 0; Unknown = 1; NotListed = 2; Certified = 3 }
     $sorted = @($devices | Sort-Object -Property @{ Expression = { $sortRank["$($_.Status)"] } }, Name)
-    $hasProblem = @($sorted | Where-Object { $_.Status -ne 'Certified' -or $_.Restricted }).Count -gt 0
+    $hasProblem = @($sorted | Where-Object { $_.Status -ne 'Certified' -or $_.Restricted -or $_.FirmwareAdvisory }).Count -gt 0
     $status = if ($sorted.Count -eq 0) { 'Skipped' } elseif ($hasProblem) { 'Warning' } else { 'Pass' }
     $note = if ($sorted.Count -eq 0) { 'No physical NIC, HBA or memory-tiering device required assessment.' } else { '' }
     if ($excluded.Count -gt 0) { $note = "$note Outside PCI hardware certification: $(($excluded.Adapter.Name | Sort-Object) -join ', ') (software iSCSI or confirmed unattached USB NIC).".Trim() }
@@ -366,6 +410,7 @@ function Resolve-VcfUpgradePrecheckEsxIoDeviceOutcome {
     $pairs = @($HostDetail | ForEach-Object { $hostEntry = $_; @($hostEntry.Devices) | Where-Object { $_ } | ForEach-Object { [PSCustomObject]@{ HostName = $hostEntry.HostName; Device = $_ } } })
     $devices = @($pairs | ForEach-Object { $_.Device })
     $collectionErrors = @($HostDetail | Where-Object Status -EQ 'Error')
+    $unreachableCount = @($HostDetail | Where-Object { $_.Unreachable }).Count
     $skippedHosts = @($HostDetail | Where-Object { $_.Status -eq 'Skipped' -and $_.DeviceCount -eq 0 -and $_.Note -like 'Server model*' })
     $skipNote = ''
     if ($skippedHosts.Count -gt 0) {
@@ -377,28 +422,33 @@ function Resolve-VcfUpgradePrecheckEsxIoDeviceOutcome {
     if ($nestedHosts.Count -gt 0) {
         $skipNote += " Skipped $($nestedHosts.Count) host$(if ($nestedHosts.Count -ne 1) { 's' }) with both VMware PVSCSI and vmxnet3 adapters (nested lab environment)."
     }
+    if ($unreachableCount -gt 0) {
+        $skipNote += " Could not assess devices on $unreachableCount unreachable ESX host(s). See ESX Host Connectivity."
+    }
     if ($devices.Count -eq 0) {
         if ($collectionErrors.Count -gt 0) {
             return [PSCustomObject]@{ Status='Error'; Detail="Hardware collection failed for $($collectionErrors.Count) host(s); no compatibility verdict was inferred from missing inventory.$skipNote"; HostDetails=@($HostDetail) }
         }
         $skipReasonTag = if ($nestedHosts.Count -gt 0 -and $nestedHosts.Count -eq $HostDetail.Count) { 'lab system' } else { '' }
-        return [PSCustomObject]@{ Status = 'Skipped'; Detail = "No NIC, HBA or memory-tiering device was evaluated.$skipNote"; HostDetails = @($HostDetail); SkipReasonTag = $skipReasonTag }
+        $emptyStatus = if ($unreachableCount -gt 0) { 'Warning' } else { 'Skipped' }
+        return [PSCustomObject]@{ Status = $emptyStatus; Detail = "No NIC, HBA or memory-tiering device was evaluated.$skipNote"; HostDetails = @($HostDetail); SkipReasonTag = $skipReasonTag }
     }
 
     $problemStatuses = @('NotCertifiedForRelease', 'FirmwareNotCertified')
     $problems = @($pairs | Where-Object { $_.Device.Status -in $problemStatuses })
     $restricted = @($pairs | Where-Object { $_.Device.Restricted })
+    $firmwareAdvisories = @($pairs | Where-Object { $_.Device.FirmwareAdvisory })
     $notListed = @($devices | Where-Object { $_.Status -eq 'NotListed' })
     $unknown = @($devices | Where-Object { $_.Status -eq 'Unknown' })
     $statusRank = @{ Error = -1; Warning = 0; Pass = 1; Skipped = 2 }
     $sorted = @($HostDetail | ForEach-Object {
         $hostStatus = $_.Status
-        if (@($_.Devices | Where-Object { $_.Status -ne 'Certified' -or $_.Restricted }).Count -gt 0) { $hostStatus = 'Warning' }
+        if (@($_.Devices | Where-Object { $_.Status -ne 'Certified' -or $_.Restricted -or $_.FirmwareAdvisory }).Count -gt 0) { $hostStatus = 'Warning' }
         [PSCustomObject]@{ HostName = $_.HostName; HostId = $_.HostId; ClusterName = $_.ClusterName; ClusterId = $_.ClusterId; Status = $hostStatus; DeviceCount = $_.DeviceCount; Note = $_.Note; Devices = @($_.Devices) }
     } | Sort-Object -Property @{ Expression = { $statusRank["$($_.Status)"] } }, ClusterName, HostName)
 
     $hostCount = @($HostDetail | Where-Object { $_.DeviceCount -gt 0 }).Count
-    $status = 'Pass'
+    $status = if ($unreachableCount -gt 0) { 'Warning' } else { 'Pass' }
     $detail = "Checked $($devices.Count) device$(if ($devices.Count -ne 1) { 's' }) on $hostCount host$(if ($hostCount -ne 1) { 's' }) against ESX $EsxDestinationVersion. The check excludes HBA firmware.$skipNote"
     if ($problems.Count -gt 0) {
         $status = 'Warning'
@@ -415,6 +465,10 @@ function Resolve-VcfUpgradePrecheckEsxIoDeviceOutcome {
     if ($unknown.Count -gt 0) {
         $status = 'Warning'
         $detail += " Could not verify target support for $($unknown.Count) device$(if ($unknown.Count -ne 1) { 's' })."
+    }
+    if ($firmwareAdvisories.Count -gt 0) {
+        $status = 'Warning'
+        $detail += " KB 460367 documents packet loss with the installed bnxtnet firmware on $($firmwareAdvisories.Count) adapter(s)."
     }
     if ($status -eq 'Warning') { $detail += ' Expand a host for device details.' }
     if ($collectionErrors.Count -gt 0) { $status='Error'; $detail += " Hardware collection failed for $($collectionErrors.Count) host(s); those hosts were not assessed." }
@@ -453,13 +507,14 @@ function ConvertTo-VcfUpgradePrecheckEsxIoDisplayRow {
     )
 
     $groups = $Device | Group-Object -Property {
-        @($_.Category, $_.Vendor, $_.Model, $_.VendorId, $_.DeviceId, $_.SubVendorId, $_.SubDeviceId, $_.Status, $_.Restricted, $_.Driver, $_.DriverVersion, $_.FirmwareVersion, $_.SupportedDriver, $_.Source, $_.SourceSnapshot, $_.SourceLink, ($_.UpgradePlan | ConvertTo-Json -Compress -Depth 5)) | ConvertTo-Json -Compress
+        @($_.Category, $_.Vendor, $_.Model, $_.VendorId, $_.DeviceId, $_.SubVendorId, $_.SubDeviceId, $_.Status, $_.Restricted, $_.FirmwareAdvisory, $_.Driver, $_.DriverVersion, $_.FirmwareVersion, $_.SupportedDriver, $_.Source, $_.SourceSnapshot, $_.SourceLink, ($_.UpgradePlan | ConvertTo-Json -Compress -Depth 5)) | ConvertTo-Json -Compress
     }
     $labels = @{ Certified = 'Supported'; FirmwareNotCertified = 'Firmware update required'; NotCertifiedForRelease = 'Device not certified for target'; NotListed = 'Device not found in Guide data'; Unknown = 'Could not verify' }
     $attentionRank = @{ Certified = 2; Unknown = 1; NotListed = 1 }
-    foreach ($group in @($groups | Sort-Object -Stable -Property @{ Expression = { if ($_.Group[0].Restricted) { 0 } elseif ($attentionRank.ContainsKey([String]$_.Group[0].Status)) { $attentionRank[[String]$_.Group[0].Status] } else { 0 } } })) {
+    foreach ($group in @($groups | Sort-Object -Stable -Property @{ Expression = { if ($_.Group[0].Restricted -or $_.Group[0].FirmwareAdvisory) { 0 } elseif ($attentionRank.ContainsKey([String]$_.Group[0].Status)) { $attentionRank[[String]$_.Group[0].Status] } else { 0 } } })) {
         $deviceRow = $group.Group[0]
         $status = $labels[[String]$deviceRow.Status]
+        if ($deviceRow.FirmwareAdvisory) { $status = 'Known firmware issue' }
         if ($deviceRow.Restricted) { $status = 'Vendor restrictions apply' }
         $details = Get-VcfUpgradePrecheckEsxIoDisplayDetail -Device $deviceRow -EsxDestinationVersion $EsxDestinationVersion
         if ($details.action) {
@@ -632,11 +687,25 @@ function Get-VcfUpgradePrecheckEsxIoDisplayDetail {
     if ($Device.Source) {
         $groups += [PSCustomObject]@{ label = 'Certification evidence'; items = @('Evaluated offline using the local JSON export.', $Device.Source, $Device.SourceSnapshot) | Where-Object { $_ }; collapsed = $true }
     }
+    if ($Device.FirmwareAdvisory) {
+        $firmwareAction = 'Confirm the fixed firmware and driver with the hardware vendor. Apply the supported pair and verify host and VM connectivity. Rerun VCF Upgrade PreCheck.'
+        if ($Device.Status -eq 'Certified' -and -not $Device.Restricted) {
+            $summary = 'Review bnxtnet packet loss'
+            $action.description = 'KB 460367 documents intermittent packet loss with this firmware.'
+            $action.nextStep = $firmwareAction
+            $action.url = 'https://knowledge.broadcom.com/external/article/460367'
+        } else {
+            $groups += [PSCustomObject]@{
+                label = 'Known firmware issue'
+                items = @($firmwareAction, '[Resolve bnxtnet packet loss (KB 460367)](https://knowledge.broadcom.com/external/article/460367)')
+            }
+        }
+    }
     if ($Device.SourceLink -and $Device.SourceLink -ne $action.url) {
         $groups += [PSCustomObject]@{ label = 'Compatibility Guide reference (manual verification)'; items = @($Device.SourceLink) }
     }
     if ($Device.Restricted) { $groups += [PSCustomObject]@{ label = 'Vendor restriction'; items = @($Device.Restricted) } }
-    return [PSCustomObject]@{ kind = 'details'; open = ($Device.Status -ne 'Certified' -or [Bool]$Device.Restricted); summary = $summary; action = $action; groups = $groups }
+    return [PSCustomObject]@{ kind = 'details'; open = ($Device.Status -ne 'Certified' -or [Bool]$Device.Restricted -or [Bool]$Device.FirmwareAdvisory); summary = $summary; action = $action; groups = $groups }
 }
 function Initialize-VcfUpgradePrecheckEsxIoHardwareInventory {
     <#
@@ -682,8 +751,13 @@ function Initialize-VcfUpgradePrecheckEsxIoHardwareInventory {
             if ($Context.HardwareCollectorCleanupFailure) { throw [InvalidOperationException]::new([String]$Context.HardwareCollectorCleanupFailure) }
             Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $server
             $state.Hosts = @(Get-VcfUpgradePrecheckVMHostInventory -Context $Context -Server $server)
-            Initialize-VcfUpgradePrecheckHostHardwareCache -Context $Context -VCenterFqdn $server -VMHost $state.Hosts -MaxConcurrentHosts $MaxConcurrentHosts -Section Platform
-            Initialize-VcfUpgradePrecheckHostHardwareCache -Context $Context -VCenterFqdn $server -VMHost $state.Hosts -MaxConcurrentHosts $MaxConcurrentHosts -IoEsxVersion $EsxDestinationVersion -Section $section
+            $reachableHosts = @($state.Hosts | Where-Object {
+                -not (Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -Server $server -VMHost $_)
+            })
+            if ($reachableHosts.Count -gt 0) {
+                Initialize-VcfUpgradePrecheckHostHardwareCache -Context $Context -VCenterFqdn $server -VMHost $reachableHosts -MaxConcurrentHosts $MaxConcurrentHosts -Section Platform
+                Initialize-VcfUpgradePrecheckHostHardwareCache -Context $Context -VCenterFqdn $server -VMHost $reachableHosts -MaxConcurrentHosts $MaxConcurrentHosts -IoEsxVersion $EsxDestinationVersion -Section $section
+            }
             $setting = Get-VcfUpgradePrecheckHardwareCollectionSetting -Context $Context
             $prefetched = $setting.Mode -eq 'Isolated' -or ($setting.Mode -eq 'Automatic' -and ($env:VCF_UPGRADE_PRECHECK_SUPERVISED_RUN -or $state.Hosts.Count -ge 64))
             if ($prefetched) { $state.AssessmentConcurrency = 1 }

@@ -354,6 +354,112 @@ function Get-VcfUpgradePrecheckFleet91NodeTelemetry {
         Disconnect-VcfUpgradePrecheckVcfOperations -Connection $connection
     }
 }
+function Get-VcfUpgradePrecheckFleet91LifecycleCertificateFinding {
+
+    <#
+        .SYNOPSIS
+        Reports certificate expiration identified by a Lifecycle consumer.
+        .DESCRIPTION
+        Requires a Lifecycle backend endpoint and explicit certificate expiration in the native error.
+        .PARAMETER Failure
+        Error from the Lifecycle request.
+        .PARAMETER Target
+        The Lifecycle endpoint the scan requested.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckFleet91LifecycleCertificateFinding -Failure $failure -Target 'fleet.example.com'
+        .NOTES
+        Reverse proxy TLS errors alone do not identify an expired backend certificate.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [Management.Automation.ErrorRecord]$Failure,
+        [Parameter(Mandatory)] [String]$Target
+    )
+
+    foreach ($message in @($Failure.ErrorDetails.Message, $Failure.Exception.Message)) {
+        if ($message -notmatch '\b(?:CertificateExpiredException|certificate (?:has |is )?expired)\b' -or
+            $message -notmatch 'https://[a-z0-9.\-]+:(?<Port>9133|9134)/(?<Service>fleet-lcm|sddc-lcm)/v1/') { continue }
+        $backend = switch ("$($Matches.Port)/$($Matches.Service)") {
+            '9133/fleet-lcm' { 'Fleet Lifecycle' }
+            '9134/sddc-lcm' { 'SDDC Lifecycle' }
+        }
+        $authorities = @([Regex]::Matches($message, '(?i)https://[a-z0-9.\-]+(?::[0-9]+)?') |
+            ForEach-Object Value | Sort-Object -Unique)
+        if (-not $backend -or $authorities.Count -ne 1) { continue }
+        return [PSCustomObject]@{
+            Target = $Target; Check = 'Lifecycle backend certificate'; Status = 'Fail'
+            Finding = "$backend reported an expired certificate on its internal connection. Check the certificate served by the backend. On affected builds, follow the temporary restart procedure and plan the upgrade to a fixed release. [Restore Lifecycle certificate health (KB 448618)](https://knowledge.broadcom.com/external/article/448618)"
+        }
+    }
+}
+function Get-VcfUpgradePrecheckFleet91RuntimeAccountHealth {
+
+    <#
+        .SYNOPSIS
+        Reports vCenter service-account health from the Runtime platform.
+        .DESCRIPTION
+        Requires one current native synthetic result for the registered Runtime endpoint.
+        .PARAMETER AllowInsecureTls
+        Applies the scan's explicitly selected certificate exception.
+        .PARAMETER RuntimeFqdn
+        Runtime address verified by Fleet Lifecycle registration and component inventory.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckFleet91RuntimeAccountHealth -RuntimeFqdn 'runtime.example.com'
+        .NOTES
+        Older observations cannot establish current account health.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter()] [Switch]$AllowInsecureTls,
+        [Parameter(Mandatory)] [ValidateNotNullOrEmpty()] [String]$RuntimeFqdn
+    )
+
+    $row = [PSCustomObject]@{
+        Target = $RuntimeFqdn; Check = 'Runtime vCenter service account'; Status = 'Warning'; LastChecked = ''
+        Finding = 'Could not verify the Runtime vCenter service account. In VCF Operations, review the Runtime platform health check and rerun the scan.'
+    }
+    try {
+        $response = Get-VcfUpgradePrecheckAutomationHealthResponse -HostName $RuntimeFqdn -AllowInsecureTls:$AllowInsecureTls
+    } catch {
+        return $row
+    }
+    $observations = @($response.Checks.Values)
+    $healthyCount = @($observations | Where-Object { $_.ok -is [Bool] -and $_.ok }).Count
+    $unhealthyCount = @($observations | Where-Object { $_.ok -is [Bool] -and -not $_.ok }).Count
+    $consistent = ($healthyCount + $unhealthyCount -eq $observations.Count) -and (
+        ($response.StatusCode -eq 200 -and $healthyCount -eq $observations.Count) -or
+        ($response.StatusCode -eq 218 -and $healthyCount -gt 0 -and $unhealthyCount -gt 0) -or
+        ($response.StatusCode -eq 503 -and $unhealthyCount -eq $observations.Count))
+    if (-not $consistent) { return $row }
+
+    $names = @('platform-vc-serviceaccount-http', 'platform-vmsp-platform-platform-vc-serviceaccount-http')
+    $matchedNames = @($names | Where-Object { $response.Checks.Contains($_) })
+    if ($matchedNames.Count -ne 1) { return $row }
+    $evidence = $response.Checks[$matchedNames[0]]
+    if ($evidence.ok -isnot [Bool]) { return $row }
+    $observed = [DateTimeOffset]::MinValue
+    if ($evidence.timestamp -is [DateTime] -or $evidence.timestamp -is [DateTimeOffset]) {
+        $observed = [DateTimeOffset]$evidence.timestamp
+    } elseif ($evidence.timestamp -is [String]) {
+        $null = [DateTimeOffset]::TryParse($evidence.timestamp, [Ref]$observed)
+    }
+    $now = [DateTimeOffset]::UtcNow
+    if ($observed -gt $now -or $observed -lt $now.AddHours(-1)) { return $row }
+    $row.LastChecked = $observed.UtcDateTime.ToString('u')
+    if ($evidence.ok -and $response.StatusCode -in 200, 218) {
+        $row.Status = 'Pass'
+        $row.Finding = 'The latest Runtime platform check verified vCenter service-account access.'
+    } elseif (-not $evidence.ok -and $response.StatusCode -in 218, 503 -and $evidence.lastError -is [String] -and
+        $evidence.lastError -match 'Unexpected status code:\s*401\s+expected:\s*200|\b401 Unauthorized\b') {
+        $row.Status = 'Fail'
+        $row.Finding = 'The Runtime platform check reports that vCenter rejected the Runtime service account. Verify the account and certificate identity. Follow the Runtime procedure, then rerun the native health check. [Repair the Runtime vCenter service account (KB 448804)](https://knowledge.broadcom.com/external/article/448804)'
+    }
+    return $row
+}
 function Test-VcfFleet91RuntimeHealth {
 
     <#
@@ -374,17 +480,26 @@ function Test-VcfFleet91RuntimeHealth {
 
     $fleetHealth = $null
     $healthOutage = $null
+    $rows = [Collections.Generic.List[Object]]::new()
     try { $fleetHealth = Invoke-VcfUpgradePrecheckFleet91Get -Connection $Connection -Path '/fleet-lcm/v1/health' } catch {
+        $certificateFinding = Get-VcfUpgradePrecheckFleet91LifecycleCertificateFinding -Failure $_ -Target $Connection.Origin.Host
+        if ($certificateFinding) { $rows.Add($certificateFinding) }
         $healthOutage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $Connection.Origin.Host -Evidence 'Fleet Lifecycle service health'
         if (-not $healthOutage) { Write-LogMessage -Type DEBUG -Message 'Could not read Fleet Lifecycle service health.' }
     }
-    $components = @(Get-VcfUpgradePrecheckFleet91RegisteredComponent -Connection $Connection)
+    try {
+        $components = @(Get-VcfUpgradePrecheckFleet91RegisteredComponent -Connection $Connection)
+    } catch {
+        if ($rows.Count -eq 0) { throw }
+        $rows.Add([PSCustomObject]@{ Target = $Connection.Origin.Host; Check = 'Runtime nodes'; Status = 'Warning'; Finding = 'Could not read the registered Runtime components. Restore Lifecycle access, then rerun the check.' })
+        return $rows.ToArray()
+    }
     $runtimeById = @{}
     foreach ($component in $components) {
         if ($component.componentType -eq 'VSP') { $runtimeById[[String]$component.id] = $component }
     }
-    $rows = [Collections.Generic.List[Object]]::new()
     $registeredNodes = [Collections.Generic.List[Object]]::new()
+    $probedRuntime = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
     $fleetState = 'Error'
     if ($healthOutage) { $fleetState = $healthOutage.Status }
     if ($fleetHealth.up -is [Bool]) {
@@ -421,6 +536,8 @@ function Test-VcfFleet91RuntimeHealth {
                 if ($health.up -isnot [Bool] -and $status -ne 'Fail') { $status = 'Warning' }
                 elseif (-not $health.up) { $status = 'Fail' }
             } catch {
+                $certificateFinding = Get-VcfUpgradePrecheckFleet91LifecycleCertificateFinding -Failure $_ -Target $target
+                if ($certificateFinding) { $rows.Add($certificateFinding) }
                 if ($status -ne 'Fail') {
                     $status = if (Test-VcfUpgradePrecheckRemoteEvidenceUnavailable -Failure $_) { 'Warning' } else { 'Error' }
                 }
@@ -440,6 +557,11 @@ function Test-VcfFleet91RuntimeHealth {
         }
         foreach ($runtime in $runtimes) {
             $record = $runtimeById[[String]$runtime.id]
+            $runtimeFqdn = ([String]$runtime.fqdn).TrimEnd('.')
+            if ([Uri]::CheckHostName($runtimeFqdn) -eq [UriHostNameType]::Dns -and
+                $runtimeFqdn -ieq ([String]$record.fqdn).TrimEnd('.') -and $probedRuntime.Add($runtimeFqdn)) {
+                $rows.Add((Get-VcfUpgradePrecheckFleet91RuntimeAccountHealth -RuntimeFqdn $runtimeFqdn -AllowInsecureTls:$Connection.AllowInsecureTls))
+            }
             $nodes = @($record.nodes | Where-Object { $_ })
             $nodeStatus = if ($nodes.Count -gt 0) { 'Pass' } else { 'Error' }
             $finding = 'Management runtime node inventory is unavailable.'
@@ -638,6 +760,16 @@ function Test-VcfFleet91RuntimeBackup {
     foreach ($registration in $Instance) {
         $runtimes = @($registration.vspClusters | Where-Object type -eq 'MANAGEMENT')
         $configuration = Get-VcfUpgradePrecheckFleet91BackupConfiguration -Connection $Connection -Registration $registration
+        $sftpHost = [String]$registration.backupConfig.storage.sftp.host
+        if ($sftpHost -cmatch '[A-Z]' -and $sftpHost.TrimEnd('.') -match '\.' -and
+            [Uri]::CheckHostName($sftpHost) -eq [UriHostNameType]::Dns) {
+            $lowercaseHost = $sftpHost.ToLowerInvariant()
+            [PSCustomObject]@{
+                Target = [String]$registration.fqdn; Status = 'Warning'; ScheduleEnabled = $null; LatestRestorePoint = $null
+                'Backup configuration' = $configuration
+                Finding = "The SFTP hostname $sftpHost contains uppercase letters. Open Build > Lifecycle > VCF Management > Backup & Restore. Remove the destination and add it again as $lowercaseHost. Verify a successful backup before retrying the upgrade. [Configure the backup hostname (KB 453300)](https://knowledge.broadcom.com/external/article/453300)"
+            }
+        }
         if ($runtimes.Count -eq 0) {
             [PSCustomObject]@{
                 Target = [String]$registration.fqdn; Finding = 'No management runtime is available for backup verification.'
@@ -749,6 +881,8 @@ function Test-VcfFleet91PatchReadiness {
     <#
         .SYNOPSIS
         Reads selected patch-plan eligibility, upgrade order, bundles, and saved native findings.
+        .PARAMETER SddcManager
+        Selected SDDC Manager credentials for the Runtime placement check.
         .OUTPUTS
         [Object[]] Plan findings.
     #>
@@ -757,7 +891,8 @@ function Test-VcfFleet91PatchReadiness {
     [OutputType([Object[]])]
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Connection,
-        [Parameter()] [Guid]$PlanId = [Guid]::Empty
+        [Parameter()] [Guid]$PlanId = [Guid]::Empty,
+        [Parameter()] [AllowEmptyCollection()] [Object[]]$SddcManager = @()
     )
 
     if ($PlanId -eq [Guid]::Empty) {
@@ -769,8 +904,10 @@ function Test-VcfFleet91PatchReadiness {
         return [PSCustomObject]@{ Component = 'Fleet Lifecycle'; Status = 'Warning'; Finding = 'The selected plan lists no components with verified source and target versions in the 9.1 release family.' }
     }
     Get-VcfUpgradePrecheckFleet91AutomationOrderFinding -Component $components
+    Get-VcfUpgradePrecheckFleet91PlanPlacement -Component $patchComponents -Connection $Connection -SddcManager $SddcManager
     foreach ($component in $patchComponents) {
         Get-VcfUpgradePrecheckFleet91NativeFinding -Component $component -Origin $Connection.Origin -Token $Connection.Token -AllowInsecureTls:$Connection.AllowInsecureTls
+        Get-VcfUpgradePrecheckFleet91SavedUpgradeBackup -Component $component -Connection $Connection
     }
     if ($patchComponents.Count -lt $components.Count) {
         [PSCustomObject]@{ Component = 'Fleet Lifecycle'; Status = 'Warning'; Finding = 'Some components in this plan do not have verified 9.1 source and target versions.' }
@@ -804,9 +941,9 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
         .SYNOPSIS
         Runs selected Fleet Lifecycle checks with one management VSP session.
         .PARAMETER DisableGuestOsChecks
-        Suppresses Runtime worker sizing guest commands when guest checks are disabled.
+        Suppresses guest commands for Runtime worker sizing and Kubernetes pod capacity.
         .PARAMETER RuntimeGuestCredentialByFqdn
-        Session-only control-plane guest credentials keyed by registered Runtime FQDN.
+        Session-only control-plane guest credentials keyed by registered Runtime or standalone Automation FQDN.
         .OUTPUTS
         [Object[]] Finalized scan results.
     #>
@@ -835,7 +972,7 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
         try {
             $credential = [PSCredential]::new([String]$FleetManager.Username, $FleetManager.Password)
             $connection = Connect-VcfUpgradePrecheckFleet91 -Fqdn $target -Credential $credential -AllowInsecureTls:$AllowInsecureTls
-            if ($Check.Id | Where-Object { $_ -in @('fleet91_runtime_health', 'fleet91_runtime_backup', 'fleet91_runtime_worker_sizing', 'fleet91_networks_xl_storage') }) {
+            if ($Check.Id | Where-Object { $_ -in @('fleet91_runtime_health', 'fleet91_runtime_backup', 'fleet91_runtime_worker_sizing', 'fleet91_runtime_template_connectivity', 'fleet91_pod_capacity', 'fleet91_networks_xl_storage', 'fleet_component_health') }) {
                 try { $registrations = @(Get-VcfUpgradePrecheckFleet91Registration -Connection $connection) }
                 catch { $registrationFailure = $_ }
             }
@@ -853,9 +990,9 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
                 TargetType = 'Management VSP'; Component = 'VCF Management Services'; EnvironmentType = 'VCF9.1'; StartedAt = Get-Date
             }
             if ($descriptor.Id -eq 'vcf_automation_cluster_health') { $result.Component = 'VCF Automation' }
-            if ($descriptor.Id -eq 'fleet91_runtime_worker_sizing' -and $DisableGuestOsChecks) {
+            if ($descriptor.Id -in @('fleet91_runtime_worker_sizing', 'fleet91_runtime_template_connectivity', 'fleet91_pod_capacity') -and $DisableGuestOsChecks) {
                 New-VcfUpgradePrecheckResult @result -Status Skipped -SkipReasonTag 'GuestOS checks disabled' `
-                    -Detail 'Runtime worker sizing requires a control-plane guest read.' -CompletedAt (Get-Date)
+                    -Detail "$($descriptor.DisplayName) requires access to a control-plane guest." -CompletedAt (Get-Date)
                 Write-VcfUpgradePrecheckCheckCompletion -CheckId $descriptor.Id
                 continue
             }
@@ -873,12 +1010,16 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
                 if ($descriptor.Id -eq 'vcf_automation_cluster_health') {
                     $finding = @(Invoke-VcfUpgradePrecheckFleet91AutomationHealth -Connection $connection)
                 } else {
-                    if ($descriptor.Id -ne 'fleet91_patch_readiness' -and $registrationFailure) { throw $registrationFailure }
+                    if ($descriptor.Id -notin @('fleet91_patch_readiness', 'fleet_depot') -and $registrationFailure) { throw $registrationFailure }
                     $rows = @(switch ($descriptor.Id) {
+                        'fleet_component_health' { Test-VcfFleet91ComponentHealth -Connection $connection -Instance $registrations }
+                        'fleet_depot' { Test-VcfFleet91DepotConfiguration -Connection $connection }
                         'fleet91_runtime_health' { Test-VcfFleet91RuntimeHealth -Connection $connection -ExpectedManagerFqdn $ExpectedManagerFqdn -Instance $registrations -Operations $Operations }
                         'fleet91_runtime_backup' { Test-VcfFleet91RuntimeBackup -Connection $connection -Instance $registrations }
                         'fleet91_runtime_worker_sizing' { Test-VcfFleet91RuntimeWorkerSizing -Connection $connection -Instance $registrations -SddcManager $SddcManager -RuntimeGuestCredentialByFqdn $RuntimeGuestCredentialByFqdn }
-                        'fleet91_patch_readiness' { Test-VcfFleet91PatchReadiness -Connection $connection -PlanId $PlanId }
+                        'fleet91_runtime_template_connectivity' { Test-VcfFleet91RuntimeTemplateConnectivity -Connection $connection -Instance $registrations -SddcManager $SddcManager -RuntimeGuestCredentialByFqdn $RuntimeGuestCredentialByFqdn }
+                        'fleet91_pod_capacity' { Test-VcfFleet91PodCapacity -Connection $connection -Instance $registrations -SddcManager $SddcManager -RuntimeGuestCredentialByFqdn $RuntimeGuestCredentialByFqdn }
+                        'fleet91_patch_readiness' { Test-VcfFleet91PatchReadiness -Connection $connection -PlanId $PlanId -SddcManager $SddcManager }
                         'fleet91_networks_xl_storage' { Test-VcfFleet91NetworksXlStorage -Connection $connection -Instance $registrations -SddcManager $SddcManager }
                     })
                     if ($rows.Count -eq 1 -and $rows[0].Status -eq 'Skipped') {
@@ -888,12 +1029,30 @@ function Invoke-VcfUpgradePrecheckFleet91Scan {
                         if ($rows.Status -contains 'Fail') { $status = 'Fail' }
                         elseif ($rows.Count -eq 0 -or $rows.Status -contains 'Error') { $status = 'Error' }
                         elseif ($rows.Status -contains 'Warning') { $status = 'Warning' }
-                        $finding = New-VcfUpgradePrecheckResult @result -Status $status -Rows $rows -CompletedAt (Get-Date)
+                        $blockingEvidence = @{}
+                        if ($descriptor.Id -eq 'fleet91_patch_readiness') {
+                            $blockedSteps = @($rows | Where-Object Status -eq 'Fail' | ForEach-Object { $_.BlockedUpgradeSteps } | Where-Object { $_ } | Select-Object -Unique)
+                            if ($blockedSteps.Count -gt 0) {
+                                $blockingEvidence = @{ Blocking = $true; BlockedUpgradeSteps = $blockedSteps }
+                                $rows = @($rows | Select-Object -Property * -ExcludeProperty BlockedUpgradeSteps)
+                            }
+                        }
+                        if ($descriptor.Id -eq 'fleet91_pod_capacity' -and $rows.Kb -contains 'https://knowledge.broadcom.com/external/article/450243') {
+                            $result.Remediation = 'Upgrade to VCF 9.1 Express Patch 2 or later. Take a backup before using the workaround. [Resolve pod capacity exhaustion (KB 450243)](https://knowledge.broadcom.com/external/article/450243)'
+                            $rows = @($rows | Select-Object -Property * -ExcludeProperty Kb)
+                        }
+                        $finding = New-VcfUpgradePrecheckResult @result @blockingEvidence -Status $status -Rows $rows -CompletedAt (Get-Date)
                     }
                 }
             } catch {
+                $certificateFinding = $null
+                if ($descriptor.Id -eq 'fleet91_runtime_health') {
+                    $certificateFinding = Get-VcfUpgradePrecheckFleet91LifecycleCertificateFinding -Failure $_ -Target $target
+                }
                 $outage = Get-VcfUpgradePrecheckHttpUnavailableOutcome -Failure $_ -Target $target -Evidence $descriptor.DisplayName
-                if ($outage) {
+                if ($certificateFinding) {
+                    $finding = New-VcfUpgradePrecheckResult @result -Status Fail -Rows @($certificateFinding) -CompletedAt (Get-Date)
+                } elseif ($outage) {
                     $finding = New-VcfUpgradePrecheckResult @result @outage -CompletedAt (Get-Date)
                 } else {
                     $finding = New-VcfUpgradePrecheckResult @result -Status Error -Exception 'Could not read Fleet Lifecycle data. Check the management runtime connection and open Build > Lifecycle in VCF Operations.' -CompletedAt (Get-Date)

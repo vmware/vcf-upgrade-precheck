@@ -1,5 +1,35 @@
 # VCF Upgrade PreCheck release notes
 
+## 1.0.0.1026 : 2026-12-23
+
+Six new checks cover NSX upgrade readiness, vSAN trace capacity, and VCF 9.1 deployment and staging. Scan reports give more detail about upgrade blockers and show which findings still need verification.
+
+### New checks
+
+- **NSX Manager Sizing Consistency.** Warns when nodes in a selected cluster report different sizes before an NSX 9.1.2 upgrade. [Check NSX Manager sizing](CHECK_REFERENCE.md#nsx-manager-sizing-consistency)
+- **NSX Manager-to-Policy Readiness.** Flags pending NSX 4.x objects or incomplete counts before a VCF 5.2 to VCF 9 upgrade. [Review promotion readiness](CHECK_REFERENCE.md#nsx-manager-to-policy-readiness)
+- **vSAN Trace Ramdisk Headroom.** Warns at 90% usage and fails when a trace ramdisk is full. [Review vSAN trace capacity](CHECK_REFERENCE.md#vsan-trace-ramdisk-headroom)
+- **Management Services IPv4 Pool.** Validates subnet fit, 12 to 30 usable addresses, and address conflicts before VCF 9.1 deployment. Run the PowerShell check before native deployment validation. [Validate the IPv4 pool](CHECK_REFERENCE.md#management-services-ipv4-pool)
+- **Runtime Template Staging Connectivity.** An optional PowerShell check tests TCP port 443 from a verified Runtime control-plane guest to ESX hosts in its cluster. [Test staging connectivity](CHECK_REFERENCE.md#runtime-template-staging-connectivity)
+- **Runtime and Automation Pod Capacity.** An optional PowerShell check identifies full Kubernetes nodes and pods blocked by node limits. For a confirmed VCF 9.1.0.0 support-bundle backlog, upgrade to VCF 9.1 Express Patch 2 or later. [Check pod capacity](CHECK_REFERENCE.md#runtime-and-automation-pod-capacity)
+
+### Upgrade and health findings
+
+- **Fleet patch readiness.** Flags older patch targets. Saved prechecks identify affected components and explain backup, service-account, Runtime placement, Automation, Fluentd, staging, and PostgreSQL space failures. Identity Broker findings link to certificate recovery when backup evidence confirms a name mismatch. [Fleet patch readiness](CHECK_REFERENCE.md#vcf-91-fleet-patch-readiness) · [Identity Broker health](CHECK_REFERENCE.md#identity-broker-health)
+- **Fleet Manager and Runtime.** Reports flag duplicate registrations within a lifecycle scope and show depot registration separately from metadata refresh. Import findings distinguish rejected credentials, certificate failures, and missing endpoints. Runtime health shows when vCenter service-account access was last verified and flags expired internal Lifecycle certificates. Runtime backups warn about uppercase SFTP hostnames. [Fleet Manager depot configuration](CHECK_REFERENCE.md#vcf-fleet-manager-depot-configuration) · [Runtime health](CHECK_REFERENCE.md#vcf-services-runtime-health)
+- **SDDC Manager.** Findings identify inactive domain inventory, stale upgrade targets, rejected version pairs, and guest hostname mismatches. Saved update prechecks distinguish missing manifest releases from build-key lookup failures. Credential findings flag failed NSX service-account sign-ins and give lockout guidance when SDDC Manager confirms a lockout. [Domain upgrade planning](CHECK_REFERENCE.md#domain-upgrade-planning-readiness) · [Update precheck path](CHECK_REFERENCE.md#sddc-manager-update-precheck-path)
+- **NSX.** Findings identify untrusted NSX Manager certificates before a 9.1 upgrade and domains blocked from shared NSX finalization. Physical and mixed Edge clusters warn so you can verify hardware compatibility. [Restore certificate trust (KB 442766)](https://knowledge.broadcom.com/external/article/442766) · [Verify physical Edge compatibility (KB 455158)](https://knowledge.broadcom.com/external/article/455158)
+- **ESX.** VCF 9.1 scans include device compatibility, image details, and depot readiness. Findings flag affected `bnxtnet` firmware, explain saved image conflicts and missing Supervisor versions, and name hosts with insufficient vSphere HA failover capacity. [ESX image and lifecycle details](CHECK_REFERENCE.md#esx-image-and-lifecycle-details) · [Restore HA failover capacity (KB 439134)](https://knowledge.broadcom.com/external/article/439134/vcf-cluster-upgrade-precheck-fails-at-es.html)
+- **Aria Operations for Networks.** Unsupported direct upgrades to 9.1 now block readiness. For 6.13.0 to 9.1.2.0, upgrade to 6.14.0 first. [Review the upgrade path](CHECK_REFERENCE.md#aria-operations-for-networks-version)
+- **vCenter licensing.** Flags instance identifier case mismatches on affected builds. With guest checks enabled, the License Server probe reports name resolution, connectivity, certificate validation, and clock skew. [Review license upgrade readiness](CHECK_REFERENCE.md#vcenter-license-upgrade-readiness)
+
+### Scan and report fixes
+
+- Scans retain verified findings during retries and flag gaps from unreachable ESX hosts. The VMFS Datastore Version and Paths check again reports datastore inventory and cluster-level path findings.
+- Live and exported reports distinguish same-named domains and use the same prior scan for comparisons. They flag changed upgrade targets and findings that still need verification.
+- Reports keep backup failures visible. VCF Operations for Networks shows the backup schedule and latest job result separately.
+- You can search for and select one-time checks before choosing an environment. [Choose health checks](README.md#health-checks)
+
 ## 1.0.0.1025 : 2026-12-18
 
 ### Highlights
@@ -19,12 +49,16 @@
 - **vSphere Supervisor Upgrade Path.** Now flags Supervisors running Kubernetes earlier than 1.33 as blockers when you target vCenter 9.1.2.0 build 25946533. [Check reference](CHECK_REFERENCE.md#vsphere-supervisor-upgrade-path) · [Supervisor upgrade availability (KB 454714)](https://knowledge.broadcom.com/external/article/454714)
 - **Upgrade and import guidance.** Findings explain how upgrade order, stale targets, draft plans, and unmet staging or import requirements can stall an upgrade. Aria Automation findings explain what to verify for sizing, database health, and export capacity before migration. [VCF 9.1 Upgrade Sequence](CHECK_REFERENCE.md#vcf-91-upgrade-sequence) · [Check reference](CHECK_REFERENCE.md)
 - **SDDC Manager VxRail Manager Table.** VCF 5.2 scans no longer run this check.
+- VCF 9.1 scans include VCF Core Component Upgrade Path and VCF Automation Cluster Health. The ESX password-aging prerequisite applies only to VCF 9 upgrades. Aria Operations for Networks warns when it can’t verify a direct upgrade and lists a verified intermediate path when available. [VCF Automation Cluster Health](CHECK_REFERENCE.md#vcf-automation-cluster-health) · [Aria Operations for Networks Version](CHECK_REFERENCE.md#aria-operations-for-networks-version)
+- The ESX certificate check warns when it can’t verify evidence and keeps confirmed failures visible. The vCenter certificate revocation list check reads the entry count from the VMware Endpoint Certificate Store. The SDDC Manager bundle check warns about incomplete downloads. [vCenter and ESX Certificates](CHECK_REFERENCE.md#vcenter-and-esx-certificates) · [vCenter Trusted Root CRL Accumulation](CHECK_REFERENCE.md#vcenter-trusted-root-crl-accumulation) · [SDDC Manager Bundle Download Status](CHECK_REFERENCE.md#sddc-manager-bundle-download-status)
+- Bundled interoperability data version `2026.12.18-201122` includes AMD EPYC 9006 support for ESX 9.1.
 
 ### Scan and report fixes
 
 - **Scan startup.** Scans start when **Warn on E1000 and E1000e adapters** is on. With validation off, you can start a scan without selecting checks or entering credentials needed only for validation. You can also run environment-level VCF 9 checks with all SDDC Manager domains deselected.
 - **Reruns and cancellations.** When you rerun a scan for previous findings, VCF Upgrade PreCheck tells you if no checks match. If you cancel a domain scan, the report keeps saved findings and shows which checks the scan couldn’t assess.
 - **Incomplete results.** Reports show what the scan couldn’t verify and label partial inventory counts. Appliance, backup, and license checks flag ambiguous or missing records.
+- The console and HTML reports show scan completion separately from upgrade readiness.
 - **vCenter checks.** License Upgrade Readiness runs in standalone vSphere scans and skips vCenter 8.x. When VMware Tools is unavailable, the database consistency check explains how to restore access. [vCenter License Upgrade Readiness](CHECK_REFERENCE.md#vcenter-license-upgrade-readiness)
 - **Report performance.** VCF Upgrade PreCheck does less processing when you filter or sort results, compare scans, or export HTML.
 - **Log downloads and browser sessions.** **Collect Logs** explains where to find the downloaded ZIP and how to share it separately. If your browser session expires, the page shows you how to reopen VCF Upgrade PreCheck.

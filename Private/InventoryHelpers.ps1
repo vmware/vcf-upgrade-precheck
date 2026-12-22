@@ -909,7 +909,7 @@ function Get-VcfUpgradePrecheckVsanDiskGroupInventory {
         Reads disk groups in bounded batches of available hosts.
         .DESCRIPTION
         A disconnected host is never sent to the storage cmdlet. Failed collection throws with
-        completed disk groups and unassessed host details in exception Data for partial reporting.
+        completed disk groups and unassessed host details in exception Data for partial reporting. Gaps identify hosts confirmed unavailable by vCenter.
         .PARAMETER Server
         Owning connected vCenter FQDN.
         .PARAMETER VMHost
@@ -935,7 +935,7 @@ function Get-VcfUpgradePrecheckVsanDiskGroupInventory {
     $gaps = [Collections.Generic.List[Object]]::new()
     foreach ($targetHost in $hosts) {
         if ($targetHost.ConnectionState -in @('Disconnected', 'NotResponding')) {
-            $gaps.Add([PSCustomObject]@{ Target = $targetHost.Name; Inventory = 'Disk groups'; Detail = "vCenter reports this host as $($targetHost.ConnectionState). See ESX Host Connectivity." })
+            $gaps.Add([PSCustomObject]@{ Target = $targetHost.Name; Inventory = 'Disk groups'; Detail = "vCenter reports this host as $($targetHost.ConnectionState). See ESX Host Connectivity."; HostUnavailable = $true })
         } else {
             $available.Add($targetHost)
         }

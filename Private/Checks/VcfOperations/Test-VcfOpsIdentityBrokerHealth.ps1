@@ -197,7 +197,7 @@ function Test-VcfOpsIdentityBrokerHealth {
             $finding = 'VCF Operations did not report health for this broker.'
         } elseif (-not $broker.Healthy) {
             $status = 'Warning'
-            $finding = 'VCF Operations reports this broker as unhealthy. Review the Identity Broker Health adapter and alerts.'
+            $finding = 'VCF Operations reports this broker as unhealthy. Review the Identity Broker Health adapter and alerts. If database backups also fail, review the PostgreSQL backup service certificate. [Verify Identity Broker backup certificate identity (KB 443584)](https://knowledge.broadcom.com/external/article/443584/database-backup-failed-for-component-vid.html)'
         }
         [PSCustomObject]@{ Broker = $target; Evidence = 'Operations health'; Status = $status; Finding = $finding }
 

@@ -278,6 +278,9 @@ function ConvertFrom-VcfUpgradePrecheckEsxMaintenanceSimulation {
                 $message = (@($fault.faultMessage) + @($fault.fault.faultMessage) | ForEach-Object message | Where-Object { $_ }) -join '; '
             }
             if ([String]::IsNullOrWhiteSpace($message)) { $message = "vCenter reported $faultType without a localized description." }
+            if ($faultType -ceq 'InsufficientFailoverResourcesFault') {
+                $message = 'vSphere HA reports insufficient failover capacity after evacuating this host. Add cluster capacity or reduce active workloads while preserving the HA policy. Rerun the evacuation check. [Restore HA failover capacity (KB 439134)](https://knowledge.broadcom.com/external/article/439134/vcf-cluster-upgrade-precheck-fails-at-es.html)'
+            }
             $findings.Add([PSCustomObject]@{ Status = 'Fail'; Object = $objectName; ObjectReference = $objectReference; FaultType = $faultType; Detail = $message })
         }
     }

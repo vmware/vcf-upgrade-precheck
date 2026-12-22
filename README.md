@@ -23,6 +23,7 @@ Use VCF Upgrade PreCheck from a Windows, macOS, or Linux workstation. Assess vSp
   - [Add an installed VCF 9.1 fleet](#add-an-installed-vcf-91-fleet)
 - [Run a scan](#run-a-scan)
 - [Scan an installed VCF 9.1 fleet](#scan-an-installed-vcf-91-fleet)
+  - [Assess a Fleet Lifecycle patch plan](#assess-a-fleet-lifecycle-patch-plan)
 - [Health checks](#health-checks)
 - [Review results](#review-results)
 - [Deployment requirements](#deployment-requirements)
@@ -281,7 +282,19 @@ VCF Upgrade PreCheck uses the credentials stored in SDDC Manager to sign in to v
 2. Select **Run Recommended Scan**. For a one-time scan, select **Run specific checks** in the **Health checks** card and pick the infrastructure or VCF Management Services checks you need.
 3. Review the results after **Credential Check** passes and the scan runs.
 
-To assess a specific Fleet Lifecycle patch plan, use `Invoke-VcfUpgradePrecheckVcf9Check` in PowerShell. Pass the existing plan’s universally unique identifier (UUID) to `-FleetPlanId`. See **VCF 9.1 Fleet Patch Readiness** in the [check reference](CHECK_REFERENCE.md) for the other parameters and assessment criteria.
+### Assess a Fleet Lifecycle patch plan
+
+Use this optional check to review saved prechecks for a patch between VCF 9.1 releases, such as 9.1.1 → 9.1.2. The plan ID identifies the saved plan in Fleet Lifecycle.
+
+1. Run the native prechecks for the plan in Fleet Lifecycle.
+2. On the Management VSP, call `GET /fleet-lcm/v1/upgrade-plans`. Match the plan by target version and creation time, then copy its `id`. [Get Upgrade Plans API](https://developer.broadcom.com/xapis/vcf-fleet-lcm-service-apis/latest/fleet-lcm/v1/upgrade-plans/get/)
+3. In **Run Scan**, enter the ID in **Fleet Lifecycle upgrade plan ID (Optional)**. In **Health checks**, select **VCF 9.1 Fleet Patch Readiness** and start the scan.
+
+In PowerShell, run `Invoke-VcfUpgradePrecheckVcf9Check` with `-EnvironmentType VCF9.1`, `-CheckId fleet91_patch_readiness`, and the plan ID in `-FleetPlanId`.
+
+A saved native precheck can confirm a service-account failure or a stale Runtime resource pool. The report names the blocked component and gives the recovery action. If the plan has no usable saved result, run the native precheck and scan again. [Fleet Patch Readiness criteria and remediation](CHECK_REFERENCE.md#vcf-91-fleet-patch-readiness)
+
+The Runtime backup check warns about uppercase SSH File Transfer Protocol (SFTP) hostnames. The ESX device check warns when the installed bnxtnet firmware matches a documented packet-loss issue. You can run both checks without a Fleet Lifecycle plan. [Runtime backup checks](CHECK_REFERENCE.md#vcf-services-runtime-backups) · [ESX device compatibility checks](CHECK_REFERENCE.md#esx-nic-hba-and-nvme-device-compatibility)
 
 <a id="reading-results"></a>
 
@@ -495,7 +508,22 @@ The catalog contains more than 200 health and compatibility checks. The checks t
 | VCF 9.0            | SDDC Manager, vCenter, ESX, NSX, VCF Operations, and VCF Fleet Manager | VCF Automation                                                        |
 | Installed VCF 9.1  | Infrastructure and management service health across SDDC Manager, vCenter, ESX, NSX, VCF Operations, and the management VSP | VCF Automation and VCF Operations for Networks |
 
-Use **Health checks** to see what applies to your selection. See the [check reference](CHECK_REFERENCE.md) for coverage totals, criteria, and remediation.
+The catalog lists these VCF Management Services checks by environment. Counts include optional checks.
+
+| VCF Management Services | VCF 9.0 | VCF 9.1 |
+| --- | --- | --- |
+| VCF Automation | 2 | 2 |
+| VCF Operations | 11 | 7 |
+| VCF Operations for Networks | 5 | 6 |
+| Log Management | 0 | 2 |
+| Identity Broker | 0 | 1 |
+| Fleet Manager and Fleet Lifecycle | 8 | 4 |
+| VCF Services Runtime | 0 | 5 |
+| **Total** | **26** | **27** |
+
+Fleet Manager and Fleet Lifecycle include checks that span several appliances. On VCF 9.0, the shared management appliance upgrade path check covers VCF Operations for Logs and Identity Broker.
+
+Use **Health checks** to see what applies to your selection. See the [check reference](CHECK_REFERENCE.md#check-totals-by-component-category) for coverage totals across all components, and the [VCF Management Services check descriptions](CHECK_REFERENCE.md#vcf-management-services) for criteria and remediation.
 
 ## Test Log Management on VCF 9.1
 

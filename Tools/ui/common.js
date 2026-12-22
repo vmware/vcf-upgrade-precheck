@@ -640,6 +640,7 @@
             ServiceEvidenceComplete: "Service evidence complete", ContainsSANStatus: "Name / SAN status",
             MinimumDirectUpgradeVersion: "Minimum source version", ReadyforUpgrade: "Upgrade ready",
             InstalledVersion: "Installed version", DestinationVersion: "Target version", FailureReason: "Failure reason",
+            SupervisorName: "Supervisor name",
             ExpectedBomVersion: "Expected BOM", MigrationTargetComponent: "Migration target",
             MigrationTargetVersion: "Migration version", ContainsNamesStatus: "Name status",
             "Last Password Change": "Password changed", "Shared Allocation Capacity": "Shared capacity",
@@ -2242,7 +2243,7 @@
     VcfUpgradePrecheckUI.renderRowKbLinks = function (column, value) {
         if (typeof value === "string" && /https:\/\/knowledge\.broadcom\.com/i.test(value)) return VcfUpgradePrecheckUI.renderTextWithLinks(value, true);
         if (typeof value !== "string" || !["Detail", "Action", "BiosRecommendation"].includes(column)) return null;
-        var pattern = column === "BiosRecommendation" ? /(?<!\[)\bKB (313152)\b/ : /(?<!\[)\bKB (454682|327195)\b/;
+        var pattern = column === "BiosRecommendation" ? /(?<!\[)\bKB (313152)\b/ : /(?<!\[)\bKB (454682|327195|314657)\b/;
         var parts = value.split(pattern);
         if (parts.length === 1) return null;
         var fragment = document.createDocumentFragment();
@@ -3557,6 +3558,102 @@
     };
     // TEST-EXTRACT-SKIPGROUPTITLE-END
 
+    // TEST-EXTRACT-SUPERVISORGROUPS-START
+    VcfUpgradePrecheckUI.supervisorResultLabel = function (checkId) {
+        switch (checkId) {
+        case "vcenter_detect_vsphere_supervisor": return "Supervisor detection and cluster image management";
+        case "vcenter_vsphere_supervisor_cluster_version": return "Installed Supervisor Kubernetes version";
+        case "vcenter_supervisor_health": return "Supervisor health and saved prechecks";
+        case "vcenter_supervisor_upgrade_path": return "Supervisor software upgrade path";
+        case "vcenter_vkr_compatibility": return "VKS workload cluster compatibility";
+        default: return "";
+        }
+    };
+    VcfUpgradePrecheckUI.groupSupervisorResults = function (root, supervisorResultLabel) {
+        var disclosures = new Map();
+        if (!root) return disclosures;
+        var doc = root.ownerDocument;
+        var groups = new Map();
+        var normalize = function (value) { return (value || "").trim().toLowerCase().replace(/\.$/, ""); };
+        root.querySelectorAll("[data-supervisor-check]").forEach(function (row) {
+            var data = row.dataset;
+            var endpoint = normalize(data.vcenter);
+            if (!endpoint || !supervisorResultLabel(data.supervisorCheck)) return;
+            var key = JSON.stringify([normalize(data.manager), normalize(data.scope), endpoint]);
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(row);
+        });
+        groups.forEach(function (rows, key) {
+            var first = rows[0];
+            var card = doc.createElement("details");
+            card.className = "result-row supervisor-group";
+            var summary = doc.createElement("summary");
+            summary.className = "result-summary";
+            var name = doc.createElement("span");
+            name.className = "result-name";
+            var title = doc.createElement("span");
+            title.className = "result-name-text";
+            title.textContent = "Supervisor and Kubernetes upgrade readiness";
+            name.appendChild(title);
+            var versions = new Set(rows.map(function (row) { return row.dataset.vcenterVersion; }).filter(Boolean));
+            if (!versions.size && normalize(root.dataset.vcenter) === normalize(first.dataset.vcenter) && root.dataset.vcenterVersion) {
+                versions.add(root.dataset.vcenterVersion);
+            }
+            var source = doc.createElement("span");
+            source.className = "result-domain";
+            source.textContent = "vCenter " + first.dataset.vcenter + (versions.size === 1 ? " (" + [...versions][0] + ")" : " (version unverified)");
+            name.appendChild(source);
+            first.querySelectorAll(":scope > .result-summary .result-domain").forEach(function (scope) {
+                name.appendChild(scope.cloneNode(true));
+            });
+            if (root.dataset.destination) {
+                var target = doc.createElement("span");
+                target.className = "result-domain";
+                target.textContent = "VCF destination " + root.dataset.destination;
+                name.appendChild(target);
+            }
+            var noSupervisor = rows.every(function (row) { return row.dataset.noSupervisor === "true"; });
+            if (noSupervisor) {
+                var badge = doc.createElement("span");
+                badge.className = "badge Skipped";
+                badge.textContent = "Skipped";
+                summary.appendChild(badge);
+            }
+            var chevron = doc.createElement("span");
+            chevron.className = "result-chevron";
+            chevron.textContent = "▼";
+            summary.append(name, chevron);
+            var body = doc.createElement("div");
+            body.className = "supervisor-group-body";
+            if (noSupervisor) {
+                var detail = doc.createElement("p");
+                detail.textContent = "No Supervisor is enabled on this vCenter.";
+                body.appendChild(detail);
+            }
+            card.append(summary, body);
+            (first.closest(".skip-group") || first).before(card);
+            ["--sort-severity", "--sort-alpha"].forEach(function (property) {
+                var ranks = rows.map(function (row) { return row.style.getPropertyValue(property); }).filter(Boolean);
+                if (ranks.length) card.style.setProperty(property, Math.min(...ranks));
+            });
+            rows.forEach(function (row) {
+                var heading = row.querySelector(":scope > .result-summary .result-name-text");
+                heading.textContent = supervisorResultLabel(row.dataset.supervisorCheck);
+                heading.title = heading.textContent;
+                if (row.dataset.noSupervisor === "true") {
+                    var reason = row.querySelector(":scope > .result-summary .result-skip-reason");
+                    if (reason) reason.textContent = "No enabled Supervisor";
+                }
+                body.appendChild(row);
+            });
+            disclosures.set(key, card);
+        });
+        var skipped = root.querySelector(".skip-group");
+        if (skipped && !skipped.querySelector(".result-row")) skipped.remove();
+        return disclosures;
+    };
+    // TEST-EXTRACT-SUPERVISORGROUPS-END
+
     // TEST-EXTRACT-STATUSFILTER-START
     VcfUpgradePrecheckUI.installStatusFilter = function (doc, skipGroupTitle) {
         var blocking = doc.getElementById("export-filter-blockingFailures");
@@ -3567,6 +3664,7 @@
         var scopeFilters = doc.querySelectorAll("#area-tiles .export-filter-input, #domain-tiles .export-filter-input");
         var results = doc.getElementById("results");
         var rows = Array.from(results.querySelectorAll(".result-row[data-status]"));
+        var supervisorGroups = results.querySelectorAll(".supervisor-group");
         var showing = results.querySelector(".results-showing");
         var skipGroup = results.querySelector(".skip-group");
         var skipCount = skipGroup && skipGroup.querySelector(".skip-group-count");
@@ -3592,6 +3690,7 @@
             var eligible = 0;
             var skipped = [];
             var hidden = [];
+            var visibleGroups = new Set();
             rows.forEach(function (row) {
                 var style = doc.defaultView.getComputedStyle(row);
                 if (style.getPropertyValue("--report-filtered-out")) {
@@ -3601,10 +3700,13 @@
                 eligible++;
                 if (row.classList.contains("report-search-hidden")) return;
                 count++;
-                if (row.dataset.status === "Skipped") {
+                var supervisorGroup = row.closest(".supervisor-group");
+                if (supervisorGroup) visibleGroups.add(supervisorGroup);
+                if (skipGroup && skipGroup.contains(row)) {
                     skipped.push({ skipReasonTag: row.querySelector(".result-skip-reason")?.textContent, rank: Number(style.order) });
                 }
             });
+            supervisorGroups.forEach(function (group) { group.hidden = !visibleGroups.has(group); });
             var searching = search && search.value.trim();
             if (searchCount) searchCount.textContent = searching ? count + " of " + rows.length + " checks match" : "";
             if (showing) showing.textContent = "Showing " + count + " of " + rows.length + " checks";
@@ -3691,7 +3793,8 @@
         input.addEventListener("input", function () {
             var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean);
             Array.prototype.forEach.call(rows, function (row) {
-                var name = (row.getAttribute("data-name") || "").toLowerCase();
+                var heading = row.closest(".supervisor-group") && row.querySelector(".result-name-text");
+                var name = ((row.getAttribute("data-name") || "") + (heading ? " " + heading.textContent : "")).toLowerCase();
                 var hidden = !terms.every(function (term) { return name.indexOf(term) !== -1; });
                 row.classList.toggle("report-search-hidden", hidden);
             });
@@ -3742,7 +3845,7 @@
             if (template) template.replaceWith(template.content);
         }
         var rows = doc.querySelectorAll("#results details.result-row[data-status]");
-        var skipGroup = doc.querySelector("#results > details.skip-group");
+        var groups = doc.querySelectorAll("#results > :is(details.skip-group, details.supervisor-group)");
         doc.addEventListener("toggle", function (event) {
             var row = event.target;
             if (row.open && row.matches("#results details.result-row[data-status]")) loadDetails(row);
@@ -3752,7 +3855,7 @@
         });
         toggle.addEventListener("change", function () {
             if (label) label.textContent = toggle.checked ? "Collapse all" : "Expand all";
-            if (skipGroup) skipGroup.open = toggle.checked;
+            groups.forEach(function (group) { group.open = toggle.checked; });
             rows.forEach(function (row) {
                 if (toggle.checked) loadDetails(row);
                 row.open = toggle.checked;
@@ -3776,10 +3879,12 @@
             event.preventDefault();
             var summary = row.querySelector(".result-summary");
             if (row.tagName === "DETAILS") {
-                var skipGroup = row.closest("details.skip-group");
+                var skipGroup = row.closest("details.skip-group, details.supervisor-group");
                 if (skipGroup) skipGroup.open = true;
                 row.open = true;
             } else if (summary.getAttribute("aria-expanded") === "false") {
+                var supervisorGroup = row.closest("details.supervisor-group");
+                if (supervisorGroup) supervisorGroup.open = true;
                 summary.click();
             }
             summary.focus();
