@@ -280,7 +280,7 @@ function Test-VcfOpsLicenseUtilization {
         .EXAMPLE
         Test-VcfOpsLicenseUtilization -Connection $connection -Fqdn 'ops.example.com'
         .NOTES
-        The internal Operations API is unsupported and can change without compatibility notice.
+        Utilization thresholds apply to the whole allocation, including when vCenters share it.
     #>
 
     [CmdletBinding()]

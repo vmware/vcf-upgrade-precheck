@@ -402,7 +402,12 @@ checks</a></li>
 </ul></li>
 <li><a href="#scan-an-installed-vcf-91-fleet"
 id="toc-scan-an-installed-vcf-91-fleet">Scan an installed VCF 9.1
-fleet</a></li>
+fleet</a>
+<ul>
+<li><a href="#assess-a-fleet-lifecycle-patch-plan"
+id="toc-assess-a-fleet-lifecycle-patch-plan">Assess a Fleet Lifecycle
+patch plan</a></li>
+</ul></li>
 <li><a href="#review-results" id="toc-review-results">Review results</a>
 <ul>
 <li><a href="#interpret-certificate-findings"
@@ -781,8 +786,9 @@ precheck lock.</p>
 Release</strong> to your planned 9.1 release and select
 <strong>Save</strong>.</li>
 <li>In <strong>Run Scan</strong>, select your environment and enter the
-requested passwords. See <a href="#access-rights">Access rights</a> for
-the required accounts.</li>
+requested passwords. Check the FQDN below each component name to confirm
+where the password will be used. See <a href="#access-rights">Access
+rights</a> for the required accounts.</li>
 <li>Select <strong>Run Recommended Scan</strong>. VCF Upgrade PreCheck
 verifies endpoints and credentials before scanning. If validation fails,
 correct the entry in <strong>Credential Check</strong> and try
@@ -891,12 +897,41 @@ Services checks you need.</li>
 <li>Review the results after <strong>Credential Check</strong> passes
 and the scan runs.</li>
 </ol>
-<p>To assess a specific Fleet Lifecycle patch plan, use
-<code>Invoke-VcfUpgradePrecheckVcf9Check</code> in PowerShell. Pass the
-existing plan’s universally unique identifier (UUID) to
-<code>-FleetPlanId</code>. See <strong>VCF 9.1 Fleet Patch
-Readiness</strong> in the <a href="/docs/checks">check reference</a> for
-the other parameters and assessment criteria.</p>
+<h3 id="assess-a-fleet-lifecycle-patch-plan">Assess a Fleet Lifecycle
+patch plan</h3>
+<p>Use this optional check to review saved prechecks for a patch between
+VCF 9.1 releases, such as 9.1.1 → 9.1.2. The plan ID identifies the
+saved plan in Fleet Lifecycle.</p>
+<ol type="1">
+<li>Run the native prechecks for the plan in Fleet Lifecycle.</li>
+<li>On the Management VSP, call
+<code>GET /fleet-lcm/v1/upgrade-plans</code>. Match the plan by target
+version and creation time, then copy its <code>id</code>. <a
+href="https://developer.broadcom.com/xapis/vcf-fleet-lcm-service-apis/latest/fleet-lcm/v1/upgrade-plans/get/">Get
+Upgrade Plans API</a></li>
+<li>In <strong>Run Scan</strong>, enter the ID in <strong>Fleet
+Lifecycle upgrade plan ID (Optional)</strong>. In <strong>Health
+checks</strong>, select <strong>VCF 9.1 Fleet Patch Readiness</strong>
+and start the scan.</li>
+</ol>
+<p>In PowerShell, run <code>Invoke-VcfUpgradePrecheckVcf9Check</code>
+with <code>-EnvironmentType VCF9.1</code>,
+<code>-CheckId fleet91_patch_readiness</code>, and the plan ID in
+<code>-FleetPlanId</code>.</p>
+<p>A saved native precheck can confirm a service-account failure or a
+stale Runtime resource pool. The report names the blocked component and
+gives the recovery action. If the plan has no usable saved result, run
+the native precheck and scan again. <a
+href="/docs/checks#vcf-91-fleet-patch-readiness">Fleet Patch Readiness
+criteria and remediation</a></p>
+<p>The Runtime backup check warns about uppercase SSH File Transfer
+Protocol (SFTP) hostnames. The ESX device check warns when the installed
+bnxtnet firmware matches a documented packet-loss issue. You can run
+both checks without a Fleet Lifecycle plan. <a
+href="/docs/checks#vcf-services-runtime-backups">Runtime backup
+checks</a> · <a
+href="/docs/checks#esx-nic-hba-and-nvme-device-compatibility">ESX device
+compatibility checks</a></p>
 <p><a id="reading-results"></a></p>
 <h2 id="review-results">Review results</h2>
 <p>Start with the report summary. For installed VCF 9.1 fleets, look for
@@ -952,6 +987,12 @@ HTML reports.</p>
 <p>Results appear as checks finish. Closing the browser leaves the scan
 running. To stop it, return to the app and select
 <strong>Cancel</strong>.</p>
+<p>In the HTML report, expand <strong>Scanned Resource Details</strong>
+to see host counts and physical-core totals by vCenter and cluster.
+Expand a cluster to see individual hosts. The report labels partial
+totals. If the report says the scan omitted <strong>ESX Host
+Connectivity</strong>, select that check and rerun to collect core
+counts.</p>
 <p>See the <a href="/docs/checks">check reference</a> for individual
 checks, including <strong>VCF 9.1 Password Complexity</strong>.</p>
 <h3 id="interpret-certificate-findings">Interpret certificate
@@ -995,10 +1036,15 @@ note.</p>
 <p><a id="exporting-your-report"></a>
 <a id="report-dates-and-guest-os-checks"></a></p>
 <h3 id="export-a-report">Export a report</h3>
+<p>During a multi-environment scan, use <strong>Download</strong> beside
+the completed report and choose <strong>HTML</strong> or
+<strong>ZIP</strong>. If <strong>Environment reports</strong> shows
+tabs, select the completed environment first.</p>
 <p>Use <strong>Export</strong> in the top toolbar to download the open
-report. Use <strong>Download</strong> next to the report name or in
-<strong>Scan reports</strong> to download HTML or ZIP. When at least two
-reports are available, select <strong>Download all reports
+report, or choose <strong>Download</strong> beside the report name.
+After a multi-environment scan finishes, use <strong>Download</strong>
+beside an environment in <strong>Scan reports</strong>. When at least
+two reports are available, select <strong>Download all reports
 (ZIP)</strong> in <strong>Scan reports</strong>.</p>
 <ul>
 <li><strong>HTML</strong> downloads a filterable report.</li>
@@ -1503,9 +1549,68 @@ vCenter, ESX, NSX, VCF Operations, and the management VSP</td>
 </tr>
 </tbody>
 </table>
+<p>The catalog lists these VCF Management Services checks by
+environment. Counts include optional checks.</p>
+<table>
+<thead>
+<tr>
+<th>VCF Management Services</th>
+<th>VCF 9.0</th>
+<th>VCF 9.1</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>VCF Automation</td>
+<td>2</td>
+<td>2</td>
+</tr>
+<tr>
+<td>VCF Operations</td>
+<td>11</td>
+<td>7</td>
+</tr>
+<tr>
+<td>VCF Operations for Networks</td>
+<td>5</td>
+<td>6</td>
+</tr>
+<tr>
+<td>Log Management</td>
+<td>0</td>
+<td>2</td>
+</tr>
+<tr>
+<td>Identity Broker</td>
+<td>0</td>
+<td>1</td>
+</tr>
+<tr>
+<td>Fleet Manager and Fleet Lifecycle</td>
+<td>8</td>
+<td>4</td>
+</tr>
+<tr>
+<td>VCF Services Runtime</td>
+<td>0</td>
+<td>5</td>
+</tr>
+<tr>
+<td><strong>Total</strong></td>
+<td><strong>26</strong></td>
+<td><strong>27</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Fleet Manager and Fleet Lifecycle include checks that span several
+appliances. On VCF 9.0, the shared management appliance upgrade path
+check covers VCF Operations for Logs and Identity Broker.</p>
 <p>Use <strong>Health checks</strong> to see what applies to your
-selection. See the <a href="/docs/checks">check reference</a> for
-coverage totals, criteria, and remediation.</p>
+selection. See the <a
+href="/docs/checks#check-totals-by-component-category">check
+reference</a> for coverage totals across all components, and the <a
+href="/docs/checks#vcf-management-services">VCF Management Services
+check descriptions</a> for criteria and remediation.</p>
 <h2 id="test-log-management-on-vcf-91">Test Log Management on VCF
 9.1</h2>
 <p>Run these PowerShell diagnostics to send test logs. Existing

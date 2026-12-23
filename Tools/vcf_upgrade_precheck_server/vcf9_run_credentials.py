@@ -170,6 +170,11 @@ def build_vcf9_run_payload(environment: dict, raw_item: dict, include_fleet: boo
         if not isinstance(endpoint, dict) or not isinstance(endpoint.get("fqdn"), str) or not _endpoint_key(endpoint["fqdn"]):
             raise ValueError("Saved Automation identities are incomplete.")
         management_endpoints.append({"type": "VCF Automation", "fqdn": endpoint["fqdn"]})
+    saved_networks = endpoints.get("vcf_ops_for_networks") or []
+    if isinstance(saved_networks, dict):
+        saved_networks = [saved_networks]
+    for endpoint in saved_networks:
+        management_endpoints.append({"type": "VCF Operations for Networks", "fqdn": endpoint["fqdn"]})
     management_endpoints.append({"type": "VCF Operations", "fqdn": operations_identity["fqdn"]})
     payload["managementEndpoints"] = management_endpoints
     if include_fleet:

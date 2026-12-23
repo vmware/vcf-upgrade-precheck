@@ -56,7 +56,14 @@ function Get-VcfUpgradePrecheckAriaOpsForLogsHostTimeResult {
         $hostReference = $vm.ExtensionData.Runtime.Host
         if (-not $hostReference) { return $row }
         $hostView = Get-View -Id $hostReference -Property Name, Runtime.ConnectionState, Config.DateTimeInfo -Server $VCenterFqdn -ErrorAction Stop
-        if ($hostView.Runtime.ConnectionState -ne 'connected') { return $row }
+        $connectionState = [String]$hostView.Runtime.ConnectionState
+        if ($connectionState -ne 'connected') {
+            if ($hostView.Name) {
+                $row.FailureReasons = "Could not verify time synchronization on the backing ESX host '$($hostView.Name)'."
+                if ($connectionState) { $row.FailureReasons += " vCenter reports its connection state as '$connectionState'." }
+            }
+            return $row
+        }
         $synchronized = $hostView.Config.DateTimeInfo.ServiceSync
         if ($synchronized -is [Bool]) {
             if ($synchronized) {

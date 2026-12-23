@@ -72,13 +72,18 @@
         document.getElementById("discover-workload-domains-button").classList.toggle("hidden", !showDomainControls);
     };
 
+    function credentialComponentLabel(type, friendlyName) {
+        var name = (friendlyName || "").trim();
+        return name ? type + " (" + name + ")" : type;
+    }
+
     function vcf9CredentialEndpoints(environment) {
         var endpoints = environment.endpoints || {};
         return [
             { role: "vcf_ops", label: "VCF Operations", entry: endpoints.vcf_ops },
             { role: "fleet_management", label: environment.environmentType === "VCF9.1" ? "Management VSP" : "VCF Fleet Manager", entry: endpoints.fleet_management }
         ].concat([].concat(endpoints.sddc_manager || []).map(function (entry) {
-            return { role: "sddc_manager", label: "SDDC Manager" + (entry.instanceName ? " (" + entry.instanceName + ")" : ""), entry: entry };
+            return { role: "sddc_manager", label: "SDDC Manager", entry: entry };
         })).concat([].concat(endpoints.vcf_automation || []).filter(function (entry) {
             return entry && entry.fqdn && entry.username;
         }).map(function (entry) {
@@ -94,9 +99,10 @@
             "Enter passwords for the configured fleet connections"));
         vcf9CredentialEndpoints(environment).forEach(function (connection, index) {
             var endpoint = connection.entry || {};
+            var label = credentialComponentLabel(connection.label, endpoint.instanceName || endpoint.name);
             var field = VcfUpgradePrecheckUI.buildComponentPasswordField(
                 "rs-vcf9-password-" + environment.id + "-" + index,
-                connection.label + " (" + (endpoint.fqdn || "") + ")", endpoint.username || ""
+                label, endpoint.username || "", endpoint.fqdn
             );
             var input = field.querySelector("input");
             input.classList.add("rs-vcf9-password");
@@ -110,7 +116,7 @@
             if (connection.role === "sddc_manager" && environment.enableRootCredentialChecks === true) {
                 var rootField = VcfUpgradePrecheckUI.buildComponentPasswordField(
                     "rs-vcf9-root-" + environment.id + "-" + index,
-                    connection.label + " (" + (endpoint.fqdn || "") + ")", "root"
+                    label, "root", endpoint.fqdn
                 );
                 var rootInput = rootField.querySelector("input");
                 rootInput.classList.add("rs-vcf9-root-password");
@@ -120,6 +126,29 @@
                 VcfUpgradePrecheckUI.appendComponentPasswordField(credentialsRow, rootField);
             }
         });
+        if (environment.environmentType === "VCF9.1") {
+            var planField = VcfUpgradePrecheckUI.el("div", "field");
+            var planInput = VcfUpgradePrecheckUI.el("input", "rs-fleet-plan-id");
+            planInput.id = "rs-fleet-plan-id-" + environment.id;
+            planInput.type = "text";
+            planInput.autocomplete = "off";
+            planInput.spellcheck = false;
+            planInput.value = saved ? saved.fleetPlanId : "";
+            var planLabel = VcfUpgradePrecheckUI.el("label", null, "Fleet Lifecycle upgrade plan ID (Optional)");
+            planLabel.htmlFor = planInput.id;
+            var planHelp = VcfUpgradePrecheckUI.el("small", "field-help",
+                "This ID identifies a saved VCF 9.1 patch plan. Required only for VCF 9.1 Fleet Patch Readiness. ");
+            var planApiLink = VcfUpgradePrecheckUI.el("a", null, "Get Upgrade Plans API");
+            planApiLink.href = "https://developer.broadcom.com/xapis/vcf-fleet-lcm-service-apis/latest/fleet-lcm/v1/upgrade-plans/get/";
+            planApiLink.target = "_blank";
+            planApiLink.rel = "noopener noreferrer";
+            planHelp.append("Copy the plan’s ", VcfUpgradePrecheckUI.el("code", null, "id"),
+                " from the Management VSP using the ", planApiLink, ".");
+            planHelp.id = planInput.id + "-help";
+            planInput.setAttribute("aria-describedby", planHelp.id);
+            planField.append(planLabel, planInput, planHelp);
+            credentialsRow.appendChild(planField);
+        }
         row.appendChild(credentialsRow);
         credentialsRow.addEventListener("input", function (event) {
             VcfUpgradePrecheckUI.clearRejectedCredentialInput(event.target);
@@ -167,7 +196,8 @@
                     if (!input) {
                         var label = "Aria Components vCenter (" + group.vCenterFqdn + ")";
                         var field = VcfUpgradePrecheckUI.buildComponentPasswordField(
-                            "rs-proxy-vcenter-" + environment.id + "-" + encodeURIComponent(key), label, group.vCenterUsername);
+                            "rs-proxy-vcenter-" + environment.id + "-" + encodeURIComponent(key),
+                            "Aria Components vCenter", group.vCenterUsername, group.vCenterFqdn);
                         input = field.querySelector("input");
                         input.classList.add("rs-aria-vcenter-user-password");
                         input.dataset.label = label;
@@ -187,7 +217,7 @@
     function appendImportDestinationPassword(container, environment, previous) {
         var destination = environment.importDestination;
         var field = VcfUpgradePrecheckUI.buildComponentPasswordField("rs-import-sddc-password-" + environment.id,
-            "Destination SDDC Manager (" + destination.fqdn + ")", destination.username);
+            "Destination SDDC Manager", destination.username, destination.fqdn);
         field.querySelector("label").append(" · optional");
         var input = field.querySelector("input");
         input.classList.add("rs-import-sddc-password");
@@ -257,7 +287,8 @@
                 integrationPasswords: integrationPasswords,
                 ariaVCenterPasswords: ariaVCenterPasswords,
                 vcf9Passwords: vcf9Passwords,
-                vcf9RootPasswords: vcf9RootPasswords
+                vcf9RootPasswords: vcf9RootPasswords,
+                fleetPlanId: row.querySelector(".rs-fleet-plan-id")?.value || ""
             };
         });
 
@@ -296,23 +327,24 @@
 
             var runTarget = VcfUpgradePrecheckUI.environmentRunTarget(environment);
             var credentialsRow = VcfUpgradePrecheckUI.el("div", "run-scan-env-credentials hidden");
-            credentialsRow.appendChild(VcfUpgradePrecheckUI.el("div", "run-scan-env-credentials-heading", "Enter the passwords for " + runTarget.componentLabel));
-
-            var sddcRow = VcfUpgradePrecheckUI.el("div", "run-scan-sddc-row");
-            var passwordField = VcfUpgradePrecheckUI.buildPasswordField("rs-password-" + environment.id, "Password for " + runTarget.username + " (API/UI)");
+            var passwordField = VcfUpgradePrecheckUI.buildComponentPasswordField("rs-password-" + environment.id,
+                runTarget.componentLabel, runTarget.username, runTarget.fqdn);
+            passwordField.querySelector("label").textContent = "Password for " + runTarget.username + " (API/UI)";
             passwordField.querySelector("input").classList.add("rs-password");
-            sddcRow.appendChild(passwordField);
+            VcfUpgradePrecheckUI.appendComponentPasswordField(credentialsRow, passwordField);
             if (environment.enableRootCredentialChecks || runTarget.isVSphere) {
-                var rootField = VcfUpgradePrecheckUI.buildPasswordField("rs-root-password-" + environment.id, "Password for root (shell)");
+                var rootField = VcfUpgradePrecheckUI.buildComponentPasswordField("rs-root-password-" + environment.id,
+                    runTarget.componentLabel, "root", runTarget.fqdn);
                 rootField.querySelector("input").classList.add("rs-root-password");
-                sddcRow.appendChild(rootField);
+                VcfUpgradePrecheckUI.appendComponentPasswordField(credentialsRow, rootField);
             }
             if (runTarget.nsxFqdn) {
-                var nsxField = VcfUpgradePrecheckUI.buildPasswordField("rs-nsx-password-" + environment.id, "Password for NSX Manager user " + runTarget.nsxUsername + " (API/UI)");
+                var nsxField = VcfUpgradePrecheckUI.buildComponentPasswordField("rs-nsx-password-" + environment.id,
+                    "NSX Manager", runTarget.nsxUsername, runTarget.nsxFqdn);
+                nsxField.querySelector("label").textContent = "Password for NSX Manager user " + runTarget.nsxUsername + " (API/UI)";
                 nsxField.querySelector("input").classList.add("rs-nsx-password");
-                sddcRow.appendChild(nsxField);
+                VcfUpgradePrecheckUI.appendComponentPasswordField(credentialsRow, nsxField);
             }
-            credentialsRow.appendChild(sddcRow);
             if (runTarget.isVSphere && environment.migrationPath === "Import" && environment.importDestination) {
                 appendImportDestinationPassword(credentialsRow, environment, saved && saved.importDestinationCredentials);
             }
@@ -382,8 +414,7 @@
                 }
                 var vCenterUserRow = VcfUpgradePrecheckUI.buildComponentPasswordField(
                     "rs-integration-aria-vcenter-" + environment.id + "-shared-" + groupIndex + "-user",
-                    "Aria Components vCenter (" + group.fqdn + ")",
-                    group.username
+                    "Aria Components vCenter", group.username, group.fqdn
                 );
                 var vCenterUserInput = vCenterUserRow.querySelector("input");
                 vCenterUserInput.classList.add("rs-aria-vcenter-user-password");
@@ -405,49 +436,50 @@
                 }, 0);
                 var perApplianceShell = integration.perApplianceShellCredentials === true && shellVmCount > 1;
 
-                function appendRootRow(componentLabel, endpointIndex) {
+                function appendRootRow(componentLabel, endpointIndex, fqdns, diagnosticLabel) {
                     if (perApplianceShell) return;
                     var idSuffix = endpointIndex === null ? String(integrationIndex) : integrationIndex + "-" + endpointIndex;
                     var rootRow = VcfUpgradePrecheckUI.buildComponentPasswordField(
                         "rs-integration-aria-vcenter-" + environment.id + "-" + idSuffix + "-root",
                         componentLabel,
-                        guestUsername
+                        guestUsername, fqdns
                     );
                     var rootInput = rootRow.querySelector("input");
                     rootInput.classList.add("rs-aria-vcenter-root-password");
                     rootInput.dataset.integrationIndices = String(integrationIndex);
                     if (endpointIndex !== null) rootInput.dataset.endpointIndex = endpointIndex;
-                    rootInput.dataset.label = componentLabel + " " + guestUsername;
+                    rootInput.dataset.label = diagnosticLabel + " " + guestUsername;
                     VcfUpgradePrecheckUI.appendComponentPasswordField(credentialsRow, rootRow);
                 }
 
                 if (integration.sharedCredentials) {
+                    var sharedEndpoints = integration.endpoints || [];
+                    var sharedFqdns = [...new Set(sharedEndpoints.map(function (endpoint) { return endpoint.fqdn; }))];
+                    var sharedLabel = credentialComponentLabel(typeLabel, sharedEndpoints.length === 1 ? sharedEndpoints[0].name : "");
                     var sharedRow = VcfUpgradePrecheckUI.buildComponentPasswordField(
                         "rs-integration-password-" + environment.id + "-" + integrationIndex,
-                        typeLabel,
-                        integration.username || ""
+                        sharedLabel, integration.username || "", sharedFqdns
                     );
                     var sharedInput = sharedRow.querySelector("input");
                     sharedInput.classList.add("rs-integration-password");
                     sharedInput.dataset.integrationIndex = integrationIndex;
                     sharedInput.dataset.label = typeLabel;
                     VcfUpgradePrecheckUI.appendComponentPasswordField(credentialsRow, sharedRow);
-                    if (integration.enableGuestOsChecks) appendRootRow(typeLabel, null);
+                    if (integration.enableGuestOsChecks) appendRootRow(sharedLabel, null, sharedFqdns, typeLabel);
                 } else {
                     (integration.endpoints || []).forEach(function (endpoint, endpointIndex) {
-                        var componentLabel = typeLabel + " (" + (endpoint.name || endpoint.fqdn) + ")";
+                        var componentLabel = credentialComponentLabel(typeLabel, endpoint.name);
                         var endpointRow = VcfUpgradePrecheckUI.buildComponentPasswordField(
                             "rs-integration-password-" + environment.id + "-" + integrationIndex + "-" + endpointIndex,
-                            componentLabel,
-                            endpoint.username || ""
+                            componentLabel, endpoint.username || "", endpoint.fqdn
                         );
                         var endpointInput = endpointRow.querySelector("input");
                         endpointInput.classList.add("rs-integration-password");
                         endpointInput.dataset.integrationIndex = integrationIndex;
                         endpointInput.dataset.endpointIndex = endpointIndex;
-                        endpointInput.dataset.label = componentLabel;
+                        endpointInput.dataset.label = credentialComponentLabel(typeLabel, endpoint.name || endpoint.fqdn);
                         VcfUpgradePrecheckUI.appendComponentPasswordField(credentialsRow, endpointRow);
-                        if (integration.enableGuestOsChecks) appendRootRow(componentLabel, endpointIndex);
+                        if (integration.enableGuestOsChecks) appendRootRow(componentLabel, endpointIndex, endpoint.fqdn, endpointInput.dataset.label);
                     });
                 }
 
@@ -461,7 +493,7 @@
                                 var targetLabel = vmName + (groups.length > 1 ? " (" + hostingLabel + ")" : "");
                                 var field = VcfUpgradePrecheckUI.buildComponentPasswordField(
                                     "rs-shell-" + environment.id + "-" + integrationIndex + "-" + endpointIndex + "-" + (groupIndex ? groupIndex + "-" : "") + vmIndex,
-                                    typeLabel + " (" + (endpoint.name || endpoint.fqdn) + ") / " + targetLabel, guestUsername);
+                                    credentialComponentLabel(typeLabel, endpoint.name) + " / " + targetLabel, guestUsername, endpoint.fqdn);
                                 var input = field.querySelector("input");
                                 input.classList.add("rs-aria-vcenter-root-password");
                                 input.dataset.integrationIndices = String(integrationIndex);
@@ -493,8 +525,8 @@
                         var endpointVCenterLabel = (endpoint.name || endpoint.fqdn) + " vCenter (" + (endpoint.vCenterFqdn || "") + ")";
                         var endpointVCenterUserRow = VcfUpgradePrecheckUI.buildComponentPasswordField(
                             "rs-integration-aria-vcenter-" + environment.id + "-" + integrationIndex + "-" + endpointIndex + "-user",
-                            endpointVCenterLabel,
-                            endpoint.vCenterUsername || ""
+                            credentialComponentLabel("Aria Components vCenter", endpoint.name),
+                            endpoint.vCenterUsername || "", endpoint.vCenterFqdn
                         );
                         var endpointVCenterUserInput = endpointVCenterUserRow.querySelector("input");
                         endpointVCenterUserInput.classList.add("rs-aria-vcenter-user-password");
@@ -951,7 +983,18 @@
                     if (input.dataset.role === "sddc_manager" && rootPassword) credential.rootPassword = rootPassword;
                     return credential;
                 });
-                return { environmentId: environmentId, credentials: vcf9Credentials };
+                var item = { environmentId: environmentId, credentials: vcf9Credentials };
+                if (!forDiscovery && entry.checks.some(function (check) { return check.id === "fleet91_patch_readiness"; })) {
+                    var plan = row.querySelector(".rs-fleet-plan-id");
+                    var planId = plan && plan.value.trim();
+                    if (!planId || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(planId) ||
+                        planId === "00000000-0000-0000-0000-000000000000") {
+                        if (plan) plan.focus();
+                        throw new Error("Enter a valid Fleet Lifecycle upgrade plan ID for " + entry.environment.name + ".");
+                    }
+                    item.fleetPlanId = planId;
+                }
+                return item;
             }
             var passwordInput = row.querySelector(".rs-password");
             var rootInput = row.querySelector(".rs-root-password");

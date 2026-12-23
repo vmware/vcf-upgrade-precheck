@@ -159,6 +159,11 @@
         return unique + " across " + counts.domainCount + " domains. " + counts.environmentChecks + " run once for the environment; other checks run where applicable.";
     };
 
+    function formatCheckProgress(completed, total) {
+        var checkCount = total + (total === 1 ? " check" : " checks");
+        return completed === 0 ? checkCount : completed + " of " + checkCount + " complete";
+    }
+
     VcfUpgradePrecheckUI.renderQueueStrip = function (queue) {
         var strip = document.getElementById("queue-strip");
         strip.innerHTML = "";
@@ -173,7 +178,8 @@
                 item.status === "pending" ? "Queued" : item.status));
             row.appendChild(VcfUpgradePrecheckUI.el("span", "queue-item-name", item.name));
             var preparing = item.status === "running" && item.completedChecks === 0 && !(item.domains || []).some(function (domain) { return domain.status === "running"; });
-            row.appendChild(VcfUpgradePrecheckUI.el("span", "queue-item-progress", preparing ? "Preparing..." : item.completedChecks + "/" + item.totalChecks + " check runs"));
+            row.appendChild(VcfUpgradePrecheckUI.el("span", "queue-item-progress",
+                preparing ? "Preparing..." : formatCheckProgress(item.completedChecks, item.totalChecks)));
             strip.appendChild(row);
             if (VcfUpgradePrecheckUI.isSingleDomainScan(item)) return;
             (item.domains || []).forEach(function (domain) {
@@ -186,7 +192,7 @@
                 var nameElement = VcfUpgradePrecheckUI.el("span", "queue-item-name", name);
                 if (shared) nameElement.appendChild(VcfUpgradePrecheckUI.el("span", "queue-item-scope", " · Runs once"));
                 domainRow.appendChild(nameElement);
-                var detail = domain.status === "completed" ? "Results available" : domain.completedChecks + "/" + domain.totalChecks + " checks";
+                var detail = domain.status === "completed" ? "Results available" : formatCheckProgress(domain.completedChecks, domain.totalChecks);
                 domainRow.appendChild(VcfUpgradePrecheckUI.el("span", "queue-item-progress", detail));
                 strip.appendChild(domainRow);
             });
@@ -353,7 +359,7 @@
                 if (preparing) {
                     progressText = "Preparing environment...";
                 } else {
-                    progressText = completed + " of " + total + (total === 1 ? " check run complete" : " check runs complete");
+                    progressText = formatCheckProgress(completed, total);
                     if (runningItem) { progressText += " (" + runningItem.name + ")"; }
                 }
                 document.getElementById("launcher-progress-text").textContent = progressText;
@@ -385,6 +391,8 @@
                 var stickyCountText;
                 if (preparing) {
                     stickyCountText = "preparing...";
+                } else if (completed === 0) {
+                    stickyCountText = formatCheckProgress(completed, total);
                 } else {
                     stickyCountText = completed > total ? completed + " result(s)" : completed + "/" + total;
                 }

@@ -210,17 +210,85 @@ function Test-VcfSddcManifestTargetRelease {
         return New-VcfUpgradePrecheckResult @arguments -Status Fail -Exception 'Could not read one active manifest from this SDDC Manager. Verify its API connection, permissions, and manifest availability.' -CompletedAt (Get-Date)
     }
 }
+function Get-VcfUpgradePrecheckStaleDomainTargetFinding {
+    <#
+        .SYNOPSIS
+        Compares the installed and saved VCF releases for a verified domain.
+        .PARAMETER Common
+        Result metadata for the owning SDDC Manager.
+        .PARAMETER Domain
+        Inventory record with verified identity and domain type.
+        .PARAMETER Request
+        Request properties for the owning SDDC Manager connection.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckStaleDomainTargetFinding -Common $common -Domain $domain -Request $request
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [Hashtable]$Common,
+        [Parameter(Mandatory = $true)] [PSObject]$Domain,
+        [Parameter(Mandatory = $true)] [Hashtable]$Request
+    )
+
+    $result = $Common.Clone()
+    $result.Domain = [String]$Domain.Name
+    $result.DomainType = [String]$Domain.Type
+    $domainName = $result.Domain
+    $id = ([Guid]$Domain.Id).ToString('D')
+    $current = Invoke-VcfGetReleases @Request -DomainId $id
+    Assert-VcfUpgradePrecheckSddcInventoryPage -Page $current
+    if (@($current.Elements).Count -ne 1) {
+        throw [IO.InvalidDataException]::new('The installed domain release is ambiguous.')
+    }
+    $versionPattern = '\A\d{1,4}(?:\.\d{1,6}){2,3}(?:[.-]\d{7,10})?\z'
+    $sourceText = [String]$current.Elements[0].Version
+    if ($sourceText -notmatch $versionPattern) {
+        throw [IO.InvalidDataException]::new('The installed domain version is unavailable.')
+    }
+    $sourceVersion = ConvertTo-VcfUpgradePrecheckSimpleVersion -VersionString $sourceText
+    if ($sourceVersion.Major -ne 9 -or $sourceVersion.Minor -ne 1) {
+        return New-VcfUpgradePrecheckResult @result -Status Skipped -SkipReasonTag 'Outside VCF 9.1' -Detail "The domain reports installed release $sourceText." -CompletedAt (Get-Date)
+    }
+    $target = Invoke-VcfGetReleaseByDomain @Request -DomainId $id
+    if ($target.DomainId -ne $id) {
+        throw [IO.InvalidDataException]::new('SDDC Manager returned a target release for a different domain.')
+    }
+    $targetText = [String]$target.TargetVersion
+    $status = 'Pass'
+    $detail = 'SDDC Manager reports no saved target release for the domain.'
+    if ($targetText -match $versionPattern) {
+        $targetVersion = ConvertTo-VcfUpgradePrecheckSimpleVersion -VersionString $targetText
+        $detail = "The saved target $targetText matches or exceeds the installed VCF release $sourceText."
+        if ($targetVersion -lt $sourceVersion) {
+            $status = 'Fail'
+            $result.BlockedUpgradeSteps = @('vCenter', 'NSX')
+            if ($Domain.Type -eq 'VI') {
+                $status = 'Warning'
+                $result.Remove('BlockedUpgradeSteps')
+                $result.Blocking = $false
+                $result.Remediation = 'Confirm the workload domain ID and saved releases in the SDDC Manager API Explorer. Follow the stale target reset procedure for that domain, then rerun upgrade planning. [Clear a stale workload domain target (KB 434258)](https://knowledge.broadcom.com/external/article/434258)'
+            }
+            $detail = "The saved target $targetText is older than the installed release $sourceText. Confirm the native upgrade eligibility for this domain and follow the KB before replanning."
+        }
+    } elseif ($targetText -or $target.TargetSddcManagerVersion -or $target.Patches -or $target.IsCustomizedBom -ne $false) {
+        throw [IO.InvalidDataException]::new('SDDC Manager did not return a comparable target version or an empty target record.')
+    }
+    $row = [PSCustomObject]@{ Domain = $domainName; DomainId = $id; InstalledVcfRelease = $sourceText; SavedTargetRelease = $targetText; Status = $status }
+    return New-VcfUpgradePrecheckResult @result -Status $status -Detail $detail -Rows @($row) -CompletedAt (Get-Date)
+}
 function Test-VcfSddcStaleManagementDomainTarget {
 
     <#
         .SYNOPSIS
-        Detects the stale management domain upgrade target described in Broadcom KB 444168.
+        Checks selected management and workload domains for stale saved upgrade targets.
         .DESCRIPTION
-        Compares the owning SDDC Manager's current management domain release and saved target.
+        Compares native installed and saved release versions on the owning manager.
         .PARAMETER Context
-        The connected manager's scan context and selected domains.
+        The connected manager and selected domains.
         .OUTPUTS
-        [PSCustomObject] Management domain target comparison.
+        [PSCustomObject] One finding per assessed domain.
         .EXAMPLE
         Test-VcfSddcStaleManagementDomainTarget -Context $context
     #>
@@ -231,67 +299,91 @@ function Test-VcfSddcStaleManagementDomainTarget {
         [Parameter(Mandatory = $true)] [PSObject]$Context
     )
 
-    $result = @{
+    $common = @{
         CheckId = 'sddc_stale_management_domain_target'; TargetComponent = [String]$Context.SddcManagerFqdn
         EnvironmentType = 'VCF9.1'; StartedAt = Get-Date
     }
+    $domainName = ''
+    $domainType = ''
     try {
         $request = Get-VcfUpgradePrecheckSddcManagerRequestParameter -Context $Context
-        if (-not $request.ContainsKey('Server')) {
-            throw [InvalidOperationException]::new('A scoped SDDC Manager connection is required.')
+        if (-not $request.ContainsKey('Server')) { throw [InvalidOperationException]::new('A scoped SDDC Manager connection is required.') }
+        $page = Invoke-VcfGetDomains @request
+        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $page
+        $domains = @($page.Elements | Where-Object { -not $Context.SelectedDomains -or $_.Name -in $Context.SelectedDomains })
+        $ids = [Collections.Generic.HashSet[Guid]]::new()
+        $names = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($domain in $domains) {
+            $id = [Guid]::Empty
+            if (-not $domain.Name -or -not $names.Add([String]$domain.Name) -or $domain.Type -notin 'MANAGEMENT', 'VI' -or
+                -not [Guid]::TryParse([String]$domain.Id, [Ref]$id) -or $id -eq [Guid]::Empty -or -not $ids.Add($id)) {
+                throw [IO.InvalidDataException]::new('The selected domain inventory is incomplete or ambiguous.')
+            }
         }
-        $domainPage = Invoke-VcfGetDomains @request -Type MANAGEMENT
-        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $domainPage
-        $domains = @($domainPage.Elements)
-        $domainId = [Guid]::Empty
-        if ($domains.Count -ne 1 -or $domains[0].Type -ne 'MANAGEMENT' -or -not $domains[0].Name -or
-            -not [Guid]::TryParse([String]$domains[0].Id, [Ref]$domainId) -or $domainId -eq [Guid]::Empty) {
+        if (@($page.Elements | Where-Object Type -eq 'MANAGEMENT').Count -ne 1) {
             throw [IO.InvalidDataException]::new('The management domain identity is incomplete or ambiguous.')
         }
-        $domainName = [String]$domains[0].Name
-        if ($Context.SelectedDomains -and $domainName -notin $Context.SelectedDomains) {
-            return New-VcfUpgradePrecheckResult @result -Status Skipped -SkipReasonTag 'Management domain not selected' -CompletedAt (Get-Date)
+        if (-not $domains.Count) {
+            return New-VcfUpgradePrecheckResult @common -Status Skipped -SkipReasonTag 'No selected domains' -CompletedAt (Get-Date)
         }
-        $result.Domain = $domainName
-        $result.DomainType = 'MANAGEMENT'
-        $id = $domainId.ToString('D')
-        $current = Invoke-VcfGetReleases @request -DomainId $id
-        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $current
-        if (@($current.Elements).Count -ne 1) {
-            throw [IO.InvalidDataException]::new('The installed management domain release is ambiguous.')
+        # The bulk target API reads all domains. Keep release and target requests within the selected domain scope.
+        foreach ($domain in $domains) {
+            $domainName = [String]$domain.Name
+            $domainType = [String]$domain.Type
+            Get-VcfUpgradePrecheckStaleDomainTargetFinding -Common $common -Domain $domain -Request $request
         }
-        $versionPattern = '\A\d{1,4}(?:\.\d{1,6}){2,3}(?:[.-]\d{7,10})?\z'
-        $sourceText = [String]$current.Elements[0].Version
-        if ($sourceText -notmatch $versionPattern) {
-            throw [IO.InvalidDataException]::new('The installed management domain version is unavailable.')
-        }
-        $sourceVersion = ConvertTo-VcfUpgradePrecheckSimpleVersion -VersionString $sourceText
-        if ($sourceVersion.Major -ne 9 -or $sourceVersion.Minor -ne 1) {
-            return New-VcfUpgradePrecheckResult @result -Status Skipped -SkipReasonTag 'Outside VCF 9.1' -Detail "The management domain reports installed release $sourceText." -CompletedAt (Get-Date)
-        }
-        $target = Invoke-VcfGetReleaseByDomain @request -DomainId $id
-        if ($target.DomainId -ne $id) {
-            throw [IO.InvalidDataException]::new('SDDC Manager returned a target release for a different domain.')
-        }
-        $targetText = [String]$target.TargetVersion
-        $status = 'Pass'
-        $detail = 'SDDC Manager reports no saved target release for the management domain.'
-        if ($targetText -match $versionPattern) {
-            $targetVersion = ConvertTo-VcfUpgradePrecheckSimpleVersion -VersionString $targetText
-            $detail = "The saved target $targetText matches or exceeds the installed VCF release $sourceText."
-            if ($targetVersion -lt $sourceVersion) {
-                $status = 'Fail'
-                $result.BlockedUpgradeSteps = @('vCenter', 'NSX')
-                $detail = "The saved target $targetText is older than the installed release $sourceText. A stale target can disable plan actions and prevent management domain vCenter and NSX upgrades from starting."
-            }
-        } elseif ($targetText -or $target.TargetSddcManagerVersion -or $target.Patches -or $target.IsCustomizedBom -ne $false) {
-            throw [IO.InvalidDataException]::new('SDDC Manager did not return a comparable target version or an empty target record.')
-        }
-        $row = [PSCustomObject]@{ Domain = $domainName; DomainId = $id; InstalledVcfRelease = $sourceText; SavedTargetRelease = $targetText; Status = $status }
-        return New-VcfUpgradePrecheckResult @result -Status $status -Detail $detail -Rows @($row) -CompletedAt (Get-Date)
     } catch {
-        Write-LogMessage -Type DEBUG -Message "Management domain target could not be verified on $($Context.SddcManagerFqdn): $($_.Exception.Message)"
-        return New-VcfUpgradePrecheckResult @result -Status Error -Exception 'Could not verify the installed and saved management domain releases on SDDC Manager.' -CompletedAt (Get-Date)
+        Write-LogMessage -Type DEBUG -Message "Saved domain target could not be verified on $($Context.SddcManagerFqdn): $($_.Exception.GetType().Name)."
+        New-VcfUpgradePrecheckResult @common -Domain $domainName -DomainType $domainType -Status Error -Exception 'Could not verify the installed and saved domain releases on SDDC Manager.' -CompletedAt (Get-Date)
+    }
+}
+function Get-VcfUpgradePrecheckDomainInteropFinding {
+    <#
+        .SYNOPSIS
+        Reads cross-product incompatibilities for the selected VCF destination.
+        .PARAMETER Release
+        Native release eligibility records for one domain.
+        .PARAMETER Destination
+        VCF destination release family or concrete release.
+        .PARAMETER DomainId
+        Selected domain ID.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckDomainInteropFinding -Release $releases -Destination '9.1.2' -DomainId $domainId
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [Object[]]$Release,
+        [Parameter(Mandatory = $true)] [AllowEmptyString()] [String]$Destination,
+        [Parameter(Mandatory = $true)] [Guid]$DomainId
+    )
+
+    if (-not $Destination) { return }
+    $releasePrefix = "^$([Regex]::Escape($Destination))(?:\.\d+|$)"
+    $candidates = @($Release | Where-Object { $_.Version -is [String] -and $_.Version -match '^\d{1,8}(?:\.\d{1,8}){2,3}$' -and $_.Version -match $releasePrefix } |
+        Sort-Object -Property { [Version]$_.Version } -Descending)
+    if ($candidates.Count -eq 0 -or
+        ($candidates.Count -gt 1 -and $candidates[0].Version -eq $candidates[1].Version) -or
+        $candidates[0].ApplicabilityStatus -cne 'NOT_APPLICABLE') { return }
+
+    $targetRelease = $candidates[0]
+    $findings = @(foreach ($reason in (@($targetRelease.ReasonNotApplicable) + @($targetRelease.ReasonsNotApplicable))) {
+        if ($reason.MessageKey -cnotin 'CANNOT_REACH_TARGET_VERSION_BY_VVS', 'SHARED_CANNOT_REACH_TARGET_VERSION_BY_VVS') { continue }
+        $arguments = @($reason.Arguments)
+        if ($arguments.Count -ne 4 -or $arguments[0] -cne $targetRelease.Version -or $arguments[3] -isnot [String]) { continue }
+        $affectedId = [Guid]::Empty
+        if (-not [Guid]::TryParse([String]$arguments[1], [Ref]$affectedId) -or $affectedId -eq [Guid]::Empty -or
+            ($reason.MessageKey -ceq 'CANNOT_REACH_TARGET_VERSION_BY_VVS' -and $affectedId -ne $DomainId)) { continue }
+        $finding = Get-VcfUpgradePrecheckSddcInteropFinding -PairList $arguments[3]
+        if ($finding) { [PSCustomObject]@{ Code = $reason.MessageKey; Guidance = $finding } }
+    })
+    if ($findings.Count -eq 0) { return }
+
+    return [PSCustomObject]@{
+        Status = 'Warning'; Code = ($findings.Code | Select-Object -Unique) -join ', '; DraftDomainId = ''
+        Detail = "SDDC Manager rejected a product version pair while evaluating VCF $($targetRelease.Version)."
+        Remediation = ($findings.Guidance | Select-Object -Unique) -join ' '
     }
 }
 function Get-VcfUpgradePrecheckDomainDraftFinding {
@@ -300,11 +392,13 @@ function Get-VcfUpgradePrecheckDomainDraftFinding {
         .SYNOPSIS
         Reads SDDC Manager's release applicability decision for one domain.
         .DESCRIPTION
-        Recognizes the documented draft code. A blocked release without a reason remains unverified.
+        Recognizes documented draft and domain inventory reasons. A blocked release without a reason remains unverified.
         .PARAMETER DomainId
         ID of the domain owned by this manager.
         .PARAMETER Request
         Scoped SDDC Manager SDK request parameters.
+        .PARAMETER Destination
+        Selected VCF destination for interoperability guidance.
         .EXAMPLE
         Get-VcfUpgradePrecheckDomainDraftFinding -DomainId $domainId -Request $request
         .NOTES
@@ -315,7 +409,8 @@ function Get-VcfUpgradePrecheckDomainDraftFinding {
     [OutputType([PSCustomObject])]
     Param (
         [Parameter(Mandatory)] [Guid]$DomainId,
-        [Parameter(Mandatory)] [Hashtable]$Request
+        [Parameter(Mandatory)] [Hashtable]$Request,
+        [Parameter()] [AllowEmptyString()] [String]$Destination = ''
     )
 
     $page = Invoke-VcfGetFutureReleases @Request -DomainId $DomainId.ToString('D')
@@ -323,17 +418,30 @@ function Get-VcfUpgradePrecheckDomainDraftFinding {
     $unverified = [PSCustomObject]@{ Status = 'Warning'; Code = ''; DraftDomainId = ''; Detail = 'Could not verify the draft state from the upgrade eligibility details SDDC Manager returned.' }
     if (@($page.Elements).Count -eq 0) { return $unverified }
     $incomplete = $false
+    $inactiveFinding = $null
+    $draftFinding = $null
+    $inactiveCodes = @('DOMAIN_INVENTORY_STATE_IS_NOT_ACTIVE', 'SHARED_DOMAIN_INVENTORY_STATE_IS_NOT_ACTIVE')
     foreach ($release in @($page.Elements)) {
         $reasons = @($release.ReasonNotApplicable) + @($release.ReasonsNotApplicable)
         $keys = @($reasons | ForEach-Object { $_.MessageKey } | Where-Object { $_ -is [String] -and $_ })
         $legacyReason = [String]$release.NotApplicableReason
-        if ($keys -ccontains 'DOMAIN_HAVE_DRAFT_UPDATE' -or $legacyReason -ceq 'DOMAIN_HAVE_DRAFT_UPDATE') {
-            return [PSCustomObject]@{
-                Status = 'Fail'; Code = 'DOMAIN_HAVE_DRAFT_UPDATE'; DraftDomainId = $DomainId.ToString('D')
-                Detail = 'A draft upgrade plan blocks upgrades for this domain.'
+        $inactiveCode = @($inactiveCodes | Where-Object { $keys -ccontains $_ } | Select-Object -First 1)
+        if ($release.ApplicabilityStatus -ceq 'NOT_APPLICABLE' -and $inactiveCode.Count -and -not $inactiveFinding) {
+            $inventoryScope = 'the selected domain'
+            if ($inactiveCode[0] -ceq 'SHARED_DOMAIN_INVENTORY_STATE_IS_NOT_ACTIVE') { $inventoryScope = 'a domain sharing the selected NSX instance' }
+            $inactiveFinding = [PSCustomObject]@{
+                Status = 'Fail'; Code = $inactiveCode[0]; DraftDomainId = ''
+                Detail = "SDDC Manager reports that $inventoryScope or one of its components is not active."
+                Remediation = 'Use the VCF Diagnostic Tool for SDDC Manager to locate the affected component. Verify its health in the owning product. If the product is healthy and SDDC Manager still reports an error, contact Broadcom Support to reconcile the inventory. Then rerun upgrade planning. [Investigate inactive domain inventory (KB 451446)](https://knowledge.broadcom.com/external/article/451446) [Verify the NSX Edge cluster status (KB 452708)](https://knowledge.broadcom.com/external/article/452708)'
             }
         }
-        if ($keys -ccontains 'SHARED_DOMAIN_HAVE_DRAFT_UPDATE' -or $legacyReason -ceq 'SHARED_DOMAIN_HAVE_DRAFT_UPDATE') {
+        if (-not $draftFinding -and ($keys -ccontains 'DOMAIN_HAVE_DRAFT_UPDATE' -or $legacyReason -ceq 'DOMAIN_HAVE_DRAFT_UPDATE')) {
+            $draftFinding = [PSCustomObject]@{
+                Status = 'Fail'; Code = 'DOMAIN_HAVE_DRAFT_UPDATE'; DraftDomainId = $DomainId.ToString('D')
+                Detail = 'A draft upgrade plan blocks upgrades for this domain.'; Remediation = ''
+            }
+        }
+        if (-not $draftFinding -and ($keys -ccontains 'SHARED_DOMAIN_HAVE_DRAFT_UPDATE' -or $legacyReason -ceq 'SHARED_DOMAIN_HAVE_DRAFT_UPDATE')) {
             $sharedReason = $reasons | Where-Object MessageKey -CEQ 'SHARED_DOMAIN_HAVE_DRAFT_UPDATE' | Select-Object -First 1
             $arguments = @($sharedReason.Arguments)
             $sharedId = [Guid]::Empty
@@ -341,26 +449,45 @@ function Get-VcfUpgradePrecheckDomainDraftFinding {
             if ($arguments.Count -gt 0 -and [Guid]::TryParse([String]$arguments[0], [Ref]$sharedId) -and $sharedId -ne [Guid]::Empty) {
                 $draftDomainId = $sharedId.ToString('D')
             }
-            return [PSCustomObject]@{
+            $draftFinding = [PSCustomObject]@{
                 Status = 'Fail'; Code = 'SHARED_DOMAIN_HAVE_DRAFT_UPDATE'; DraftDomainId = $draftDomainId
-                Detail = 'A draft upgrade plan in a shared domain blocks upgrades for this domain.'
+                Detail = 'A draft upgrade plan in a shared domain blocks upgrades for this domain.'; Remediation = ''
             }
         }
         if ($release.ApplicabilityStatus -cne 'APPLICABLE' -and
             ($release.ApplicabilityStatus -cne 'NOT_APPLICABLE' -or $keys.Count -eq 0)) { $incomplete = $true }
     }
+    if ($inactiveFinding -and $draftFinding) {
+        $inactiveFinding.Detail = "$($inactiveFinding.Detail) $($draftFinding.Detail)"
+        $inactiveFinding.Code = "$($inactiveFinding.Code), $($draftFinding.Code)"
+        $inactiveFinding.DraftDomainId = $draftFinding.DraftDomainId
+        $inactiveFinding.Remediation = "$($inactiveFinding.Remediation) Review the reported draft in Plan Domain Upgrade and cancel it if abandoned. [Resolve an incomplete draft upgrade plan (KB 447646)](https://knowledge.broadcom.com/external/article/447646/vcenter-upgrade-option-grayed-out-in-sdd.html)"
+    }
+    $interopFinding = Get-VcfUpgradePrecheckDomainInteropFinding -Release @($page.Elements) -Destination $Destination -DomainId $DomainId
+    $confirmed = $inactiveFinding ?? $draftFinding
+    if ($confirmed -and $interopFinding) {
+        $confirmed.Detail = "$($confirmed.Detail) $($interopFinding.Detail)"
+        $confirmed.Code = "$($confirmed.Code), $($interopFinding.Code)"
+        $draftAction = $confirmed.Remediation
+        if (-not $draftAction) { $draftAction = (Get-VcfUpgradePrecheckCatalog)['sddc_domain_draft_upgrade_plan'].remediation }
+        $confirmed.Remediation = "$draftAction $($interopFinding.Remediation)"
+    }
+    if ($confirmed) { return $confirmed }
+    if ($interopFinding) { return $interopFinding }
     if ($incomplete) { return $unverified }
-    return [PSCustomObject]@{ Status = 'Pass'; Code = ''; DraftDomainId = ''; Detail = 'SDDC Manager reports no draft upgrade plan blocking this domain.' }
+    return [PSCustomObject]@{ Status = 'Pass'; Code = ''; DraftDomainId = ''; Detail = 'SDDC Manager reports no draft or inactive inventory blocking this domain in the available eligibility results.' }
 }
 function Test-VcfSddcDomainDraftUpgradePlan {
 
     <#
         .SYNOPSIS
-        Checks whether a draft upgrade plan blocks a VCF 9.1 domain.
+        Checks upgrade eligibility for a draft plan or inactive inventory on a VCF 9.1 domain.
         .DESCRIPTION
         Reads release applicability for each selected management or workload domain on the owning manager.
         .PARAMETER Context
         Connected SDDC Manager scan context and selected domains.
+        .PARAMETER VcfDestinationRelease
+        Selected VCF destination, or latest.
         .EXAMPLE
         Test-VcfSddcDomainDraftUpgradePlan -Context $context
         .NOTES
@@ -370,7 +497,8 @@ function Test-VcfSddcDomainDraftUpgradePlan {
     [CmdletBinding()]
     [OutputType([PSObject[]])]
     Param (
-        [Parameter(Mandatory)] [PSObject]$Context
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter()] [String]$VcfDestinationRelease = ''
     )
 
     $common = @{
@@ -399,36 +527,44 @@ function Test-VcfSddcDomainDraftUpgradePlan {
     if ($domains.Count -eq 0) {
         return New-VcfUpgradePrecheckResult @common -Status Skipped -SkipReasonTag 'No selected domains' -Detail 'SDDC Manager returned no domains in the scan selection.' -CompletedAt (Get-Date)
     }
+    $destination = $VcfDestinationRelease
+    if ($destination -eq 'latest') { $destination = Resolve-VcfUpgradePrecheckManifestTargetFamily -VcfDestinationRelease $destination }
     foreach ($domain in $domains) {
         try {
-            $finding = Get-VcfUpgradePrecheckDomainDraftFinding -DomainId $domain.Id -Request $request
+            $finding = Get-VcfUpgradePrecheckDomainDraftFinding -DomainId $domain.Id -Request $request -Destination $destination
         } catch {
             Write-LogMessage -Type DEBUG -Message "Could not read release applicability for $($domain.Name) ($($_.Exception.GetType().Name))."
             $finding = [PSCustomObject]@{ Status = 'Error'; Code = ''; DraftDomainId = ''; Detail = 'Could not read upgrade eligibility. Check the domain and the SDDC Manager connection, then rerun VCF Upgrade PreCheck.' }
         }
         $row = [PSCustomObject]@{ Domain = [String]$domain.Name; DomainId = [String]$domain.Id; DraftDomainId = $finding.DraftDomainId; ReasonCode = $finding.Code; Status = $finding.Status }
-        New-VcfUpgradePrecheckResult @common -Domain $domain.Name -DomainType $domain.Type -Status $finding.Status -Detail $finding.Detail -Rows @($row) -CompletedAt (Get-Date)
+        $result = $common.Clone()
+        if ($finding.Remediation) { $result.Remediation = $finding.Remediation }
+        New-VcfUpgradePrecheckResult @result -Domain $domain.Name -DomainType $domain.Type -Status $finding.Status -Detail $finding.Detail -Rows @($row) -CompletedAt (Get-Date)
     }
 }
-function Get-VcfUpgradePrecheckSddc912ManifestEvidence {
+function Get-VcfUpgradePrecheckSddcManifestKeyEvidence {
 
     <#
         .SYNOPSIS
-        Reads the VCF release key and component build for the documented 9.1.2 upgrade path.
+        Reads the VCF release key and component build for a documented upgrade path.
+        .PARAMETER Build
+        SDDC Manager component build passed to the saved precheck.
         .PARAMETER Connection
         The owning SDDC Manager connection.
+        .PARAMETER Release
+        Expected top-level VCF release key.
         .EXAMPLE
-        Get-VcfUpgradePrecheckSddc912ManifestEvidence -Connection $connection
+        Get-VcfUpgradePrecheckSddcManifestKeyEvidence -Connection $connection
     #>
 
     [CmdletBinding()]
     [OutputType([String])]
     Param (
-        [Parameter(Mandatory)] [PSObject]$Connection
+        [Parameter()] [String]$Build = '9.1.2.0.25936686',
+        [Parameter(Mandatory)] [PSObject]$Connection,
+        [Parameter()] [String]$Release = '9.1.2.0'
     )
 
-    $release = '9.1.2.0'
-    $build = '9.1.2.0.25936686'
     $manifestEvidence = 'Unverified'
     try {
         $manifests = @(Get-VcfUpgradePrecheckSddcManifest -Connection $Connection)
@@ -447,7 +583,7 @@ function Get-VcfUpgradePrecheckSddc912ManifestEvidence {
             }
         }
     } catch {
-        Write-LogMessage -Type DEBUG -Message "Could not verify the 9.1.2 manifest entries ($($_.Exception.GetType().Name))."
+        Write-LogMessage -Type DEBUG -Message "Could not verify the manifest entries for VCF $Release ($($_.Exception.GetType().Name))."
     }
     return $manifestEvidence
 }
@@ -477,7 +613,7 @@ function Test-VcfUpgradePrecheckSddc912UpdatePath {
 
     $release = '9.1.2.0'
     $build = '9.1.2.0.25936686'
-    $manifestEvidence = Get-VcfUpgradePrecheckSddc912ManifestEvidence -Connection $Context.SddcManagerConnection
+    $manifestEvidence = Get-VcfUpgradePrecheckSddcManifestKeyEvidence -Connection $Context.SddcManagerConnection
     $row = [PSCustomObject]@{
         'Installed build' = $InstalledVersion; 'VCF release key' = $release; 'Target component build' = $build
         'Manifest evidence' = $manifestEvidence; Status = 'Warning'

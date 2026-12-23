@@ -74,7 +74,7 @@ function Test-VcfOpsUpgradePath {
         }
         $verdict = Get-VcfUpgradePrecheckInteropMatrixCompatibilityVerdict -Component VROPS -InstalledVersion $installed -DestinationVersion $destination
         $status = 'Error'
-        $note = 'This source and target pair could not be confirmed. Review the current Broadcom upgrade-path matrix before proceeding.'
+        $note = 'This source and target pair could not be confirmed. Review the current Broadcom Product Interoperability Matrix before proceeding.'
         if ($verdict -eq 'Compatible') { $status = 'Pass'; $note = 'The shipped matrix confirms this direct upgrade path.' }
         elseif ($verdict -eq 'Incompatible') {
             $status = 'Fail'
@@ -83,7 +83,7 @@ function Test-VcfOpsUpgradePath {
         }
         $row = [PSCustomObject]@{
             InstalledVersion = $installed; DestinationVersion = $destination; Status = $status
-            Source = 'Shipped Broadcom upgrade-path matrix'; Notes = $note
+            Source = 'Shipped Broadcom Product Interoperability Matrix'; Notes = $note
         }
         $blockedSteps = @(if ($status -eq 'Fail') { 'VCF Operations upgrade' })
         return New-VcfUpgradePrecheckResult @resultArgs -Status $status -BlockedUpgradeSteps $blockedSteps -Rows @($row) -CompletedAt (Get-Date) `
