@@ -55,9 +55,13 @@ function Get-VcfUpgradePrecheckVsanTraceRamdiskRow {
 
     $row = [PSCustomObject]@{
         Host = $VMHost.Name; Ramdisk = ''; Mount = ''; TraceDestination = ''; UsedPercent = $null; Status = 'Warning'
-        Finding = 'vCenter cannot reach this host. Reconnect it and rerun the check.'
+        Finding = ''
     }
-    if (-not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $Server -VMHost $VMHost)) { return $row }
+    if (-not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $Server -VMHost $VMHost)) {
+        $row.Status = 'Skipped'
+        $row.Finding = Get-VcfUpgradePrecheckHostNotAssessedDetail -Context $Context -Server $Server -VMHost $VMHost
+        return $row
+    }
     try {
         $session = Get-VcfUpgradePrecheckEsxCliSession -VMHost $VMHost
         $ramdisks = @(Invoke-VcfUpgradePrecheckWithTimeout -ArgumentList $session -OperationName 'vSAN trace ramdisk inventory' -ScriptBlock {
@@ -131,6 +135,7 @@ function Test-VcfVsanTraceRamdiskHeadroom {
         Reports vSAN trace ramdisk headroom.
         .DESCRIPTION
         Reads vSAN host inventory through vCenter. Full ramdisks fail and space use of 90% or more warns.
+        Unavailable hosts are named and excluded from the checked count.
         .PARAMETER Context
         The connected scan context.
         .PARAMETER DisplayName
@@ -170,10 +175,16 @@ function Test-VcfVsanTraceRamdiskHeadroom {
         foreach ($vmHost in $hosts) {
             $rows.AddRange(@(Get-VcfUpgradePrecheckVsanTraceRamdiskRow -Context $Context -Server $VCenterFqdn -VMHost $vmHost))
         }
-        $status = 'Pass'
-        if ('Fail' -in $rows.Status) { $status = 'Fail' }
-        elseif ('Warning' -in $rows.Status) { $status = 'Warning' }
-        return [PSCustomObject]@{ Status = $status; Detail = "Reviewed vSAN trace ramdisk evidence for $($hosts.Count) host(s)."; Rows = $rows.ToArray() }
+        $status = Resolve-VcfUpgradePrecheckEvidenceStatus -Status $rows.Status
+        $hostNoun = if ($hosts.Count -eq 1) { 'host' } else { 'hosts' }
+        $detail = "Reviewed vSAN trace ramdisk evidence for $($hosts.Count) $hostNoun."
+        $unavailable = @($rows | Where-Object Status -eq 'Skipped')
+        if ($unavailable.Count -gt 0) {
+            $checked = $hosts.Count - $unavailable.Count
+            $hostNames = ($unavailable.Host | Sort-Object) -join ', '
+            $detail = "Checked vSAN trace ramdisk usage on $checked of $($hosts.Count) $hostNoun. Could not assess $hostNames due to host connectivity. See ESX Host Connectivity."
+        }
+        return [PSCustomObject]@{ Status = $status; Detail = $detail; Rows = $rows.ToArray() }
     }
 }
 #endregion

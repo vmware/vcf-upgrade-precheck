@@ -2624,11 +2624,16 @@
         return counts;
     }
 
-    VcfUpgradePrecheckUI.groupHostDetailsByCluster = function (hostDetails) {
+    VcfUpgradePrecheckUI.groupHostDetailsByCluster = function (hostDetails, hostDetailsLabel) {
         var clusters = new Map();
+        var groupDisksByHost = hostDetailsLabel === "Disks";
         hostDetails.forEach(function (host) {
             var clusterName = host.ClusterName || VcfUpgradePrecheckUI.UNGROUPED_CLUSTER_LABEL;
             var key = host.ClusterId ? "id:" + host.ClusterId : "name:" + clusterName;
+            if (groupDisksByHost) {
+                clusterName = String(host.Host || "").trim() || "Unknown host";
+                key = "host:" + clusterName.toLowerCase();
+            }
             if (!clusters.has(key)) clusters.set(key, { key: key, clusterName: clusterName, hosts: [] });
             clusters.get(key).hosts.push(host);
         });
@@ -3578,7 +3583,22 @@
         root.querySelectorAll("[data-supervisor-check]").forEach(function (row) {
             var data = row.dataset;
             var endpoint = normalize(data.vcenter);
-            if (!endpoint || !supervisorResultLabel(data.supervisorCheck)) return;
+            var label = supervisorResultLabel(data.supervisorCheck);
+            if (!endpoint || !label) return;
+            var heading = row.querySelector(":scope > .result-summary .result-name-text");
+            heading.textContent = heading.title = label;
+            if (row.closest(".skip-group")) {
+                if (data.noSupervisor === "true") {
+                    var reason = row.querySelector(":scope > .result-summary .result-skip-reason");
+                    if (!reason) {
+                        reason = doc.createElement("span");
+                        reason.className = "result-skip-reason";
+                        heading.parentElement.appendChild(reason);
+                    }
+                    reason.textContent = "No Supervisor";
+                }
+                return;
+            }
             var key = JSON.stringify([normalize(data.manager), normalize(data.scope), endpoint]);
             if (!groups.has(key)) groups.set(key, []);
             groups.get(key).push(row);
@@ -3612,44 +3632,23 @@
                 target.textContent = "VCF destination " + root.dataset.destination;
                 name.appendChild(target);
             }
-            var noSupervisor = rows.every(function (row) { return row.dataset.noSupervisor === "true"; });
-            if (noSupervisor) {
-                var badge = doc.createElement("span");
-                badge.className = "badge Skipped";
-                badge.textContent = "Skipped";
-                summary.appendChild(badge);
-            }
             var chevron = doc.createElement("span");
             chevron.className = "result-chevron";
             chevron.textContent = "▼";
             summary.append(name, chevron);
             var body = doc.createElement("div");
             body.className = "supervisor-group-body";
-            if (noSupervisor) {
-                var detail = doc.createElement("p");
-                detail.textContent = "No Supervisor is enabled on this vCenter.";
-                body.appendChild(detail);
-            }
             card.append(summary, body);
-            (first.closest(".skip-group") || first).before(card);
+            first.before(card);
             ["--sort-severity", "--sort-alpha"].forEach(function (property) {
                 var ranks = rows.map(function (row) { return row.style.getPropertyValue(property); }).filter(Boolean);
                 if (ranks.length) card.style.setProperty(property, Math.min(...ranks));
             });
             rows.forEach(function (row) {
-                var heading = row.querySelector(":scope > .result-summary .result-name-text");
-                heading.textContent = supervisorResultLabel(row.dataset.supervisorCheck);
-                heading.title = heading.textContent;
-                if (row.dataset.noSupervisor === "true") {
-                    var reason = row.querySelector(":scope > .result-summary .result-skip-reason");
-                    if (reason) reason.textContent = "No enabled Supervisor";
-                }
                 body.appendChild(row);
             });
             disclosures.set(key, card);
         });
-        var skipped = root.querySelector(".skip-group");
-        if (skipped && !skipped.querySelector(".result-row")) skipped.remove();
         return disclosures;
     };
     // TEST-EXTRACT-SUPERVISORGROUPS-END
@@ -3793,7 +3792,7 @@
         input.addEventListener("input", function () {
             var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean);
             Array.prototype.forEach.call(rows, function (row) {
-                var heading = row.closest(".supervisor-group") && row.querySelector(".result-name-text");
+                var heading = row.querySelector(".result-name-text");
                 var name = ((row.getAttribute("data-name") || "") + (heading ? " " + heading.textContent : "")).toLowerCase();
                 var hidden = !terms.every(function (term) { return name.indexOf(term) !== -1; });
                 row.classList.toggle("report-search-hidden", hidden);
@@ -4087,6 +4086,9 @@
         var hosts = [];
         var evidence = new Map();
         rows.forEach(function (row) {
+            if (row.Topology === "Flat") {
+                row = Object.assign({}, row, { Topology: "Standard vSAN cluster (Flat)" });
+            }
             if (!row.HostName || row.HostName === "(cluster)") {
                 var cluster = row.Cluster || "No cluster recorded";
                 if (!evidence.has(cluster)) evidence.set(cluster, []);
@@ -4094,6 +4096,9 @@
                 return;
             }
             var host = Object.assign({}, row, { ClusterName: row.Cluster });
+            if (typeof host.DataToSyncGB === "number") {
+                host.DataToSyncGB = host.DataToSyncGB.toLocaleString("en-US", { maximumFractionDigits: 1 });
+            }
             delete host.Cluster;
             hosts.push(host);
         });
@@ -4552,12 +4557,12 @@
         var cpuCompatSummary = VcfUpgradePrecheckUI.renderCpuCompatibilitySummary(hostDetails);
         if (cpuCompatSummary) wrap.appendChild(cpuCompatSummary);
 
-        if (hostDetails.some(function (host) { return host.GroupName; })) {
+        if (hostDetailsLabel !== "Disks" && hostDetails.some(function (host) { return host.GroupName; })) {
             VcfUpgradePrecheckUI.groupHostDetailsByType(hostDetails).forEach(function (typeGroup) {
                 wrap.appendChild(VcfUpgradePrecheckUI.renderTypeGroupDetails(typeGroup, resultKey, hostDetailsLabel));
             });
         } else {
-            VcfUpgradePrecheckUI.groupHostDetailsByCluster(hostDetails).forEach(function (group) {
+            VcfUpgradePrecheckUI.groupHostDetailsByCluster(hostDetails, hostDetailsLabel).forEach(function (group) {
                 wrap.appendChild(VcfUpgradePrecheckUI.renderClusterGroupDetails(group, resultKey, resultKey + "|cluster|" + group.key, resultKey + "|" + group.key, hostDetailsLabel));
             });
         }
@@ -4634,7 +4639,7 @@
         var summaryBarHtml = VcfUpgradePrecheckUI.renderHostSummaryBar(hostDetails, hostDetailsLabel || "Summary").outerHTML;
         var metaSummary = VcfUpgradePrecheckUI.renderVsanHclDeviceMetaSummary(hostDetails);
         if (metaSummary) summaryBarHtml += Array.from(metaSummary.children, function (section) { return section.outerHTML; }).join("");
-        if (hostDetails.some(function (host) { return host.GroupName; })) {
+        if (hostDetailsLabel !== "Disks" && hostDetails.some(function (host) { return host.GroupName; })) {
             return summaryBarHtml + VcfUpgradePrecheckUI.groupHostDetailsByType(hostDetails).map(function (typeGroup) {
                 var hasClusters = typeGroup.hosts.some(function (host) { return host.ClusterName; });
                 var inner = hasClusters
@@ -4643,7 +4648,7 @@
                 return VcfUpgradePrecheckUI.clusterGroupToHtml({ clusterName: typeGroup.typeName, hosts: typeGroup.hosts }, hostDetailsLabel, inner);
             }).join("");
         }
-        return summaryBarHtml + VcfUpgradePrecheckUI.groupHostDetailsByCluster(hostDetails).map(function (group) {
+        return summaryBarHtml + VcfUpgradePrecheckUI.groupHostDetailsByCluster(hostDetails, hostDetailsLabel).map(function (group) {
             return VcfUpgradePrecheckUI.clusterGroupToHtml(group, hostDetailsLabel);
         }).join("");
     }

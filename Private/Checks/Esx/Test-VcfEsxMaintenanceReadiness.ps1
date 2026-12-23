@@ -1318,6 +1318,7 @@ function Test-VcfEsxMaintenanceReadiness {
         and projects shared EAM evidence. Native SDK assessments run in the caller because their vSAN
         operations already require serialization. Proven
         faults fail; incomplete evidence reports Fail; existing maintenance and API warnings warn.
+        The result names hosts skipped because of connection issues and excludes them from the checked count.
         Cluster state and fault object names use bounded inventory batches. vSAN SDK calls remain
         serialized independently of the API token cache. Requires an explicit recommendation for
         each host to pass. Selected domains are filtered
@@ -1401,10 +1402,15 @@ function Test-VcfEsxMaintenanceReadiness {
             # The remaining SDK calls share VsanLock, so run them in the existing session without another runspace.
             $hostResults = @(Invoke-VcfUpgradePrecheckPerHostParallel -Context $Context -VCenterFqdn $server -WorkItem $workItems `
                 -CommandName 'Get-VcfUpgradePrecheckEsxMaintenanceHostRow' -CommandParameters @{ CollectionState = $collectionState; Context = $Context; Server = $server } -MaxConcurrentHosts 1)
+            $unassessedHosts = [System.Collections.Generic.List[String]]::new()
             foreach ($item in $workItems) {
                 $matchingResults = @($hostResults | Where-Object { $_.Index -eq $item.Index })
                 if ($matchingResults.Count -eq 1 -and @($matchingResults[0].Rows).Count -gt 0) {
-                    foreach ($row in @($matchingResults[0].Rows)) { $rows.Add($row) }
+                    $hostRows = @($matchingResults[0].Rows)
+                    if ($hostRows.Count -eq 1 -and $hostRows[0].Status -eq 'Skipped') {
+                        $unassessedHosts.Add([String]$item.VMHost.Name)
+                    }
+                    foreach ($row in $hostRows) { $rows.Add($row) }
                 } else {
                     $rows.Add([PSCustomObject]@{
                         Cluster = [String]$item.VMHost.Parent.Name; Host = [String]$item.VMHost.Name
@@ -1417,7 +1423,14 @@ function Test-VcfEsxMaintenanceReadiness {
             Resolve-VcfUpgradePrecheckVsanEvacuationObjectContext -Row @($rows) -Server $server -VMHost $hosts
             $states = @($rows | ForEach-Object Status)
             $status = Resolve-VcfUpgradePrecheckEvidenceStatus -Status $states
-            $detail = "$($hosts.Count) $(if ($hosts.Count -eq 1) { 'host' } else { 'hosts' }) checked. Expand a cluster to review host readiness and evacuation findings."
+            $inventoryNoun = if ($hosts.Count -eq 1) { 'host' } else { 'hosts' }
+            $detail = "$($hosts.Count) $inventoryNoun checked. Expand a cluster to review host readiness and evacuation findings."
+            if ($unassessedHosts.Count -gt 0) {
+                $checkedCount = $hosts.Count - $unassessedHosts.Count
+                $unassessedNoun = if ($unassessedHosts.Count -eq 1) { 'host' } else { 'hosts' }
+                $hostNames = ($unassessedHosts | Sort-Object) -join ', '
+                $detail = "$checkedCount of $($hosts.Count) $inventoryNoun checked. $($unassessedHosts.Count) $unassessedNoun could not be assessed due to host connectivity ($hostNames). See ESX Host Connectivity."
+            }
         } catch {
             $status = Resolve-VcfUpgradePrecheckEvidenceStatus -Status (@($rows | ForEach-Object Status) + 'Error')
             $detail = $_.Exception.Message

@@ -80,6 +80,7 @@
 #   Private/AriaAutomationHelpers.ps1 - Aria Automation credential resolution + hand-written REST auth/API client
 #   Private/SupervisorInventoryHelpers.ps1 - Supervisor topology and current-version joins
 #   Private/InventoryHelpers.ps1    - Mockable wrappers around PowerCLI inventory cmdlets
+#   Private/ScanInventory.ps1       - Report inventory, core totals, and vSAN witness evidence
 #   Private/SnapshotInventoryHelpers.ps1 - Paged snapshot appliance discovery
 #   Private/IoDeviceCompatibility.ps1 - ESX host network/storage adapter + SCSI device inventory
 #   Private/BomHelpers.ps1          - Live VCF release BOM lookup (Invoke-VcfGetReleases) + version-match comparison
@@ -131,6 +132,7 @@ $privateFiles = @(
     'InteropDataContract.ps1'
     'InteropMatrixHelpers.ps1'
     'InventoryHelpers.ps1'
+    'ScanInventory.ps1'
     'SnapshotInventoryHelpers.ps1'
     'SupervisorInventoryHelpers.ps1'
     'IoDeviceCompatibility.ps1'

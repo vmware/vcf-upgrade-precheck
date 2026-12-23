@@ -437,12 +437,75 @@ def load_domain_retry_findings(directory, item, stage, *, stage_cache=None):
     return results if domain_stage_report_matches(item, stage, {**seed, "results": results}) else []
 
 
+def _configured_witness_vm_keys(vcenters):
+    """Yield scoped VM identities already shown under a configured witness host."""
+    for vcenter in vcenters:
+        groups = [vcenter.get("standaloneHosts"), *(cluster.get("hosts") for cluster in vcenter["clusters"]
+                                                   if isinstance(cluster, dict))]
+        for hosts in groups:
+            if not isinstance(hosts, list):
+                continue
+            for host in hosts:
+                vm = host.get("backingVm") if isinstance(host, dict) else None
+                if isinstance(vm, dict) and (server := scope_identity(vm.get("vCenter"))) and isinstance(vm.get("id"), str):
+                    yield (server, vm["id"])
+
+
+def _merge_resource_details(inventory, sources):
+    """Keep core totals traceable to unique vCenter inventories."""
+    vcenters = {}
+    witnesses = {}
+    unavailable = set()
+    partial = False
+    for source in sources:
+        if isinstance(unavailable_names := source.get("unavailableVCenters"), list):
+            unavailable.update(name for name in unavailable_names if scope_identity(name))
+        details = source.get("vCenterDetails")
+        if not isinstance(details, list):
+            partial = True
+            continue
+        partial |= source.get("corePartial") is True or len(details) != source.get("vCenters")
+        for entry in details:
+            if not isinstance(entry, dict) or not (name := scope_identity(entry.get("name"))):
+                partial = True
+                continue
+            metrics = ("physicalCores", "missingCoreCounts", "excludedHosts", "hosts")
+            if any(type(entry.get(key)) is not int or entry[key] < 0 for key in metrics) or not isinstance(entry.get("clusters"), list):
+                partial = True
+                continue
+            vcenters[name] = entry
+        vm_rows = source.get("witnessVms")
+        for vm in vm_rows if isinstance(vm_rows, list) else ():
+            if isinstance(vm, dict) and (server := scope_identity(vm.get("vCenter"))) and isinstance(vm.get("id"), str):
+                key = (server, vm["id"])
+                if key not in witnesses or vm.get("assignment") == "unassigned":
+                    witnesses[key] = vm
+    if unavailable:
+        inventory.update(partial=True, unavailableVCenters=sorted(unavailable))
+    if not vcenters and not any(source.get("vCenterDetails") == [] for source in sources):
+        return
+    inventory.update({key: sum(entry[key] for entry in vcenters.values())
+                      for key in ("physicalCores", "missingCoreCounts", "excludedHosts")})
+    if witnesses:
+        for key in _configured_witness_vm_keys(vcenters.values()):
+            witnesses.pop(key, None)
+    inventory.update(vCenterDetails=list(vcenters.values()), witnessVms=list(witnesses.values()),
+                     witnessPartial=partial or inventory.get("partial") is True
+                     or any(source.get("witnessPartial") is True for source in sources))
+    if partial:
+        inventory["corePartial"] = True
+    else:
+        inventory.update(vCenters=len(vcenters), clusters=sum(len(entry["clusters"]) for entry in vcenters.values()),
+                         hosts=sum(entry["hosts"] for entry in vcenters.values()))
+
+
 def build_domain_report(directory, item, *, cancelled=False, stage_cache=None, journal_cache=None):
     """Combine durable scope evidence without writing or changing the execution ledger."""
     report = {"runId": item["runId"], "startedAt": item["runStartedAt"], "checkIds": item["checkIds"], "results": [], "scope": {}}
     outcomes = []
     inventory = {}
     domain_count = sum(stage["kind"] == "domain" for stage in item.get("domainStages", []))
+    inventory_sources = []
     inventory_domains = 0
     inventory_partial = False
     inventory_keys = ("vCenters", "clusters", "hosts")
@@ -502,13 +565,17 @@ def build_domain_report(directory, item, *, cancelled=False, stage_cache=None, j
                 incomplete_inventory = (progress[index]["status"] != "completed" or len(counts) != len(inventory_keys)
                                         or stage_inventory.get("partial") is True)
                 if domain_count:
+                    inventory_sources.append(stage_inventory)
                     inventory_domains += 1
                     inventory_partial |= incomplete_inventory
                     for key, value in counts.items():
                         inventory[key] = inventory.get(key, 0) + value
                 elif len(counts) > len(inventory) or (len(counts) == len(inventory) and inventory_partial):
+                    inventory_sources = [stage_inventory]
                     inventory = counts
                     inventory_partial = incomplete_inventory
+            elif stage_inventory.get("unavailableVCenters") and (domain_count or not inventory):
+                inventory_sources.append(stage_inventory)
         report["scope"].setdefault("environmentType", stage_scope.get("environmentType") or item.get("environmentType", "VCF5"))
     report.update({key: ", ".join(values.values()) for key, values in identities.items() if values})
     name = item.get("name")
@@ -527,9 +594,10 @@ def build_domain_report(directory, item, *, cancelled=False, stage_cache=None, j
     requested_target = item.get("_telemetryTargetRelease")
     if isinstance(requested_target, str) and re.fullmatch(r"latest|[0-9]{1,8}(?:\.[0-9]{1,8}){1,4}", requested_target):
         report["scope"]["requestedVcfDestinationRelease"] = requested_target
+    if inventory and (inventory_partial or (domain_count and inventory_domains != domain_count)):
+        inventory["partial"] = True
+    _merge_resource_details(inventory, inventory_sources)
     if inventory:
-        if inventory_partial or (domain_count and inventory_domains != domain_count):
-            inventory["partial"] = True
         report["scope"]["inventory"] = inventory
     report["execution"] = {"status": "cancelled" if cancelled else "running" if not terminal else "completed_with_errors" if incomplete else "completed",
                            "domains": progress}

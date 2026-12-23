@@ -946,24 +946,8 @@ function Publish-VcfUpgradePrecheckVcf9Result {
     if ($State.EnvironmentType) { $environmentType = $State.EnvironmentType }
     $scanInventory = $State.RecoveredInventory
     if ($State.ScanInventoryByManager) {
-        $counts = @{ vCenters = 0; clusters = 0; hosts = 0 }
-        $partial = $false
-        $hasInventory = $false
-        foreach ($inventory in $State.ScanInventoryByManager.Values) {
-            if ($null -eq $inventory) {
-                $partial = $true
-                continue
-            }
-            $hasInventory = $true
-            $partial = $partial -or $inventory.partial -eq $true
-            $counts.vCenters += $inventory.vCenters
-            $counts.clusters += $inventory.clusters
-            $counts.hosts += $inventory.hosts
-        }
-        if ($hasInventory) {
-            if ($partial) { $counts.partial = $true }
-            $scanInventory = [PSCustomObject]$counts
-        }
+        $combinedInventory = Merge-VcfUpgradePrecheckScanInventory -Inventory @($State.ScanInventoryByManager.Values)
+        if ($combinedInventory) { $scanInventory = $combinedInventory }
     }
     $null = Write-VcfUpgradePrecheckVcf9Report -RunId $State.RunId -CheckId $State.CheckId -Result $State.Results.ToArray() `
         -StartedAt $State.StartedAt -OutputPath $State.OutputPath -EnvironmentName $State.EnvironmentName `

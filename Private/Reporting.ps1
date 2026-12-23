@@ -320,8 +320,7 @@ function ConvertTo-VcfUpgradePrecheckReportJson {
         in-progress flush, since an area is only known to be excluded once every check has run.
 
         .PARAMETER ScanInventory
-        Counts of vCenters, clusters, and hosts scanned (Get-VcfUpgradePrecheckScanInventoryCount). Omitted
-        from the scope block when not supplied, such as in a partial in-progress flush.
+        vCenter, cluster, host, physical-core, and vSAN witness inventory when available.
 
         .PARAMETER ScopeObservation
         Cumulative per-check scope decisions retained across supervised process batches.
@@ -1124,7 +1123,9 @@ function Write-VcfUpgradePrecheckReport {
     $serializationCacheHits = $serialization.CacheHits
 
     $reportWithoutResults = $Report | Select-Object -Property * -ExcludeProperty results
-    $topJson = $reportWithoutResults | ConvertTo-Json -Depth 5 -Compress
+    $metadataDepth = 5
+    if ($null -ne $Report.scope.inventory.vCenterDetails) { $metadataDepth = 12 }
+    $topJson = $reportWithoutResults | ConvertTo-Json -Depth $metadataDepth -Compress
     $jsonCharacters = $topJson.Length + ',"results":[]'.Length + [Math]::Max(0, $resultIndex - 1)
     foreach ($fragment in @($resultFragments)) { $jsonCharacters += $fragment.Length }
     Write-VcfUpgradePrecheckResourceSnapshot -Stage report-serialize -Counters @{
@@ -2701,7 +2702,7 @@ function Get-VcfUpgradePrecheckUpgradeReviewAction {
         .OUTPUTS
         [String] The action, or an empty string when the warning has no review action.
         .EXAMPLE
-        Get-VcfUpgradePrecheckUpgradeReviewAction -Result ([PSCustomObject]@{ CheckId = 'sddc_root_password_expiration'; Status = 'Warning' })
+        Get-VcfUpgradePrecheckUpgradeReviewAction -Result ([PSCustomObject]@{ CheckId = 'vcf_management_https_certificate'; Status = 'Warning' })
         .NOTES
         Row-based actions require a warning row with qualifying evidence.
     #>
@@ -2731,9 +2732,6 @@ function Get-VcfUpgradePrecheckUpgradeReviewAction {
     }
     if ($checkId -ceq 'nsxt_certificate_expiration') {
         return 'Verify hostname coverage for an identity warning. For near expiry, compare certificate validity with the upgrade and rollback dates.'
-    }
-    if ($checkId -ceq 'sddc_root_password_expiration') {
-        return 'Configure a finite lifetime for accounts that never expire. For near expiry, check the upgrade and rollback dates and rotate if needed.'
     }
     if ($checkId -cin @('ops_certificate_expiration', 'vcenter_password_policy_expiry')) {
         return 'Check the required certificate or account against the upgrade and rollback dates. Renew or rotate it if needed.'
@@ -3405,7 +3403,7 @@ function Read-VcfUpgradePrecheckReadinessArchive {
         return
     }
 }
-function Get-VcfUpgradePrecheckReadinessArchiveMetadata {
+function Get-VcfUpgradePrecheckReadinessArchiveMetadatum {
 
     <#
         .SYNOPSIS
@@ -3695,6 +3693,138 @@ function Format-VcfUpgradePrecheckHtmlReadinessSummary {
         (Format-VcfUpgradePrecheckHtmlReadinessDelta -Delta $Delta) +
         (Format-VcfUpgradePrecheckHtmlUpgradeReview -Execution $Execution -FleetHealth:$FleetHealth.IsPresent -Results $Results) + '</div>'
 }
+function Format-VcfUpgradePrecheckHtmlScanHostTable {
+    <#
+        .SYNOPSIS
+        Renders scanned host rows and their vSAN witness evidence.
+        .DESCRIPTION
+        Displays host-reported cores and gives the inventory reason when a number is excluded or missing.
+        .PARAMETER HostRow
+        Projected report hosts in a single inventory group.
+        .EXAMPLE
+        Format-VcfUpgradePrecheckHtmlScanHostTable -HostRow $cluster.hosts
+        .NOTES
+        Inventory and witness strings are HTML encoded before rendering.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$HostRow
+    )
+
+    if ($HostRow.Count -eq 0) { return '<p>No hosts in this group.</p>' }
+    $rows = foreach ($currentHost in ($HostRow | Sort-Object -Property name)) {
+        $cores = [String]($currentHost.physicalCores ?? 'Unavailable')
+        $connection = switch ($currentHost.connectionState) {
+            'connected' { 'Connected' }
+            'disconnected' { 'Disconnected' }
+            'notResponding' { 'Not responding' }
+            default { 'Unknown' }
+        }
+        if ($null -ne $currentHost.physicalCores -and $connection -in @('Disconnected', 'Not responding')) {
+            $cores += ' (vCenter inventory)'
+        }
+        if ($currentHost.included -eq $false) { $cores += ' (excluded)' }
+        $hostType = switch ($currentHost.type) {
+            'Nested ESXi' { 'Nested ESX' }
+            'Virtual vSAN witness' { 'Nested ESX (vSAN Witness)' }
+            'Physical vSAN witness' { 'Physical ESX (vSAN Witness)' }
+            default { $currentHost.type }
+        }
+        $typeHtml = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $hostType
+        if ($currentHost.servedClusters) {
+            $served = ($currentHost.servedClusters | Sort-Object -Property name | ForEach-Object { "$($_.name) ($($_.architecture))" }) -join ', '
+            $witness = "Serves $served"
+            if ($currentHost.witnessVirtual -eq $true) {
+                $witness += " · Deployment $($currentHost.deploymentMode)"
+                if ($currentHost.backingVm) { $witness += " · VM $($currentHost.backingVm.name) on $($currentHost.backingVm.vCenter)" }
+                else { $witness += " · $($currentHost.backingVmStatus)" }
+            }
+            $typeHtml = "$typeHtml<br><small>$(ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $witness)</small>"
+        }
+        $name = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $currentHost.name
+        $model = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value ($currentHost.model ?? 'Unknown')
+        $coreText = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $cores
+        "<tr><td>$name</td><td>$model</td><td>$typeHtml</td><td>$connection</td><td>$coreText</td></tr>"
+    }
+    return @"
+<table><thead><tr><th scope="col">Host</th><th scope="col">Model</th><th scope="col">Host type</th><th scope="col">Connection</th><th scope="col">Physical cores</th></tr></thead><tbody>$($rows -join '')</tbody></table>
+"@
+}
+function Format-VcfUpgradePrecheckHtmlScanResource {
+    <#
+        .SYNOPSIS
+        Renders the collapsed scanned resource details section.
+        .DESCRIPTION
+        Shows core subtotals for each vCenter and cluster in nested disclosures.
+        .PARAMETER Inventory
+        Report inventory with projected host rows, counts, and witness VMs.
+        .EXAMPLE
+        Format-VcfUpgradePrecheckHtmlScanResources -Inventory $report.scope.inventory
+        .NOTES
+        Older reports without resource details omit this section.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Inventory
+    )
+
+    if ($null -eq $Inventory.vCenterDetails) { return '' }
+    $counts = @(
+        if ($null -ne $Inventory.vCenters) { "$($Inventory.vCenters) vCenter$(if ($Inventory.vCenters -ne 1) { 's' })" }
+        if ($null -ne $Inventory.clusters) { "$($Inventory.clusters) cluster$(if ($Inventory.clusters -ne 1) { 's' })" }
+        if ($null -ne $Inventory.hosts) { "$($Inventory.hosts) host$(if ($Inventory.hosts -ne 1) { 's' })" }
+    ) -join ', '
+    if ($null -ne $Inventory.physicalCores) {
+        $coreTotal = "$($Inventory.physicalCores) total physical core$(if ($Inventory.physicalCores -ne 1) { 's' })"
+        if ($Inventory.partial -eq $true -or $Inventory.corePartial -eq $true -or $Inventory.missingCoreCounts -gt 0) { $coreTotal += ' (partial)' }
+        if ($counts) { $counts += " with $coreTotal" } else { $counts = $coreTotal }
+    }
+    if ($Inventory.excludedHosts -gt 0) { $counts += " · $($Inventory.excludedHosts) HCX excluded" }
+    if ($Inventory.missingCoreCounts -gt 0) { $counts += " · $($Inventory.missingCoreCounts) missing core counts" }
+    $groups = foreach ($vcenter in ($Inventory.vCenterDetails | Sort-Object -Property name)) {
+        $subtotal = "$($vcenter.physicalCores) physical cores"
+        if ($vcenter.missingCoreCounts -gt 0) { $subtotal += " · $($vcenter.missingCoreCounts) host(s) missing core counts" }
+        $sections = foreach ($cluster in ($vcenter.clusters | Sort-Object -Property name)) {
+            $clusterTotal = "$($cluster.physicalCores) physical cores"
+            if ($cluster.missingCoreCounts -gt 0) { $clusterTotal += " · $($cluster.missingCoreCounts) host(s) missing core counts" }
+            $label = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value "Cluster Name: $($cluster.name) · $clusterTotal"
+            $hosts = Format-VcfUpgradePrecheckHtmlScanHostTable -HostRow $cluster.hosts
+            '<details class="scan-resource-group"><summary>' + $label + '</summary><div class="scan-resource-children">' + $hosts + '</div></details>'
+        }
+        if ($vcenter.standaloneHosts.Count) {
+            $hosts = Format-VcfUpgradePrecheckHtmlScanHostTable -HostRow $vcenter.standaloneHosts
+            $sections = @($sections) + ('<details class="scan-resource-group"><summary>Standalone hosts</summary><div class="scan-resource-children">' + $hosts + '</div></details>')
+        }
+        if (-not $sections) { $sections = '<p>No clusters or standalone hosts in this vCenter.</p>' }
+        $label = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value "vCenter FQDN: $($vcenter.name) · $subtotal"
+        '<details class="scan-resource-group"><summary>' + $label + '</summary><div class="scan-resource-children">' + ($sections -join '') + '</div></details>'
+    }
+    $witnessHtml = ''
+    if ($Inventory.witnessVms.Count) {
+        $vmRows = foreach ($vm in ($Inventory.witnessVms | Sort-Object -Property name, vCenter)) {
+            $assignment = if ($vm.assignment -eq 'unassigned') { 'Unassigned' } else { 'Assignment unverified' }
+            $cells = foreach ($cell in @($vm.name, $vm.vCenter, $vm.deploymentMode, $assignment)) {
+                '<td>' + (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $cell) + '</td>'
+            }
+            '<tr>' + ($cells -join '') + '</tr>'
+        }
+        $witnessHtml = '<details class="scan-resource-group"><summary>Additional vSAN witness VMs</summary><div class="scan-resource-children"><table><thead><tr><th scope="col">VM</th><th scope="col">vCenter</th><th scope="col">Deployment mode</th><th scope="col">Assignment</th></tr></thead><tbody>' +
+            ($vmRows -join '') + '</tbody></table></div></details>'
+    }
+    $coverage = ''
+    if ($Inventory.unavailableVCenters) {
+        $coverage = '<p>Inventory unavailable for ' + (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value ($Inventory.unavailableVCenters -join ', ')) + '.</p>'
+    }
+    if ($Inventory.witnessPartial -eq $true) { $coverage += '<p>vSAN witness discovery is incomplete.</p>' }
+    return '<details class="scan-resources"><summary>Scanned Resource Details <span>' +
+        (ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $counts) + '</span></summary><div class="scan-resource-body">' +
+        '<p>Core counts use CPU topology from ESX hosts, including nested hosts. The totals exclude HCX Mobility Agents. Offline hosts may show core counts from the last vCenter inventory update.</p>' +
+        ($groups -join '') + $witnessHtml + $coverage + '</div></details>'
+}
 function Format-VcfUpgradePrecheckHtmlRunSummary {
 
     <#
@@ -3703,7 +3833,7 @@ function Format-VcfUpgradePrecheckHtmlRunSummary {
 
         .DESCRIPTION
         The counts portion is Format-VcfUpgradePrecheckHtmlSummaryTile's tile markup. The run-metadata table
-        and report labels above it mirror buildExportRunSummaryHtml() in Tools/ui/export.js
+        and report labels above it mirror buildReportRunSummary() in Tools/ui/export.js
         and use the shared stylesheet.
 
         .PARAMETER DomainTile
@@ -3789,6 +3919,8 @@ function Format-VcfUpgradePrecheckHtmlRunSummary {
     }
     if ($managerVersion) { $managerText += " ($managerVersion)" }
     $inventoryRowHtml = ''
+    $coreRowHtml = ''
+    $scanResourcesHtml = ''
     if ($Report.PSObject.Properties['scope'] -and $Report.scope -and $Report.scope.PSObject.Properties['inventory'] -and $Report.scope.inventory) {
         $inventory = $Report.scope.inventory
         $labels = [Ordered]@{ vCenters = 'vCenter(s)'; clusters = 'cluster(s)'; hosts = 'host(s)' }
@@ -3801,6 +3933,21 @@ function Format-VcfUpgradePrecheckHtmlRunSummary {
             if (($inventory.partial -is [Bool] -and $inventory.partial) -or $counts.Count -lt $labels.Count) { $label = 'Scanned (partial inventory)' }
             $inventoryRowHtml = "<tr><th>$label</th><td>$(ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value ($counts -join ', '))</td></tr>"
         }
+        if (($inventory.physicalCores -is [Int] -or $inventory.physicalCores -is [Long]) -and $inventory.physicalCores -ge 0) {
+            $cores = [String]$inventory.physicalCores
+            if ($inventory.partial -eq $true -or $inventory.corePartial -eq $true -or $inventory.missingCoreCounts -gt 0) { $cores += ' (partial)' }
+            $coreRowHtml = "<tr><th>Total Physical Cores</th><td>$cores</td></tr>"
+        }
+        if ($counts.Count -eq 0 -and $inventory.unavailableVCenters) {
+            $servers = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value ($inventory.unavailableVCenters -join ', ')
+            $inventoryRowHtml = "<tr><th>Scanned</th><td>Inventory unavailable for $servers.</td></tr>"
+            $coreRowHtml = '<tr><th>Total Physical Cores</th><td>Unavailable</td></tr>'
+        }
+        $scanResourcesHtml = Format-VcfUpgradePrecheckHtmlScanResources -Inventory $inventory
+    }
+    if (-not $coreRowHtml -and $execution.status -notin @('running', 'cancelled', 'failed') -and
+        $Report.checkIds -is [Array] -and $Report.checkIds -cnotcontains 'esx_host_connectivity') {
+        $coreRowHtml = '<tr><th>Total Physical Cores</th><td>Unavailable. This run omitted ESX Host Connectivity. Select it and rerun to collect core counts.</td></tr>'
     }
 
     $environmentHtml = ''
@@ -3818,10 +3965,11 @@ $operationsRowHtml
 <tr><th>Started</th><td>$startedText</td></tr>
 <tr><th>Completed</th><td>$completedText</td></tr>
 <tr><th>Total Execution Time</th><td>$totalExecutionTimeText</td></tr>
-$inventoryRowHtml
+$inventoryRowHtml$coreRowHtml
 <tr><th>Run Status</th><td style="color: $runStatusColor; font-weight: bold;">$runStatusText</td></tr>
 </tbody></table>
 <p class="report-run-id">Run ID: $(ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $Report.runId)</p>
+$scanResourcesHtml
 $preTilesHtml
 $tilesHtml
 "@
@@ -5913,7 +6061,7 @@ function Format-VcfUpgradePrecheckHtmlHostDetailCard {
     $null = $sb.Append((Format-VcfUpgradePrecheckHtmlVsanHclDeviceMetaSummary -HostDetails $HostDetails))
     $null = $sb.Append((Format-VcfUpgradePrecheckHtmlCpuCompatibilitySummary -HostDetails $HostDetails))
 
-    if (@($HostDetails | Where-Object { -not [String]::IsNullOrWhiteSpace($_.GroupName) }).Count -gt 0) {
+    if ($countNoun -ne 'Disks' -and @($HostDetails | Where-Object { -not [String]::IsNullOrWhiteSpace($_.GroupName) }).Count -gt 0) {
         $typeOf = { if ([String]::IsNullOrWhiteSpace($_.GroupName)) { 'Summary' } else { [String]$_.GroupName } }
         foreach ($typeGroup in @($HostDetails | Group-Object -Property $typeOf | Sort-Object -Property Name)) {
             $typeHosts = @($typeGroup.Group | Sort-Object -Property HostName)
@@ -5957,10 +6105,11 @@ function Format-VcfUpgradePrecheckHtmlHostClusterGroup {
 
     <#
         .SYNOPSIS
-        Renders one collapsible <details> group per cluster, each holding its hosts' cards.
+        Renders collapsible groups of host cards by cluster or disk cards by ESX host.
 
         .PARAMETER HostDetails
-        Per-host objects; a blank ClusterName groups under "Summary".
+        Host cards with ClusterName or disk cards with Host. Missing group names fall under
+        "Summary" for host cards and "Unknown host" for disk cards.
 
         .PARAMETER CountNoun
         Noun for the count badge ('Hosts' or 'Disks').
@@ -5977,12 +6126,16 @@ function Format-VcfUpgradePrecheckHtmlHostClusterGroup {
     )
 
     $sb = [System.Text.StringBuilder]::new()
-    $clusterLabel = { param($HostDetail) if ([String]::IsNullOrWhiteSpace($HostDetail.ClusterName)) { 'Summary' } else { [String]$HostDetail.ClusterName } }
-    $clusterOf = { if ($_.ClusterId) { "id:$($_.ClusterId)" } else { "name:$(& $clusterLabel -HostDetail $_)" } }
-    $groups = $HostDetails | Group-Object -Property $clusterOf | Sort-Object -Property @{ Expression = { & $clusterLabel -HostDetail $_.Group[0] } }, Name
+    $groupLabel = { param($HostDetail) if ([String]::IsNullOrWhiteSpace($HostDetail.ClusterName)) { 'Summary' } else { [String]$HostDetail.ClusterName } }
+    $groupKey = { if ($_.ClusterId) { "id:$($_.ClusterId)" } else { "name:$(& $groupLabel -HostDetail $_)" } }
+    if ($CountNoun -eq 'Disks') {
+        $groupLabel = { param($HostDetail) if ([String]::IsNullOrWhiteSpace($HostDetail.Host)) { 'Unknown host' } else { ([String]$HostDetail.Host).Trim() } }
+        $groupKey = { & $groupLabel -HostDetail $_ }
+    }
+    $groups = $HostDetails | Group-Object -Property $groupKey | Sort-Object -Property @{ Expression = { & $groupLabel -HostDetail $_.Group[0] } }, Name
     foreach ($group in $groups) {
         $groupHosts = @($group.Group | Sort-Object -Property HostName)
-        $label = & $clusterLabel -HostDetail $group.Group[0]
+        $label = & $groupLabel -HostDetail $group.Group[0]
         $null = $sb.Append('<details class="host-cluster-group"><summary>').Append((ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value $label))
         $null = $sb.Append(' ').Append((Format-VcfUpgradePrecheckHtmlGroupVersionBadge -HostDetails $groupHosts)).Append((Format-VcfUpgradePrecheckHtmlClusterBadge -HostDetails $groupHosts -CountNoun $CountNoun)).Append('</summary><div class="host-cluster-body">')
         foreach ($hostDetail in $groupHosts) {

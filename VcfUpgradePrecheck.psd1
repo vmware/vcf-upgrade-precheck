@@ -872,6 +872,7 @@
         'Private\InteropDataContract.ps1'
         'Private\InteropMatrixHelpers.ps1'
         'Private\InventoryHelpers.ps1'
+        'Private\ScanInventory.ps1'
         'Private\SnapshotInventoryHelpers.ps1'
         'Private\SupervisorInventoryHelpers.ps1'
         'Private\IoDeviceCompatibility.ps1'

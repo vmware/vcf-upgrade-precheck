@@ -1,8 +1,8 @@
 # VCF Upgrade PreCheck release notes
 
-## 1.0.0.1026 : 2026-12-23
+## 1.0.0.1026 : UNRELEASED
 
-Six new checks cover NSX upgrade readiness, vSAN trace capacity, and VCF 9.1 deployment and staging. Scan reports give more detail about upgrade blockers and show which findings still need verification.
+Six new checks cover NSX upgrade readiness, vSAN trace capacity, and VMware Cloud Foundation (VCF) 9.1 deployment and staging. Scan reports show physical-core inventory, explain upgrade blockers, and identify findings that still need verification.
 
 ### New checks
 
@@ -11,23 +11,28 @@ Six new checks cover NSX upgrade readiness, vSAN trace capacity, and VCF 9.1 dep
 - **vSAN Trace Ramdisk Headroom.** Warns at 90% usage and fails when a trace ramdisk is full. [Review vSAN trace capacity](CHECK_REFERENCE.md#vsan-trace-ramdisk-headroom)
 - **Management Services IPv4 Pool.** Validates subnet fit, 12 to 30 usable addresses, and address conflicts before VCF 9.1 deployment. Run the PowerShell check before native deployment validation. [Validate the IPv4 pool](CHECK_REFERENCE.md#management-services-ipv4-pool)
 - **Runtime Template Staging Connectivity.** An optional PowerShell check tests TCP port 443 from a verified Runtime control-plane guest to ESX hosts in its cluster. [Test staging connectivity](CHECK_REFERENCE.md#runtime-template-staging-connectivity)
-- **Runtime and Automation Pod Capacity.** An optional PowerShell check identifies full Kubernetes nodes and pods blocked by node limits. For a confirmed VCF 9.1.0.0 support-bundle backlog, upgrade to VCF 9.1 Express Patch 2 or later. [Check pod capacity](CHECK_REFERENCE.md#runtime-and-automation-pod-capacity)
+- **Runtime and Automation Pod Capacity.** An optional check identifies full Kubernetes nodes and pods blocked by node limits. For a confirmed VCF 9.1.0.0 support-bundle backlog, upgrade to VCF 9.1 Express Patch 2 or later. [Check pod capacity](CHECK_REFERENCE.md#runtime-and-automation-pod-capacity)
 
 ### Upgrade and health findings
 
 - **Fleet patch readiness.** Flags older patch targets. Saved prechecks identify affected components and explain backup, service-account, Runtime placement, Automation, Fluentd, staging, and PostgreSQL space failures. Identity Broker findings link to certificate recovery when backup evidence confirms a name mismatch. [Fleet patch readiness](CHECK_REFERENCE.md#vcf-91-fleet-patch-readiness) · [Identity Broker health](CHECK_REFERENCE.md#identity-broker-health)
-- **Fleet Manager and Runtime.** Reports flag duplicate registrations within a lifecycle scope and show depot registration separately from metadata refresh. Import findings distinguish rejected credentials, certificate failures, and missing endpoints. Runtime health shows when vCenter service-account access was last verified and flags expired internal Lifecycle certificates. Runtime backups warn about uppercase SFTP hostnames. [Fleet Manager depot configuration](CHECK_REFERENCE.md#vcf-fleet-manager-depot-configuration) · [Runtime health](CHECK_REFERENCE.md#vcf-services-runtime-health)
+- **Fleet Manager.** Reports flag duplicate registrations within a lifecycle scope and show depot registration separately from metadata refresh. Import findings distinguish rejected credentials, certificate failures, and missing endpoints. [Fleet Manager depot configuration](CHECK_REFERENCE.md#vcf-fleet-manager-depot-configuration)
+- **Runtime.** Health findings show when the check last verified vCenter service-account access and flag expired internal Lifecycle certificates. Backup findings warn about uppercase SFTP hostnames. [Runtime health](CHECK_REFERENCE.md#vcf-services-runtime-health)
 - **SDDC Manager.** Findings identify inactive domain inventory, stale upgrade targets, rejected version pairs, and guest hostname mismatches. Saved update prechecks distinguish missing manifest releases from build-key lookup failures. Credential findings flag failed NSX service-account sign-ins and give lockout guidance when SDDC Manager confirms a lockout. [Domain upgrade planning](CHECK_REFERENCE.md#domain-upgrade-planning-readiness) · [Update precheck path](CHECK_REFERENCE.md#sddc-manager-update-precheck-path)
 - **NSX.** Findings identify untrusted NSX Manager certificates before a 9.1 upgrade and domains blocked from shared NSX finalization. Physical and mixed Edge clusters warn so you can verify hardware compatibility. [Restore certificate trust (KB 442766)](https://knowledge.broadcom.com/external/article/442766) · [Verify physical Edge compatibility (KB 455158)](https://knowledge.broadcom.com/external/article/455158)
 - **ESX.** VCF 9.1 scans include device compatibility, image details, and depot readiness. Findings flag affected `bnxtnet` firmware, explain saved image conflicts and missing Supervisor versions, and name hosts with insufficient vSphere HA failover capacity. [ESX image and lifecycle details](CHECK_REFERENCE.md#esx-image-and-lifecycle-details) · [Restore HA failover capacity (KB 439134)](https://knowledge.broadcom.com/external/article/439134/vcf-cluster-upgrade-precheck-fails-at-es.html)
 - **Aria Operations for Networks.** Unsupported direct upgrades to 9.1 now block readiness. For 6.13.0 to 9.1.2.0, upgrade to 6.14.0 first. [Review the upgrade path](CHECK_REFERENCE.md#aria-operations-for-networks-version)
 - **vCenter licensing.** Flags instance identifier case mismatches on affected builds. With guest checks enabled, the License Server probe reports name resolution, connectivity, certificate validation, and clock skew. [Review license upgrade readiness](CHECK_REFERENCE.md#vcenter-license-upgrade-readiness)
+- **Compatibility data.** This release bundles the December 22, 2026 vSAN Hardware Compatibility List. [Manage compatibility data](README.md#data-updates)
 
 ### Scan and report fixes
 
-- Scans retain verified findings during retries and flag gaps from unreachable ESX hosts. The VMFS Datastore Version and Paths check again reports datastore inventory and cluster-level path findings.
-- Live and exported reports distinguish same-named domains and use the same prior scan for comparisons. They flag changed upgrade targets and findings that still need verification.
+- **Physical-core inventory.** Expand **Scanned Resource Details** in the HTML report to see physical cores by vCenter, cluster, and host. The report flags partial counts. If a completed scan omitted **ESX Host Connectivity** and has no core total, select the check and rerun.
+- **Unreachable ESX hosts.** ESX Host Connectivity shows the last successful connection recorded by vCenter when event history is available. Affected checks name hosts they couldn’t assess. vSAN rebuild planning continues for reachable hosts. [Review ESX host connectivity](CHECK_REFERENCE.md#esx-host-connectivity)
+- Scans retain verified findings during retries. The VMFS Datastore Version and Paths check again reports datastore inventory and cluster-level path findings.
+- **Readiness review.** Readiness comparisons and HTML exports are now better optimized in environments with long scan histories. SDDC Manager local password expiration warnings stay in the detailed results and no longer appear under **Review before upgrade**.
 - Reports keep backup failures visible. VCF Operations for Networks shows the backup schedule and latest job result separately.
+- **Check notes.** Collapsed findings show the saved note count. Select the count to see notes for that check across scans in the same environment. [Add a note to a check](README.md#add-a-note-to-a-check)
 - You can search for and select one-time checks before choosing an environment. [Choose health checks](README.md#health-checks)
 
 ## 1.0.0.1025 : 2026-12-18

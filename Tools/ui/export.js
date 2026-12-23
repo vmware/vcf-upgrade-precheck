@@ -306,6 +306,136 @@
         return Math.floor(seconds / 3600) + "h " + Math.floor((seconds % 3600) / 60) + "m " + (seconds % 60) + "s";
     }
 
+    function sortScanResourcesByName(resources) {
+        return resources.slice().sort(function (left, right) {
+            return String(left.name ?? "").localeCompare(String(right.name ?? ""), undefined, { sensitivity: "base" });
+        });
+    }
+
+    function scanHostTable(hosts) {
+        var el = VcfUpgradePrecheckUI.el;
+        var connections = new Map([["connected", "Connected"], ["disconnected", "Disconnected"], ["notresponding", "Not responding"]]);
+        var hostTypes = new Map([
+            ["nested esxi", "Nested ESX"],
+            ["virtual vsan witness", "Nested ESX (vSAN Witness)"],
+            ["physical vsan witness", "Physical ESX (vSAN Witness)"]
+        ]);
+        return scanResourceTable(["Host", "Model", "Host type", "Connection", "Physical cores"], sortScanResourcesByName(hosts).map(function (host) {
+            var state = String(host.connectionState || "").toLowerCase();
+            var cores = String(host.physicalCores ?? "Unavailable");
+            if (host.physicalCores != null && (state === "disconnected" || state === "notresponding")) cores += " (vCenter inventory)";
+            if (host.included === false) cores += " (excluded)";
+            var hostType = hostTypes.get(String(host.type).toLowerCase()) ?? host.type;
+            if (host.servedClusters?.length) {
+                var witness = "Serves " + sortScanResourcesByName(host.servedClusters).map(function (cluster) {
+                    return cluster.name + " (" + cluster.architecture + ")";
+                }).join(", ");
+                if (host.witnessVirtual === true) {
+                    witness += " · Deployment " + host.deploymentMode;
+                    witness += host.backingVm
+                        ? " · VM " + host.backingVm.name + " on " + host.backingVm.vCenter
+                        : " · " + host.backingVmStatus;
+                }
+                var typeContent = document.createDocumentFragment();
+                typeContent.append(hostType ?? "", el("br"), el("small", null, witness));
+                hostType = typeContent;
+            }
+            return [host.name, host.model ?? "Unknown", hostType, connections.get(state) || "Unknown", cores];
+        }), "No hosts in this group.");
+    }
+
+    function scanResourceTable(labels, rows, emptyText) {
+        var el = VcfUpgradePrecheckUI.el;
+        if (!rows.length) return el("p", null, emptyText);
+        var table = el("table");
+        var head = el("thead");
+        var headings = el("tr");
+        labels.forEach(function (label) {
+            var heading = el("th", null, label);
+            heading.setAttribute("scope", "col");
+            headings.appendChild(heading);
+        });
+        head.appendChild(headings);
+        table.appendChild(head);
+        var body = el("tbody");
+        rows.forEach(function (values) {
+            var row = el("tr");
+            values.forEach(function (value) {
+                var cell = el("td");
+                if (value instanceof Node) cell.appendChild(value);
+                else if (value != null) cell.textContent = value;
+                row.appendChild(cell);
+            });
+            body.appendChild(row);
+        });
+        table.appendChild(body);
+        return table;
+    }
+
+    function scanCoreSubtotal(group) {
+        var text = group.physicalCores + " physical cores";
+        if (group.missingCoreCounts > 0) text += " · " + group.missingCoreCounts + " host(s) missing core counts";
+        return text;
+    }
+
+    function scanResourceGroup(label) {
+        var el = VcfUpgradePrecheckUI.el;
+        var group = el("details", "scan-resource-group");
+        group.appendChild(el("summary", null, label));
+        group.appendChild(el("div", "scan-resource-children"));
+        return group;
+    }
+
+    function buildScanResources(inventory, metrics, partialCores) {
+        var el = VcfUpgradePrecheckUI.el;
+        var details = el("details", "scan-resources");
+        var summary = el("summary", null, "Scanned Resource Details ");
+        var summaryText = metrics.map(function ([key, label]) {
+            var count = inventory[key];
+            return count + " " + label + (count === 1 ? "" : "s");
+        }).join(", ");
+        if (Number.isSafeInteger(inventory.physicalCores) && inventory.physicalCores >= 0) {
+            var total = inventory.physicalCores + " total physical core" + (inventory.physicalCores === 1 ? "" : "s");
+            if (partialCores) total += " (partial)";
+            summaryText = summaryText ? summaryText + " with " + total : total;
+        }
+        if (inventory.excludedHosts > 0) summaryText += " · " + inventory.excludedHosts + " HCX excluded";
+        if (inventory.missingCoreCounts > 0) summaryText += " · " + inventory.missingCoreCounts + " missing core counts";
+        summary.appendChild(el("span", null, summaryText));
+        details.appendChild(summary);
+        var body = el("div", "scan-resource-body");
+        body.appendChild(el("p", null, "Core counts use CPU topology from ESX hosts, including nested hosts. The totals exclude HCX Mobility Agents. Offline hosts may show core counts from the last vCenter inventory update."));
+        sortScanResourcesByName(inventory.vCenterDetails).forEach(function (vcenter) {
+            var vcenterGroup = scanResourceGroup("vCenter FQDN: " + vcenter.name + " · " + scanCoreSubtotal(vcenter));
+            var children = vcenterGroup.lastElementChild;
+            sortScanResourcesByName(vcenter.clusters || []).forEach(function (cluster) {
+                var clusterGroup = scanResourceGroup("Cluster Name: " + cluster.name + " · " + scanCoreSubtotal(cluster));
+                clusterGroup.lastElementChild.appendChild(scanHostTable(cluster.hosts || []));
+                children.appendChild(clusterGroup);
+            });
+            if (vcenter.standaloneHosts?.length) {
+                var standaloneGroup = scanResourceGroup("Standalone hosts");
+                standaloneGroup.lastElementChild.appendChild(scanHostTable(vcenter.standaloneHosts));
+                children.appendChild(standaloneGroup);
+            }
+            if (!children.childElementCount) children.appendChild(el("p", null, "No clusters or standalone hosts in this vCenter."));
+            body.appendChild(vcenterGroup);
+        });
+        if (inventory.witnessVms?.length) {
+            var witnessGroup = scanResourceGroup("Additional vSAN witness VMs");
+            witnessGroup.lastElementChild.appendChild(scanResourceTable(["VM", "vCenter", "Deployment mode", "Assignment"], sortScanResourcesByName(inventory.witnessVms).map(function (vm) {
+                return [vm.name, vm.vCenter, vm.deploymentMode, vm.assignment === "unassigned" ? "Unassigned" : "Assignment unverified"];
+            })));
+            body.appendChild(witnessGroup);
+        }
+        if (inventory.unavailableVCenters?.length) {
+            body.appendChild(el("p", null, "Inventory unavailable for " + inventory.unavailableVCenters.join(", ") + "."));
+        }
+        if (inventory.witnessPartial === true) body.appendChild(el("p", null, "vSAN witness discovery is incomplete."));
+        details.appendChild(body);
+        return details;
+    }
+
     // Mirrors Format-VcfUpgradePrecheckHtmlRunSummary in the PowerShell-generated report.
     VcfUpgradePrecheckUI.buildReportRunSummary = function (report) {
         var started = report.startedAt ? new Date(report.startedAt).getTime() : NaN;
@@ -336,9 +466,10 @@
             statusText = "Completed after a process failure";
         }
         var inventory = report.scope && report.scope.inventory;
-        var counts = inventory ? [["vCenters", "vCenter(s)"], ["clusters", "cluster(s)"], ["hosts", "host(s)"]]
-            .filter(function (metric) { return Number.isSafeInteger(inventory[metric[0]]) && inventory[metric[0]] >= 0; })
-            .map(function (metric) { return inventory[metric[0]] + " " + metric[1]; }) : [];
+        var metrics = inventory ? [["vCenters", "vCenter"], ["clusters", "cluster"], ["hosts", "host"]]
+            .filter(function (metric) { return Number.isSafeInteger(inventory[metric[0]]) && inventory[metric[0]] >= 0; }) : [];
+        var counts = metrics.map(function ([key, label]) { return inventory[key] + " " + label + "(s)"; });
+        var partialCores = inventory?.partial === true || inventory?.corePartial === true || inventory?.missingCoreCounts > 0;
         var scannedLabel = inventory && (inventory.partial === true || counts.length < 3) ? "Scanned (partial inventory)" : "Scanned";
         var isVCenterRun = !!report.vcenterFqdn;
         var managerLabel = isVCenterRun ? "vCenter" : "SDDC Manager";
@@ -356,6 +487,15 @@
             ["Total Execution Time", elapsed]
         );
         if (counts.length) rows.push([scannedLabel, counts.join(", ")]);
+        if (!counts.length && Array.isArray(inventory?.unavailableVCenters) && inventory.unavailableVCenters.length) {
+            rows.push(["Scanned", "Inventory unavailable for " + inventory.unavailableVCenters.join(", ") + "."]);
+            rows.push(["Total Physical Cores", "Unavailable"]);
+        } else if (Number.isSafeInteger(inventory?.physicalCores) && inventory.physicalCores >= 0) {
+            rows.push(["Total Physical Cores", inventory.physicalCores + (partialCores ? " (partial)" : "")]);
+        } else if (!["running", "cancelled", "failed"].includes(execution.status) &&
+            Array.isArray(report.checkIds) && !report.checkIds.includes("esx_host_connectivity")) {
+            rows.push(["Total Physical Cores", "Unavailable. This run omitted ESX Host Connectivity. Select it and rerun to collect core counts."]);
+        }
         rows.push(["Run Status", statusText, errorCount > 0 || incompleteExecution ? "var(--warning-text)" : "inherit"]);
 
         var el = VcfUpgradePrecheckUI.el;
@@ -379,6 +519,7 @@
             sections.push(el("p", "report-environment", "Environment: " + report.environmentName));
         }
         sections.push(table, el("p", "report-run-id", "Run ID: " + (report.runId || "")));
+        if (Array.isArray(inventory?.vCenterDetails)) sections.push(buildScanResources(inventory, metrics, partialCores));
         return sections;
     };
 

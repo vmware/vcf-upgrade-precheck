@@ -229,8 +229,6 @@
             }
             case "nsxt_certificate_expiration":
                 return "Verify hostname coverage for an identity warning. For near expiry, compare certificate validity with the upgrade and rollback dates.";
-            case "sddc_root_password_expiration":
-                return "Configure a finite lifetime for accounts that never expire. For near expiry, check the upgrade and rollback dates and rotate if needed.";
             case "ops_certificate_expiration":
             case "vcenter_password_policy_expiry":
                 return "Check the required certificate or account against the upgrade and rollback dates. Renew or rotate it if needed.";
@@ -1378,12 +1376,6 @@
                 else delete VcfUpgradePrecheckUI.expandedResultKeys[key];
             });
         });
-        var otherSkipped = container.querySelector(".skip-group");
-        if (otherSkipped) {
-            var remaining = skipped.filter(function (result) { return !Object.keys(VcfUpgradePrecheckUI.supervisorResultAttributes(result)).length; });
-            otherSkipped.querySelector(".result-name-text").textContent = VcfUpgradePrecheckUI.skipGroupTitle(remaining);
-            otherSkipped.querySelector(".skip-group-count").textContent = remaining.length + " check" + (remaining.length === 1 ? "" : "s");
-        }
         renderFilterHiddenSummary(hidden);
         var searchCount = document.getElementById("result-search-count");
         searchCount.textContent = query ? visible.length + " of " + results.length + " checks match" : "";

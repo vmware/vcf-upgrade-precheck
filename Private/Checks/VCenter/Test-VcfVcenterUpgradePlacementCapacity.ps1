@@ -1069,14 +1069,26 @@ function Get-VcfUpgradePrecheckVcenterPlacementOutcome {
         -VmCount $InventoryCache[$VCenterFqdn].VmCount -TargetVersion $TargetVersion -VCenterFqdn $VCenterFqdn -VM $vm
     $hostingHosts = $managedHosts
     if ($appliance.Server -ine $VCenterFqdn) { $hostingHosts = @(Get-VcfUpgradePrecheckVMHostInventory -Server $appliance.Server) }
-    $candidates = @($hostingHosts | Where-Object {
-        $_.ConnectionState -eq 'Connected' -and $_.ExtensionData.Parent.Value -eq $cluster.MoRef.Value -and $_.ExtensionData.MoRef.Type -eq 'HostSystem' -and $_.ExtensionData.MoRef.Value
-    } | ForEach-Object { $_.ExtensionData.MoRef })
-    if ($candidates.Count -eq 0) { throw [System.InvalidOperationException]::new('No connected candidate hosts in the appliance hosting cluster could be established.') }
+    $unavailable = [System.Collections.Generic.List[String]]::new()
+    $candidates = @(foreach ($hostingHost in $hostingHosts) {
+        if ($hostingHost.ExtensionData.Parent.Value -ne $cluster.MoRef.Value) { continue }
+        if (Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -Server $appliance.Server -VMHost $hostingHost) {
+            $unavailable.Add([String]$hostingHost.Name)
+            continue
+        }
+        $reference = $hostingHost.ExtensionData.MoRef
+        if ($hostingHost.ConnectionState -eq 'Connected' -and $reference.Type -eq 'HostSystem' -and $reference.Value) { $reference }
+    })
+    $coverage = ''
+    if ($unavailable.Count -gt 0) {
+        $hostNames = ($unavailable | Sort-Object) -join ', '
+        $coverage = " Placement could not be assessed on $hostNames due to host connectivity. See ESX Host Connectivity."
+    }
+    if ($candidates.Count -eq 0) { throw [System.InvalidOperationException]::new("No connected candidate hosts in the appliance hosting cluster could be established.$coverage") }
     $image = $null
     if ($null -ne $ovf) {
         $image=Get-VcfUpgradePrecheckVcenterOvfCandidate -Hosts $candidates -Metadata $ovf -Server $appliance.Server
-        if ($image.Status -eq 'Fail') { return [PSCustomObject]@{Status=$image.Status;Detail=$image.Detail;Rows=@();HostDetails=$image.HostDetails;HostDetailsLabel='OVF validation hosts'} }
+        if ($image.Status -eq 'Fail') { return [PSCustomObject]@{Status=$image.Status;Detail="$($image.Detail)$coverage";Rows=@();HostDetails=$image.HostDetails;HostDetailsLabel='OVF validation hosts'} }
         $candidates=$image.Hosts
         $requirements.RequiredStorageGiB=[Math]::Max($requirements.RequiredStorageGiB,$image.RequiredStorageGiB)
     }
@@ -1099,7 +1111,7 @@ function Get-VcfUpgradePrecheckVcenterPlacementOutcome {
         if ([String]::IsNullOrWhiteSpace($destination)) { $destination=[String]$specification.relocateSpec.datastore.value }
         $storage=Get-VcfUpgradePrecheckVcenterTargetStorage -Server $appliance.Server -HostIds @($candidates | ForEach-Object Value) -DatastoreId $destination -RequiredGiB $TargetStorageGiB
         if ($storage.Status -ne 'Pass') {
-            return [PSCustomObject]@{Status=$storage.Status;Detail=$storage.Detail;HostDetails=@($image.HostDetails | Where-Object { $null -ne $_ });HostDetailsLabel='OVF validation hosts';Rows=@([PSCustomObject]@{VCenter=$VCenterFqdn;HostingVCenter=$appliance.Server;Cluster=$vm.VMHost.Parent.Name;TargetVersion=$TargetVersion;SizingSource=$requirements.Source;TargetHardwareVersion=$specification.configSpec.version;TargetDatastore=$destination;RequiredStorageGiB=$TargetStorageGiB;FreeStorageGiB=$storage.FreeGiB;StorageReadiness=$storage.Status;Status=$storage.Status;Detail=$storage.Detail})}
+            return [PSCustomObject]@{Status=$storage.Status;Detail="$($storage.Detail)$coverage";HostDetails=@($image.HostDetails | Where-Object { $null -ne $_ });HostDetailsLabel='OVF validation hosts';Rows=@([PSCustomObject]@{VCenter=$VCenterFqdn;HostingVCenter=$appliance.Server;Cluster=$vm.VMHost.Parent.Name;TargetVersion=$TargetVersion;SizingSource=$requirements.Source;TargetHardwareVersion=$specification.configSpec.version;TargetDatastore=$destination;RequiredStorageGiB=$TargetStorageGiB;FreeStorageGiB=$storage.FreeGiB;StorageReadiness=$storage.Status;Status=$storage.Status;Detail=$storage.Detail})}
         }
         $TargetDatastoreId=$destination
         Add-VcfUpgradePrecheckVcenterPlacementTargetDisk -Specification $specification -Storage $storage
@@ -1119,6 +1131,7 @@ function Get-VcfUpgradePrecheckVcenterPlacementOutcome {
     $storageState='Not evaluated'
     $freeGiB=$null
     if ($null -ne $storage) { $verdict.Detail=$verdict.Detail.Replace('storage capacity and target-image compatibility are not established.','target storage capacity has been checked; image validation scope is reported separately.');$storageState=$storage.Status;$freeGiB=$storage.FreeGiB;$verdict.Detail += ' '+$storage.Detail+' Aggregate storage capacity was simulated.'; if ($null -eq $ovf) { $verdict.Detail += ' No target OVF was supplied; image compatibility remains unverified.' } }
+    $verdict.Detail = "$($verdict.Detail)$coverage"
     $rows = @([PSCustomObject]@{
         VCenter = $VCenterFqdn; HostingVCenter = $appliance.Server; Cluster = $vm.VMHost.Parent.Name; Appliance = $vm.Name
         TargetVersion = $requirements.TargetVersion; SizingTier = $requirements.Tier; SizingSource=$requirements.Source;TargetStorageProfile=$requirements.StorageProfile
