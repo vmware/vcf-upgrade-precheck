@@ -856,19 +856,43 @@ def _archived_run_id(report):
     return None
 
 
+def _readiness_cache_path(path):
+    directory = path.parent
+    if directory.name.lower() == "findings" and (
+        directory.parent.name.lower() != "findings" or (directory.parent / "Run").is_dir()
+    ):
+        runtime = directory.parent / "Run"
+        parents = (runtime, runtime / "Readiness")
+    elif directory.parent.name.lower() == "findings":
+        runtime = directory.parent.parent / "Run"
+        parents = (runtime, runtime / "Readiness", runtime / "Readiness" / directory.name)
+    else:
+        parents = (directory / ".readiness-cache",)
+    for parent in parents:
+        try:
+            metadata = parent.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISDIR(metadata.st_mode) or getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError("Readiness cache directory must not be linked")
+    return parents[-1] / f"{path.name}.readiness"
+
+
 def _readiness_archive_metadata(path):
     """Read or rebuild the bounded metadata cache shared with the PowerShell report exporter."""
-    cache_path = path.with_name(f"{path.name}.readiness")
     journal = path.with_name(f"{path.name}.journal")
     version = None
+    cache_path = None
     try:
+        cache_path = _readiness_cache_path(path)
         source = path.stat(follow_symlinks=False)
         if not stat.S_ISREG(source.st_mode):
             return None
         if not journal.exists():
             version = [source.st_size, source.st_mtime_ns // 100 + _UNIX_EPOCH_TICKS]
             info = cache_path.stat(follow_symlinks=False)
-            if stat.S_ISREG(info.st_mode) and info.st_size <= _READINESS_CACHE_LIMIT:
+            if (stat.S_ISREG(info.st_mode) and info.st_size <= _READINESS_CACHE_LIMIT
+                    and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                 with cache_path.open("rb") as stream:
                     cache = json.loads(stream.read(_READINESS_CACHE_LIMIT + 1))
                 if (isinstance(cache, dict) and cache.get("schema") == _READINESS_CACHE_SCHEMA
@@ -892,7 +916,8 @@ def _readiness_archive_metadata(path):
                 and _journal_version(path.stat(follow_symlinks=False)) == _journal_version(source)):
             payload = json.dumps({"schema": _READINESS_CACHE_SCHEMA, "source": version, "report": metadata})
             if len(payload) <= _READINESS_CACHE_LIMIT:
-                descriptor, temporary = tempfile.mkstemp(prefix=".readiness-", suffix=".tmp", dir=path.parent)
+                cache_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                descriptor, temporary = tempfile.mkstemp(prefix=".readiness-", suffix=".tmp", dir=cache_path.parent)
                 try:
                     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
                         stream.write(payload)

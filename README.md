@@ -233,7 +233,7 @@ VCF Upgrade PreCheck connects to management endpoints over HTTPS. Scans require 
 <a id="run-checks"></a>
 
 1. In **Settings & Environments** > **Advanced settings**, set **VCF Target Release** to your planned 9.1 release and select **Save**.
-2. In **Run Scan**, select your environment and enter the requested passwords. See [Access rights](#access-rights) for the required accounts.
+2. In **Run Scan**, select your environment and enter the requested passwords. Check the FQDN below each component name to confirm where the password will be used. See [Access rights](#access-rights) for the required accounts.
 3. Select **Run Recommended Scan**. VCF Upgrade PreCheck verifies endpoints and credentials before scanning. If validation fails, correct the entry in **Credential Check** and try again.
 
 The recommended scan includes the readiness checks that apply to your environment. To run just the applicable checks below, select **Run specific checks** in the **Health checks** card and pick them from the list.
@@ -322,6 +322,8 @@ Select **Blocking failures only** to focus on upgrade blockers. Select **Failure
 
 Results appear as checks finish. Closing the browser leaves the scan running. To stop it, return to the app and select **Cancel**.
 
+In the HTML report, expand **Scanned Resource Details** to see host counts and physical-core totals by vCenter and cluster. Expand a cluster to see individual hosts. The report labels partial totals. If the report says the scan omitted **ESX Host Connectivity**, select that check and rerun to collect core counts.
+
 See the [check reference](CHECK_REFERENCE.md) for individual checks, including **VCF 9.1 Password Complexity**.
 
 ### Interpret certificate findings
@@ -347,7 +349,9 @@ Expand the check, select **Add note**, enter your note, and select **Save note**
 
 ### Export a report
 
-Use **Export** in the top toolbar to download the open report. Use **Download** next to the report name or in **Scan reports** to download HTML or ZIP. When at least two reports are available, select **Download all reports (ZIP)** in **Scan reports**.
+During a multi-environment scan, use **Download** beside the completed report and choose **HTML** or **ZIP**. If **Environment reports** shows tabs, select the completed environment first.
+
+Use **Export** in the top toolbar to download the open report, or choose **Download** beside the report name. After a multi-environment scan finishes, use **Download** beside an environment in **Scan reports**. When at least two reports are available, select **Download all reports (ZIP)** in **Scan reports**.
 
 - **HTML** downloads a filterable report.
 - **PDF** opens the browser’s print dialog. Choose **Save as PDF** to create the file.

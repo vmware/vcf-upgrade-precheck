@@ -372,8 +372,21 @@
         return table;
     }
 
-    function scanCoreSubtotal(group) {
-        var text = group.physicalCores + " physical cores";
+    function scanHostCoreCount(hostCount, coreCount, partial) {
+        var hosts = Number.isSafeInteger(hostCount) && hostCount >= 0
+            ? hostCount + " host" + (hostCount === 1 ? "" : "s") : "";
+        if (!Number.isSafeInteger(coreCount) || coreCount < 0) return hosts;
+        var cores = coreCount + " physical core" + (coreCount === 1 ? "" : "s");
+        if (hosts) return hosts + " (" + cores + " combined" + (partial ? ", partial" : "") + ")";
+        return cores + (partial ? " (partial)" : "");
+    }
+
+    function countIncludedScanHosts(hosts) {
+        return (hosts || []).filter(function (host) { return host.included !== false; }).length;
+    }
+
+    function scanCoreSubtotal(group, hostCount) {
+        var text = scanHostCoreCount(hostCount, group.physicalCores, group.missingCoreCounts > 0);
         if (group.missingCoreCounts > 0) text += " · " + group.missingCoreCounts + " host(s) missing core counts";
         return text;
     }
@@ -390,15 +403,13 @@
         var el = VcfUpgradePrecheckUI.el;
         var details = el("details", "scan-resources");
         var summary = el("summary", null, "Scanned Resource Details ");
-        var summaryText = metrics.map(function ([key, label]) {
+        var counts = metrics.filter(function ([key]) { return key !== "hosts"; }).map(function ([key, label]) {
             var count = inventory[key];
             return count + " " + label + (count === 1 ? "" : "s");
-        }).join(", ");
-        if (Number.isSafeInteger(inventory.physicalCores) && inventory.physicalCores >= 0) {
-            var total = inventory.physicalCores + " total physical core" + (inventory.physicalCores === 1 ? "" : "s");
-            if (partialCores) total += " (partial)";
-            summaryText = summaryText ? summaryText + " with " + total : total;
-        }
+        });
+        var hostCoreCount = scanHostCoreCount(inventory.hosts, inventory.physicalCores, partialCores);
+        if (hostCoreCount) counts.push(hostCoreCount);
+        var summaryText = counts.join(", ");
         if (inventory.excludedHosts > 0) summaryText += " · " + inventory.excludedHosts + " HCX excluded";
         if (inventory.missingCoreCounts > 0) summaryText += " · " + inventory.missingCoreCounts + " missing core counts";
         summary.appendChild(el("span", null, summaryText));
@@ -406,10 +417,14 @@
         var body = el("div", "scan-resource-body");
         body.appendChild(el("p", null, "Core counts use CPU topology from ESX hosts, including nested hosts. The totals exclude HCX Mobility Agents. Offline hosts may show core counts from the last vCenter inventory update."));
         sortScanResourcesByName(inventory.vCenterDetails).forEach(function (vcenter) {
-            var vcenterGroup = scanResourceGroup("vCenter FQDN: " + vcenter.name + " · " + scanCoreSubtotal(vcenter));
+            var clusters = sortScanResourcesByName(vcenter.clusters || []);
+            var hostCount = vcenter.hosts ?? clusters.reduce(function (count, cluster) {
+                return count + countIncludedScanHosts(cluster.hosts);
+            }, countIncludedScanHosts(vcenter.standaloneHosts));
+            var vcenterGroup = scanResourceGroup("vCenter FQDN: " + vcenter.name + " · " + scanCoreSubtotal(vcenter, hostCount));
             var children = vcenterGroup.lastElementChild;
-            sortScanResourcesByName(vcenter.clusters || []).forEach(function (cluster) {
-                var clusterGroup = scanResourceGroup("Cluster Name: " + cluster.name + " · " + scanCoreSubtotal(cluster));
+            clusters.forEach(function (cluster) {
+                var clusterGroup = scanResourceGroup("Cluster Name: " + cluster.name + " · " + scanCoreSubtotal(cluster, countIncludedScanHosts(cluster.hosts)));
                 clusterGroup.lastElementChild.appendChild(scanHostTable(cluster.hosts || []));
                 children.appendChild(clusterGroup);
             });

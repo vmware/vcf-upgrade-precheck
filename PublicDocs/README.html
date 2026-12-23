@@ -786,8 +786,9 @@ precheck lock.</p>
 Release</strong> to your planned 9.1 release and select
 <strong>Save</strong>.</li>
 <li>In <strong>Run Scan</strong>, select your environment and enter the
-requested passwords. See <a href="#access-rights">Access rights</a> for
-the required accounts.</li>
+requested passwords. Check the FQDN below each component name to confirm
+where the password will be used. See <a href="#access-rights">Access
+rights</a> for the required accounts.</li>
 <li>Select <strong>Run Recommended Scan</strong>. VCF Upgrade PreCheck
 verifies endpoints and credentials before scanning. If validation fails,
 correct the entry in <strong>Credential Check</strong> and try
@@ -986,6 +987,12 @@ HTML reports.</p>
 <p>Results appear as checks finish. Closing the browser leaves the scan
 running. To stop it, return to the app and select
 <strong>Cancel</strong>.</p>
+<p>In the HTML report, expand <strong>Scanned Resource Details</strong>
+to see host counts and physical-core totals by vCenter and cluster.
+Expand a cluster to see individual hosts. The report labels partial
+totals. If the report says the scan omitted <strong>ESX Host
+Connectivity</strong>, select that check and rerun to collect core
+counts.</p>
 <p>See the <a href="/docs/checks">check reference</a> for individual
 checks, including <strong>VCF 9.1 Password Complexity</strong>.</p>
 <h3 id="interpret-certificate-findings">Interpret certificate
@@ -1029,10 +1036,15 @@ note.</p>
 <p><a id="exporting-your-report"></a>
 <a id="report-dates-and-guest-os-checks"></a></p>
 <h3 id="export-a-report">Export a report</h3>
+<p>During a multi-environment scan, use <strong>Download</strong> beside
+the completed report and choose <strong>HTML</strong> or
+<strong>ZIP</strong>. If <strong>Environment reports</strong> shows
+tabs, select the completed environment first.</p>
 <p>Use <strong>Export</strong> in the top toolbar to download the open
-report. Use <strong>Download</strong> next to the report name or in
-<strong>Scan reports</strong> to download HTML or ZIP. When at least two
-reports are available, select <strong>Download all reports
+report, or choose <strong>Download</strong> beside the report name.
+After a multi-environment scan finishes, use <strong>Download</strong>
+beside an environment in <strong>Scan reports</strong>. When at least
+two reports are available, select <strong>Download all reports
 (ZIP)</strong> in <strong>Scan reports</strong>.</p>
 <ul>
 <li><strong>HTML</strong> downloads a filterable report.</li>

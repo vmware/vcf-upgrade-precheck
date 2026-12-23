@@ -194,7 +194,7 @@ from vcf_upgrade_precheck_server.json_utils import ReportJournalCache, _extract_
 from vcf_upgrade_precheck_server.report_evidence import is_valid_result, scope_exclusions
 from vcf_upgrade_precheck_server.run_recovery import (
     CHECK_END_PREFIX, CHECK_START_PREFIX, launch_completion_failure, record_process_cancellation, active_recovery_status, annotate_recovered_report, completed_ids, crash_recovery_plan, discard_host_checkpoints, persist_reports,
-    incomplete_vcenter_check_ids,
+    discard_archived_scan_state, discard_sddc_check_state, incomplete_vcenter_check_ids,
     RESUMABLE_HARDWARE_CHECK_IDS, memory_backoff_update, native_memory_pressure_event, read_memory_pressure_event, process_check_batch, process_failure_reason, record_process_failure, retry_report_seed, scope_completed_check_ids, write_report,
 )
 from vcf_upgrade_precheck_server.domain_execution import (
@@ -1057,10 +1057,7 @@ class RunQueue:
                     except (OSError, ValueError):
                         logger.exception("Could not annotate the continued report; retained Error findings still identify the failure")
             if completed and not queue[current_index].get("crashedCheckIds"):
-                try:
-                    discard_host_checkpoints(findings_dir, queue[current_index]["runId"])
-                except (OSError, ValueError):
-                    logger.exception("Could not remove redundant host checkpoints; completed report retained")
+                _discard_completed_scan_state(findings_dir, item)
             _clear_active_run_lock(findings_dir)
             self.state["findings_dir"] = None
 
@@ -1119,9 +1116,7 @@ class RunQueue:
             item["activeCheckId"] = None
             item["crashedCheckIds"] = sorted({check for stage in item["domainStages"] for check in stage.get("crashedCheckIds", [])})
             if not pending and item["status"] == "success":
-                discard_host_checkpoints(directory, item["runId"])
-                if reports_finalized:
-                    discard_domain_reports(directory, item)
+                _discard_completed_scan_state(directory, item, discard_domains=reports_finalized)
         except (OSError, ValueError, TypeError, KeyError) as exc:
             logger.exception("Domain execution stopped; committed findings retained")
             item["status"] = "failed"
@@ -1535,6 +1530,21 @@ _ACTIVE_RUN_LOCK_FILENAME = ".active-run.json"
 # The launchers use 0 for a completed run without blocking findings, 1 for a completed
 # run with findings or per-instance errors, and 2 for a startup failure.
 _LAUNCHER_COMPLETED_EXIT_CODES = (0, 1)
+
+
+def _discard_completed_scan_state(directory, item, *, discard_domains=False):
+    run_id = item["runId"]
+    discard_sddc_check_state(directory, run_id)
+    try:
+        discard_host_checkpoints(directory, run_id)
+    except (OSError, ValueError):
+        logger.warning("Could not remove redundant host checkpoints for scan %s", run_id, exc_info=True)
+    if discard_domains:
+        try:
+            discard_domain_reports(directory, item)
+        except (OSError, ValueError):
+            logger.warning("Could not remove redundant domain findings for scan %s", run_id, exc_info=True)
+    discard_archived_scan_state(directory, run_id)
 
 
 def _active_run_lock_path(findings_dir: Path) -> Path:

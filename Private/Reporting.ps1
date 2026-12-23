@@ -3403,6 +3403,49 @@ function Read-VcfUpgradePrecheckReadinessArchive {
         return
     }
 }
+function Get-VcfUpgradePrecheckReadinessCacheDirectory {
+
+    <#
+        .SYNOPSIS
+        Resolves the private comparison cache shared with the report viewer.
+        .DESCRIPTION
+        Workspace reports use Run/Readiness and custom report folders use a hidden cache directory.
+        .PARAMETER File
+        The archived findings file.
+        .OUTPUTS
+        [IO.DirectoryInfo]
+        .EXAMPLE
+        Get-VcfUpgradePrecheckReadinessCacheDirectory -File (Get-Item -LiteralPath $findingsPath)
+        .NOTES
+        Linked cache directories are rejected.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([IO.DirectoryInfo])]
+    Param ([Parameter(Mandatory = $true)] [IO.FileInfo]$File)
+
+    $directory = $File.Directory
+    if ($directory.Name -ieq 'Findings' -and ($directory.Parent.Name -ine 'Findings' -or
+        [IO.Directory]::Exists([IO.Path]::Combine($directory.Parent.FullName, 'Run')))) {
+        $runtime = Join-Path -Path $directory.Parent.FullName -ChildPath 'Run'
+        $cacheRoot = Join-Path -Path $runtime -ChildPath 'Readiness'
+        $paths = @($runtime, $cacheRoot)
+    } elseif ($directory.Parent.Name -ieq 'Findings') {
+        $runtime = Join-Path -Path $directory.Parent.Parent.FullName -ChildPath 'Run'
+        $cacheRoot = Join-Path -Path $runtime -ChildPath 'Readiness'
+        $paths = @($runtime, $cacheRoot, (Join-Path -Path $cacheRoot -ChildPath $directory.Name))
+    } else {
+        $paths = @(Join-Path -Path $directory.FullName -ChildPath '.readiness-cache')
+    }
+    foreach ($path in $paths) {
+        $info = [IO.DirectoryInfo]::new($path)
+        if (($info.Attributes -ne -1 -and ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) -or
+            [IO.File]::Exists($path)) {
+            throw [IO.IOException]::new("Readiness cache path must be an ordinary directory: $path")
+        }
+    }
+    return $info
+}
 function Get-VcfUpgradePrecheckReadinessArchiveMetadatum {
 
     <#
@@ -3418,19 +3461,24 @@ function Get-VcfUpgradePrecheckReadinessArchiveMetadatum {
     [OutputType([PSObject])]
     Param ([Parameter(Mandatory)] [IO.FileInfo]$File)
 
-    $cachePath = "$($File.FullName).readiness"
+    $cacheDirectory = $null
+    $cachePath = $null
     $journalPath = "$($File.FullName).journal"
     $cacheLimit = 64KB
     $version = @($File.Length, $File.LastWriteTimeUtc.Ticks)
-    $cacheable = -not [IO.File]::Exists($journalPath)
-    if ($cacheable -and [IO.File]::Exists($cachePath)) {
+    $isCacheable = -not [IO.File]::Exists($journalPath)
+    if ($isCacheable) {
         try {
-            $info = [IO.FileInfo]::new($cachePath)
-            if ($info.Length -le $cacheLimit -and -not ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                $cache = Get-Content -LiteralPath $cachePath -Raw -ErrorAction Stop | ConvertFrom-Json -Depth 8 -ErrorAction Stop
-                if ($cache.schema -eq 1 -and $cache.source -is [Array] -and $cache.source.Count -eq 2 -and
-                    $cache.source[0] -eq $version[0] -and $cache.source[1] -eq $version[1] -and
-                    $cache.report.runId -is [String] -and $cache.report.runId) { return $cache.report }
+            $cacheDirectory = Get-VcfUpgradePrecheckReadinessCacheDirectory -File $File
+            $cachePath = Join-Path -Path $cacheDirectory.FullName -ChildPath "$($File.Name).readiness"
+            if ([IO.File]::Exists($cachePath)) {
+                $info = [IO.FileInfo]::new($cachePath)
+                if ($info.Length -le $cacheLimit -and -not ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    $cache = Get-Content -LiteralPath $cachePath -Raw -ErrorAction Stop | ConvertFrom-Json -Depth 8 -ErrorAction Stop
+                    if ($cache.schema -eq 1 -and $cache.source -is [Array] -and $cache.source.Count -eq 2 -and
+                        $cache.source[0] -eq $version[0] -and $cache.source[1] -eq $version[1] -and
+                        $cache.report.runId -is [String] -and $cache.report.runId) { return $cache.report }
+                }
             }
         } catch {
             Write-LogMessage -Type DEBUG -Message "Could not read comparison metadata for '$($File.Name)'. Rebuilding from findings."
@@ -3445,14 +3493,17 @@ function Get-VcfUpgradePrecheckReadinessArchiveMetadatum {
         if ($value -is [String]) { $metadata[$key] = $value }
     }
     if ($report.execution.status -is [String]) { $metadata.execution = @{ status = $report.execution.status } }
-    $temporaryPath = Join-Path -Path $File.DirectoryName -ChildPath ".readiness-$([Guid]::NewGuid()).tmp"
+    if (-not $cachePath) { return [PSCustomObject]$metadata }
+    $temporaryPath = Join-Path -Path $cacheDirectory.FullName -ChildPath ".readiness-$([Guid]::NewGuid()).tmp"
     try {
         $File.Refresh()
-        if ($cacheable -and -not [IO.File]::Exists($journalPath) -and $File.Length -eq $version[0] -and
+        if (-not [IO.File]::Exists($journalPath) -and $File.Length -eq $version[0] -and
             $File.LastWriteTimeUtc.Ticks -eq $version[1]) {
             $json = ConvertTo-Json -InputObject @{ schema = 1; source = $version; report = $metadata } -Depth 5 -Compress
             $bytes = [Text.Encoding]::UTF8.GetBytes($json)
             if ($bytes.Length -le $cacheLimit) {
+                if ($IsWindows) { $null = [IO.Directory]::CreateDirectory($cacheDirectory.FullName) }
+                else { $null = [IO.Directory]::CreateDirectory($cacheDirectory.FullName, [IO.UnixFileMode]'UserRead, UserWrite, UserExecute') }
                 $options = [IO.FileStreamOptions]::new()
                 $options.Mode = [IO.FileMode]::CreateNew
                 $options.Access = [IO.FileAccess]::Write
@@ -3752,12 +3803,49 @@ function Format-VcfUpgradePrecheckHtmlScanHostTable {
 <table><thead><tr><th scope="col">Host</th><th scope="col">Model</th><th scope="col">Host type</th><th scope="col">Connection</th><th scope="col">Physical cores</th></tr></thead><tbody>$($rows -join '')</tbody></table>
 "@
 }
+function Format-VcfUpgradePrecheckScanHostCoreCount {
+    <#
+        .SYNOPSIS
+        Formats a host count and its combined physical core count.
+        .DESCRIPTION
+        Includes whichever counts are available and marks incomplete core counts as partial.
+        .PARAMETER HostCount
+        Number of hosts included in the resource group.
+        .PARAMETER CoreCount
+        Sum of available physical core counts for the group.
+        .PARAMETER Partial
+        Indicates that the core count is incomplete.
+        .EXAMPLE
+        Format-VcfUpgradePrecheckScanHostCoreCount -HostCount 8 -CoreCount 128
+        .NOTES
+        The caller HTML-encodes the returned text.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter()] [AllowNull()] [Nullable[Long]]$HostCount,
+        [Parameter()] [AllowNull()] [Nullable[Long]]$CoreCount,
+        [Parameter()] [Switch]$Partial
+    )
+
+    $hosts = if ($null -ne $HostCount) { "$HostCount host$(if ($HostCount -ne 1) { 's' })" } else { '' }
+    if ($null -eq $CoreCount) { return $hosts }
+    $cores = "$CoreCount physical core$(if ($CoreCount -ne 1) { 's' })"
+    if ($hosts) {
+        $cores += ' combined'
+        if ($Partial) { $cores += ', partial' }
+        return "$hosts ($cores)"
+    }
+    if ($Partial) { $cores += ' (partial)' }
+    return $cores
+}
 function Format-VcfUpgradePrecheckHtmlScanResource {
     <#
         .SYNOPSIS
         Renders the collapsed scanned resource details section.
         .DESCRIPTION
-        Shows core subtotals for each vCenter and cluster in nested disclosures.
+        Shows host counts and core subtotals for each vCenter and cluster in nested disclosures.
         .PARAMETER Inventory
         Report inventory with projected host rows, counts, and witness VMs.
         .EXAMPLE
@@ -3773,23 +3861,21 @@ function Format-VcfUpgradePrecheckHtmlScanResource {
     )
 
     if ($null -eq $Inventory.vCenterDetails) { return '' }
+    $partialCores = $Inventory.partial -eq $true -or $Inventory.corePartial -eq $true -or $Inventory.missingCoreCounts -gt 0
+    $hostCoreCount = Format-VcfUpgradePrecheckScanHostCoreCount -HostCount $Inventory.hosts -CoreCount $Inventory.physicalCores -Partial:$partialCores
     $counts = @(
         if ($null -ne $Inventory.vCenters) { "$($Inventory.vCenters) vCenter$(if ($Inventory.vCenters -ne 1) { 's' })" }
         if ($null -ne $Inventory.clusters) { "$($Inventory.clusters) cluster$(if ($Inventory.clusters -ne 1) { 's' })" }
-        if ($null -ne $Inventory.hosts) { "$($Inventory.hosts) host$(if ($Inventory.hosts -ne 1) { 's' })" }
+        if ($hostCoreCount) { $hostCoreCount }
     ) -join ', '
-    if ($null -ne $Inventory.physicalCores) {
-        $coreTotal = "$($Inventory.physicalCores) total physical core$(if ($Inventory.physicalCores -ne 1) { 's' })"
-        if ($Inventory.partial -eq $true -or $Inventory.corePartial -eq $true -or $Inventory.missingCoreCounts -gt 0) { $coreTotal += ' (partial)' }
-        if ($counts) { $counts += " with $coreTotal" } else { $counts = $coreTotal }
-    }
     if ($Inventory.excludedHosts -gt 0) { $counts += " · $($Inventory.excludedHosts) HCX excluded" }
     if ($Inventory.missingCoreCounts -gt 0) { $counts += " · $($Inventory.missingCoreCounts) missing core counts" }
     $groups = foreach ($vcenter in ($Inventory.vCenterDetails | Sort-Object -Property name)) {
-        $subtotal = "$($vcenter.physicalCores) physical cores"
-        if ($vcenter.missingCoreCounts -gt 0) { $subtotal += " · $($vcenter.missingCoreCounts) host(s) missing core counts" }
+        $clusteredHostCount = 0
         $sections = foreach ($cluster in ($vcenter.clusters | Sort-Object -Property name)) {
-            $clusterTotal = "$($cluster.physicalCores) physical cores"
+            $clusterHostCount = @($cluster.hosts).Where({ $null -ne $_ -and $_.included -ne $false }).Count
+            $clusteredHostCount += $clusterHostCount
+            $clusterTotal = Format-VcfUpgradePrecheckScanHostCoreCount -HostCount $clusterHostCount -CoreCount $cluster.physicalCores -Partial:($cluster.missingCoreCounts -gt 0)
             if ($cluster.missingCoreCounts -gt 0) { $clusterTotal += " · $($cluster.missingCoreCounts) host(s) missing core counts" }
             $label = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value "Cluster Name: $($cluster.name) · $clusterTotal"
             $hosts = Format-VcfUpgradePrecheckHtmlScanHostTable -HostRow $cluster.hosts
@@ -3800,6 +3886,9 @@ function Format-VcfUpgradePrecheckHtmlScanResource {
             $sections = @($sections) + ('<details class="scan-resource-group"><summary>Standalone hosts</summary><div class="scan-resource-children">' + $hosts + '</div></details>')
         }
         if (-not $sections) { $sections = '<p>No clusters or standalone hosts in this vCenter.</p>' }
+        $vcenterHostCount = $vcenter.hosts ?? ($clusteredHostCount + @($vcenter.standaloneHosts).Where({ $null -ne $_ -and $_.included -ne $false }).Count)
+        $subtotal = Format-VcfUpgradePrecheckScanHostCoreCount -HostCount $vcenterHostCount -CoreCount $vcenter.physicalCores -Partial:($vcenter.missingCoreCounts -gt 0)
+        if ($vcenter.missingCoreCounts -gt 0) { $subtotal += " · $($vcenter.missingCoreCounts) host(s) missing core counts" }
         $label = ConvertTo-VcfUpgradePrecheckHtmlEncoded -Value "vCenter FQDN: $($vcenter.name) · $subtotal"
         '<details class="scan-resource-group"><summary>' + $label + '</summary><div class="scan-resource-children">' + ($sections -join '') + '</div></details>'
     }
@@ -6957,7 +7046,9 @@ function Format-VcfUpgradePrecheckHtmlResultCardDetail {
         'Target'      = $targetComponentText
         'Destination' = $Result.Destination
     }
-    if (-not $isSkipped -and -not $isMaintenance -and $Result.CheckId -ne 'sddc_bundle_repository_access') { $fields['Information'] = $Result.Information }
+    if (-not $isSkipped -and -not $isMaintenance -and $Result.CheckId -notin @('sddc_bundle_repository_access', 'ops_license_utilization')) {
+        $fields['Information'] = $Result.Information
+    }
     $fields['Summary'] = $Result.Summary
     $showDetail = $Result.Status -ne 'Pass' -or $Result.CheckId -in 'vcenter_vm_hardware_compatibility',
         'vcenter_deprecated_vm_network_adapters', 'vcenter_host_profile_version', 'vcenter_multiwriter_enabled_vm', 'vsan_inaccessible_object'

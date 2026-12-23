@@ -1725,9 +1725,9 @@
     .run-scan-env-credentials .field input { width: 100%; box-sizing: border-box; }
     .run-scan-env-credentials-heading, .run-scan-aria-heading { font-size: var(--fs-sm); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin: 0; }
     .run-scan-aria-heading { margin-top: var(--space-6); }
-    .run-scan-sddc-row, .component-group-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 280px)); align-items: start; gap: var(--space-2) var(--space-4); }
+    .component-group-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 280px)); align-items: start; gap: var(--space-2) var(--space-4); }
     @supports (grid-template-rows: subgrid) {
-        .run-scan-sddc-row > .field, .component-group-fields > .component-password-row {
+        .component-group-fields > .component-password-row {
             display: grid;
             grid-row: span 2;
             grid-template-columns: minmax(0, 1fr);
@@ -1735,10 +1735,13 @@
             align-self: stretch;
             row-gap: var(--space-1);
         }
-        .run-scan-sddc-row > .field > label, .component-group-fields > .component-password-row > label { align-self: end; }
+        .component-group-fields > .component-password-row > label { align-self: end; }
     }
     .component-group { border: 0; margin: var(--space-4) 0 0; padding: 0; min-width: 0; }
-    .component-group-heading { padding: 0; margin-bottom: var(--space-2); font-weight: 600; font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
+    .component-group:first-child { margin-top: 0; }
+    .component-group-heading { max-width: 100%; padding: 0; margin-bottom: var(--space-2); font-weight: 600; font-size: var(--fs-md); color: var(--text); overflow-wrap: anywhere; }
+    .component-group-title, .component-group-fqdn { display: block; }
+    .component-group-fqdn { color: var(--muted); font-size: var(--fs-sm); font-weight: 400; }
     .component-password-row { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
     .component-password-row label { font-size: var(--fs-sm); color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
     .component-pw-wrap { min-width: 0; width: 100%; }
@@ -1906,6 +1909,14 @@
     .environment-report-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
     #environment-report-heading { margin: 0; scroll-margin-top: var(--space-4); }
     #environment-report-outcome { color: var(--muted); font-size: var(--fs-sm); }
+    .environment-report-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2);
+    }
+    .environment-report-actions:has(> :not(.hidden, [hidden])) { margin-bottom: var(--space-3); }
+    #environment-report-download .scan-report-formats { left: 0; right: auto; }
     #environment-report-tabs {
         display: flex;
         flex-wrap: wrap;
@@ -2124,7 +2135,6 @@
     .notebook-entry .notebook-text { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
     .notebook-entry time { font-size: var(--fs-sm); color: var(--muted); }
     .notebook-entry-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-    #environment-notebook-button { margin-bottom: var(--space-3); }
     #check-note-composer { color: var(--text); margin: 0; width: min(21rem, calc(100% - 2rem)); padding: var(--space-4); overflow-wrap: anywhere; }
     #check-note-composer h3 { color: var(--text); }
     #check-note-context { margin: 0 0 var(--space-3); }
@@ -3370,7 +3380,6 @@ input[aria-invalid="true"] { border-color: var(--fail); }
         <div class="environment-report-title">
             <h2 id="environment-report-heading" tabindex="-1">Environment report</h2>
             <span id="environment-report-outcome" class="hidden"></span>
-            <div id="environment-report-download" class="hidden"></div>
         </div>
         <div id="environment-report-tabs" class="hidden" role="tablist" aria-labelledby="environment-report-heading"></div>
     </div>
@@ -3387,7 +3396,10 @@ input[aria-invalid="true"] { border-color: var(--fail); }
             <ul id="check-note-draft-list"></ul>
         </details>
         <div id="environment-report-findings">
-            <button type="button" id="environment-notebook-button" class="secondary" hidden>Notes</button>
+            <div class="environment-report-actions">
+                <div id="environment-report-download" class="hidden"></div>
+                <button type="button" id="environment-notebook-button" class="secondary" hidden>Notes</button>
+            </div>
             <details class="timing-breakdown hidden" id="timing-breakdown">
                 <summary>Elapsed time per check</summary>
                 <table>

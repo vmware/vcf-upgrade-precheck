@@ -88,11 +88,10 @@
         return field;
     }
 
-    // Fields for one component (its API user, root user, ...) share a fieldset so the component
-    // name appears once and its accounts read side by side, matching the SDDC Manager rows.
-    VcfUpgradePrecheckUI.buildComponentPasswordField = function (inputId, componentLabel, username) {
+    VcfUpgradePrecheckUI.buildComponentPasswordField = function (inputId, componentLabel, username, fqdns) {
         var row = VcfUpgradePrecheckUI.el("div", "component-password-row");
         row.dataset.component = componentLabel;
+        row.dataset.componentFqdns = JSON.stringify([].concat(fqdns || []).filter(Boolean));
         var label = VcfUpgradePrecheckUI.el("label", null, "Password for " + username + ((username === "root" || username === "support") ? " (shell)" : " (API/UI)"));
         label.setAttribute("for", inputId);
         row.appendChild(label);
@@ -102,13 +101,21 @@
 
     VcfUpgradePrecheckUI.appendComponentPasswordField = function (container, field) {
         var componentLabel = field.dataset.component;
+        var componentFqdns = field.dataset.componentFqdns;
         var group = Array.prototype.find.call(container.children, function (child) {
-            return child.classList.contains("component-group") && child.dataset.component === componentLabel;
+            return child.classList.contains("component-group") && child.dataset.component === componentLabel &&
+                child.dataset.componentFqdns === componentFqdns;
         });
         if (!group) {
             group = VcfUpgradePrecheckUI.el("fieldset", "component-group");
             group.dataset.component = componentLabel;
-            group.appendChild(VcfUpgradePrecheckUI.el("legend", "component-group-heading", componentLabel));
+            group.dataset.componentFqdns = componentFqdns;
+            var heading = VcfUpgradePrecheckUI.el("legend", "component-group-heading");
+            heading.appendChild(VcfUpgradePrecheckUI.el("span", "component-group-title", componentLabel));
+            JSON.parse(componentFqdns).forEach(function (fqdn) {
+                heading.appendChild(VcfUpgradePrecheckUI.el("span", "component-group-fqdn", fqdn));
+            });
+            group.appendChild(heading);
             group.appendChild(VcfUpgradePrecheckUI.el("div", "component-group-fields"));
             container.appendChild(group);
         }

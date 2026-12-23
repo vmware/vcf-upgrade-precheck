@@ -1587,7 +1587,7 @@
             instanceName: raw.InstanceName || "",
             executionManager: raw.ExecutionManager || "",
             component: raw.Component,
-            information: raw.CheckId === "sddc_bundle_repository_access" ? "" : raw.Information,
+            information: raw.CheckId === "sddc_bundle_repository_access" || raw.CheckId === "ops_license_utilization" ? "" : raw.Information,
             summary: raw.Summary,
             detail: interopSnapshot ? interopSnapshot.detail : detail,
             interopSnapshot: interopSnapshot,
@@ -1974,14 +1974,24 @@
         return wrapper;
     }
 
+    function renderSelectedReportDownload(item) {
+        var container = document.getElementById("environment-report-download");
+        container.classList.toggle("hidden", !item);
+        if (!item) {
+            if (container.firstElementChild) container.replaceChildren();
+            return;
+        }
+        var key = JSON.stringify([item.environmentId, item.runId, item.name]);
+        if (container.firstElementChild?.dataset.reportKey === key) return;
+        var download = createReportDownload(item);
+        download.dataset.reportKey = key;
+        container.replaceChildren(download);
+    }
+
     VcfUpgradePrecheckUI.renderScanReportSummary = function () {
         var summary = document.getElementById("scan-report-summary");
         var reportsLink = document.getElementById("scan-reports-link");
         var items = VcfUpgradePrecheckUI.lastQueue;
-        var singleDownload = document.getElementById("environment-report-download");
-        var singleReport = items.length === 1 && VcfUpgradePrecheckUI.hasScanReport(items[0]);
-        singleDownload.replaceChildren(...(singleReport ? [createReportDownload(items[0])] : []));
-        singleDownload.classList.toggle("hidden", !singleReport);
         summary.classList.toggle("hidden", items.length <= 1);
         if (items.length <= 1) {
             reportsLink.classList.add("hidden");
@@ -2048,6 +2058,11 @@
         document.getElementById("environment-report-header").classList.toggle("hidden", !showTabs && !hasSelectedReport);
         document.getElementById("environment-report-waiting").classList.toggle("hidden", !waiting);
         document.getElementById("environment-report-findings").classList.toggle("hidden", waiting);
+        var completedSelection = reports.includes(selectedItem) && selectedItem.runId &&
+            ["success", "completed"].includes(selectedItem.status);
+        var showDownload = VcfUpgradePrecheckUI.isRunning ? queue.length > 1 && completedSelection
+            : queue.length === 1 && reports.includes(selectedItem);
+        renderSelectedReportDownload(showDownload ? selectedItem : null);
         var showRowDownloads = !VcfUpgradePrecheckUI.isRunning && queue.length > 1;
         document.getElementById("export-html-button").classList.toggle("hidden", showRowDownloads);
         document.getElementById("export-zip-button").classList.toggle("hidden", showRowDownloads);

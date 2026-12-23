@@ -2147,7 +2147,7 @@
       "requiresConnections": [
         "VcfOperations"
       ],
-      "information": "Allocations may be shared across vCenters. The internal Operations API is unsupported and may change.",
+      "information": "",
       "validationCriteria": "Every reported license allocation remains below the configured utilization thresholds (default 85% warning, 95% critical). Usage without an allocation appears without a percentage.",
       "remediation": "Verify shared allocations and consumption when data is missing or inconsistent in Operations License Management. For confirmed capacity pressure, add capacity or reduce usage using [KB 437242](https://knowledge.broadcom.com/external/article/437242)."
     },

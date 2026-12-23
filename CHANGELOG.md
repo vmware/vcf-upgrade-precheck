@@ -1,8 +1,8 @@
 # VCF Upgrade PreCheck release notes
 
-## 1.0.0.1026 : UNRELEASED
+## 1.0.0.1026 : 2027-01-05
 
-Six new checks cover NSX upgrade readiness, vSAN trace capacity, and VMware Cloud Foundation (VCF) 9.1 deployment and staging. Scan reports show physical-core inventory, explain upgrade blockers, and identify findings that still need verification.
+Six new checks cover NSX upgrade readiness, vSAN trace capacity, and VMware Cloud Foundation (VCF) 9.1 deployment and staging. Scan reports show physical-core inventory, explain upgrade blockers, and identify findings that still need verification. You can download each deployment’s report as soon as its scan completes.
 
 ### New checks
 
@@ -27,10 +27,14 @@ Six new checks cover NSX upgrade readiness, vSAN trace capacity, and VMware Clou
 
 ### Scan and report fixes
 
+- In **Run Scan**, verify the fully qualified domain name (FQDN) in each credential group. The component type and any friendly name appear above the address in light and dark mode. [Run a scan](README.md#run-a-scan)
+- While other deployments are scanning, select a completed deployment and choose **Download**, then **HTML** or **ZIP**. [Export a report](README.md#export-a-report)
+- The vCenter License Utilization (VCF 9.0) results omit **Information** in the live report and new HTML exports. This also applies when you reopen or re-export earlier scan results. [Review license utilization](CHECK_REFERENCE.md#vcenter-license-utilization-vcf-90)
+- VCF Upgrade PreCheck stores readiness caches under `Run/Readiness`. A successful scan clears old readiness caches from that environment’s findings folder. It removes older recovery folders after verifying their final reports.
 - **Physical-core inventory.** Expand **Scanned Resource Details** in the HTML report to see physical cores by vCenter, cluster, and host. The report flags partial counts. If a completed scan omitted **ESX Host Connectivity** and has no core total, select the check and rerun.
 - **Unreachable ESX hosts.** ESX Host Connectivity shows the last successful connection recorded by vCenter when event history is available. Affected checks name hosts they couldn’t assess. vSAN rebuild planning continues for reachable hosts. [Review ESX host connectivity](CHECK_REFERENCE.md#esx-host-connectivity)
 - Scans retain verified findings during retries. The VMFS Datastore Version and Paths check again reports datastore inventory and cluster-level path findings.
-- **Readiness review.** Readiness comparisons and HTML exports are now better optimized in environments with long scan histories. SDDC Manager local password expiration warnings stay in the detailed results and no longer appear under **Review before upgrade**.
+- **Readiness review.** VCF Upgrade PreCheck reads fewer archived reports when it compares readiness or exports HTML. SDDC Manager local password expiration warnings appear only in the detailed results.
 - Reports keep backup failures visible. VCF Operations for Networks shows the backup schedule and latest job result separately.
 - **Check notes.** Collapsed findings show the saved note count. Select the count to see notes for that check across scans in the same environment. [Add a note to a check](README.md#add-a-note-to-a-check)
 - You can search for and select one-time checks before choosing an environment. [Choose health checks](README.md#health-checks)
