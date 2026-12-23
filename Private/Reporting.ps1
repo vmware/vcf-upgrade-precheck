@@ -3521,7 +3521,7 @@ function Get-VcfUpgradePrecheckSavedReportDelta {
         $seenRuns = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
         $null = $seenRuns.Add([String]$Report.runId)
         $baselines = @(foreach ($file in $candidates) {
-            $candidate = Get-VcfUpgradePrecheckReadinessArchiveMetadata -File $file
+            $candidate = Get-VcfUpgradePrecheckReadinessArchiveMetadatum -File $file
             if ($null -eq $candidate -or $seenRuns.Contains($candidate.runId)) { continue }
             if ($candidate.environmentName -and $Report.environmentName -and $candidate.environmentName -ine $Report.environmentName) { continue }
             $disjointEndpoints = $false
@@ -3761,7 +3761,7 @@ function Format-VcfUpgradePrecheckHtmlScanResource {
         .PARAMETER Inventory
         Report inventory with projected host rows, counts, and witness VMs.
         .EXAMPLE
-        Format-VcfUpgradePrecheckHtmlScanResources -Inventory $report.scope.inventory
+        Format-VcfUpgradePrecheckHtmlScanResource -Inventory $report.scope.inventory
         .NOTES
         Older reports without resource details omit this section.
     #>
@@ -3943,7 +3943,7 @@ function Format-VcfUpgradePrecheckHtmlRunSummary {
             $inventoryRowHtml = "<tr><th>Scanned</th><td>Inventory unavailable for $servers.</td></tr>"
             $coreRowHtml = '<tr><th>Total Physical Cores</th><td>Unavailable</td></tr>'
         }
-        $scanResourcesHtml = Format-VcfUpgradePrecheckHtmlScanResources -Inventory $inventory
+        $scanResourcesHtml = Format-VcfUpgradePrecheckHtmlScanResource -Inventory $inventory
     }
     if (-not $coreRowHtml -and $execution.status -notin @('running', 'cancelled', 'failed') -and
         $Report.checkIds -is [Array] -and $Report.checkIds -cnotcontains 'esx_host_connectivity') {
