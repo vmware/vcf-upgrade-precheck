@@ -442,8 +442,8 @@
           "id": 19218,
           "version": "9.1.0.0",
           "gaDate": 1778457600000,
-          "status": 1,
-          "footnotes": "Customers need to upgrade to NSX 4.1.0.2+ or NSX 4.2.x. Then import into VCF >> then upgrade to VCF 9."
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.1.0.2+ or NSX 4.2.x. Then import into VCF >> then upgrade to VCF 9.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 19224,
@@ -533,22 +533,22 @@
           "id": 20842,
           "version": "9.1.0.0100",
           "gaDate": 1780617600000,
-          "status": 1,
-          "footnotes": "Customers need to upgrade to NSX 4.1.0.2+ or NSX 4.2.x. Then import into VCF >> then upgrade to VCF 9."
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.1.0.2+ or NSX 4.2.x. Then import into VCF >> then upgrade to VCF 9.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 20925,
           "version": "9.1.1.0",
           "gaDate": 1788393600000,
-          "status": 1,
-          "footnotes": "Customers need to upgrade to NSX 4.1.0.2+ or NSX 4.2.x. Then import into VCF >> then upgrade to VCF 9."
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21329,
           "version": "9.1.0.0200",
           "gaDate": 1783900800000,
-          "status": 1,
-          "footnotes": "Customers need to upgrade to NSX 4.1.0.2+ or NSX 4.2.x. Then import into VCF >> then upgrade to VCF 9."
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.1.0.2+ or NSX 4.2.x. Then import into VCF >> then upgrade to VCF 9.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21433,
@@ -568,15 +568,15 @@
           "id": 21777,
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 34288,
           "version": "9.1.1.0100",
           "gaDate": 1791763200000,
-          "status": 1,
-          "footnotes": ""
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         }
       ]
     },
@@ -1020,8 +1020,8 @@
           "id": 19218,
           "version": "9.1.0.0",
           "gaDate": 1778457600000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 19224,
@@ -1111,22 +1111,22 @@
           "id": 20842,
           "version": "9.1.0.0100",
           "gaDate": 1780617600000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 20925,
           "version": "9.1.1.0",
           "gaDate": 1788393600000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21329,
           "version": "9.1.0.0200",
           "gaDate": 1783900800000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21433,
@@ -1146,15 +1146,15 @@
           "id": 21777,
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 34288,
           "version": "9.1.1.0100",
           "gaDate": 1791763200000,
-          "status": 1,
-          "footnotes": ""
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         }
       ]
     },
@@ -1309,8 +1309,8 @@
           "id": 19218,
           "version": "9.1.0.0",
           "gaDate": 1778457600000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 19224,
@@ -1400,22 +1400,22 @@
           "id": 20842,
           "version": "9.1.0.0100",
           "gaDate": 1780617600000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 20925,
           "version": "9.1.1.0",
           "gaDate": 1788393600000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21329,
           "version": "9.1.0.0200",
           "gaDate": 1783900800000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21433,
@@ -1435,15 +1435,15 @@
           "id": 21777,
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 34288,
           "version": "9.1.1.0100",
           "gaDate": 1791763200000,
-          "status": 1,
-          "footnotes": ""
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         }
       ]
     },
@@ -1598,8 +1598,8 @@
           "id": 19218,
           "version": "9.1.0.0",
           "gaDate": 1778457600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 19224,
@@ -1689,22 +1689,22 @@
           "id": 20842,
           "version": "9.1.0.0100",
           "gaDate": 1780617600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 20925,
           "version": "9.1.1.0",
           "gaDate": 1788393600000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21329,
           "version": "9.1.0.0200",
           "gaDate": 1783900800000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21433,
@@ -1724,15 +1724,15 @@
           "id": 21777,
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 34288,
           "version": "9.1.1.0100",
           "gaDate": 1791763200000,
-          "status": 1,
-          "footnotes": ""
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         }
       ]
     },
@@ -1887,8 +1887,8 @@
           "id": 19218,
           "version": "9.1.0.0",
           "gaDate": 1778457600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 19224,
@@ -1978,22 +1978,22 @@
           "id": 20842,
           "version": "9.1.0.0100",
           "gaDate": 1780617600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 20925,
           "version": "9.1.1.0",
           "gaDate": 1788393600000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21329,
           "version": "9.1.0.0200",
           "gaDate": 1783900800000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21433,
@@ -2013,15 +2013,15 @@
           "id": 21777,
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 34288,
           "version": "9.1.1.0100",
           "gaDate": 1791763200000,
-          "status": 1,
-          "footnotes": ""
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         }
       ]
     },
@@ -2465,8 +2465,8 @@
           "id": 19218,
           "version": "9.1.0.0",
           "gaDate": 1778457600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 19224,
@@ -2556,22 +2556,22 @@
           "id": 20842,
           "version": "9.1.0.0100",
           "gaDate": 1780617600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 20925,
           "version": "9.1.1.0",
           "gaDate": 1788393600000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21329,
           "version": "9.1.0.0200",
           "gaDate": 1783900800000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21433,
@@ -2591,15 +2591,15 @@
           "id": 21777,
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 34288,
           "version": "9.1.1.0100",
           "gaDate": 1791763200000,
-          "status": 1,
-          "footnotes": ""
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         }
       ]
     },
@@ -2754,8 +2754,8 @@
           "id": 19218,
           "version": "9.1.0.0",
           "gaDate": 1778457600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 19224,
@@ -2845,22 +2845,22 @@
           "id": 20842,
           "version": "9.1.0.0100",
           "gaDate": 1780617600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 20925,
           "version": "9.1.1.0",
           "gaDate": 1788393600000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21329,
           "version": "9.1.0.0200",
           "gaDate": 1783900800000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21433,
@@ -2880,15 +2880,15 @@
           "id": 21777,
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 34288,
           "version": "9.1.1.0100",
           "gaDate": 1791763200000,
-          "status": 1,
-          "footnotes": ""
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         }
       ]
     },
@@ -3043,8 +3043,8 @@
           "id": 19218,
           "version": "9.1.0.0",
           "gaDate": 1778457600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 19224,
@@ -3134,22 +3134,22 @@
           "id": 20842,
           "version": "9.1.0.0100",
           "gaDate": 1780617600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 20925,
           "version": "9.1.1.0",
           "gaDate": 1788393600000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21329,
           "version": "9.1.0.0200",
           "gaDate": 1783900800000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21433,
@@ -3169,15 +3169,15 @@
           "id": 21777,
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 34288,
           "version": "9.1.1.0100",
           "gaDate": 1791763200000,
-          "status": 1,
-          "footnotes": ""
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         }
       ]
     },
@@ -4488,8 +4488,8 @@
           "id": 19218,
           "version": "9.1.0.0",
           "gaDate": 1778457600000,
-          "status": 1,
-          "footnotes": ""
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 19224,
@@ -4579,22 +4579,22 @@
           "id": 20842,
           "version": "9.1.0.0100",
           "gaDate": 1780617600000,
-          "status": 1,
-          "footnotes": ""
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 20925,
           "version": "9.1.1.0",
           "gaDate": 1788393600000,
-          "status": 1,
-          "footnotes": ""
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21329,
           "version": "9.1.0.0200",
           "gaDate": 1783900800000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21433,
@@ -4614,15 +4614,15 @@
           "id": 21777,
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 34288,
           "version": "9.1.1.0100",
           "gaDate": 1791763200000,
-          "status": 1,
-          "footnotes": ""
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         }
       ]
     },
@@ -6060,7 +6060,7 @@
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
           "status": 1,
-          "footnotes": ""
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
         },
         {
           "id": 34288,
@@ -6511,8 +6511,8 @@
           "id": 19218,
           "version": "9.1.0.0",
           "gaDate": 1778457600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 19224,
@@ -6602,22 +6602,22 @@
           "id": 20842,
           "version": "9.1.0.0100",
           "gaDate": 1780617600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 20925,
           "version": "9.1.1.0",
           "gaDate": 1788393600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21329,
           "version": "9.1.0.0200",
           "gaDate": 1783900800000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21433,
@@ -6637,15 +6637,15 @@
           "id": 21777,
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade.<br>Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 34288,
           "version": "9.1.1.0100",
           "gaDate": 1791763200000,
-          "status": 1,
-          "footnotes": ""
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         }
       ]
     },
@@ -8534,8 +8534,8 @@
           "id": 19218,
           "version": "9.1.0.0",
           "gaDate": 1778457600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 19224,
@@ -8625,22 +8625,22 @@
           "id": 20842,
           "version": "9.1.0.0100",
           "gaDate": 1780617600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 20925,
           "version": "9.1.1.0",
           "gaDate": 1788393600000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21329,
           "version": "9.1.0.0200",
           "gaDate": 1783900800000,
-          "status": 1,
-          "footnotes": "Customers need to be on 4.2.x to directly upgrade to 9.1.x"
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 21433,
@@ -8660,15 +8660,15 @@
           "id": 21777,
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
-          "status": 1,
-          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         },
         {
           "id": 34288,
           "version": "9.1.1.0100",
           "gaDate": 1791763200000,
-          "status": 1,
-          "footnotes": ""
+          "status": 2,
+          "footnotes": "Customers need to upgrade to NSX 4.2.1.0 or above. Then import into VCF >> then upgrade to VCF 9."
         }
       ]
     },
@@ -9817,7 +9817,7 @@
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
           "status": 1,
-          "footnotes": ""
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
         },
         {
           "id": 34288,
@@ -10106,7 +10106,7 @@
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
           "status": 1,
-          "footnotes": ""
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
         },
         {
           "id": 34288,
@@ -10395,7 +10395,7 @@
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
           "status": 1,
-          "footnotes": ""
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
         },
         {
           "id": 34288,
@@ -11262,7 +11262,7 @@
           "version": "9.1.2.0",
           "gaDate": 1795478400000,
           "status": 1,
-          "footnotes": ""
+          "footnotes": "Upgrades to NSX 9.x can only be preformed by VCF lifecycle management tools. Customers need to import stand-alone NSX instances into VCF prior to being able to upgrade."
         },
         {
           "id": 34288,
