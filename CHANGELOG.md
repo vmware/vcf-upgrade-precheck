@@ -1,17 +1,17 @@
 # VCF Upgrade PreCheck release notes
 
-## 1.0.0.1026 : 2027-01-05
+## 1.0.0.1026 : UNRELEASED
 
 Six new checks cover NSX upgrade readiness, vSAN trace capacity, and VMware Cloud Foundation (VCF) 9.1 deployment and staging. Scan reports show physical-core inventory, explain upgrade blockers, and identify findings that still need verification. You can download each deployment’s report as soon as its scan completes.
 
 ### New checks
 
 - **NSX Manager Sizing Consistency.** Warns when nodes in a selected cluster report different sizes before an NSX 9.1.2 upgrade. [Check NSX Manager sizing](CHECK_REFERENCE.md#nsx-manager-sizing-consistency)
-- **NSX Manager-to-Policy Readiness.** Flags pending NSX 4.x objects or incomplete counts before a VCF 5.2 to VCF 9 upgrade. [Review promotion readiness](CHECK_REFERENCE.md#nsx-manager-to-policy-readiness)
+- **NSX Manager-to-Policy Readiness.** Flags pending NSX 4.x objects or incomplete counts before a VCF 5.2 to VCF 9.1 upgrade. [Review promotion readiness](CHECK_REFERENCE.md#nsx-manager-to-policy-readiness)
 - **vSAN Trace Ramdisk Headroom.** Warns at 90% usage and fails when a trace ramdisk is full. [Review vSAN trace capacity](CHECK_REFERENCE.md#vsan-trace-ramdisk-headroom)
-- **Management Services IPv4 Pool.** Validates subnet fit, 12 to 30 usable addresses, and address conflicts before VCF 9.1 deployment. Run the PowerShell check before native deployment validation. [Validate the IPv4 pool](CHECK_REFERENCE.md#management-services-ipv4-pool)
-- **Runtime Template Staging Connectivity.** An optional PowerShell check tests TCP port 443 from a verified Runtime control-plane guest to ESX hosts in its cluster. [Test staging connectivity](CHECK_REFERENCE.md#runtime-template-staging-connectivity)
-- **Runtime and Automation Pod Capacity.** An optional check identifies full Kubernetes nodes and pods blocked by node limits. For a confirmed VCF 9.1.0.0 support-bundle backlog, upgrade to VCF 9.1 Express Patch 2 or later. [Check pod capacity](CHECK_REFERENCE.md#runtime-and-automation-pod-capacity)
+- **Management Services IPv4 Pool.** Validates subnet fit, 12 to 30 usable addresses, and address conflicts before a VCF 9.1 deployment. [Validate the IPv4 pool](CHECK_REFERENCE.md#management-services-ipv4-pool)
+- **Runtime Template Staging Connectivity.** An optional check tests that verifies TCP port 443 connectivity from a verified Runtime control-plane guest to ESX hosts in its cluster. [Test staging connectivity](CHECK_REFERENCE.md#runtime-template-staging-connectivity)
+- **Runtime and Automation Pod Capacity.** An optional check that identifies Kubernetes nodes and pods blocked by node limits. For a confirmed VCF 9.1.0.0 support-bundle backlog, upgrade to VCF 9.1 Express Patch 2 or later. [Check pod capacity](CHECK_REFERENCE.md#runtime-and-automation-pod-capacity)
 
 ### Upgrade and health findings
 
@@ -38,6 +38,7 @@ Six new checks cover NSX upgrade readiness, vSAN trace capacity, and VMware Clou
 - Reports keep backup failures visible. VCF Operations for Networks shows the backup schedule and latest job result separately.
 - **Check notes.** Collapsed findings show the saved note count. Select the count to see notes for that check across scans in the same environment. [Add a note to a check](README.md#add-a-note-to-a-check)
 - You can search for and select one-time checks before choosing an environment. [Choose health checks](README.md#health-checks)
+- +**PowerCLI compatibility.** Report hidden VMware PowerCLI 13.3 module copies during initialization. Detect NSX SDK version conflicts before sign-in and identify the loaded module paths in the engine log.
 
 ## 1.0.0.1025 : 2026-12-18
 

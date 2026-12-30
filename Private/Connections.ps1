@@ -3975,6 +3975,7 @@ function Connect-VcfUpgradePrecheckNsxManager {
         Wraps Connect-NsxServer (VMware.Sdk.Nsx.Policy). Confirmed against a live lab that
         NSXT_MANAGER/SYSTEM covers admin/audit/root accounts for the same resource, so -Username
         'admin' disambiguates which one to use (see Get-VcfUpgradePrecheckComponentCredential).
+        Validates the local NSX Policy SDK before retrieving a credential.
 
         A failed login is cached on $Context.UnreachableNsxManagers so later checks fail fast with the
         same reason instead of re-attempting the login (repeated bad logins can lock the account).
@@ -4006,6 +4007,13 @@ function Connect-VcfUpgradePrecheckNsxManager {
         return
     }
 
+    try {
+        Assert-VcfUpgradePrecheckNsxPowerCli
+    } catch {
+        Write-LogMessage -Type ERROR -Message $_.Exception.Message
+        throw
+    }
+
     $username = if ($Context.NsxManagerFqdn) { '' } else { 'admin' }
     $credential = Get-VcfUpgradePrecheckComponentCredential -Context $Context -ResourceType NSXT_MANAGER -AccountType SYSTEM -Fqdn $Fqdn -Username $username
     Write-LogMessage -Type INFO -NoNewline -Message "Connecting to NSX Manager `"$Fqdn`"..."
@@ -4016,23 +4024,25 @@ function Connect-VcfUpgradePrecheckNsxManager {
     } catch {
         $loginFailure = $_
         $detail = $loginFailure.Exception.Message
-        $unavailable = Test-VcfUpgradePrecheckHttpServiceUnavailable -ExceptionDetail (Get-VcfExceptionDetail -ErrorRecord $loginFailure)
+        $exceptionDetail = Get-VcfExceptionDetail -ErrorRecord $loginFailure
+        $unavailable = Test-VcfUpgradePrecheckHttpServiceUnavailable -ExceptionDetail $exceptionDetail
+        $rejected = $exceptionDetail.HttpStatusCode -in @(401, 403) -or ($null -eq $exceptionDetail.HttpStatusCode -and
+            $exceptionDetail.Message -match '\b(?:HTTP(?:/\d(?:\.\d)?)?\s+|status(?:\s*code)?\s*:\s*|response status code does not indicate success:\s*)40[13]\b|\b(?:Forbidden|Unauthorized)\b')
         if ($unavailable) {
             Write-LogMessage -Type WARNING -Message "NSX Manager $Fqdn returned HTTP 503 during login."
-        } else {
+            $reason = "NSX Manager $Fqdn returned HTTP 503 during login. Check service availability."
+        } elseif ($rejected) {
             Write-LogMessage -Type ERROR -Message "Authentication failed: NSX Manager `"$Fqdn`" - $detail"
+            $reason = "Login failed (HTTP 401/403). Check the username and password, and make sure the account isn't locked."
+        } else {
+            $failureKind = Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $loginFailure
+            Write-LogMessage -Type ERROR -Message "Connection failed: NSX Manager `"$Fqdn`" ($failureKind) - $detail"
+            $reason = "Failed to connect to NSX Manager `"$Fqdn`". Review the engine log for the connection error."
         }
         try {
             Disconnect-NsxServer -Server $Fqdn -Force -ErrorAction Stop
         } catch {
             Write-LogMessage -Type DEBUG -Message "No NSX Manager session to clear for `"$Fqdn`" after the failed login."
-        }
-        $reason = if ($unavailable) {
-            "NSX Manager $Fqdn returned HTTP 503 during login. Check service availability."
-        } elseif ($detail -match '40[13]|Forbidden|Unauthorized') {
-            "Login failed (HTTP 401/403). Check the username and password, and make sure the account isn't locked."
-        } else {
-            "Failed to connect to NSX Manager `"$Fqdn`". Verify network connectivity and that NSX Manager is reachable."
         }
         $Context.UnreachableNsxManagers[$Fqdn] = $reason
         if ($unavailable) { throw [System.InvalidOperationException]::new($reason, $loginFailure.Exception) }

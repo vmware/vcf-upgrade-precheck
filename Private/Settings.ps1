@@ -27,6 +27,8 @@
 # =============================================================================
 #region Settings
 
+$script:nsxPowerCliRequirements = $null
+
 function Resolve-VcfUpgradePrecheckAllowInsecureTls {
 
     <#
@@ -344,6 +346,79 @@ function Assert-VcfUpgradePrecheckPowerCliCommand {
         throw [System.InvalidOperationException]::new("Required PowerCLI command '$CommandName' is unavailable. The '$ModuleName' SDK module is missing, cannot load, or conflicts with another installed version. This is a local PowerCLI dependency problem. In a fresh PowerShell 7 window, run: Import-Module -Name $ModuleName -ErrorAction Stop. Repair the VCF.PowerCLI installation using a consistent module set, remove conflicting VMware 13.3 modules, then restart VCF Upgrade PreCheck and its PowerShell processes.")
     }
 }
+function Assert-VcfUpgradePrecheckNsxPowerCli {
+    <#
+        .SYNOPSIS
+        Verifies the NSX Policy SDK loaded in the current PowerShell session.
+        .DESCRIPTION
+        Reads the NSX SDK versions pinned by the highest discoverable VCF.PowerCLI
+        bundle once per module session and checks the loaded SDK before sign-in.
+        .EXAMPLE
+        Assert-VcfUpgradePrecheckNsxPowerCli
+    #>
+
+    [CmdletBinding()]
+    Param ()
+
+    $policyModule = 'VMware.Sdk.Nsx.Policy'
+    $initializeModule = 'VMware.Sdk.Nsx.Policy.Initialize'
+    $guidance = 'Repair the VCF PowerCLI installation and restart VCF Upgrade PreCheck in a fresh PowerShell 7 session.'
+    if (-not $script:nsxPowerCliRequirements) {
+        try {
+            $bundle = Get-Module -ListAvailable -Name 'VCF.PowerCLI' -ErrorAction Stop |
+                Sort-Object -Property Version -Descending | Select-Object -First 1
+            if (-not $bundle) {
+                throw [System.InvalidOperationException]::new('VCF.PowerCLI was not found on the PowerShell module search path.')
+            }
+            $manifest = Import-PowerShellDataFile -LiteralPath $bundle.Path -ErrorAction Stop
+            $versions = @{}
+            foreach ($dependency in $manifest.RequiredModules) {
+                if ($dependency -is [System.Collections.IDictionary] -and
+                    ($dependency.ModuleName -like "$policyModule*" -or $dependency.ModuleName -eq 'VMware.OpenAPI') -and
+                    $dependency.RequiredVersion) {
+                    $versions[$dependency.ModuleName] = [Version]$dependency.RequiredVersion
+                }
+            }
+            if (-not ($versions.ContainsKey($policyModule) -and $versions.ContainsKey($initializeModule))) {
+                throw [System.InvalidOperationException]::new("The VCF.PowerCLI manifest at '$($bundle.Path)' does not pin versions for both NSX Policy SDK modules.")
+            }
+            $script:nsxPowerCliRequirements = @{ BundleVersion = $bundle.Version; Versions = $versions }
+        } catch {
+            throw [System.InvalidOperationException]::new("NSX PowerCLI dependency validation failed. $($_.Exception.Message) $guidance", $_.Exception)
+        }
+    }
+
+    $expected = $script:nsxPowerCliRequirements
+    $loadFailure = $null
+    try {
+        if (-not (Get-Module -Name $policyModule)) {
+            Import-Module -Name $policyModule -ErrorAction Stop
+        }
+        $connectCommand = Get-Command -Name 'Connect-NsxServer' -ErrorAction Stop
+    } catch {
+        $loadFailure = $_.Exception
+    }
+
+    $mismatches = @(foreach ($module in Get-Module -All -Name "$policyModule*", 'VMware.OpenAPI') {
+        $requiredVersion = $expected.Versions[$module.Name]
+        if ($requiredVersion -and $module.Version -ne $requiredVersion) {
+            "$($module.Name) expected $requiredVersion, loaded $($module.Version) from '$($module.Path)'."
+        }
+    })
+    if ($mismatches.Count -gt 0) {
+        $details = ($mismatches | Sort-Object -Unique) -join ' '
+        throw [System.InvalidOperationException]::new("NSX PowerCLI dependency validation failed for VCF.PowerCLI $($expected.BundleVersion). $details $guidance", $loadFailure)
+    }
+    if ($loadFailure) {
+        throw [System.InvalidOperationException]::new("NSX PowerCLI dependency validation failed. VCF.PowerCLI $($expected.BundleVersion) requires $policyModule $($expected.Versions[$policyModule]). $($loadFailure.Message) $guidance", $loadFailure)
+    }
+    $initializeVersion = $expected.Versions[$initializeModule]
+    if ($connectCommand.ModuleName -ne $initializeModule -or $connectCommand.Version -ne $initializeVersion) {
+        $commandPath = ''
+        if ($connectCommand.Module) { $commandPath = $connectCommand.Module.Path }
+        throw [System.InvalidOperationException]::new("NSX PowerCLI dependency validation failed. VCF.PowerCLI $($expected.BundleVersion) requires Connect-NsxServer from $initializeModule $initializeVersion. PowerShell resolved source '$($connectCommand.Source)', version '$($connectCommand.Version)', path '$commandPath'. $guidance")
+    }
+}
 function Test-VcfUpgradePrecheckDependency {
 
     <#
@@ -388,7 +463,7 @@ function Test-VcfUpgradePrecheckDependency {
         $hardRequirementsMet = $false
     }
 
-    $conflictingModules = @(Get-Module -ListAvailable -Name 'VMware.*' -ErrorAction SilentlyContinue |
+    $conflictingModules = @(Get-Module -ListAvailable -All -Name 'VMware.*' -ErrorAction SilentlyContinue |
         Where-Object { $_.Version.Major -eq 13 -and $_.Version.Minor -eq 3 } |
         Sort-Object -Property Name, Version, Path -Unique)
     if ($conflictingModules.Count -gt 0) {
@@ -444,6 +519,7 @@ function Test-VcfUpgradePrecheckDependency {
         if ($conflictingModules.Count -eq 1) { $moduleLabel = 'module copy' }
         $findings.Add((@(
             "Found $($conflictingModules.Count) conflicting VMware PowerCLI 13.3 $moduleLabel."
+            $conflictingModules | ForEach-Object { "  $($_.Path)" }
             'Close VCF Upgrade PreCheck and all PowerCLI sessions. Open a fresh PowerShell 7 window with pwsh -NoProfile. On Windows, use Run as administrator for system-wide modules.'
             'Run the command below, review the backup summary, and type BACKUP to move the folders. Add -Details to see each path.'
             "  & '$quotedBackupScript'"

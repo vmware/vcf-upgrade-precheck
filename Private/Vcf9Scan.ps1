@@ -184,7 +184,9 @@ function Get-VcfUpgradePrecheckVcf9StoredCredentialPhase {
             error = "The vCenter API at https://$Fqdn/sdk is unavailable, so the SSO credential stored in SDDC Manager $Manager remains unverified. Check vCenter service health and rerun when the API is responding." }
     }
     $guidance = 'Review the engine log for the cause, then rerun the credential check.'
-    if ($Failure -match '^Could not reach vCenter .+ on port 443\b|^Failed to connect to NSX Manager .+\. Verify network connectivity') {
+    if ($Kind -eq 'NSX Manager' -and $Failure -match '^NSX Manager \S+ returned HTTP 503 during login\.') {
+        $guidance = 'NSX Manager returned HTTP 503 during sign-in. Check NSX Manager service health, then rerun.'
+    } elseif ($Failure -match '^Could not reach vCenter .+ on port 443\b') {
         $guidance = "Check network connectivity to $Fqdn on port 443, then rerun."
     }
     return [PSCustomObject]@{ name = $name; status = 'fail'
