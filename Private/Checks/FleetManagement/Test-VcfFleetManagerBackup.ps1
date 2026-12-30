@@ -101,9 +101,12 @@ function Test-VcfFleetManagerBackup {
         } else {
             $finding = Get-VcfUpgradePrecheckFleetBackupFinding -Schedule $schedule -Location $location -Last $last -NowUtc $nowUtc -MaximumAgeHours $MaximumAgeHours
         }
+        $products = @()
+        if ($inventoryIds.ContainsKey($productName)) {
+            $products = @($inventoryProducts | Where-Object { $_.Id -ieq $inventoryIds[$productName] })
+        }
         $sftpStatus = $null
         if ($inventoryIds.ContainsKey($productName) -and $null -ne $schedule -and $schedule.scheduledBackupEnabled -and -not $location.Problem) {
-            $products = @($inventoryProducts | Where-Object { $_.Id -ieq $inventoryIds[$productName] })
             if ($products.Count -eq 1 -and -not [String]::IsNullOrWhiteSpace($products[0].EnvironmentId)) {
                 $product = $products[0]
                 $sftpStatus = Get-VcfUpgradePrecheckFleetSftpStatus -Connection $Connection -EnvironmentId $product.EnvironmentId -ProductId $product.Id
@@ -113,7 +116,17 @@ function Test-VcfFleetManagerBackup {
         }
         $finding = Get-VcfUpgradePrecheckFleetRepositoryFinding -Finding $finding -HostProbe $hostProbe -SftpStatus $sftpStatus
         $repository = Get-VcfUpgradePrecheckFleetRepositoryLabel -HostProbe $hostProbe -SftpStatus $sftpStatus
-        $rows.Add((ConvertTo-VcfUpgradePrecheckFleetBackupRow -Component $components[$productName] -Schedule $schedule -Last $last -Destination $location.Destination -Finding $finding -Repository $repository))
+        $row = ConvertTo-VcfUpgradePrecheckFleetBackupRow -Component $components[$productName] -Schedule $schedule -Last $last -Destination $location.Destination -Finding $finding -Repository $repository
+        $target = [String]$Connection.Fqdn
+        if ($inventoryIds.ContainsKey($productName)) {
+            $target = ''
+            if ($products.Count -eq 1) {
+                $target = [String]$products[0].Fqdn
+                if (-not $target) { $target = [String]$products[0].Address }
+            }
+        }
+        if ($target) { $row | Add-Member -NotePropertyName Target -NotePropertyValue $target }
+        $rows.Add($row)
     }
     $failed = @($rows | Where-Object Result -eq 'Fail')
     $warned = @($rows | Where-Object Result -eq 'Warning')

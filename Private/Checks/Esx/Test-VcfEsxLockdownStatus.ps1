@@ -86,7 +86,7 @@ function ConvertTo-VcfUpgradePrecheckLockdownClusterRow {
     foreach ($group in $ClusterGroup) {
         $hosts = @($group.Group)
         $states = @($hosts | ForEach-Object { "$($_.Status)|$($_.ServiceAccount)" } | Select-Object -Unique)
-        if ($hosts.Count -gt 1 -and $states.Count -eq 1 -and 'Error' -notin $hosts.Result) {
+        if ($hosts.Count -gt 1 -and $states.Count -eq 1 -and 'Error' -notin $hosts.Result -and 'Skipped' -notin $hosts.Result) {
             $count = $hosts.Count
             $rows.Add([PSCustomObject]@{
                 Cluster = $hosts[0].Cluster
@@ -172,8 +172,8 @@ function Test-VcfEsxLockdownStatus {
         .DESCRIPTION
         Retrieves ESX host inventory for each connected vCenter domain using Get-VcfUpgradePrecheckVMHostInventory
         and checks the ExtensionData.Config.LockdownMode API property (HostConfigInfo.lockdownMode).
-        Skips any host that is disconnected or not responding (its HostAccessManager is not resolvable)
-        and logs the skipped hostname, rather than failing the whole check.
+        Reports each disconnected or nonresponding host as skipped because its HostAccessManager
+        is unavailable. Continues checking hosts that vCenter can reach.
 
         In vSphere mode, enabled Lockdown Mode warns that VCF import cannot create its service
         accounts until Lockdown Mode is temporarily disabled. Standalone hosts do not yet have
@@ -187,8 +187,8 @@ function Test-VcfEsxLockdownStatus {
         queries that list via Get-VcfUpgradePrecheckHostLockdownExceptionUser and reports the host Fail if
         its service account is absent. Hosts with Lockdown Mode disabled always Pass.
 
-        Rolls up results at the cluster level: if all hosts in a cluster share the same lockdown mode
-        and service-account status, shows a single aggregated row ("X hosts in the cluster have an
+        Rolls up results at the cluster level: if all hosts were assessed and share the same lockdown
+        mode and service-account status, shows a single aggregated row ("X hosts in the cluster have an
         identical lockdown mode"); otherwise expands to show each host individually. Builds a
         per-vCenter table containing Cluster, Hostname, Status, ServiceAccount, and Result.
 
@@ -242,17 +242,28 @@ function Test-VcfEsxLockdownStatus {
         $iterationStartedAt = Get-Date
         $outcome = try {
             Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $vcenterFqdn
-            $hosts = @(Get-VcfUpgradePrecheckVMHostInventory -Server $vcenterFqdn)
-            $inventoryCount = $hosts.Count
-            foreach ($skippedHost in @($hosts | Where-Object { -not (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $vcenterFqdn -VMHost $_) })) {
-                Write-LogMessage -Type WARNING -Message "Skipping disconnected/not-responding ESX host `"$($skippedHost.Name)`" (ConnectionState: $($skippedHost.ConnectionState)) - $skipReason."
-            }
-            $hosts = @($hosts | Where-Object { Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $vcenterFqdn -VMHost $_ })
+            $inventory = @(Get-VcfUpgradePrecheckVMHostInventory -Server $vcenterFqdn)
+            $unavailable = [System.Collections.Generic.List[Object]]::new()
+            $unavailableAccount = if ($isVSphere) { 'N/A' } else { 'Unknown' }
+            $hosts = @(foreach ($inventoryHost in $inventory) {
+                if (Test-VcfUpgradePrecheckVMHostIsResponding -Context $Context -Server $vcenterFqdn -VMHost $inventoryHost) {
+                    $inventoryHost
+                    continue
+                }
+                $identity = Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $inventoryHost
+                $unavailable.Add([PSCustomObject]@{
+                    Cluster = $inventoryHost.Parent.Name; ClusterId = $identity.ClusterId; GroupKey = "id:$($identity.ClusterId)"
+                    Hostname = $inventoryHost.Name; HostId = $identity.HostId; Status = 'Unknown'
+                    ServiceAccount = $unavailableAccount; Result = 'Skipped'
+                    Detail = Get-VcfUpgradePrecheckHostNotAssessedDetail -Context $Context -Server $vcenterFqdn -VMHost $inventoryHost
+                })
+                Write-LogMessage -Type WARNING -Message "Skipping disconnected/not-responding ESX host `"$($inventoryHost.Name)`" (ConnectionState: $($inventoryHost.ConnectionState)) - $skipReason."
+            })
             $exceptionEvidence = Get-VcfUpgradePrecheckEsxLockdownExceptionEvidence -Context $Context -Hosts $hosts -IsVSphere:$isVSphere -MaxConcurrentHosts $MaxConcurrentHosts -Server $vcenterFqdn
             $missingAccounts = [System.Collections.Generic.List[String]]::new()
             $lockedHosts = [System.Collections.Generic.List[String]]::new()
             $errors = [System.Collections.Generic.List[String]]::new()
-            $hostRows = for ($index = 0; $index -lt $hosts.Count; $index++) {
+            $hostRows = @(for ($index = 0; $index -lt $hosts.Count; $index++) {
                 $vmHost = $hosts[$index]
                 $evidence = $exceptionEvidence.ByIndex[$index]
                 $modeStatus = 'Unknown'
@@ -292,20 +303,20 @@ function Test-VcfEsxLockdownStatus {
                     Hostname = $vmHost.Name; HostId = $identity.HostId
                     Status = $modeStatus; ServiceAccount = $serviceAccount; Result = $result; Detail = $errorDetail
                 }
-            }
+            }) + $unavailable.ToArray()
             $rows = @(ConvertTo-VcfUpgradePrecheckLockdownClusterRow -ClusterGroup @($hostRows | Group-Object -Property GroupKey))
             $details = @($missingAccounts) + @($errors)
             if ($lockedHosts.Count -gt 0) {
                 $details += "Lockdown Mode is enabled on $($lockedHosts -join ', '). Disable it before VCF import so the workflow can create host service accounts."
             }
+            if ($unavailable.Count -gt 0) {
+                $hostNames = ($unavailable.Hostname | Sort-Object) -join ', '
+                $details += "Lockdown Mode could not be assessed on $hostNames due to host connectivity. See ESX Host Connectivity."
+            } elseif ($inventory.Count -eq 0) {
+                $details += 'No ESX host inventory was returned.'
+            }
             $detail = $details -join ' '
             $status = Resolve-VcfUpgradePrecheckEvidenceStatus -Status @($hostRows | ForEach-Object Result)
-            if ($hosts.Count -eq 0 -and $inventoryCount -gt 0) {
-                $status = 'Skipped'
-                $detail = 'No hosts were assessed. See ESX Host Connectivity for unavailable hosts.'
-            } elseif ($inventoryCount -eq 0) {
-                $detail = 'No ESX host inventory was returned.'
-            }
             [PSCustomObject]@{
                 VCenterFqdn = $vcenterFqdn
                 Status      = $status

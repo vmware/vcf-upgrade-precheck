@@ -53,7 +53,7 @@ function Get-VcfUpgradePrecheckVsphereEsxUpgradePathRecord {
         .SYNOPSIS
         Builds one ESX component record per host managed by the vCenter.
         .DESCRIPTION
-        Reads each host's product from one bulk view request. A host that is not connected, or whose product cannot be read, leaves Version empty so its row fails with that reason. HCX Mobility Agent hosts and vSAN witness appliances are not listed.
+        Reads each host's product from one bulk view request. Confirmed unreachable hosts are skipped. A missing product for any other host remains an assessment error. HCX Mobility Agent hosts and vSAN witness appliances are outside the inventory scope.
         .PARAMETER Context
         Current run context, used to reuse the host inventory snapshot.
         .PARAMETER Server
@@ -79,15 +79,18 @@ function Get-VcfUpgradePrecheckVsphereEsxUpgradePathRecord {
     $records = [Collections.Generic.List[PSCustomObject]]::new()
     foreach ($vmHost in $hosts) {
         $view = $views[([String]$vmHost.Id -replace '\AHostSystem-', '')]
+        $state = [String]$view.Runtime.ConnectionState
+        if (-not $state) { $state = [String]$vmHost.ConnectionState }
+        $unavailable = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -Server $Server -VMHost ([PSCustomObject]@{ Name = $vmHost.Name; ConnectionState = $state })
         $version = ''
-        if ($null -ne $view -and [String]$view.Runtime.ConnectionState -ieq 'connected') {
+        if (-not $unavailable -and [String]$view.Runtime.ConnectionState -ieq 'connected') {
             $version = Get-VcfUpgradePrecheckObservedProductVersion -Component ESX -Product $view.Summary.Config.Product
         }
         $clusterName = ''
         if ([String]$vmHost.ParentId -like 'ClusterComputeResource-*') { $clusterName = [String]$vmHost.Parent.Name }
         $records.Add([PSCustomObject]@{
             Component = 'ESX'; Id = [String]$vmHost.Id; Domain = $Server; Cluster = $clusterName; Target = [String]$vmHost.Name
-            Version = $version; Valid = $true; InvalidReason = ''
+            Version = $version; Valid = $true; InvalidReason = ''; UnavailableHostDetail = $unavailable
         })
     }
     return $records.ToArray()
@@ -130,7 +133,7 @@ function Get-VcfUpgradePrecheckVsphereUpgradePathOutcome {
         .SYNOPSIS
         Evaluates every vCenter, ESX and NSX Manager release against its resolved target for one vCenter.
         .DESCRIPTION
-        Passes only when every component has an explicit supported upgrade path. A target release that cannot be resolved reports Error.
+        Reports Warning when only unreachable hosts remain unverified. A target release that cannot be resolved reports Error.
         .PARAMETER Context
         Current run context.
         .PARAMETER Server
@@ -165,7 +168,8 @@ function Get-VcfUpgradePrecheckVsphereUpgradePathOutcome {
     $status = 'Pass'
     if ('Fail' -in $entries.Status) { $status = 'Fail' }
     elseif ('Error' -in $entries.Status) { $status = 'Error' }
-    $scope = 'Each vCenter, ESX and NSX Manager release was compared with its resolved target in the shipped matrix. NSX Manager is included only when one was supplied. Package capacity, hardware compatibility and cross-product interoperability need separate validation.'
+    elseif ('Skipped' -in $entries.Status) { $status = 'Warning' }
+    $scope = 'Assessed vCenter, ESX and NSX Manager releases were compared with their resolved targets in the shipped matrix. NSX Manager is included only when one was supplied. Package capacity, hardware compatibility and cross-product interoperability need separate validation.'
     return [PSCustomObject]@{
         Status = $status; HostDetails = $entries; HostDetailsLabel = 'Components'
         Detail = Get-VcfUpgradePrecheckUpgradePathDetail -Entry $entries -Scope $scope -VcfDestinationRelease $VcfDestinationRelease

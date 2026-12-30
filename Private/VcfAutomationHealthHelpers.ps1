@@ -245,6 +245,10 @@ function ConvertTo-VcfUpgradePrecheckAutomationHealthRow {
             $state = 'Pass'; $finding = ''; $action = ''
         } else {
             $state = 'Fail'; $finding = $guide.Meaning; $action = $guide.Action
+            if ($Name -in @('platform-vc-serviceaccount-http', 'platform-vmsp-platform-platform-vc-serviceaccount-http') -and
+                $Evidence.lastError -is [String] -and $Evidence.lastError -match 'Unexpected status code:\s*401\s+expected:\s*200|\b401 Unauthorized\b') {
+                $action = 'Verify the vCenter account and certificate identity. Follow the Automation procedure on the affected cluster. Rerun the native precheck. [Repair the vCenter service account (KB 448804)](https://knowledge.broadcom.com/external/article/448804)'
+            }
             if ($Evidence.lastError -is [String] -and -not [String]::IsNullOrWhiteSpace($Evidence.lastError)) {
                 $errorText = [Regex]::Replace($Evidence.lastError, '\s+', ' ').Trim()
                 if ($errorText -notmatch '^[\{\[]') {

@@ -480,6 +480,87 @@ function Get-VcfUpgradePrecheckNsxCorfuCertificateRow {
         New-VcfUpgradePrecheckNsxCorfuCertificateRow -Name $Server -Finding 'CBM_CORFU bindings reference nodes outside the verified Manager inventory.'
     }
 }
+function Get-VcfUpgradePrecheckNsxSddcTrust {
+    <#
+        .SYNOPSIS
+        Reads the owning SDDC Manager's trust decision for its registered NSX VIP.
+        .PARAMETER Domain
+        Verified domain ID, NSX VIP and scoped request parameters.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckNsxSddcTrust -Domain $domain
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Domain
+    )
+
+    $row = [PSCustomObject]@{
+        EntityName = $Domain.Fqdn; EntityType = 'SDDC Manager certificate trust'; Status = 'Warning'; Trust = 'Unverified'; Domain = $Domain.Name
+        Detail = "Could not verify trust for $($Domain.Fqdn) from its owning SDDC Manager."
+        Action = "In SDDC Manager, open Inventory > Workload Domains. Select $($Domain.Name) and review the NSX Manager certificate on the Certificates tab."
+    }
+    $vip = $Domain.Fqdn
+    try {
+        $request = $Domain.Request.Clone()
+        $request.Remove('Type')
+        $certificatePage = Invoke-VcfGetCertificatesByDomain -id $Domain.Id @request
+        Assert-VcfUpgradePrecheckSddcInventoryPage -Page $certificatePage -AllowEmpty
+        $matchesForVip = @($certificatePage.Elements | Where-Object {
+            $_.ResourceType -eq 'NSXT_MANAGER' -and ([String]$_.ResourceName).TrimEnd('.') -ieq $vip
+        })
+        if ($matchesForVip.Count -ne 1) { return $row }
+        $certificate = $matchesForVip[0]
+        if (($certificate.DomainId -and $certificate.DomainId -ne $Domain.Id) -or $certificate.IsInstalled -isnot [Bool]) { return $row }
+        if (-not $certificate.IsInstalled -and $certificate.GetCertificateError -is [String] -and
+            $certificate.GetCertificateError -cmatch '^Status\s*:\s*NOT_TRUSTED\s*,') {
+            $row.Trust = 'Not trusted'
+            $row.Detail = "SDDC Manager reports that it does not trust the certificate chain for $($Domain.Fqdn)."
+            $row.Action = "$($row.Action) Verify and trust the active chain, then retry the upgrade precheck. [Restore NSX Manager certificate trust (KB 442766)](https://knowledge.broadcom.com/external/article/442766)"
+        } elseif ($certificate.IsInstalled -and [String]::IsNullOrWhiteSpace($certificate.GetCertificateError)) {
+            $row.Status = 'Pass'
+            $row.Trust = 'Trusted'
+            $row.Detail = "SDDC Manager reports that it trusts the certificate for $($Domain.Fqdn)."
+            $row.Action = ''
+        }
+    } catch {
+        Write-LogMessage -Type DEBUG -Message "Could not read the owning SDDC Manager's NSX certificate status ($($_.Exception.GetType().Name))."
+    }
+    return $row
+}
+function Get-VcfUpgradePrecheckNsxSddcTrustRow {
+    <#
+        .SYNOPSIS
+        Returns certificate trust rows for the selected NSX VIPs.
+        .PARAMETER Context
+        Current scan with a scoped SDDC Manager connection.
+        .PARAMETER Target
+        Fallback VIP label when SDDC Manager inventory cannot be verified.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckNsxSddcTrustRow -Context $Context -Target $target
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter(Mandatory = $true)] [String]$Target
+    )
+
+    try {
+        $domains = @(Get-VcfUpgradePrecheckSelectedNsxDomain -Context $Context)
+    } catch {
+        return [PSCustomObject]@{
+            EntityName = $Target; EntityType = 'SDDC Manager certificate trust'; Status = 'Warning'; Trust = 'Unverified'
+            Detail = 'Could not verify the selected SDDC Manager domains and their NSX VIP certificates.'
+            Action = 'In SDDC Manager, verify the selected domains and open the Certificates tab to review each NSX Manager VIP certificate.'
+        }
+    }
+    foreach ($domain in $domains) {
+        Get-VcfUpgradePrecheckNsxSddcTrust -Domain $domain
+    }
+}
 function Test-VcfNsxtCertificateExpiration {
     <#
         .SYNOPSIS
@@ -490,7 +571,7 @@ function Test-VcfNsxtCertificateExpiration {
         identity. For a 9.1 destination, requires each endpoint's own SAN; other targets retain
         legacy CN/SAN rules. Reports expiry and IssuedTo as separate results
         with an overall status. For 9.1, verifies each Manager CBM_CORFU binding and authentication
-        purposes. Does not assess chain trust, revocation or other internal certificates.
+        purposes and reports the owning SDDC Manager's trust decision for the VIP when available.
 
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object with an NSX Manager connection.
@@ -609,6 +690,14 @@ function Test-VcfNsxtCertificateExpiration {
             $detail += ' CBM_CORFU certificate evidence requires attention; review the per-Manager rows.'
             $remediationArgs.Remediation = "$($remediationArgs.Remediation) Verify each Manager CBM_CORFU binding and certificate. Replace certificates that disallow clientAuth or serverAuth before upgrading. See [Broadcom KB 440244](https://knowledge.broadcom.com/external/article/440244).".Trim()
         }
+    }
+    if ($requireSanIdentity -and $Context.Mode -eq 'VCF9') {
+        $trustRows = @(Get-VcfUpgradePrecheckNsxSddcTrustRow -Context $Context -Target $target)
+        $allRows += $trustRows
+        $detail = "$detail $($trustRows.Detail -join ' ')"
+        if ($trustRows.Status -contains 'Warning' -and $status -eq 'Pass') { $status = 'Warning' }
+        $trustActions = ($trustRows.Action | Where-Object { $_ } | Select-Object -Unique) -join ' '
+        if ($trustActions) { $remediationArgs.Remediation = "$($remediationArgs.Remediation) $trustActions".Trim() }
     }
     return New-VcfUpgradePrecheckResult -CheckId $checkId -Status $status -TargetComponent $target `
         -Detail $detail -Rows $allRows -ValidationCriteria $validationCriteria `

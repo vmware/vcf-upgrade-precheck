@@ -27,7 +27,9 @@
 """Durable failure evidence and bounded continuation after a launcher terminates."""
 
 import json
+import logging
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -35,10 +37,11 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .json_utils import _load_latest_findings_json
+from .json_utils import ReportSizeLimitError, _load_json_file, _load_latest_findings_json
 from .permissions import private_file
 from .report_evidence import (
-    RESULT_VERDICTS, is_blocking_failure, is_valid_result, result_check_id, result_matches_plan, result_verdict,
+    RESULT_VERDICTS, is_blocking_failure, is_per_vcenter_result, is_unavailable_evidence, is_valid_result,
+    result_check_id, result_matches_plan, result_verdict,
     scope_exclusions,
 )
 
@@ -48,6 +51,12 @@ MEMORY_FAILURE_EXIT_CODES = frozenset({0x8007000E, 0xC0000017})
 CHECK_START_PREFIX = "VCF_UPGRADE_PRECHECK_CHECK_START: "
 CHECK_END_PREFIX = "VCF_UPGRADE_PRECHECK_CHECK_END: "
 RESUMABLE_HARDWARE_CHECK_IDS = frozenset({"esx_hardware_detail", "esx_io_device_compatibility", "vsan_hcl_compliance", "esx_boot_storage_readiness"})
+
+SDDC_STATE_PREFIXES = (".check-ui-", ".health-summary-")
+_HISTORICAL_STATE_NAME = re.compile(r"(\.check-ui-|\.health-summary-|\.domains-)([0-9a-f]{12})")
+_FINAL_FINDINGS_NAME = re.compile(r".+-[0-9]{8}-[0-9]{6}-findings\.json")
+_LEGACY_READINESS_NAME = re.compile(r"(?:run-.+|.+-findings)\.json\.readiness")
+logger = logging.getLogger("VcfUpgradePrecheck-Server")
 
 
 MAX_CHECKS_PER_PROCESS = 8
@@ -134,20 +143,26 @@ def scope_identity(value):
 
 
 def _row_manager_candidates(row, scopes):
+    recorded_manager = scope_identity(row.get("ExecutionManager"))
     instance = scope_identity(row.get("InstanceName"))
     component = scope_identity(row.get("Component"))
     target = scope_identity(row.get("TargetComponent"))
     by_instance = set()
     by_component = set()
     by_target = set()
+    by_recorded_manager = set()
     for index, (host, aliases, suffixes) in enumerate(scopes):
+        if recorded_manager and recorded_manager == host:
+            by_recorded_manager.add(index)
         if instance in aliases:
             by_instance.add(index)
         if component.endswith(suffixes):
             by_component.add(index)
         if target and target == host:
             by_target.add(index)
-    matches = [owners for owners in (by_instance, by_component, by_target) if owners]
+    if recorded_manager and not by_recorded_manager:
+        return None
+    matches = [owners for owners in (by_recorded_manager, by_instance, by_component, by_target) if owners]
     if not matches:
         return set()
     return set.intersection(*matches) or None
@@ -198,12 +213,29 @@ def scope_completed_check_ids(report, planned, excluded_areas=()):
             and (not isinstance(row.get("Area"), str) or row["Area"] not in excluded_areas)}
 
 
+def incomplete_vcenter_check_ids(rows, vcenters):
+    """Identify checks that lack outcomes for one or more planned vCenters."""
+    expected = {scope_identity(host) for host in vcenters}
+    if not expected:
+        return set()
+    coverage = {}
+    for row in rows:
+        if not is_per_vcenter_result(row) or row.get("ProcessFailure"):
+            continue
+        targets = coverage.setdefault(row["CheckId"], set())
+        target = scope_identity(row.get("TargetComponent"))
+        if target in expected and not is_unavailable_evidence(row):
+            targets.add(target)
+    return {check for check, targets in coverage.items() if not expected.issubset(targets)}
+
+
 def completed_ids(item, report):
     """A manager-scoped check is complete only after every selected manager returned evidence."""
     planned = set(item["checkIds"])
     rows = [row for row in report.get("results", []) if is_valid_result(row) and row["CheckId"] in planned]
+    incomplete_vcenter_checks = incomplete_vcenter_check_ids(rows, item.get("_plannedVCenterFqdns", []))
     if item.get("environmentType") not in {"VCF9", "VCF9.1"}:
-        return scope_completed_check_ids(report, planned) | {row["CheckId"] for row in rows}
+        return (scope_completed_check_ids(report, planned) | {row["CheckId"] for row in rows}) - incomplete_vcenter_checks
     environment_ids = set(item.get("environmentCheckIds", []))
     managers = item.get("vcf9Run", {}).get("sddcManagers", [])
     identities = {}
@@ -216,7 +248,7 @@ def completed_ids(item, report):
     return {check_id for check_id, targets in identities.items()
             if check_id in environment_ids or (managers and len(targets) == len(managers) and
                 (check_id != "vcenter_snapshot_size" or any(row.get("CheckId") == check_id and
-                 row.get("Component") == "Fleet Appliances" for row in rows)))}
+                 row.get("Component") == "Fleet Appliances" for row in rows)))} - incomplete_vcenter_checks
 
 
 def launch_completion_failure(item, report, catalog):
@@ -333,10 +365,41 @@ def crash_recovery_plan(item, report, active, crashes, *, allow_retry=True):
             "crashRetryCounts": attempts, "retryingCheckId": active if retrying else None}
 
 
-def retry_report_seed(report, retry_check_ids):
-    """Remove findings and scope decisions for checks the next attempt will reassess."""
+def _assessed_vcenter_key(row):
+    if (is_valid_result(row) and is_per_vcenter_result(row) and not row.get("ProcessFailure")
+            and not is_unavailable_evidence(row) and result_verdict(row) in {"pass", "warning", "fail"}):
+        if target := scope_identity(row.get("TargetComponent")):
+            return row["CheckId"], target
+    return None
+
+
+def unsuperseded_vcenter_findings(results, retained):
+    """Keep earlier evidence until the retry assesses the same check and vCenter."""
+    if not retained:
+        return []
+    assessed = set()
+    decisive = set()
+    for row in results:
+        if key := _assessed_vcenter_key(row):
+            assessed.add(key)
+            if result_verdict(row) != "warning":
+                decisive.add(key)
+    return [row for row in retained if (key := _assessed_vcenter_key(row))
+            and key not in (decisive if is_blocking_failure(row) else assessed)]
+
+
+def retry_report_seed(report, retry_check_ids, *, vcenters=(), retained=()):
+    """Retry selected checks while keeping previous endpoint evidence available for reporting."""
     retry_ids = set(retry_check_ids)
     seed = {**report, "results": [row for row in report["results"] if result_check_id(row) not in retry_ids]}
+    seed.pop("retainedVCenterResults", None)
+    expected = {scope_identity(host) for host in vcenters}
+    if expected:
+        findings = unsuperseded_vcenter_findings(report["results"], retained)
+        findings.extend(row for row in report["results"]
+                        if (key := _assessed_vcenter_key(row)) and key[0] in retry_ids and key[1] in expected)
+        if findings:
+            seed["retainedVCenterResults"] = findings
     scope = report.get("scope")
     if isinstance(scope, dict) and isinstance(scope.get("checkOutcomes"), list):
         observations = [row for row in scope["checkOutcomes"] if result_check_id(row) not in retry_ids]
@@ -358,6 +421,101 @@ def discard_host_checkpoints(directory, run_id):
         shutil.rmtree(root)
     except FileNotFoundError:
         pass
+
+
+def _discard_redundant_run_directory(path):
+    """Remove a private run directory without following links or Windows junctions."""
+    try:
+        metadata = path.lstat()
+        if not stat.S_ISDIR(metadata.st_mode) or getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError(f"Run state must be an ordinary directory: {path.name}")
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        logger.warning("Could not remove redundant scan state at %s", path, exc_info=True)
+
+
+def discard_sddc_check_state(directory, run_id):
+    """Release SDDC Manager retry state after the supervisor verifies completion."""
+    if not isinstance(run_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", run_id):
+        raise ValueError("Invalid SDDC Manager run identity")
+    for prefix in SDDC_STATE_PREFIXES:
+        _discard_redundant_run_directory(directory / f"{prefix}{run_id}")
+
+
+def _read_finalized_cleanup_report(path, html):
+    try:
+        for entry in (path, html):
+            metadata = entry.lstat()
+            if (not stat.S_ISREG(metadata.st_mode) or not metadata.st_size
+                    or getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                return None
+        report = _load_json_file(path)
+        if not isinstance(report, dict) or not isinstance(report.get("results"), list):
+            return None
+        completed = datetime.fromisoformat(report.get("completedAt") or "")
+        if completed.tzinfo is None:
+            return None
+        execution = report.get("execution", {})
+        if (isinstance(execution, dict) and execution.get("status", "completed") in ("completed", "completed_with_errors")
+                and not execution.get("unassessedCheckIds") and not execution.get("crashedCheckIds")):
+            return report
+    except (OSError, ValueError, TypeError, ReportSizeLimitError):
+        return None
+
+
+def discard_archived_scan_state(directory, current_run_id):
+    """Reclaim older state only when its own finalized findings and HTML are present."""
+    try:
+        metadata = directory.lstat()
+        if not stat.S_ISDIR(metadata.st_mode) or getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            return
+        names = {entry.name for entry in directory.iterdir()}
+    except OSError:
+        logger.warning("Could not inspect archived scan state at %s", directory, exc_info=True)
+        return
+    candidates = {}
+    for name in names:
+        if _LEGACY_READINESS_NAME.fullmatch(name):
+            _discard_legacy_readiness_file(directory / name)
+        match = _HISTORICAL_STATE_NAME.fullmatch(name)
+        if match and match[2] != current_run_id:
+            candidates.setdefault(match[2], {})[match[1]] = directory / name
+    if not candidates:
+        return
+    for name in names:
+        if not _FINAL_FINDINGS_NAME.fullmatch(name):
+            continue
+        html_name = name.removesuffix("-findings.json") + "-report.html"
+        if html_name not in names or f"{name}.journal" in names:
+            continue
+        report = _read_finalized_cleanup_report(directory / name, directory / html_name)
+        run_id = report.get("runId") if report else None
+        if not isinstance(run_id, str) or run_id not in candidates:
+            continue
+        paths = candidates[run_id]
+        prefixes = SDDC_STATE_PREFIXES
+        if report.get("execution", {}).get("reportExportStatus") == "completed":
+            prefixes = (*prefixes, ".domains-")
+        for prefix in prefixes:
+            if path := paths.pop(prefix, None):
+                _discard_redundant_run_directory(path)
+        if not paths:
+            del candidates[run_id]
+        if not candidates:
+            break
+
+
+def _discard_legacy_readiness_file(path):
+    try:
+        metadata = path.lstat()
+        if stat.S_ISREG(metadata.st_mode) and not getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            path.unlink(missing_ok=True)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        logger.warning("Could not remove legacy readiness cache at %s", path, exc_info=True)
 
 
 def annotate_recovered_report(report, item):

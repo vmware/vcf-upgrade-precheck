@@ -262,7 +262,7 @@
             });
             hint.textContent = data.available
                 ? ""
-                : "The shipped Interop Matrix data is missing or unreadable - only 'latest' is available.";
+                : "The shipped Broadcom Product Interoperability Matrix data is missing or unreadable. Only 'latest' is available.";
 
             // Zero-touch default: a user should never have to pick a value themselves the first
             // time - versions[0] is always 'latest' (the server always offers it first,
@@ -282,7 +282,7 @@
         }).catch(function (error) {
             if (load !== destinationOptionsLoad) return;
             console.warn("Failed to load VCF destination release options:", error);
-            hint.textContent = "Could not reach Broadcom's Interop Matrix - showing 'latest' only.";
+            hint.textContent = "Could not load destination releases from the Broadcom Product Interoperability Matrix data.";
             select.innerHTML = "";
             var fallbackVersions = savedValue && savedValue !== "latest" ? ["latest", savedValue] : ["latest"];
             fallbackVersions.forEach(function (version) {

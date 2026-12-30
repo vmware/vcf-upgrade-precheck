@@ -153,5 +153,5 @@ function Export-VcfUpgradePrecheckCompletedDomainReport {
     $path = Join-Path -Path $OutputPath -ChildPath "run-$RunId.json"
     $report = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -Depth 100 -ErrorAction Stop
     if ($report.runId -cne $RunId) { throw [IO.InvalidDataException]::new('The aggregate report does not match the supervised run.') }
-    $null = Export-VcfUpgradePrecheckReportHtml -Report $report -Path (Join-Path -Path $OutputPath -ChildPath "report-$RunId.html")
+    $null = Export-VcfUpgradePrecheckReportHtml -Report $report -FindingsPath $path -Path (Join-Path -Path $OutputPath -ChildPath "report-$RunId.html")
 }

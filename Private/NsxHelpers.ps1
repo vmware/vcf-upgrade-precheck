@@ -39,6 +39,45 @@
 # Default site/enforcement-point IDs: NSX-T's non-federated default site and enforcement point
 # are both literally named "default".
 
+function Get-VcfUpgradePrecheckSelectedNsxDomain {
+    <#
+        .SYNOPSIS
+        Resolves distinct NSX VIPs for selected domains on the owning SDDC Manager.
+        .PARAMETER Context
+        Current scan with a scoped SDDC Manager connection.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckSelectedNsxDomain -Context $Context
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Object[]])]
+    Param ([Parameter(Mandatory = $true)] [PSObject]$Context)
+
+    $request = Get-VcfUpgradePrecheckSddcManagerRequestParameter -Context $Context
+    if (-not $request.ContainsKey('Server')) { throw [InvalidOperationException]::new('A scoped SDDC Manager connection is required.') }
+    $selection = @($Context.SelectedDomains | Where-Object { $_ })
+    if ($selection.Count -eq 0) { $request.Type = 'MANAGEMENT' }
+    $page = Invoke-VcfGetDomains @request
+    Assert-VcfUpgradePrecheckSddcInventoryPage -Page $page
+    $domains = @($page.Elements | Where-Object { $_.Name -in $selection -or ($selection.Count -eq 0 -and $_.Type -eq 'MANAGEMENT') })
+    if (($selection.Count -eq 0 -and $domains.Count -ne 1) -or
+        ($selection.Count -gt 0 -and (@($domains.Name | Select-Object -Unique).Count -ne $selection.Count -or $domains.Count -ne $selection.Count))) {
+        throw [IO.InvalidDataException]::new('Could not identify the selected NSX domain inventory.')
+    }
+    $seenIds = [Collections.Generic.HashSet[Guid]]::new()
+    $seenVips = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+    $verified = @(foreach ($domain in $domains) {
+        $id = [Guid]::Empty
+        $vip = ([String]$domain.NsxtCluster.VipFqdn).TrimEnd('.')
+        if ($domain.Type -notin 'MANAGEMENT', 'VI' -or
+            -not [Guid]::TryParse([String]$domain.Id, [Ref]$id) -or $id -eq [Guid]::Empty -or -not $seenIds.Add($id) -or
+            [Uri]::CheckHostName($vip) -ne [UriHostNameType]::Dns) {
+            throw [IO.InvalidDataException]::new('Could not verify a selected domain and its registered NSX VIP.')
+        }
+        if ($seenVips.Add($vip)) { [PSCustomObject]@{ Id = $id.ToString('D'); Name = [String]$domain.Name; Type = [String]$domain.Type; Fqdn = $vip; Request = $request } }
+    })
+    return $verified
+}
 function Invoke-VcfUpgradePrecheckNsxtCheck {
 
     <#
@@ -51,8 +90,7 @@ function Invoke-VcfUpgradePrecheckNsxtCheck {
         Manager (Error result on failure) -> invoke -Body (Error result if it throws) -> build
         the final Result" skeleton duplicated near-verbatim across every check under
         Private/Checks/Nsxt - every one of those checks targets the single management NSX
-        Manager, not a per-domain list like the vCenter checks (see
-        Invoke-VcfUpgradePrecheckPerVCenterCheck for that shape).
+        Manager by default. Callers can pass a VIP verified in the current SDDC Manager's domain inventory.
 
         -Body is invoked once, after Connect-VcfUpgradePrecheckNsxManager has already connected, as
         `& $Body $Context $NsxFqdn`. It must return a PSCustomObject with Status and Detail;
@@ -72,6 +110,8 @@ function Invoke-VcfUpgradePrecheckNsxtCheck {
         .PARAMETER DisplayName
         Overrides the catalog's own displayName when supplied.
 
+        .PARAMETER TargetFqdn
+        Optional NSX VIP verified through the current SDDC Manager's domain inventory.
         .PARAMETER Body
         ScriptBlock invoked as `param($Context, $NsxFqdn) ...`, returning an outcome
         PSCustomObject with at least Status and Detail.
@@ -93,6 +133,7 @@ function Invoke-VcfUpgradePrecheckNsxtCheck {
         [Parameter(Mandatory = $true)] [PSObject]$Context,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$CheckId,
         [Parameter(Mandatory = $false)] [AllowEmptyString()] [String]$DisplayName = '',
+        [Parameter()] [String]$TargetFqdn = '',
         [Parameter(Mandatory = $true)] [ScriptBlock]$Body
     )
 
@@ -101,7 +142,8 @@ function Invoke-VcfUpgradePrecheckNsxtCheck {
     $resolvedDisplayName = if ([String]::IsNullOrEmpty($DisplayName)) { $catalogEntry.displayName } else { $DisplayName }
 
     try {
-        $nsxFqdn = Get-VcfUpgradePrecheckPrimaryNsxManagerFqdn -Context $Context
+        $nsxFqdn = $TargetFqdn
+        if (-not $nsxFqdn) { $nsxFqdn = Get-VcfUpgradePrecheckPrimaryNsxManagerFqdn -Context $Context }
     } catch {
         return New-VcfUpgradePrecheckResult -CheckId $CheckId -Status Error `
             -TargetComponent $nsxFqdn -Exception $_.Exception.Message `

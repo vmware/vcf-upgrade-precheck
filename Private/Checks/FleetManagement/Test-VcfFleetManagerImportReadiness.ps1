@@ -133,6 +133,90 @@ function Test-VcfUpgradePrecheckFleetImportApiCredential {
     }
     return 'Unverified'
 }
+function Get-VcfUpgradePrecheckSddcImportTransport {
+
+    <#
+        .SYNOPSIS
+        Tests the selected import endpoints from the SDDC Manager appliance.
+        .DESCRIPTION
+        Uses verified VMware Tools guest access and the manager's system trust. Sends no endpoint credentials.
+        .PARAMETER AllowInsecureTls
+        The existing scan policy for the SDDC Manager and vCenter connections.
+        .PARAMETER Endpoint
+        Fleet-reported Networks and Logs import addresses with their documented ports.
+        .PARAMETER Manager
+        The selected SDDC Manager and its optional root credential.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckSddcImportTransport -Endpoint $endpoints -Manager $manager
+        .NOTES
+        The TLS probe measures appliance system trust. The native import task supplies application-level evidence.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter()] [Switch]$AllowInsecureTls,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [Object[]]$Endpoint,
+        [Parameter(Mandatory)] [PSObject]$Manager
+    )
+
+    if ($Endpoint.Count -eq 0 -or $Manager.RootCredential -isnot [PSCredential] -or $Manager.RootCredential.UserName -cne 'root') { return }
+    $context = New-VcfUpgradePrecheckContext
+    $context.Mode = 'VCF9'
+    $context.AllowInsecureTls = $AllowInsecureTls.IsPresent
+    $context.SddcManagerRootCredential = $Manager.RootCredential
+    $script = @'
+import base64
+import json
+import socket
+import ssl
+import sys
+
+trust = ssl.create_default_context()
+for entry in json.loads(base64.b64decode(sys.argv[1])):
+    host, port = entry["HostName"], entry["Port"]
+    result = {"HostName": host, "Port": port, "Reachability": "Unknown", "Tls": "Unknown"}
+    try:
+        with socket.create_connection((host, port), timeout=3) as connection:
+            result["Reachability"] = "Reachable"
+            try:
+                with trust.wrap_socket(connection, server_hostname=host):
+                    result["Tls"] = "Trusted"
+            except ssl.SSLCertVerificationError:
+                result["Tls"] = "Certificate validation failed"
+            except (ssl.SSLError, OSError):
+                pass
+    except OSError:
+        result["Reachability"] = "Unreachable"
+    print(json.dumps(result))
+'@
+    $encodedScript = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script))
+    $batchSize = 4
+    try {
+        Connect-VcfUpgradePrecheckSddcManager -Context $context -Fqdn $Manager.Fqdn -User $Manager.Username -Password $Manager.Password -IgnoreInvalidCertificate:$AllowInsecureTls.IsPresent
+        $target = Get-VcfUpgradePrecheckExtensionSddcGuestOsTarget -Context $context -SddcManagerAddress $Manager.Fqdn -GuestOsEnabled
+        if ($target.Error -or $target.NodeNames.Count -ne 1) { return }
+        for ($offset = 0; $offset -lt $Endpoint.Count; $offset += $batchSize) {
+            $last = [Math]::Min($offset + $batchSize, $Endpoint.Count) - 1
+            $batch = @($Endpoint[$offset..$last])
+            $json = ConvertTo-Json -InputObject $batch -Compress
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
+            $command = "set -o pipefail; printf '%s' '$encodedScript' | base64 -d | timeout 35 python3 - '$encoded'"
+            $probe = Invoke-VcfApplianceCommand -Context $context -VmName $target.NodeNames[0] -Fqdn $Manager.Fqdn -Server $target.Server -Credential $target.Credential -ScriptText $command
+            if ($probe.Success -ne $true -or $probe.ExitCode -ne 0) { break }
+            foreach ($line in ($probe.ScriptOutput -split '\r?\n' | Where-Object { $_ })) {
+                $result = ConvertFrom-Json -InputObject $line -ErrorAction Stop
+                if ($result.Reachability -cin @('Reachable', 'Unreachable') -and
+                    $result.Tls -cin @('Trusted', 'Unknown', 'Certificate validation failed') -and
+                    @($batch | Where-Object { $_.HostName -ceq $result.HostName -and $_.Port -eq $result.Port }).Count -eq 1) {
+                    $result | Add-Member -NotePropertyName ProbeOrigin -NotePropertyValue $Manager.Fqdn -PassThru
+                }
+            }
+        }
+    } catch {
+        Write-LogMessage -Type DEBUG -Message 'Could not complete the SDDC Manager import transport probe.'
+    } finally { Disconnect-VcfUpgradePrecheckAll -Context $context }
+}
 function Test-VcfFleetManagerImportReadiness {
 
     <#
@@ -144,6 +228,8 @@ function Test-VcfFleetManagerImportReadiness {
         Authenticated VCF 9.0 Fleet Manager connection.
         .PARAMETER ImportCredentialByEndpoint
         Optional session-only Networks and Logs credentials keyed by the exact import endpoint.
+        .PARAMETER SddcManager
+        One selected owning SDDC Manager for optional guest transport evidence.
         .PARAMETER VcfDestinationRelease
         Selected VCF release or latest.
         .EXAMPLE
@@ -159,6 +245,7 @@ function Test-VcfFleetManagerImportReadiness {
     Param (
         [Parameter(Mandatory = $true)] [PSObject]$Connection,
         [Parameter()] [Hashtable]$ImportCredentialByEndpoint = @{},
+        [Parameter()] [AllowNull()] [PSObject]$SddcManager,
         [Parameter()] [String]$VcfDestinationRelease = 'latest'
     )
 
@@ -196,6 +283,19 @@ function Test-VcfFleetManagerImportReadiness {
         $endpoints[$product] = $endpoint
         $key = "$($product.Id)/$endpoint"
         $identityCounts[$key] = 1 + [Int]$identityCounts[$key]
+    }
+    $managerEvidence = @{}
+    if ($SddcManager -and $SddcManager.RootCredential) {
+        $managerEndpoints = @(foreach ($product in $products) {
+            $address = $endpoints[$product]
+            if ($product.Id -notin @('vrni', 'vrli') -or $product.ImportEndpointIssue -or
+                $identityCounts["$($product.Id)/$address"] -ne 1 -or [Uri]::CheckHostName($address) -eq 'Unknown') { continue }
+            $port = if ($product.Id -eq 'vrli') { 9543 } else { 443 }
+            [PSCustomObject]@{ HostName = $address; Port = $port }
+        })
+        foreach ($evidence in @(Get-VcfUpgradePrecheckSddcImportTransport -Endpoint $managerEndpoints -Manager $SddcManager -AllowInsecureTls:$Connection.AllowInsecureTls)) {
+            $managerEvidence["$($evidence.HostName)/$($evidence.Port)"] = $evidence
+        }
     }
     $logsFixedRelease = [Version]'9.0.2.200'
     $rows = @(foreach ($product in $products) {
@@ -241,9 +341,17 @@ function Test-VcfFleetManagerImportReadiness {
                 }
             }
         }
+        $managerPort = if ($product.Id -eq 'vrli') { 9543 } else { 443 }
+        $managerTransport = $managerEvidence["$endpoint/$managerPort"]
+        if ($state -ne 'Fail' -and ($managerTransport.Reachability -eq 'Unreachable' -or $managerTransport.Tls -eq 'Certificate validation failed')) {
+            $state = 'Warning'
+            $finding = 'Verify import connectivity and certificate trust from the SDDC Manager appliance. [Troubleshoot the component import (KB 441858)](https://knowledge.broadcom.com/external/article/441858)'
+        }
         [PSCustomObject]@{
             Component = $product.Name; ComponentType = $types[$product.Id]; Fqdn = $fqdn
             ImportEndpoint = $endpoint; Port = $transport.Port; 'VCF Upgrade PreCheck runner reachability' = $transport.Reachability
+            'SDDC Manager reachability' = $managerTransport.Reachability ?? 'Unverified'; 'SDDC Manager TLS' = $managerTransport.Tls ?? 'Unverified'
+            'SDDC Manager probe source' = $managerTransport.ProbeOrigin
             CertificateSan = $transport.CertificateSan; 'Import credential' = $credentialStatus; SourceVersion = $product.Version; Status = $state; Finding = $finding
         }
     })

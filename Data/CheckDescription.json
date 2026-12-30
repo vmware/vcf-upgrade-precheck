@@ -5,6 +5,8 @@
     "VCF Management Services": {
         "VCF Services Runtime Health": "Checks Fleet Lifecycle and SDDC Lifecycle services. Reports disk pressure, memory pressure, and critical node conditions from VCF Operations.",
         "VCF Services Runtime Worker Sizing": "Uses read-only control-plane evidence to detect worker sizing drift and flag conditional risk on 9.1.2 GA.",
+        "Runtime Template Staging Connectivity": "Checks TCP 443 from a verified Runtime control-plane guest to eligible ESX hosts in its hosting cluster.",
+        "Runtime and Automation Pod Capacity": "Checks how many pod slots remain on Runtime and Automation nodes and reports pods blocked by node limits and backlogs of support-bundle jobs.",
         "VCF Services Runtime Backups": "Checks each management runtime for a restore point from the past 48 hours and an enabled backup schedule.",
         "VCF 9.1 Fleet Patch Readiness": "Reviews component eligibility, upgrade order, required bundles, and saved prechecks for an existing Fleet Lifecycle plan.",
         "VCF Operations for Networks XL Platform Storage": "Insufficient usable storage can block an upgrade from a 9.1 XL Platform appliance. This check measures provisioned VM disks and the native precheck verifies usable storage. See KB 454602.",
@@ -23,7 +25,7 @@
         "VCF Operations Node and HA Readiness": "An inaccessible replica can stop a VCF Operations 9.0 to 9.1 upgrade. Verify degraded or offline states in the native result. See KB 446752.",
         "VCF Operations Certificates": "An expired Operations web certificate can stop a package upgrade on the documented 9.0.x source. The check’s 30-day expiry and DNS name findings also report readiness. See KB 374769.",
         "VCF Operations Adapter Collection Status": "Checks collection evidence for configured Operations adapters and reports receiving, nonreceiving, and unknown resource counts.",
-        "VCF Operations Active Critical Alerts": "Reports active Critical and Immediate alerts started within the alert and alarm window (default 30 days, adjustable) across all resources monitored by the configured VCF Operations instance.",
+        "VCF Operations Active Critical Alerts": "Checks all monitored resources for active Critical or Immediate alerts that started within the configured period. This includes Log Management alerts that VCF Operations returns.",
         "VCF Operations Collector Health and Inventory": "Checks registered collector state and reports type, host address, and last heartbeat through the public VCF Operations API.",
         "VCF Operations Cluster Upgrade Health": "Checks whether the cluster can install a package. Reports analytics startup, cluster activity, and Cloud Proxy upgrade warnings.",
         "Log Management Forwarder Configuration": "Reviews enabled and TLS settings and shows the destination address and port.",
@@ -41,10 +43,10 @@
     },
     "SDDC Manager": {
         "SDDC Manager Update Precheck Path": "Warns when the SDDC Manager update shortcut can fail during upgrade prechecks.",
-        "Domain Draft Upgrade Plan": "A blocking draft plan can disable the vCenter upgrade action. The check also reads eligibility for domains that share NSX. See KB 447646.",
+        "Domain Upgrade Planning Readiness": "Checks native SDDC Manager eligibility for blocking draft plans and inactive inventory in the selected domain or a domain that shares NSX.",
         "SDDC Manager Guest Disk Reporting": "Missing VMware Tools guest disk data can stop the SDDC Manager patch precheck on the affected 9.1.1 path. See KB 459691.",
         "SDDC Manager VMware Tools Disk Reporting": "Verifies the guest disk information SDDC Manager needs for the 9.1.1.0200 patch precheck.",
-        "Management Domain Stale Upgrade Target": "A saved management-domain target older than the installed release can make vCenter and NSX upgrade actions unavailable. See KB 444168.",
+        "Domain Stale Upgrade Target": "Checks for saved upgrade targets older than the installed VCF release in selected management and workload domains.",
         "VCF 9.1 Upgrade Sequence": "Detects components already upgraded out of order. The check does not establish an enforced SDDC Manager or vCenter upgrade block. Upgrading SDDC Manager first can break the subsequent VCF Operations upgrade in the UI. See KB 451644.",
         "SDDC Manager Backup Status": "Checks that scheduled backups are on, the destination is separate from SDDC Manager, and the latest backup task finished recently. A backup under 24 hours old passes, 24 to 48 hours warns, and an older or failed backup fails.",
         "SDDC Manager Local Password Expiration": "An expired SDDC Manager root password can fail the native precheck on the documented VCF 5 path. The check also reports vcf and backup password expiry. See KB 417164.",
@@ -155,6 +157,7 @@
         "vSAN Disk Group Mount Status": "Verifies that all vSAN disk groups are mounted and reporting healthy disk/CMMDS states.",
         "vSAN Disk Format Compatibility": "Compares OSA and ESA disk formats with installed-cluster and selected-target support.",
         "vSAN Rebuild Headroom and Resync Forecast": "Checks per-host evacuation capacity, remaining rebuild headroom, and estimated rebuild time, and flags active or suspended vSAN resync.",
+        "vSAN Trace Ramdisk Headroom": "Checks available space on each ESX host’s vSAN trace ramdisk.",
         "vSAN Witness Host Version": "Verifies that stretched cluster witness hosts match the build version of their data hosts.",
         "vSAN Inaccessible Objects": "Flags unhealthy or inaccessible vSAN objects that could risk data availability.",
         "vSAN Hardware Compatibility List (HCL)": "Checks whether hardware in use by vSAN supports the target ESX release. An incompatibility can block ESX image remediation or cause storage failures after an upgrade."
@@ -162,6 +165,7 @@
     "NSX": {
         "NSX Host Registration Coverage": "A host managed by NSX but unknown to SDDC Manager can fail the NSX upgrade precheck. An incomplete hostname comparison leaves coverage unverified. See KB 400131.",
         "NSX Manager Backup History": "Evaluates automated backup configuration, destination isolation from SDDC Manager, and per-type backup history and age.",
+        "NSX Manager Sizing Consistency": "Warns when Manager nodes report different form factors or when sizing is unverified before an NSX 9.1.2 upgrade.",
         "NSX Management Cluster Health": "NSX prechecks or subsequent upgrades can stop if the Upgrade Coordinator is unavailable. Review other plane and service findings against the native task. See KB 433494.",
         "NSX Manager Restore State": "An active or suspended restore prevents the NSX upgrade from starting. An unknown restore state leaves readiness unverified. See KB 404058.",
         "NSX Manager Active Alarms": "Checks upgrade-relevant OPEN and ACKNOWLEDGED events without an age limit, plus general OPEN alarms within the configured lookback.",
@@ -175,6 +179,7 @@
         "NSX Compute Manager Registration Status": "Confirms all registered vCenter instances report a healthy connection status in NSX Manager.",
         "NSX Edge Cluster Failover Readiness": "Validates unique Edge membership and distinct gateway router identities before evaluating failover readiness; incomplete evidence retains Unknown redundancy counts.",
         "NSX Node Disk Space": "Checks Manager and transport-node filesystem usage, reports available space, and flags incomplete Manager partition evidence. Target-specific upgrade capacity remains unverified.",
+        "NSX Manager-to-Policy Readiness": "Checks for Manager objects awaiting Policy promotion before upgrading to VCF 9.",
         "NSX Manager Node Install/Upgrade Service": "Checks install/upgrade service enablement and its reported literal coordinator IP address."
     },
     "Aria Suite": {
@@ -236,7 +241,7 @@
         "Aria Operations for Networks Recent Backup": "Confirms a successful configuration backup ran within the last 24 hours and displays schedule/target details.",
         "Aria Operations for Networks Node and Service Health": "An unhealthy platform node or a platform and collector build mismatch can block the Networks upgrade. Other service findings require native confirmation. See KBs 450312 and 453095.",
         "Aria Operations for Networks Data Source Health": "Checks collection health and reports last activity for enabled data sources on Aria Operations for Networks.",
-        "Aria Operations for Networks Version": "Checks the Aria Operations for Networks source and target against the Broadcom Upgrade Path Matrix. An unsupported pair has no supported direct upgrade path.",
+        "Aria Operations for Networks Version": "Checks the Aria Operations for Networks source and target against the Broadcom Product Interoperability Matrix. An unsupported pair has no supported direct upgrade path.",
         "Aria Operations Root Password Expiration": "Expired root passwords fail. Passwords nearing expiration warn.",
         "Aria Operations for Logs Root Password Expiration": "Expired root passwords fail. Passwords nearing expiration warn.",
         "Aria Automation Root Password Expiration": "Expired root passwords fail. Passwords nearing expiration warn.",

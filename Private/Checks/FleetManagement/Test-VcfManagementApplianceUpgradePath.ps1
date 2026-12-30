@@ -52,11 +52,13 @@ function Get-VcfUpgradePrecheckManagementApplianceUpgradeRow {
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$VcfDestinationRelease
     )
 
+    $fqdn = [String]$Product.Fqdn
+    if (-not $fqdn) { $fqdn = [String]$Product.Address }
     $row = [PSCustomObject]@{
         Component = Get-VcfUpgradePrecheckFleetProductDisplayName -ProductId $Product.Id
-        Fqdn = [String]$Product.Fqdn; InstalledVersion = [String]$Product.Version
+        Fqdn = $fqdn; InstalledVersion = [String]$Product.Version
         DestinationVersion = ''; Status = 'Fail'
-        Notes = 'This source and target pair could not be confirmed. Review the current Broadcom upgrade-path matrix before proceeding.'
+        Notes = 'This source and target pair could not be confirmed. Review the current Broadcom Product Interoperability Matrix before proceeding.'
     }
     try {
         $destination = $VcfDestinationRelease

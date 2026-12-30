@@ -53,7 +53,7 @@
         notebookText.value = note ? note.text : "";
         document.getElementById("notebook-text-label").textContent = note ? "Edit note" : "New note";
         var check = document.getElementById("notebook-check");
-        check.textContent = note ? VcfUpgradePrecheckUI.notebookCheckLabel(note) : "";
+        check.textContent = VcfUpgradePrecheckUI.notebookCheckLabel(note || notebookState.context || {});
         check.hidden = !check.textContent;
         notebookForm.hidden = false;
         notebookAdd.hidden = true;
@@ -67,6 +67,9 @@
         notebookAdd.hidden = false;
         notebookEntries.inert = false;
         notebookEntries.replaceChildren();
+        if (notebookState.context) {
+            notes = notes.filter(function (note) { return note.checkId === notebookState.context.checkId; });
+        }
         notes.forEach(function (note) {
             var entry = VcfUpgradePrecheckUI.el("article", "notebook-entry");
             var timestamp = VcfUpgradePrecheckUI.el("time", null, new Date(note.createdAt).toLocaleString());
@@ -103,6 +106,7 @@
         try {
             notebookState.pending = requestNotebook(notebookState.environmentId, change);
             var notes = await notebookState.pending;
+            VcfUpgradePrecheckUI.updateReportNoteCounts(notebookState.environmentId, notes);
             renderNotebookEntries(notes);
             notebookStatus.textContent = change.action === "delete" ? "Note deleted." : "Note saved.";
         } catch (error) {
@@ -117,10 +121,11 @@
         }
     }
 
-    VcfUpgradePrecheckUI.openEnvironmentNotebook = async function (environmentId, trigger) {
+    VcfUpgradePrecheckUI.openEnvironmentNotebook = async function (environmentId, trigger, context) {
         if (notebook.open || !VcfUpgradePrecheckUI.hasEnvironmentNotebook(environmentId)) return;
-        var state = { environmentId: environmentId, trigger: trigger };
+        var state = { environmentId: environmentId, trigger: trigger, context: context };
         notebookState = state;
+        notebookTitle.textContent = context ? "Notes for " + (context.checkName || context.checkId) : "Notes";
         document.getElementById("notebook-environment").textContent = environmentNotebookName(environmentId);
         notebookEntries.replaceChildren();
         notebookForm.hidden = notebookAdd.hidden = true;
@@ -132,8 +137,9 @@
             var notes = await requestNotebook(environmentId);
             if (!notebook.open || notebookState !== state) return;
             if (notes === null) throw new Error("This environment no longer exists.");
+            VcfUpgradePrecheckUI.updateReportNoteCounts(environmentId, notes);
             renderNotebookEntries(notes);
-            notebookStatus.textContent = notes.length ? "" : "No notes yet.";
+            notebookStatus.textContent = notebookEntries.childElementCount ? "" : context ? "No notes for this check." : "No notes yet.";
         } catch (error) {
             if (!notebook.open || notebookState !== state) return;
             notebookStatus.textContent = "";
@@ -155,7 +161,7 @@
             return;
         }
         var note = notebookState.note;
-        var change = note ? { action: "edit", id: note.id, updatedAt: note.updatedAt } : { action: "add" };
+        var change = note ? { action: "edit", id: note.id, updatedAt: note.updatedAt } : { action: "add", ...notebookState.context };
         change.text = notebookText.value;
         saveNotebookChange(change);
     });
@@ -176,7 +182,8 @@
     notebook.addEventListener("close", function () {
         if (notebook.open) return;
         var trigger = notebookState.trigger;
-        (trigger.isConnected ? trigger : reportNotesButton).focus();
+        var focusTarget = trigger.hidden ? trigger.parentElement.querySelector(":scope > .result-summary") : trigger;
+        (focusTarget?.isConnected ? focusTarget : reportNotesButton).focus();
     });
     reportNotesButton.title = notesTooltip;
     reportNotesButton.addEventListener("click", function () {
@@ -307,7 +314,8 @@
         var submittedText = composerText.value;
         try {
             composerState.pending = requestNotebook(composerState.environmentId, { action: "add", ...composerState.context, text: submittedText });
-            await composerState.pending;
+            var notes = await composerState.pending;
+            VcfUpgradePrecheckUI.updateReportNoteCounts(composerState.environmentId, notes);
             composerText.value = "";
             var currentDraft = drafts.get(composerState.key);
             if (!currentDraft || currentDraft.text === submittedText) updateCheckNoteDraft("");

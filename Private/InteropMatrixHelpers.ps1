@@ -570,6 +570,9 @@ function Resolve-VcfUpgradePrecheckInteropMatrixReleaseEntry {
         .PARAMETER DestinationVersion
         Normalized destination version to match by parsed-version equality.
 
+        .PARAMETER IncludeUnsupported
+        Include explicit blank and status 4 cells that the upgrade matrix displays as unsupported.
+
         .EXAMPLE
         Resolve-VcfUpgradePrecheckInteropMatrixReleaseEntry -SourceProduct $source -DestinationVersion ([Version]'9.1.0.300')
 
@@ -581,15 +584,18 @@ function Resolve-VcfUpgradePrecheckInteropMatrixReleaseEntry {
     [OutputType([PSObject])]
     Param (
         [Parameter(Mandatory = $true)] [Version]$DestinationVersion,
+        [Parameter(Mandatory = $false)] [Switch]$IncludeUnsupported,
         [Parameter(Mandatory = $true)] [PSObject]$SourceProduct
     )
 
     $matchedEntries = @($SourceProduct.releases | Where-Object { (ConvertTo-VcfUpgradePrecheckSimpleVersion -VersionString $_.version) -eq $DestinationVersion })
     if ($matchedEntries.Count -ne 1) { return $null }
-    $status = $matchedEntries[0].status
+    $entry = $matchedEntries[0]
+    $status = $entry.status
+    if ($IncludeUnsupported -and $null -eq $status -and $entry.PSObject.Properties['status']) { return $entry }
     if ($status -isnot [Int] -and $status -isnot [Int64] -and $status -isnot [String]) { return $null }
-    if ([String]$status -cnotmatch '^[123]$') { return $null }
-    return $matchedEntries[0]
+    if ([String]$status -cmatch '^[123]$' -or ($IncludeUnsupported -and [String]$status -ceq '4')) { return $entry }
+    return $null
 }
 function Test-VcfUpgradePrecheckInteropMatrixTwoStepPath {
     <#
@@ -707,11 +713,11 @@ function Get-VcfUpgradePrecheckInteropMatrixFailureReason {
                         }
                         return "$reason $steps"
                     }
-                    return "$reason Check the Broadcom Upgrade Path Matrix for a path through Aria Operations $minimumVersion or a later supported release."
+                    return "$reason Check the Broadcom Product Interoperability Matrix for a path through Aria Operations $minimumVersion or a later supported release."
                 }
-                return "$reason Check the Broadcom Upgrade Path Matrix for an upgrade to $minimumVersion or a later supported release."
+                return "$reason Check the Broadcom Product Interoperability Matrix for an upgrade to $minimumVersion or a later supported release."
             }
-            return "$reason Check the Broadcom Upgrade Path Matrix for a supported path."
+            return "$reason Check the Broadcom Product Interoperability Matrix for a supported path."
         }
         if ([String]::IsNullOrWhiteSpace($footnote)) {
             $vcfRelease = "$($destinationParsed.Major).$($destinationParsed.Minor)"
@@ -762,6 +768,9 @@ function Get-VcfUpgradePrecheckInteropMatrixCompatibilityVerdict {
         unified numeric build live, so - unlike ESX/VCENTER - they are matched by parsed-version
         equality, never a marketing-name lookup.
 
+        .PARAMETER IncludeUnsupported
+        Report unsupported matrix cells for a forward upgrade between resolved releases.
+
         .PARAMETER InstalledVersion
         The component's raw installed version string, as reported live.
 
@@ -769,7 +778,7 @@ function Get-VcfUpgradePrecheckInteropMatrixCompatibilityVerdict {
         The destination VCF release version, e.g. '9.1.0.0'.
 
         .OUTPUTS
-        [String] 'Compatible' or 'Incompatible' when the matrix has a real verdict for this exact
+        [String] 'Compatible', 'Incompatible', or 'NotSupported' when the matrix has a real verdict for this exact
         pair; otherwise $null (unknown - could not resolve a row, the pair isn't listed, or the
         shipped snapshot couldn't be read), meaning the caller should fall back to a floor
         comparison only where that caller explicitly permits it. Exact-pair callers retain an
@@ -787,6 +796,7 @@ function Get-VcfUpgradePrecheckInteropMatrixCompatibilityVerdict {
     Param (
         [Parameter(Mandatory = $true)] [ValidateSet('SDDC_MANAGER', 'VCENTER', 'ESX', 'NSX', 'VRA', 'VROPS', 'VRNI', 'VRO', 'VRSLCM', 'VRLI', 'VIDM', 'VIDB')] [String]$Component,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$DestinationVersion,
+        [Parameter(Mandatory = $false)] [Switch]$IncludeUnsupported,
         [Parameter(Mandatory = $true)] [ValidateNotNullOrEmpty()] [String]$InstalledVersion
     )
 
@@ -795,8 +805,14 @@ function Get-VcfUpgradePrecheckInteropMatrixCompatibilityVerdict {
 
     $destinationParsed = ConvertTo-VcfUpgradePrecheckSimpleVersion -VersionString $DestinationVersion
     if (-not $destinationParsed) { return $null }
-    $releaseEntry = Resolve-VcfUpgradePrecheckInteropMatrixReleaseEntry -SourceProduct $sourceProduct -DestinationVersion $destinationParsed
-    if (-not $releaseEntry -or $null -eq $releaseEntry.status) { return $null }
+    $includeUnsupportedCells = $false
+    if ($IncludeUnsupported) {
+        $sourceParsed = ConvertTo-VcfUpgradePrecheckSimpleVersion -VersionString $sourceProduct.version
+        $includeUnsupportedCells = $null -ne $sourceParsed -and $sourceParsed -lt $destinationParsed
+    }
+    $releaseEntry = Resolve-VcfUpgradePrecheckInteropMatrixReleaseEntry -SourceProduct $sourceProduct -DestinationVersion $destinationParsed -IncludeUnsupported:$includeUnsupportedCells
+    if (-not $releaseEntry) { return $null }
+    if ($includeUnsupportedCells -and ($null -eq $releaseEntry.status -or $releaseEntry.status -eq 4)) { return 'NotSupported' }
 
     switch ([Int]$releaseEntry.status) {
         { $_ -in @(1, 3) } { return 'Compatible' }

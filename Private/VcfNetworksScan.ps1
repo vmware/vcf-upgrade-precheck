@@ -318,7 +318,7 @@ function Test-VcfNetworksRecentBackup {
 
     $row = [PSCustomObject]@{
         'Backup Schedule' = 'Unknown'; 'Last Backup Status' = 'Unknown'; 'Last Backup Update (UTC)' = $null
-        'Age (Hours)' = $null; 'Failed Components' = ''; Finding = ''; Status = 'Pass'
+        'Age (Hours)' = $null; 'Latest Backup Verified' = $false; 'Failed Components' = ''; Finding = ''; Status = 'Pass'
     }
     $findings = [Collections.Generic.List[String]]::new()
     try {
@@ -375,6 +375,8 @@ function Test-VcfNetworksRecentBackup {
             if ($ageHours -gt 24) {
                 $row.Status = 'Fail'
                 $findings.Add('The last successful backup is older than 24 hours. Run a new backup.')
+            } else {
+                $row.'Latest Backup Verified' = $true
             }
         }
     } catch [IO.InvalidDataException] {
@@ -756,7 +758,7 @@ function Test-VcfNetworksResourceAlert {
 function Invoke-VcfUpgradePrecheckVcf9NetworksCheck {
     <#
         .SYNOPSIS
-        Runs selected health checks for detected VCF Operations for Networks endpoints.
+        Runs selected health checks for VCF Operations for Networks endpoints.
         .DESCRIPTION
         Reuses one run-scoped authenticated session per platform.
         .PARAMETER AllowInsecureTls
@@ -765,8 +767,10 @@ function Invoke-VcfUpgradePrecheckVcf9NetworksCheck {
         Certificate warning override; zero selects the default.
         .PARAMETER Check
         Resolved Networks catalog descriptors.
+        .PARAMETER DiscoveredFqdn
+        Platform identities reported by Fleet or saved with the environment.
         .PARAMETER Endpoint
-        Detected endpoint identities and their session-only passwords.
+        Configured endpoint identities and their session-only passwords.
         .PARAMETER EnvironmentType
         Installed VCF release family.
         .EXAMPLE
@@ -781,6 +785,7 @@ function Invoke-VcfUpgradePrecheckVcf9NetworksCheck {
         [Parameter()] [Switch]$AllowInsecureTls,
         [Parameter()] [ValidateRange(0, 365)] [ValidateScript({ $_ -eq 0 -or $_ -ge 31 })] [Int]$CertificateWarningThresholdDays = 0,
         [Parameter(Mandatory = $true)] [Object[]]$Check,
+        [Parameter()] [AllowEmptyCollection()] [String[]]$DiscoveredFqdn = @(),
         [Parameter()] [AllowEmptyCollection()] [Object[]]$Endpoint = @(),
         [Parameter(Mandatory = $true)] [ValidateSet('VCF9', 'VCF9.1')] [String]$EnvironmentType
     )
@@ -791,6 +796,9 @@ function Invoke-VcfUpgradePrecheckVcf9NetworksCheck {
         UnreachableAriaOpsForNetworksEndpoints = @{}
     }
     $component = 'VCF Operations for Networks'
+    $configured = @($Endpoint | ForEach-Object { ([String]$_.Fqdn).TrimEnd('.') })
+    $unassessed = @($DiscoveredFqdn | ForEach-Object { $_.TrimEnd('.') } |
+        Where-Object { $_ -and $_ -notin $configured } | Sort-Object -Unique)
     $warningDays = if ($CertificateWarningThresholdDays -eq 0) { 45 } else { $CertificateWarningThresholdDays }
     try {
         foreach ($descriptor in $Check) {
@@ -799,10 +807,14 @@ function Invoke-VcfUpgradePrecheckVcf9NetworksCheck {
                 CheckId = $descriptor.Id; Component = $component; TargetType = $component
                 EnvironmentType = $EnvironmentType; StartedAt = Get-Date
             }
-            if ($Endpoint.Count -eq 0) {
-                New-VcfUpgradePrecheckResult @parameters -Status Skipped -SkipReasonTag 'Networks not detected' -CompletedAt (Get-Date)
-                Write-VcfUpgradePrecheckCheckCompletion -CheckId $descriptor.Id
-                continue
+            foreach ($fqdn in $unassessed) {
+                New-VcfUpgradePrecheckResult @parameters -TargetComponent $fqdn -Status Warning -CompletedAt (Get-Date) `
+                    -Detail 'This platform was identified but no Networks sign-in was supplied for this scan. The check could not assess it.' `
+                    -Remediation 'Configure the platform endpoint and supply its Networks credentials, then rerun this check.'
+            }
+            if ($Endpoint.Count -eq 0 -and $unassessed.Count -eq 0) {
+                New-VcfUpgradePrecheckResult @parameters -Status Skipped -SkipReasonTag 'No Networks endpoint supplied' -CompletedAt (Get-Date) `
+                    -Detail 'No VCF Operations for Networks endpoint was supplied for this scan.'
             }
             foreach ($appliance in $Endpoint) {
                 $parameters.TargetComponent = [String]$appliance.Fqdn

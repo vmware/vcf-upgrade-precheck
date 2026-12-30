@@ -263,7 +263,9 @@ function Test-VcfVcenterPatchTimeZone {
     if ($target -notmatch '\A9\.1\.1(?:\.0)?(?:[.-]\d{7,10})?\z') {
         $now = Get-Date
         return New-VcfUpgradePrecheckResult -CheckId $checkId -EnvironmentType $Context.Mode -Status Skipped `
-            -SkipReasonTag 'Outside affected destination' -Detail 'This check applies to the vCenter 9.1.1.0 patch.' -StartedAt $now -CompletedAt $now
+            -SkipReasonTag 'Outside affected destination' `
+            -Detail 'This check applies when patching from vCenter Server 9.0.x or 9.1.0.x to 9.1.1.0 (build 25712839).' `
+            -StartedAt $now -CompletedAt $now
     }
     return Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId $checkId -Area vCenter -Body {
         param($Context, $VCenterFqdn)
@@ -319,9 +321,11 @@ function Get-VcfUpgradePrecheckVcenterLicenseOrderFinding {
         [Parameter(Mandatory)] [String]$VCenterFqdn
     )
 
-    $row = [PSCustomObject]@{ Status = 'Warning'; Detail = 'Could not verify the vCenter source release.'; SourceVersion = ''; LicenseState = 'Unverified'; OperationsVersion = '' }
+    $row = [PSCustomObject]@{ Status = 'Warning'; Detail = 'Could not verify the vCenter source release.'; SourceVersion = ''; SourceBuild = ''; InstanceUuid = ''; LicenseState = 'Unverified'; OperationsVersion = '' }
     $service = Get-View -Server $VCenterFqdn -Id ServiceInstance -Property Content.About, Content.LicenseManager -ErrorAction Stop
     $row.SourceVersion = [String]$service.Content.About.Version
+    $row.SourceBuild = [String]$service.Content.About.Build
+    $row.InstanceUuid = [String]$service.Content.About.InstanceUuid
     $source = $null
     if (-not [Version]::TryParse($row.SourceVersion, [Ref]$source)) { return $row }
     if ($source.Major -ne 9) {
@@ -331,7 +335,7 @@ function Get-VcfUpgradePrecheckVcenterLicenseOrderFinding {
     }
 
     $row.Detail = 'Could not verify a unique assigned vCenter license edition.'
-    $uuid = [String]$service.Content.About.InstanceUuid
+    $uuid = $row.InstanceUuid
     if (-not $uuid -or -not $service.Content.LicenseManager) { return $row }
     $manager = Get-View -Server $VCenterFqdn -Id $service.Content.LicenseManager -Property LicenseAssignmentManager -ErrorAction Stop
     if (-not $manager.LicenseAssignmentManager) { return $row }
@@ -364,13 +368,191 @@ function Get-VcfUpgradePrecheckVcenterLicenseOrderFinding {
     }
     return $row
 }
+function Get-VcfUpgradePrecheckVcenterLicenseUuidFinding {
+
+    <#
+        .SYNOPSIS
+        Checks the case of the vCenter identifier used by Operations licensing.
+        .DESCRIPTION
+        Queries the matching vCenter by ID on affected 9.1.0 builds with an uppercase UUID.
+        .PARAMETER Context
+        The scan context and TLS policy.
+        .PARAMETER Operations
+        The configured Operations endpoint and credential.
+        .PARAMETER OperationsSession
+        The shared Operations session for this check invocation.
+        .PARAMETER Order
+        Source build and instance UUID returned by vCenter.
+        .PARAMETER VCenterFqdn
+        The vCenter that owns the UUID.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckVcenterLicenseUuidFinding -Context $context -OperationsSession $session -Order $order -VCenterFqdn 'vc.example.com'
+        .NOTES
+        Operations must return the same UUID and host before a case mismatch can be reported.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Context,
+        [Parameter()] [AllowNull()] [PSObject]$Operations,
+        [Parameter(Mandatory)] [Hashtable]$OperationsSession,
+        [Parameter(Mandatory)] [PSObject]$Order,
+        [Parameter(Mandatory)] [String]$VCenterFqdn
+    )
+
+    if ($Order.SourceVersion -notmatch '^9\.1\.0(?:\.\d+)?$') { return }
+    $build = 0
+    $hasBuild = [Int]::TryParse($Order.SourceBuild, [Ref]$build) -and $build -gt 0
+    if ($hasBuild -and $build -ge 25573614) { return }
+    $uuid = [String]$Order.InstanceUuid
+    $guid = [Guid]::Empty
+    if (-not [Guid]::TryParseExact($uuid, 'D', [Ref]$guid) -or $guid -eq [Guid]::Empty -or $uuid -cnotmatch '[A-F]') { return }
+
+    $row = [PSCustomObject]@{
+        VCenter = $VCenterFqdn; Check = 'Licensing UUID case'; Status = 'Warning'
+        Finding = 'vCenter reports uppercase letters in its instance UUID. Verify the installed build and compare the UUID with the matching Operations licensing record. [Check the affected build (KB 440982)](https://knowledge.broadcom.com/external/article/440982)'
+    }
+    if (-not $hasBuild -or $null -eq $Operations -or -not $Operations.Fqdn -or -not $Operations.Username -or -not $Operations.Password) { return $row }
+    try {
+        if (-not $OperationsSession.Attempted) {
+            $OperationsSession.Attempted = $true
+            $credential = [PSCredential]::new($Operations.Username, $Operations.Password)
+            $OperationsSession.Connection = Connect-VcfUpgradePrecheckVcfOperations -Fqdn $Operations.Fqdn -Credential $credential -AllowInsecureTls:$Context.AllowInsecureTls
+        }
+        $connection = $OperationsSession.Connection
+        if (-not $connection) { return $row }
+        $request = @{
+            Uri = [Uri]::new([Uri]$connection.ServiceUri, '/suite-api/internal/extension/vcf-entitlement/vcenter-systems/query?page=0&pageSize=2')
+            Method = 'Post'; ContentType = 'application/json'; MaximumRedirection = 0; TimeoutSec = 30; ErrorAction = 'Stop'
+            SkipCertificateCheck = $Context.AllowInsecureTls
+            Headers = Get-VcfUpgradePrecheckOperationsRequestHeader -Connection $connection
+            Body = @{ filter = @{ vcenterId = $guid.ToString('D') } } | ConvertTo-Json -Compress
+        }
+        $request.Headers['X-Ops-API-use-unsupported'] = 'true'
+        $response = Invoke-RestMethod @request
+        $records = @($response.vcenterSystems)
+        if ($response.pageInfo.totalCount -eq 1 -and $records.Count -eq 1 -and
+            $records[0].host -is [String] -and $records[0].host.TrimEnd('.') -ieq $VCenterFqdn.TrimEnd('.') -and
+            $records[0].id -is [String] -and $records[0].id -ieq $uuid) {
+            if ($records[0].id -ceq $uuid) { return }
+            $row.Finding = 'The vCenter and Operations licensing UUIDs differ only in letter case. Upgrade vCenter to 9.1.0.0200, build 25573614, or later. Review the impact on VMware Live Recovery before using the workaround. [Resolve the licensing UUID mismatch (KB 440982)](https://knowledge.broadcom.com/external/article/440982)'
+        }
+    } catch {
+        Write-LogMessage -Type DEBUG -Message "Could not verify the Operations licensing UUID for $VCenterFqdn."
+    }
+    return $row
+}
+function Get-VcfUpgradePrecheckVcenterLicenseProbeScript {
+
+    <#
+        .SYNOPSIS
+        Returns the read-only License Server probe run from the vCenter appliance.
+        .DESCRIPTION
+        The probe returns bounded, sanitized licensing observations from the appliance.
+        .EXAMPLE
+        $source = Get-VcfUpgradePrecheckVcenterLicenseProbeScript
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param ()
+
+    return @'
+import datetime
+import email.utils
+import http.client
+import ipaddress
+import json
+from pathlib import Path
+import re
+import socket
+import ssl
+import sys
+import time
+from urllib.parse import urlsplit
+
+target = sys.argv[1]
+observed = {"Dns": "Unknown", "Tcp": "Unknown", "Tls": "Unknown", "ClockOffsetSeconds": None, "ClockUncertaintySeconds": None, "ObservedServer": "", "ObservedAt": ""}
+try:
+    path = Path("/var/log/vmware/cis-license/license.log")
+    with path.open("rb") as log:
+        end = log.seek(0, 2)
+        log.seek(max(0, end - 131072))
+        lines = log.read(131072).decode("utf-8", errors="replace").splitlines()
+    for line in reversed(lines):
+        match = re.search(r"Failed to get Entitlements.*? with URL \[([^\]]{1,512})\]", line)
+        route = re.search(r"/external-vecs/http1/([a-zA-Z0-9.-]{1,253})/443/lsc/entitlements\b", line)
+        if not (match or route):
+            continue
+        try:
+            timestamp = datetime.datetime.fromisoformat(line.split()[0])
+            current = datetime.datetime.now(datetime.timezone.utc)
+            if timestamp.tzinfo is None or not datetime.timedelta(0) <= current - timestamp <= datetime.timedelta(days=7):
+                continue
+            if match:
+                value = match[1]
+                url = urlsplit(value if "://" in value else "//" + value)
+                if url.scheme not in ("", "https") or url.username or url.password or url.port not in (None, 443):
+                    continue
+                hostname = url.hostname or ""
+            else:
+                hostname = route[1]
+        except (ValueError, IndexError):
+            continue
+        if re.fullmatch(r"[a-zA-Z0-9.:-]{1,253}", hostname):
+            observed["ObservedServer"] = hostname.rstrip(".")
+            observed["ObservedAt"] = timestamp.isoformat()
+            break
+except OSError:
+    pass
+
+try:
+    ipaddress.ip_address(target)
+    observed["Dns"] = "IP address supplied"
+except ValueError:
+    try:
+        socket.getaddrinfo(target, 443, type=socket.SOCK_STREAM)
+        observed["Dns"] = "Resolved"
+    except socket.gaierror:
+        observed["Dns"] = "Failed"
+if observed["Dns"] != "Failed":
+    try:
+        with socket.create_connection((target, 443), timeout=5):
+            observed["Tcp"] = "Reachable"
+    except OSError:
+        observed["Tcp"] = "Failed"
+if observed["Tcp"] == "Reachable":
+    conn = http.client.HTTPSConnection(target, 443, timeout=5, context=ssl.create_default_context())
+    try:
+        conn.connect()
+        observed["Tls"] = "Trusted"
+        started = time.time()
+        conn.request("HEAD", "/", headers={"Cache-Control": "no-cache"})
+        response = conn.getresponse()
+        date = response.getheader("Date")
+        if date:
+            timestamp = email.utils.parsedate_to_datetime(date)
+            if timestamp.tzinfo:
+                completed = time.time()
+                observed["ClockOffsetSeconds"] = round(timestamp.timestamp() - (started + completed) / 2)
+                observed["ClockUncertaintySeconds"] = round((completed - started) / 2 + 2, 3)
+    except ssl.SSLCertVerificationError:
+        observed["Tls"] = "Certificate validation failed"
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    finally:
+        conn.close()
+print(json.dumps(observed))
+'@
+}
 function Test-VcfUpgradePrecheckVcenterLicenseServerConnection {
 
     <#
         .SYNOPSIS
-        Probes the intended License Server from the target vCenter appliance.
+        Checks the intended License Server from the target vCenter appliance.
         .DESCRIPTION
-        Uses VMware Tools guest operations and returns only the result of a TCP 443 connection.
+        Separates DNS, TCP, TLS, the HTTPS clock sample, and recent native entitlement endpoint evidence.
         .PARAMETER Context
         The connected scan context.
         .PARAMETER LicenseServer
@@ -389,24 +571,49 @@ function Test-VcfUpgradePrecheckVcenterLicenseServerConnection {
         [Parameter(Mandatory)] [String]$VCenterFqdn
     )
 
-    $row = [PSCustomObject]@{ Status = 'Warning'; Detail = 'Could not verify License Server TCP 443 from the vCenter appliance.' }
+    $row = [PSCustomObject]@{
+        Status = 'Warning'; Detail = 'Could not verify License Server connectivity from the vCenter appliance.'
+        Dns = 'Unknown'; Tcp = 'Unknown'; Tls = 'Unknown'; ClockOffsetSeconds = $null; ClockUncertaintySeconds = $null; ObservedServer = ''; ObservedAt = ''
+    }
     if ($LicenseServer -notmatch '\A[a-zA-Z0-9.:-]{1,253}\z' -or [Uri]::CheckHostName($LicenseServer) -eq 'Unknown') { return $row }
     try {
         $management = Get-VcfUpgradePrecheckPrimaryVCenterFqdn -Context $Context
         $root = Get-VcfUpgradePrecheckComponentCredential -Context $Context -ResourceType VCENTER -AccountType USER -Fqdn $VCenterFqdn -Username root
         Connect-VcfUpgradePrecheckVCenter -Context $Context -Fqdn $management
-        $scriptText = "command -v python3 >/dev/null || exit 1; if python3 -c 'import socket, sys; socket.create_connection((sys.argv[1], 443), timeout=5).close()' '$LicenseServer' 2>/dev/null; then echo REACHABLE; else echo UNREACHABLE; fi"
-        $probe = Invoke-VcfApplianceCommand -Context $Context -VmName ($VCenterFqdn -split '\.')[0] -Fqdn $VCenterFqdn -Server $management -Credential $root -ScriptText $scriptText
-        if ($probe.Success -eq $true -and $probe.ExitCode -eq 0) {
-            switch (([String]$probe.ScriptOutput).Trim()) {
-                'REACHABLE' {
-                    $row.Status = 'Pass'
-                    $row.Detail = 'The License Server accepts TCP 443 from the vCenter appliance.'
-                }
-                'UNREACHABLE' {
-                    $row.Detail = 'The vCenter appliance could not connect to the License Server on TCP 443. Check DNS and routing or firewall rules.'
-                }
-            }
+        $probeSource = Get-VcfUpgradePrecheckVcenterLicenseProbeScript
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($probeSource))
+        $scriptText = "set -o pipefail; printf '%s' '$encoded' | base64 -d | timeout 25 python3 - '$LicenseServer'"
+        $probe = Invoke-VcfApplianceCommand -Context $Context -VmName ($VCenterFqdn -split '\.' )[0] -Fqdn $VCenterFqdn -Server $management -Credential $root -ScriptText $scriptText
+        if ($probe.Success -ne $true -or $probe.ExitCode -ne 0) { return $row }
+        $report = ConvertFrom-Json -InputObject ([String]$probe.ScriptOutput) -ErrorAction Stop
+        if ($report.Dns -cnotin @('Resolved', 'Failed', 'IP address supplied') -or $report.Tcp -cnotin @('Reachable', 'Failed', 'Unknown') -or
+            $report.Tls -cnotin @('Trusted', 'Certificate validation failed', 'Unknown')) { return $row }
+        $row.Dns = $report.Dns
+        $row.Tcp = $report.Tcp
+        $row.Tls = $report.Tls
+        if ($report.ClockOffsetSeconds -is [ValueType]) { $row.ClockOffsetSeconds = $report.ClockOffsetSeconds }
+        if ($report.ClockUncertaintySeconds -is [ValueType]) { $row.ClockUncertaintySeconds = $report.ClockUncertaintySeconds }
+        if ($report.ObservedAt -and $report.ObservedServer -match '\A[a-zA-Z0-9.:-]{1,253}\z') {
+            $row.ObservedServer = $report.ObservedServer
+            $row.ObservedAt = $report.ObservedAt
+        }
+        if ($row.ObservedServer -and $row.ObservedServer.TrimEnd('.') -ine $LicenseServer.TrimEnd('.')) {
+            $row.Detail = 'A recent vCenter entitlement request used a different hostname. Verify the registered License Server endpoint in VCF Operations. [Correct the License Server endpoint (KB 442564)](https://knowledge.broadcom.com/external/article/442564)'
+        } elseif ($row.Dns -eq 'Failed') {
+            $row.Detail = 'The vCenter appliance could not resolve the intended License Server hostname. Check its DNS records and resolver. [Troubleshoot licensing DNS (KB 424533)](https://knowledge.broadcom.com/external/article/424533)'
+        } elseif ($row.Tcp -eq 'Failed') {
+            $row.Detail = 'The vCenter appliance could not connect to the License Server on TCP 443. Check routing and firewall rules.'
+        } elseif ($row.Tls -eq 'Certificate validation failed') {
+            $row.Detail = 'The vCenter appliance could not validate the License Server certificate. Check its chain, hostname, and validity period.'
+        } elseif ($row.Tls -eq 'Trusted') {
+            $row.Detail = 'The appliance probe completed trusted HTTPS. The clock offset, when available, comes from the HTTP Date header.'
+            if ($row.ObservedServer) { $row.Status = 'Pass' }
+            else { $row.Detail += ' Verify the entitlement endpoint in VCF Operations. No recent endpoint was available in the local licensing log.' }
+        }
+        if ($null -ne $row.ClockOffsetSeconds -and $row.ClockUncertaintySeconds -ge 0 -and
+            $null -ne $row.ClockUncertaintySeconds -and ([Math]::Abs($row.ClockOffsetSeconds) - $row.ClockUncertaintySeconds) -gt 30) {
+            $row.Status = 'Warning'
+            $row.Detail += ' The HTTPS clock sample differs by more than 30 seconds after accounting for round-trip time. Verify NTP on vCenter, VCF Operations, and the License Server host. [Troubleshoot clock drift (KB 424533)](https://knowledge.broadcom.com/external/article/424533)'
         }
     } catch {
         Write-LogMessage -Type DEBUG -Message "Could not verify the License Server path ($($_.Exception.GetType().Name))."
@@ -426,6 +633,8 @@ function Test-VcfVcenterLicenseUpgradeReadiness {
         Optional report label.
         .PARAMETER LicenseServerByVCenter
         Optional mapping of vCenter FQDNs to their intended License Server endpoints. Requires guest access.
+        .PARAMETER Operations
+        Optional Operations endpoint and credential for verifying the licensing UUID.
         .PARAMETER VcfDestinationRelease
         Selected vCenter release family or latest.
         .EXAMPLE
@@ -438,6 +647,7 @@ function Test-VcfVcenterLicenseUpgradeReadiness {
         [Parameter(Mandatory, Position = 0)] [PSObject]$Context,
         [Parameter()] [AllowEmptyString()] [ValidateNotNull()] [String]$DisplayName = '',
         [Parameter(Position = 1)] [Hashtable]$LicenseServerByVCenter = @{},
+        [Parameter()] [AllowNull()] [PSObject]$Operations,
         [Parameter(Position = 2)] [String]$VcfDestinationRelease = 'latest'
     )
 
@@ -445,7 +655,8 @@ function Test-VcfVcenterLicenseUpgradeReadiness {
     if ($target -eq 'latest') {
         $target = Resolve-VcfUpgradePrecheckInteropMatrixReleaseInFamily -Component VCENTER -Family 'latest'
     }
-    return Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'vcenter_license_upgrade_readiness' -Area vCenter -DisplayName $DisplayName -Body {
+    $operationsSession = @{ Attempted = $false; Connection = $null }
+    $body = {
         param($Context, $VCenterFqdn)
 
         if ($target -notmatch '^9\.1\.\d+(?:[.-]\d+)*$') {
@@ -473,6 +684,13 @@ function Test-VcfVcenterLicenseUpgradeReadiness {
                 LicenseServer = $endpoint
                 Port = 443
                 ProbeOrigin = 'vCenter appliance'
+                Dns = $connectivity.Dns
+                Tcp = $connectivity.Tcp
+                Tls = $connectivity.Tls
+                ClockOffsetSeconds = $connectivity.ClockOffsetSeconds
+                ClockUncertaintySeconds = $connectivity.ClockUncertaintySeconds
+                RecentEntitlementServer = $connectivity.ObservedServer
+                ObservedAt = $connectivity.ObservedAt
                 Finding = $connectivity.Detail
                 Status = $connectivity.Status
             }
@@ -488,7 +706,18 @@ function Test-VcfVcenterLicenseUpgradeReadiness {
             $detail = "$connectivityDetail $detail"
             $status = 'Warning'
         }
+        $uuidFinding = Get-VcfUpgradePrecheckVcenterLicenseUuidFinding -Context $Context -Operations $Operations -OperationsSession $operationsSession -Order $order -VCenterFqdn $VCenterFqdn
+        if ($uuidFinding) {
+            $rows += $uuidFinding
+            if ($status -in @('Pass', 'Skipped')) { $status = 'Warning' }
+            $detail = "$detail $($uuidFinding.Finding)"
+        }
         return [PSCustomObject]@{ Status = $status; Detail = $detail; Rows = $rows }
+    }
+    try {
+        return Invoke-VcfUpgradePrecheckPerVCenterCheck -Context $Context -CheckId 'vcenter_license_upgrade_readiness' -Area vCenter -DisplayName $DisplayName -Body $body
+    } finally {
+        if ($operationsSession.Connection) { Disconnect-VcfUpgradePrecheckVcfOperations -Connection $operationsSession.Connection }
     }
 }
 #endregion

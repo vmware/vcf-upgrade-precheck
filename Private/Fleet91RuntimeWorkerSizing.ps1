@@ -26,6 +26,138 @@
 #
 # =============================================================================
 #region Services Runtime worker sizing
+function Get-VcfUpgradePrecheckFleet91ControlPlaneVm {
+
+    <#
+        .SYNOPSIS
+        Identifies a registered control-plane VM before sending guest credentials.
+        .PARAMETER Node
+        Registered node candidates in selection order.
+        .PARAMETER Server
+        Connected vCenter hosting the nodes.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckFleet91ControlPlaneVm -Node $nodes -Server 'vc.example.com'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [Object[]]$Node,
+        [Parameter(Mandatory)] [String]$Server
+    )
+
+    foreach ($candidate in $Node) {
+        try {
+            $vms = @(Get-VcfUpgradePrecheckVM -VmName $candidate.name -Server $Server)
+        } catch {
+            if ($_.FullyQualifiedErrorId -match '^Core_OutputHelper_WriteNotFoundError(?:,|$)') { continue }
+            throw
+        }
+        if ($vms.Count -ne 1 -or $vms[0].ExtensionData.Config.Template -ne $false) { continue }
+        $guest = $vms[0].ExtensionData.Guest
+        if ($guest.ToolsRunningStatus -ne 'guestToolsRunning') { continue }
+        $registeredIp = $null
+        if ([Net.IPAddress]::TryParse([String]$candidate.ipAddress, [Ref]$registeredIp)) {
+            $addresses = @($guest.IpAddress) + @($guest.Net.IpAddress)
+            if ($registeredIp.IPAddressToString -notin $addresses) { continue }
+        } elseif ($candidate.fqdn -notmatch '^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.?$' -or $candidate.fqdn.TrimEnd('.') -ne ([String]$guest.HostName).TrimEnd('.')) {
+            continue
+        }
+        return [PSCustomObject]@{ Vm = $vms[0]; Name = $candidate.name }
+    }
+}
+function Get-VcfUpgradePrecheckRuntimeTemplateConnectivity {
+    <#
+        .SYNOPSIS
+        Checks TCP 443 from a verified Runtime control-plane guest to its eligible ESX hosts.
+        .PARAMETER Cluster
+        Configured Runtime cluster reference from verified Fleet placement.
+        .PARAMETER Credential
+        Runtime control-plane guest credential.
+        .PARAMETER Node
+        Registered control-plane node candidates.
+        .PARAMETER Server
+        Owning vCenter endpoint.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckRuntimeTemplateConnectivity -Cluster 'domain-c8' -Credential $credential -Node $nodes -Server 'vc.example.com'
+        .NOTES
+        Uses one cluster view, one batched host view, and stops guest batches on a collection failure.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    Param (
+        [Parameter(Mandatory)] [String]$Cluster,
+        [Parameter(Mandatory)] [PSCredential]$Credential,
+        [Parameter(Mandatory)] [Object[]]$Node,
+        [Parameter(Mandatory)] [String]$Server
+    )
+
+    $unverified = 'Could not verify the Runtime control-plane guest and the ESX hosts in its configured cluster.'
+    $row = [PSCustomObject]@{ ControlPlane = ''; ESXHost = ''; Status = 'Warning'; Finding = $unverified }
+    if ($Cluster -cnotmatch '^(?:ClusterComputeResource[-:])?(?<Id>domain-c[0-9]+)$') { return $row }
+    $clusterId = $Matches.Id
+    $selected = Get-VcfUpgradePrecheckFleet91ControlPlaneVm -Node $Node -Server $Server
+    if (-not $selected) { return $row }
+    $row.ControlPlane = $selected.Name
+    $view = @(Get-View -Id "ClusterComputeResource-$clusterId" -Property Host -Server $Server -ErrorAction Stop)
+    if ($view.Count -ne 1 -or $view[0].MoRef.Type -cne 'ClusterComputeResource' -or $view[0].MoRef.Value -cne $clusterId) { return $row }
+    $references = @($view[0].Host)
+    $sourceHost = $selected.Vm.ExtensionData.Runtime.Host
+    $hostIds = @($references | ForEach-Object Value | Sort-Object -Unique)
+    if ($references.Count -ne $hostIds.Count -or $sourceHost.Type -cne 'HostSystem' -or $sourceHost.Value -cnotin $hostIds -or
+        @($references | Where-Object { $_.Type -cne 'HostSystem' -or $_.Value -cnotmatch '^host-[0-9]+$' }).Count) { return $row }
+    $hosts = @(Get-View -Id @($hostIds | ForEach-Object { "HostSystem-$_" }) -Property Name, Runtime.ConnectionState, Runtime.InMaintenanceMode -Server $Server -ErrorAction Stop)
+    $returned = @($hosts | ForEach-Object { $_.MoRef.Value } | Sort-Object -Unique)
+    if ($hosts.Count -ne $hostIds.Count -or $returned.Count -ne $hostIds.Count -or
+        @($hosts | Where-Object { $_.MoRef.Type -cne 'HostSystem' -or $_.MoRef.Value -cnotin $hostIds }).Count) { return $row }
+
+    $targets = @($hosts | Where-Object {
+            $_.Runtime.ConnectionState -eq 'connected' -and $_.Runtime.InMaintenanceMode -eq $false -and
+            $_.Name -is [String] -and $_.Name -match '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\.?$'
+        } | ForEach-Object { $_.Name.TrimEnd('.') } | Sort-Object -Unique)
+    if ($targets.Count -lt $hosts.Count) {
+        [PSCustomObject]@{ ControlPlane = $selected.Name; ESXHost = ''; Status = 'Warning'; Finding = 'Some cluster hosts are unavailable for the staging test. Verify their DNS names and staging eligibility.' }
+    }
+    $batchSize = 8
+    $action = '[Open a Broadcom Support case and reference KB 453406](https://knowledge.broadcom.com/external/article/142884)'
+    for ($offset = 0; $offset -lt $targets.Count; $offset += $batchSize) {
+        $batch = @($targets[$offset..([Math]::Min($offset + $batchSize, $targets.Count) - 1)])
+        $list = $batch -join ' '
+        $guestScript = @"
+command -v timeout >/dev/null && command -v bash >/dev/null || exit 2
+for host in $list; do
+    timeout 3 bash -c 'exec 3<>"/dev/tcp/`$1/443"' bash "`$host" 2>/dev/null
+    printf '%s\t%s\n' "`$host" "`$?"
+done
+"@
+        try {
+            $response = Invoke-VcfUpgradePrecheckVMScript -Credential $Credential -ResolvedVm $selected.Vm -VmName $selected.Name -Server $Server -ScriptText $guestScript -ToolsWaitSecs 10
+            $lines = @(([String]$response.ScriptOutput).Trim() -split '\r?\n')
+            if ($response.ExitCode -ne 0 -or $lines.Count -ne $batch.Count) { throw [IO.InvalidDataException]::new('Runtime guest did not return results for the batch.') }
+            $observed = @{}
+            foreach ($line in $lines) {
+                if ($line -cnotmatch '^(?<Host>[a-zA-Z0-9.-]+)\t(?<Code>0|1|124)$' -or
+                    $Matches.Host -cnotin $batch -or $observed.ContainsKey($Matches.Host)) {
+                    throw [IO.InvalidDataException]::new('Runtime guest returned an invalid host result.')
+                }
+                $observed[$Matches.Host] = $Matches.Code
+            }
+            foreach ($target in $batch) {
+                $status = 'Pass'
+                $finding = 'The Runtime control-plane guest reached TCP port 443.'
+                if ($observed[$target] -ne '0') {
+                    $status = 'Warning'
+                    $finding = "The Runtime control-plane guest could not connect to TCP port 443. Verify DNS and the network path from this node to the listed ESX host. $action"
+                }
+                [PSCustomObject]@{ ControlPlane = $selected.Name; ESXHost = $target; Status = $status; Finding = $finding }
+            }
+        } catch {
+            Write-LogMessage -Type DEBUG -Message "Could not read Runtime connectivity evidence ($($_.Exception.GetType().Name))."
+            return [PSCustomObject]@{ ControlPlane = $selected.Name; ESXHost = ''; Status = 'Warning'; Finding = 'Could not finish the ESX connectivity test from the verified guest. Check VMware Tools and guest access, then rerun.' }
+        }
+    }
+}
 function Get-VcfUpgradePrecheckRuntimeWorkerSizingEvidence {
 
     <#
@@ -58,29 +190,8 @@ function Get-VcfUpgradePrecheckRuntimeWorkerSizingEvidence {
         [Parameter(Mandatory)] [String]$Server
     )
 
-    $selectedVm = $null
-    foreach ($candidate in $Node) {
-        try {
-            $vms = @(Get-VcfUpgradePrecheckVM -VmName $candidate.name -Server $Server)
-        } catch {
-            if ($_.FullyQualifiedErrorId -match '^Core_OutputHelper_WriteNotFoundError(?:,|$)') { continue }
-            throw
-        }
-        if ($vms.Count -ne 1 -or $vms[0].ExtensionData.Config.Template -ne $false) { continue }
-        $guest = $vms[0].ExtensionData.Guest
-        if ($guest.ToolsRunningStatus -ne 'guestToolsRunning') { continue }
-        $registeredIp = $null
-        if ([Net.IPAddress]::TryParse([String]$candidate.ipAddress, [Ref]$registeredIp)) {
-            $addresses = @($guest.IpAddress) + @($guest.Net.IpAddress)
-            if ($registeredIp.IPAddressToString -notin $addresses) { continue }
-        } elseif ($candidate.fqdn -notmatch '^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.?$' -or $candidate.fqdn.TrimEnd('.') -ne ([String]$guest.HostName).TrimEnd('.')) {
-            continue
-        }
-        $selectedVm = $vms[0]
-        $vmName = $candidate.name
-        break
-    }
-    if (!$selectedVm) { return }
+    $selected = Get-VcfUpgradePrecheckFleet91ControlPlaneVm -Node $Node -Server $Server
+    if (!$selected) { return }
 
     $command = @'
 set -euo pipefail
@@ -95,7 +206,7 @@ jq -nc --argjson cluster "$cluster" --argjson worker "$worker" --argjson large "
     $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($command.Replace("`r`n", "`n")))
     $scriptText = "set +x; set -o pipefail; printf '%s' '$encodedCommand' | base64 -d | bash"
     try {
-        $result = Invoke-VcfUpgradePrecheckVMScript -Credential $Credential -ResolvedVm $selectedVm -VmName $vmName -Server $Server -ScriptText $scriptText -ToolsWaitSecs 10
+        $result = Invoke-VcfUpgradePrecheckVMScript -Credential $Credential -ResolvedVm $selected.Vm -VmName $selected.Name -Server $Server -ScriptText $scriptText -ToolsWaitSecs 10
     } catch {
         $detail = Get-VcfExceptionDetail -ErrorRecord $_
         if ((Get-VcfApplianceErrorCategory -ErrorMessage $detail.Message) -eq 'GuestAuthenticationFailed' -or
@@ -179,6 +290,8 @@ function Test-VcfFleet91RuntimeWorkerSizing {
         Session-only control-plane credentials keyed by registered Runtime FQDN.
         .PARAMETER SddcManager
         Selected manager identities and session credentials.
+        .PARAMETER TemplateConnectivity
+        Checks template staging connectivity from the same verified Runtime scope.
         .OUTPUTS
         [PSCustomObject[]] Per-Runtime worker sizing findings.
         .EXAMPLE
@@ -193,7 +306,8 @@ function Test-VcfFleet91RuntimeWorkerSizing {
         [Parameter(Mandatory)] [PSObject]$Connection,
         [Parameter(Mandatory)] [AllowEmptyCollection()] [Object[]]$Instance,
         [Parameter()] [Hashtable]$RuntimeGuestCredentialByFqdn = @{},
-        [Parameter()] [AllowEmptyCollection()] [Object[]]$SddcManager = @()
+        [Parameter()] [AllowEmptyCollection()] [Object[]]$SddcManager = @(),
+        [Parameter()] [Switch]$TemplateConnectivity
     )
 
     $components = @(Get-VcfUpgradePrecheckFleet91RegisteredComponent -Connection $Connection | Where-Object componentType -eq 'VSP')
@@ -218,6 +332,9 @@ function Test-VcfFleet91RuntimeWorkerSizing {
                 Runtime = $fqdn; WorkerType = ''; PackageWorkerType = ''; PackageWorkerSize = ''
                 State = 'Unverified'; Status = 'Warning'; Finding = 'Fleet Lifecycle did not identify a unique Runtime and owning vCenter.'
             }
+            if ($TemplateConnectivity) {
+                $row = [PSCustomObject]@{ Runtime = $fqdn; ControlPlane = ''; ESXHost = ''; Status = 'Warning'; Finding = $row.Finding }
+            }
             $rows.Add($row)
             $records = @($components | Where-Object { $runtime.id -and $_.id -eq $runtime.id -and $_.sddcLcmId -eq $registration.id })
             $server = ([String]$registration.vcenter.fqdn).TrimEnd('.')
@@ -225,7 +342,7 @@ function Test-VcfFleet91RuntimeWorkerSizing {
             if ($records[0].vcenter.fqdn -and ([String]$records[0].vcenter.fqdn).TrimEnd('.') -ne $server) { continue }
 
             $credential = $RuntimeGuestCredentialByFqdn[$fqdn]
-            $row.Finding = 'Supply the Runtime control-plane guest credential in RuntimeGuestCredentialByFqdn to verify worker sizing.'
+            $row.Finding = 'Supply the Runtime control-plane guest credential in RuntimeGuestCredentialByFqdn.'
             if ($credential -isnot [PSCredential]) { continue }
 
             $owner = ([String]$registration.sddcGroupFqdn).TrimEnd('.')
@@ -235,6 +352,7 @@ function Test-VcfFleet91RuntimeWorkerSizing {
             if ($managers.Count -ne 1 -or !$nodes.Count) { continue }
 
             $row.Finding = 'Could not read worker sizing from the verified control-plane guest. Check VMware Tools, guest access, and Kubernetes read permissions.'
+            if ($TemplateConnectivity) { $row.Finding = 'Could not connect to the owning vCenter or verify the Runtime guest. Check vCenter access and VMware Tools.' }
             try {
                 if (!$contexts.ContainsKey($owner)) {
                     $context = New-VcfUpgradePrecheckContext
@@ -248,6 +366,20 @@ function Test-VcfFleet91RuntimeWorkerSizing {
                 if (!$contexts[$owner].IsConnected) { continue }
                 $context = $contexts[$owner].Context
                 Connect-VcfUpgradePrecheckVCenter -Context $context -Fqdn $server -Quiet
+                if ($TemplateConnectivity) {
+                    $row.Finding = 'Could not verify the configured Runtime cluster or its owning vCenter.'
+                    $runtimeId = [Guid]::Empty
+                    if (-not [Guid]::TryParse([String]$runtime.id, [Ref]$runtimeId) -or $runtimeId -eq [Guid]::Empty) { continue }
+                    $config = Invoke-VcfUpgradePrecheckFleet91Get -Connection $Connection -Path "/fleet-lcm/v1/components/$runtimeId/config"
+                    if (([String]$config.placement.vcenter.fqdn).TrimEnd('.') -ine $server -or -not $config.placement.cluster) { continue }
+                    $connectivity = @(Get-VcfUpgradePrecheckRuntimeTemplateConnectivity -Cluster $config.placement.cluster -Credential $credential -Node $nodes -Server $server)
+                    if ($connectivity.Count -eq 0) { continue }
+                    $rows.RemoveAt($rows.Count - 1)
+                    foreach ($checkRow in $connectivity) {
+                        $rows.Add([PSCustomObject]@{ Runtime = $fqdn; ControlPlane = $checkRow.ControlPlane; ESXHost = $checkRow.ESXHost; Status = $checkRow.Status; Finding = $checkRow.Finding })
+                    }
+                    continue
+                }
                 $evidence = Get-VcfUpgradePrecheckRuntimeWorkerSizingEvidence -Credential $credential -Node $nodes -Server $server
                 if ($null -eq $evidence) { continue }
                 $row.State = Get-VcfUpgradePrecheckRuntimeWorkerSizingState -Evidence $evidence
@@ -269,12 +401,39 @@ function Test-VcfFleet91RuntimeWorkerSizing {
             } catch [Security.Authentication.AuthenticationException] {
                 $row.Finding = 'The Runtime control-plane guest rejected the supplied credential. Verify the Runtime guest credential, then rerun the check.'
             } catch {
-                Write-LogMessage -Type DEBUG -Message "Could not verify Runtime worker sizing ($($_.Exception.GetType().Name))."
+                Write-LogMessage -Type DEBUG -Message "Could not verify Runtime guest evidence ($($_.Exception.GetType().Name))."
             }
         }
     } finally {
         foreach ($entry in $contexts.Values) { Disconnect-VcfUpgradePrecheckAll -Context $entry.Context }
     }
     return $rows.ToArray()
+}
+function Test-VcfFleet91RuntimeTemplateConnectivity {
+    <#
+        .SYNOPSIS
+        Checks the Runtime-to-ESX TCP connection used for template staging.
+        .PARAMETER Connection
+        Authenticated Fleet Lifecycle session.
+        .PARAMETER Instance
+        Registered SDDC Lifecycle instances.
+        .PARAMETER RuntimeGuestCredentialByFqdn
+        Session-only control-plane credentials keyed by registered Runtime FQDN.
+        .PARAMETER SddcManager
+        Selected manager identities and session credentials.
+        .EXAMPLE
+        Test-VcfFleet91RuntimeTemplateConnectivity -Connection $connection -Instance $instances -SddcManager $managers
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject[]])]
+    Param (
+        [Parameter(Mandatory)] [PSObject]$Connection,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [Object[]]$Instance,
+        [Parameter()] [Hashtable]$RuntimeGuestCredentialByFqdn = @{},
+        [Parameter()] [AllowEmptyCollection()] [Object[]]$SddcManager = @()
+    )
+
+    Test-VcfFleet91RuntimeWorkerSizing @PSBoundParameters -TemplateConnectivity
 }
 #endregion

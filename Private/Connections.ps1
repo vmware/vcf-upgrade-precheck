@@ -1641,10 +1641,18 @@ function Get-VcfUpgradePrecheckExecutionVCenterFqdn {
     $allFqdns = @(Get-VcfUpgradePrecheckAllVCenterFqdn -Context $Context)
     if ($env:VCF_UPGRADE_PRECHECK_DOMAIN_EXECUTION -and $env:VCF_UPGRADE_PRECHECK_DOMAIN_EXECUTION -ceq $env:VCF_UPGRADE_PRECHECK_SUPERVISED_RUN -and $env:VCF_UPGRADE_PRECHECK_EXECUTION_VCENTERS) {
         $targets = @($env:VCF_UPGRADE_PRECHECK_EXECUTION_VCENTERS | ConvertFrom-Json -ErrorAction Stop)
-        if ($targets.Count -eq 0 -or @($targets | Where-Object { $_ -isnot [String] -or $_ -notin $allFqdns }).Count -gt 0) {
-            throw [IO.InvalidDataException]::new('The supervised vCenter scope does not belong to this execution context.')
+        $available = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($fqdn in $allFqdns) { $null = $available.Add($fqdn.Trim().TrimEnd('.')) }
+        $selected = [Collections.Generic.HashSet[String]]::new([StringComparer]::OrdinalIgnoreCase)
+        $scopeError = 'The supervised vCenter scope does not belong to this execution context.'
+        if ($targets.Count -eq 0) { throw [IO.InvalidDataException]::new($scopeError) }
+        foreach ($target in $targets) {
+            if ($target -isnot [String] -or -not $available.Contains($target.Trim().TrimEnd('.'))) {
+                throw [IO.InvalidDataException]::new($scopeError)
+            }
+            $null = $selected.Add($target.Trim().TrimEnd('.'))
         }
-        return [String[]]@($allFqdns | Where-Object { $_ -in $targets })
+        return [String[]]@($allFqdns | Where-Object { $selected.Contains($_.Trim().TrimEnd('.')) })
     }
     $selectedDomains = @($Context.SelectedDomains | Where-Object { $null -ne $_ })
     if ($selectedDomains.Count -eq 0) { return $allFqdns }
@@ -1875,6 +1883,7 @@ function Set-VcfUpgradePrecheckResultScope {
         fills a blank Domain/DomainType from Resolve-VcfUpgradePrecheckResultDomain and records the VCF
         Operations instance name the owning SDDC Manager was discovered under. A Domain a check
         already set is never overwritten. Results that cannot be mapped keep a blank Domain.
+        The owning SDDC Manager FQDN identifies the scope independently of its display name.
 
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object for the SDDC Manager that produced the results.
@@ -1900,6 +1909,9 @@ function Set-VcfUpgradePrecheckResultScope {
 
     foreach ($resultItem in $Result) {
         $resultItem.InstanceName = $InstanceName
+        if ($Context.SddcManagerFqdn) {
+            $resultItem | Add-Member -NotePropertyName ExecutionManager -NotePropertyValue ([String]$Context.SddcManagerFqdn) -Force
+        }
         if (-not [String]::IsNullOrWhiteSpace($resultItem.Domain)) { continue }
         $scope = Resolve-VcfUpgradePrecheckResultDomain -Context $Context -Result $resultItem
         if ($null -eq $scope) { continue }
@@ -2035,6 +2047,7 @@ function New-VcfUpgradePrecheckPerDomainResult {
             Domain          = $domain
             DomainType      = $domainType
             TargetComponent = $outcome.VCenterFqdn
+            TargetType      = 'vCenter'
             Detail          = $outcome.Detail
             Rows            = $outcome.Rows
             HostDetails     = $outcome.HostDetails
@@ -2058,7 +2071,11 @@ function New-VcfUpgradePrecheckPerDomainResult {
                 $resultParams['Remediation'] = $Remediation
             }
         }
-        $results.Add((New-VcfUpgradePrecheckResult @resultParams))
+        $result = New-VcfUpgradePrecheckResult @resultParams
+        $result | Add-Member -NotePropertyName PerVCenter -NotePropertyValue $true
+        if ($outcome.VCenterVersion) { $result | Add-Member -NotePropertyName VCenterVersion -NotePropertyValue $outcome.VCenterVersion }
+        if ($outcome.EvidenceUnavailable -eq $true) { $result | Add-Member -NotePropertyName EvidenceUnavailable -NotePropertyValue $true }
+        $results.Add($result)
     }
 
     return $results.ToArray()
@@ -2788,13 +2805,18 @@ function Invoke-VcfUpgradePrecheckPerVCenterCheck {
     $remediation = Get-VcfUpgradePrecheckRemediation -CatalogEntry $catalogEntry -EnvironmentType $Context.Mode
 
     try {
-        $vcenterFqdns = Get-VcfUpgradePrecheckExecutionVCenterFqdn -Context $Context
+        $vcenterFqdns = @(Get-VcfUpgradePrecheckExecutionVCenterFqdn -Context $Context)
+        if ($vcenterFqdns.Count -eq 0) { throw [System.InvalidOperationException]::new('No vCenters match the selected scope.') }
     } catch {
-        return New-VcfUpgradePrecheckResult -CheckId $CheckId -Area $Area -Status Error `
+        $result = New-VcfUpgradePrecheckResult -CheckId $CheckId -Area $Area -Status Error `
             -Exception $_.Exception.Message -ValidationCriteria $validationCriteria -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resolvedDisplayName `
             -Remediation 'Review the target discovery error and verify the selected vCenter targets in the scan setup. Rerun the check.'
+        $result | Add-Member -NotePropertyName PerVCenter -NotePropertyValue $true
+        return $result
     }
 
+    $includeVCenterVersion = $CheckId -in @('vcenter_detect_vsphere_supervisor', 'vcenter_vsphere_supervisor_cluster_version',
+        'vcenter_supervisor_health', 'vcenter_supervisor_upgrade_path', 'vcenter_vkr_compatibility')
     $outcomes = foreach ($vcenterFqdn in $vcenterFqdns) {
         $iterationStartedAt = Get-Date
         $connected = $false
@@ -2804,6 +2826,9 @@ function Invoke-VcfUpgradePrecheckPerVCenterCheck {
             $bodyResult = Invoke-VcfUpgradePrecheckVCenterRead -Context $Context -Server $vcenterFqdn -Request { & $Body $Context $vcenterFqdn }
             $bodyResult | Add-Member -NotePropertyName VCenterFqdn -NotePropertyValue $vcenterFqdn -Force
             $bodyResult | Add-Member -NotePropertyName Blocking -NotePropertyValue ($blocking -or $bodyResult.Blocking -eq $true) -Force
+            if ($includeVCenterVersion) {
+                $bodyResult | Add-Member -NotePropertyName VCenterVersion -NotePropertyValue (Get-VcfUpgradePrecheckVCenterRelease -Fqdn $vcenterFqdn) -Force
+            }
             $bodyResult
         } catch {
             $failure = Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_ -Target $vcenterFqdn -Evidence $resolvedDisplayName
@@ -2811,7 +2836,8 @@ function Invoke-VcfUpgradePrecheckPerVCenterCheck {
                 $failure.Status = 'Fail'
                 $failure.Remediation = "Verify network access and authentication for $vcenterFqdn from the scan runner, then rerun the check."
             }
-            [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $failure.Status; Detail = $failure.Detail; Blocking = $blocking; Rows = @(); Remediation = $failure.Remediation }
+            [PSCustomObject]@{ VCenterFqdn = $vcenterFqdn; Status = $failure.Status; Detail = $failure.Detail; Blocking = $blocking
+                Rows = @(); Remediation = $failure.Remediation; EvidenceUnavailable = $true }
         }
         $outcome | Add-Member -NotePropertyName StartedAt -NotePropertyValue $iterationStartedAt -Force
         $outcome | Add-Member -NotePropertyName CompletedAt -NotePropertyValue (Get-Date) -Force
@@ -3949,6 +3975,7 @@ function Connect-VcfUpgradePrecheckNsxManager {
         Wraps Connect-NsxServer (VMware.Sdk.Nsx.Policy). Confirmed against a live lab that
         NSXT_MANAGER/SYSTEM covers admin/audit/root accounts for the same resource, so -Username
         'admin' disambiguates which one to use (see Get-VcfUpgradePrecheckComponentCredential).
+        Validates the local NSX Policy SDK before retrieving a credential.
 
         A failed login is cached on $Context.UnreachableNsxManagers so later checks fail fast with the
         same reason instead of re-attempting the login (repeated bad logins can lock the account).
@@ -3980,6 +4007,13 @@ function Connect-VcfUpgradePrecheckNsxManager {
         return
     }
 
+    try {
+        Assert-VcfUpgradePrecheckNsxPowerCli
+    } catch {
+        Write-LogMessage -Type ERROR -Message $_.Exception.Message
+        throw
+    }
+
     $username = if ($Context.NsxManagerFqdn) { '' } else { 'admin' }
     $credential = Get-VcfUpgradePrecheckComponentCredential -Context $Context -ResourceType NSXT_MANAGER -AccountType SYSTEM -Fqdn $Fqdn -Username $username
     Write-LogMessage -Type INFO -NoNewline -Message "Connecting to NSX Manager `"$Fqdn`"..."
@@ -3990,23 +4024,25 @@ function Connect-VcfUpgradePrecheckNsxManager {
     } catch {
         $loginFailure = $_
         $detail = $loginFailure.Exception.Message
-        $unavailable = Test-VcfUpgradePrecheckHttpServiceUnavailable -ExceptionDetail (Get-VcfExceptionDetail -ErrorRecord $loginFailure)
+        $exceptionDetail = Get-VcfExceptionDetail -ErrorRecord $loginFailure
+        $unavailable = Test-VcfUpgradePrecheckHttpServiceUnavailable -ExceptionDetail $exceptionDetail
+        $rejected = $exceptionDetail.HttpStatusCode -in @(401, 403) -or ($null -eq $exceptionDetail.HttpStatusCode -and
+            $exceptionDetail.Message -match '\b(?:HTTP(?:/\d(?:\.\d)?)?\s+|status(?:\s*code)?\s*:\s*|response status code does not indicate success:\s*)40[13]\b|\b(?:Forbidden|Unauthorized)\b')
         if ($unavailable) {
             Write-LogMessage -Type WARNING -Message "NSX Manager $Fqdn returned HTTP 503 during login."
-        } else {
+            $reason = "NSX Manager $Fqdn returned HTTP 503 during login. Check service availability."
+        } elseif ($rejected) {
             Write-LogMessage -Type ERROR -Message "Authentication failed: NSX Manager `"$Fqdn`" - $detail"
+            $reason = "Login failed (HTTP 401/403). Check the username and password, and make sure the account isn't locked."
+        } else {
+            $failureKind = Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $loginFailure
+            Write-LogMessage -Type ERROR -Message "Connection failed: NSX Manager `"$Fqdn`" ($failureKind) - $detail"
+            $reason = "Failed to connect to NSX Manager `"$Fqdn`". Review the engine log for the connection error."
         }
         try {
             Disconnect-NsxServer -Server $Fqdn -Force -ErrorAction Stop
         } catch {
             Write-LogMessage -Type DEBUG -Message "No NSX Manager session to clear for `"$Fqdn`" after the failed login."
-        }
-        $reason = if ($unavailable) {
-            "NSX Manager $Fqdn returned HTTP 503 during login. Check service availability."
-        } elseif ($detail -match '40[13]|Forbidden|Unauthorized') {
-            "Login failed (HTTP 401/403). Check the username and password, and make sure the account isn't locked."
-        } else {
-            "Failed to connect to NSX Manager `"$Fqdn`". Verify network connectivity and that NSX Manager is reachable."
         }
         $Context.UnreachableNsxManagers[$Fqdn] = $reason
         if ($unavailable) { throw [System.InvalidOperationException]::new($reason, $loginFailure.Exception) }

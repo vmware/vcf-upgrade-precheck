@@ -164,7 +164,10 @@ from vcf_upgrade_precheck_server.environments import (
     _is_valid_host_or_ip,
     _skipped_host_check_ids,
     _compute_run_delta,
-    _previous_report_path,
+    _compact_delta_report,
+    _load_finalized_run_report,
+    _report_comparison_pair,
+    _report_run_ids,
     _domains_for_run_item,
     _enrich_discovered_domains,
     _load_discovered_domains,
@@ -191,6 +194,7 @@ from vcf_upgrade_precheck_server.json_utils import ReportJournalCache, _extract_
 from vcf_upgrade_precheck_server.report_evidence import is_valid_result, scope_exclusions
 from vcf_upgrade_precheck_server.run_recovery import (
     CHECK_END_PREFIX, CHECK_START_PREFIX, launch_completion_failure, record_process_cancellation, active_recovery_status, annotate_recovered_report, completed_ids, crash_recovery_plan, discard_host_checkpoints, persist_reports,
+    discard_archived_scan_state, discard_sddc_check_state, incomplete_vcenter_check_ids,
     RESUMABLE_HARDWARE_CHECK_IDS, memory_backoff_update, native_memory_pressure_event, read_memory_pressure_event, process_check_batch, process_failure_reason, record_process_failure, retry_report_seed, scope_completed_check_ids, write_report,
 )
 from vcf_upgrade_precheck_server.domain_execution import (
@@ -203,6 +207,7 @@ from vcf_upgrade_precheck_server.domain_execution import (
     domain_progress,
     domain_stage_report_matches,
     finalize_domain_report_files,
+    load_domain_retry_findings,
     prepare_domain_launch,
     publish_domain_export_outcome,
     publish_domain_results,
@@ -1052,10 +1057,7 @@ class RunQueue:
                     except (OSError, ValueError):
                         logger.exception("Could not annotate the continued report; retained Error findings still identify the failure")
             if completed and not queue[current_index].get("crashedCheckIds"):
-                try:
-                    discard_host_checkpoints(findings_dir, queue[current_index]["runId"])
-                except (OSError, ValueError):
-                    logger.exception("Could not remove redundant host checkpoints; completed report retained")
+                _discard_completed_scan_state(findings_dir, item)
             _clear_active_run_lock(findings_dir)
             self.state["findings_dir"] = None
 
@@ -1114,9 +1116,7 @@ class RunQueue:
             item["activeCheckId"] = None
             item["crashedCheckIds"] = sorted({check for stage in item["domainStages"] for check in stage.get("crashedCheckIds", [])})
             if not pending and item["status"] == "success":
-                discard_host_checkpoints(directory, item["runId"])
-                if reports_finalized:
-                    discard_domain_reports(directory, item)
+                _discard_completed_scan_state(directory, item, discard_domains=reports_finalized)
         except (OSError, ValueError, TypeError, KeyError) as exc:
             logger.exception("Domain execution stopped; committed findings retained")
             item["status"] = "failed"
@@ -1143,6 +1143,7 @@ class RunQueue:
         stage = item["domainStages"][item["activeStage"]]
         launched = item["_domainLaunch"]
         scoped = {**launched, "checkIds": stage["checkIds"], "activeCheckId": item.get("activeCheckId"),
+                  "_plannedVCenterFqdns": stage.get("vCenterFqdns", []),
                   "crashRetryCounts": stage.get("crashRetryCounts", {}), "crashedCheckIds": stage.get("crashedCheckIds", [])}
         pressure = read_memory_pressure_event(self.state["findings_dir"], item, process.pid) or native_memory_pressure_event(scoped, process.returncode)
         report = _load_latest_findings_json(directory / "latest.json")
@@ -1155,26 +1156,34 @@ class RunQueue:
         finished = completed_ids(scoped, report) if valid else set()
         excluded = {entry["area"] for entry in scope_exclusions(report.get("scope", {}))} if valid else set()
         catalog = _load_check_catalog(base_directory)
-        missing = [check for check in launched["checkIds"] if check not in finished and catalog.get(check, {}).get("area") not in excluded]
+        incomplete = incomplete_vcenter_check_ids(report["results"], scoped["_plannedVCenterFqdns"]) if excluded else set()
+        excluded_checks = {
+            check: entry["area"] for check in stage["checkIds"]
+            if check not in finished and check not in incomplete and (entry := catalog.get(check, {})).get("area") in excluded
+        }
+        missing = [check for check in launched["checkIds"] if check not in finished and check not in excluded_checks]
         if not pressure and process.returncode in _LAUNCHER_COMPLETED_EXIT_CODES and not missing and not item.get("activeCheckId"):
-            stage["completedCheckIds"] = [check for check in stage["checkIds"] if check in finished or catalog.get(check, {}).get("area") in excluded]
+            stage["completedCheckIds"] = [check for check in stage["checkIds"] if check in finished or check in excluded_checks]
             stage["requiredEvidenceCheckIds"] = [check for check in stage["checkIds"] if check in finished]
-            stage["excludedEvidenceCheckAreas"] = {
-                check: catalog[check]["area"] for check in stage["completedCheckIds"] if check not in finished
-            }
+            stage["excludedEvidenceCheckAreas"] = excluded_checks
             stage["status"] = "incomplete" if stage.get("crashedCheckIds") else "completed"
             return
         if pressure:
             scoped["activeCheckId"] = pressure["CheckId"]
             item.update(memory_backoff_update(item, pressure))
         reason = "Hardware collection paused for memory pressure; completed host checkpoints were preserved." if pressure else item.get("attemptFailureReason") or process_failure_reason(process.returncode)
+        if not pressure and missing and process.returncode in _LAUNCHER_COMPLETED_EXIT_CODES:
+            reason = "PowerShell exited before every selected check returned complete evidence."
         report, active, crashes, reason = record_process_failure(directory, scoped, process.returncode, catalog, reason=reason)
         recoverable = bool(pressure) or process.returncode not in (*_LAUNCHER_COMPLETED_EXIT_CODES, 2)
         plan = crash_recovery_plan(scoped, report, active, crashes, allow_retry=bool(recoverable and (not pressure or pressure["Workers"] > 1)))
         if plan:
-            seed = retry_report_seed(report, plan["recoveryCheckIds"])
+            retained = load_domain_retry_findings(directory, item, stage)
+            seed = retry_report_seed(report, plan["recoveryCheckIds"],
+                                     vcenters=scoped["_plannedVCenterFqdns"], retained=retained)
             write_report(directory / f".recovery-{item['runId']}.json", seed)
             stage.update(plan)
+            stage["hasRetainedVCenterResults"] = bool(seed.get("retainedVCenterResults"))
             stage["status"] = "pending"
             logger.warning("Run %s: domain %s recovery; %d checks remain", item["runId"], stage["name"], len(plan["recoveryCheckIds"]))
         else:
@@ -1521,6 +1530,21 @@ _ACTIVE_RUN_LOCK_FILENAME = ".active-run.json"
 # The launchers use 0 for a completed run without blocking findings, 1 for a completed
 # run with findings or per-instance errors, and 2 for a startup failure.
 _LAUNCHER_COMPLETED_EXIT_CODES = (0, 1)
+
+
+def _discard_completed_scan_state(directory, item, *, discard_domains=False):
+    run_id = item["runId"]
+    discard_sddc_check_state(directory, run_id)
+    try:
+        discard_host_checkpoints(directory, run_id)
+    except (OSError, ValueError):
+        logger.warning("Could not remove redundant host checkpoints for scan %s", run_id, exc_info=True)
+    if discard_domains:
+        try:
+            discard_domain_reports(directory, item)
+        except (OSError, ValueError):
+            logger.warning("Could not remove redundant domain findings for scan %s", run_id, exc_info=True)
+    discard_archived_scan_state(directory, run_id)
 
 
 def _active_run_lock_path(findings_dir: Path) -> Path:
@@ -2505,15 +2529,6 @@ def _load_sub_progress(base_directory: Path, item: dict):
 
 
 _REPORT_NOT_LOADED = object()
-
-
-def _compact_delta_report(report):
-    if report is None:
-        return None
-    fields = ("CheckId", "Domain", "TargetComponent", "InstanceName", "Component", "Status", "Blocking")
-    return {"runId": report.get("runId"), "completedAt": report.get("completedAt"),
-            "results": [{key: row[key] for key in fields if key in row}
-                        for row in report.get("results", []) if isinstance(row, dict)]}
 
 
 def _completed_check_count(base_directory: Path, item: dict, current_process_pid: int | None = None,
@@ -3990,10 +4005,7 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
 
     def _get_runs_list(self, parsed) -> None:
         findings_dir = _findings_dir(self.base_directory)
-        run_ids = []
-        if findings_dir.is_dir():
-            for candidate in sorted(findings_dir.glob("run-*.json"), reverse=True):
-                run_ids.append(candidate.stem.removeprefix("run-"))
+        run_ids = [run_id for run_id in _report_run_ids(findings_dir) if RUN_ID_PATTERN.fullmatch(run_id)]
         self._send_json(HTTPStatus.OK, {"runs": run_ids})
 
     def _get_runs_latest(self, parsed) -> None:
@@ -4019,13 +4031,12 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         findings_dir, already_sent = self._resolve_findings_dir_for_request(environment_id)
         if already_sent:
             return
-        current = _compact_delta_report(_run_queue.live_domain_report(self.base_directory, findings_dir))
         requested_run = parse_qs(parsed.query).get("runId", [None])[0]
-        if current is None or (requested_run is not None and requested_run != current.get("runId")):
+        current, previous = _report_comparison_pair(
+            findings_dir, _compact_delta_report(_run_queue.live_domain_report(self.base_directory, findings_dir)), requested_run)
+        if current is None:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "No runs found yet"})
             return
-        previous_path = _previous_report_path(findings_dir, str(current.get("runId") or ""), current.get("completedAt"))
-        previous = _compact_delta_report(_load_latest_findings_json(previous_path)) if previous_path else None
         if previous is None:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "No previous run to compare with"})
             return
@@ -4625,7 +4636,11 @@ class VcfUpgradePrecheckRequestHandler(BaseHTTPRequestHandler):
         findings_dir, already_sent = self._resolve_findings_dir_for_request(environment_id)
         if already_sent:
             return
-        payload = _load_latest_findings_json(findings_dir / f"run-{run_id}.json")
+        payload = _load_finalized_run_report(findings_dir, run_id)
+        if payload is None:
+            checkpoint = _load_latest_findings_json(findings_dir / f"run-{run_id}.json")
+            if isinstance(checkpoint, dict) and checkpoint.get("runId") == run_id:
+                payload = checkpoint
         if payload is None:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Run '{run_id}' not found"})
             return

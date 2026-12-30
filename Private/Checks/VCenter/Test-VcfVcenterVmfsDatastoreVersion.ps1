@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Broadcom. All Rights Reserved.
+﻿# Copyright (c) 2026 Broadcom. All Rights Reserved.
 # Broadcom Confidential. The term "Broadcom" refers to Broadcom Inc.
 # and/or its subsidiaries.
 #
@@ -26,7 +26,7 @@
 #
 # =============================================================================
 #region VMFS datastore version and storage path checks
-function Get-VcfUpgradePrecheckVmfsDatastoreViews {
+function Get-VcfUpgradePrecheckVmfsDatastoreView {
 
     <#
         .SYNOPSIS
@@ -40,7 +40,7 @@ function Get-VcfUpgradePrecheckVmfsDatastoreViews {
         .PARAMETER Server
         The connected vCenter FQDN.
         .EXAMPLE
-        Get-VcfUpgradePrecheckVmfsDatastoreViews -Context $context -Server 'vc.example.com' -DatastoreId 'Datastore-datastore-42'
+        Get-VcfUpgradePrecheckVmfsDatastoreView -Context $context -Server 'vc.example.com' -DatastoreId 'Datastore-datastore-42'
         .NOTES
         Mount information is host-specific even though a datastore is shared.
     #>
@@ -163,7 +163,7 @@ function ConvertTo-VcfUpgradePrecheckVmfsDatastoreRow {
         'VMFS Version' = $version; Status = $status; Detail = $detail -join ' '
     }
 }
-function Get-VcfUpgradePrecheckVmfsClusterDatastoreRows {
+function Get-VcfUpgradePrecheckVmfsClusterDatastoreRow {
 
     <#
         .SYNOPSIS
@@ -178,7 +178,7 @@ function Get-VcfUpgradePrecheckVmfsClusterDatastoreRows {
         .PARAMETER MinimumVersion
         Minimum VMFS major version.
         .EXAMPLE
-        Get-VcfUpgradePrecheckVmfsClusterDatastoreRows -Cluster $clusters -DatastoreView $views -MinimumVersion 5
+        Get-VcfUpgradePrecheckVmfsClusterDatastoreRow -Cluster $clusters -DatastoreView $views -MinimumVersion 5
         .NOTES
         A datastore can disappear from the cluster's aggregate list during a storage outage.
     #>
@@ -282,14 +282,14 @@ function Test-VcfVcenterVmfsDatastoreVersion {
                     ForEach-Object { "Datastore-$($_.MoRef.Value)" }
             )
             try {
-                Get-VcfUpgradePrecheckVmfsDatastoreViews -Context $Context -DatastoreId $ids -Server $VCenterFqdn |
+                Get-VcfUpgradePrecheckVmfsDatastoreView -Context $Context -DatastoreId $ids -Server $VCenterFqdn |
                     ForEach-Object { $views[$_.MoRef.Value] = $_ }
             } catch {
                 if ($views.Count -eq 0) { throw }
                 $inventoryFailure = Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_ -Target $VCenterFqdn -Evidence 'VMFS inventory'
             }
         }
-        $rows = @(Get-VcfUpgradePrecheckVmfsClusterDatastoreRows -Cluster $clusters -DatastoreView $views -MinimumVersion $MinimumVersion)
+        $rows = @(Get-VcfUpgradePrecheckVmfsClusterDatastoreRow -Cluster $clusters -DatastoreView $views -MinimumVersion $MinimumVersion)
 
         $status = 'Pass'
         $detail = "Minimum version: VMFS$MinimumVersion."

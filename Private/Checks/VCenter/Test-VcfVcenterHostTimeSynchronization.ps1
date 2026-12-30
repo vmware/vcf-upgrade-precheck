@@ -58,7 +58,7 @@ function Get-VcfVcenterHostTimeVerification {
         .SYNOPSIS
         Verifies time services through bounded native host diagnostics.
         .DESCRIPTION
-        Resolves unique date-time systems in batches and runs TestTimeService sequentially.
+        Resolves unique date-time systems in batches and runs TestTimeService sequentially. A host diagnostic failure is recorded for that host. A failed batch lookup, vCenter connection failure, or pending worker cleanup stops further requests.
         A collection failure stops further requests; remaining hosts retain unknown evidence.
         The diagnostic does not change host time configuration and requires Host.Config.DateTime.
         .PARAMETER Reference
@@ -90,11 +90,19 @@ function Get-VcfVcenterHostTimeVerification {
     for ($offset = 0; $offset -lt $unique.Count -and -not $failed; $offset += $batchSize) {
         $last = [Math]::Min($offset + $batchSize, $unique.Count) - 1
         $batch = @($unique[$offset..$last])
+        $views = @{}
         try {
-            $views = @{}
             foreach ($view in @(Get-View -Id $batch -Property DateTimeInfo -Server $Server -ErrorAction Stop)) { $views[[String]$view.MoRef.Value] = $view }
+        } catch {
             foreach ($item in $batch) {
-                $view = $views[[String]$item.Value]
+                $results[[String]$item.Value].Error = "Live verification unavailable: $($_.Exception.Message)"
+            }
+            break
+        }
+        foreach ($item in $batch) {
+            $key = [String]$item.Value
+            try {
+                $view = $views[$key]
                 if ($null -eq $view) { throw [System.InvalidOperationException]::new('Host date-time system view was not returned.') }
                 $response = @(Invoke-VcfUpgradePrecheckWithTimeout -TimeoutSeconds 30 -OperationName 'HostDateTimeSystem.TestTimeService' -ArgumentList @($view) -ScriptBlock {
                     Param ($View)
@@ -103,12 +111,15 @@ function Get-VcfVcenterHostTimeVerification {
                 if ($response.Count -ne 1 -or $response[0].WorkingNormally -isnot [Bool]) {
                     throw [System.FormatException]::new('Host time diagnostic returned no unique Boolean result.')
                 }
-                $results[[String]$item.Value] = [PSCustomObject]@{ WorkingNormally = $response[0].WorkingNormally; Report = (@($response[0].Report) -join '; '); Error = '' }
-            }
-        } catch {
-            $failed = $true
-            foreach ($item in $batch) {
-                if ($null -eq $results[[String]$item.Value].WorkingNormally) { $results[[String]$item.Value].Error = "Live verification unavailable: $($_.Exception.Message)" }
+                $results[$key] = [PSCustomObject]@{ WorkingNormally = $response[0].WorkingNormally; Report = (@($response[0].Report) -join '; '); Error = '' }
+            } catch {
+                $results[$key].Error = "Live verification unavailable: $($_.Exception.Message)"
+                $collection = Get-VcfUpgradePrecheckVCenterCollectionFailure -Failure $_
+                $cleanupPending = $_.Exception -is [TimeoutException] -and $_.Exception.Message.StartsWith('A previous host worker batch is still stopping', [StringComparison]::Ordinal)
+                if ($cleanupPending -or $collection.Status -eq 'Fail' -or (Get-VcfUpgradePrecheckConnectionFailureKind -ErrorRecord $_) -ne 'Unknown') {
+                    $failed = $true
+                    break
+                }
             }
         }
     }
@@ -155,20 +166,22 @@ function Test-VcfVcenterHostTimeSynchronization {
             return [PSCustomObject]@{ Status = 'Fail'; Detail = 'No ESX hosts were found in vCenter.'; HostDetails = @() }
         }
 
-        $timeInfoById = @{}
-        foreach ($group in (Get-VcfVcenterHostTimeInfo -Server $VCenterFqdn | Group-Object -Property { [String]$_.MoRef.Value })) {
-            if ($group.Name -and $group.Count -eq 1) { $timeInfoById[$group.Name] = $group.Group[0] }
-        }
         $hostEvidence = foreach ($vmhost in $hosts) {
             $identity = Get-VcfUpgradePrecheckVMHostReportIdentity -VMHost $vmhost
             $id = $identity.HostId -creplace '^HostSystem-', ''
-            [PSCustomObject]@{ HostObject = $vmhost; HostId = $id; ClusterId = $identity.ClusterId; View = $timeInfoById[$id]
+            [PSCustomObject]@{ HostObject = $vmhost; HostId = $id; ClusterId = $identity.ClusterId
                 UnavailableReason = Get-VcfUpgradePrecheckHostUnavailableReason -Context $Context -Server $VCenterFqdn -VMHost $vmhost }
+        }
+        $timeInfoById = @{}
+        if ($hostEvidence | Where-Object { -not $_.UnavailableReason } | Select-Object -First 1) {
+            foreach ($group in (Get-VcfVcenterHostTimeInfo -Server $VCenterFqdn | Group-Object -Property { [String]$_.MoRef.Value })) {
+                if ($group.Name -and $group.Count -eq 1) { $timeInfoById[$group.Name] = $group.Group[0] }
+            }
         }
 
         $references = @($hostEvidence | ForEach-Object {
             if (-not $_.UnavailableReason) {
-                $view = $_.View
+                $view = $timeInfoById[$_.HostId]
                 $sync = $view.Config.DateTimeInfo.ServiceSync
                 if (($sync -isnot [Bool] -or -not $sync) -and $null -ne $view.ConfigManager.DateTimeSystem) { $view.ConfigManager.DateTimeSystem }
             }
@@ -181,7 +194,7 @@ function Test-VcfVcenterHostTimeSynchronization {
                 [PSCustomObject]@{ ClusterName = $vmhost.Parent.Name; ClusterId = $evidence.ClusterId; HostName = $vmhost.Name; HostId = $evidence.HostId; Synchronized = $null; TimeProtocol = $null; Status = 'Skipped'; Detail = $unavailableReason }
                 continue
             }
-            $view = $evidence.View
+            $view = $timeInfoById[$evidence.HostId]
             $timeInfo = $view.Config.DateTimeInfo
             $inventorySync = $timeInfo.ServiceSync
             $sync = $inventorySync
@@ -233,8 +246,14 @@ function Test-VcfVcenterHostTimeSynchronization {
         $mismatches = @($hostDetails | Where-Object { $_.Status -eq 'Warning' -and $_.Synchronized -eq $true }).Count
         $healthy = $counts.Pass + $mismatches
         $problems = $counts.Warning - $mismatches
-        $detail = "$($hosts.Count) hosts checked: $healthy synchronized or verified healthy, $problems with time-service problems, $($counts.Fail) unverified. $mismatches inventory synchronization discrepancy(s); follow the per-host Action to reconcile monitoring."
-        if ($counts.Skipped -gt 0) { $detail += " $($counts.Skipped) unavailable host(s) skipped; see ESX Host Connectivity." }
+        $hostNoun = if ($hosts.Count -eq 1) { 'host' } else { 'hosts' }
+        $coverage = "$($hosts.Count) $hostNoun checked."
+        if ($counts.Skipped -gt 0) { $coverage = "$($hosts.Count - $counts.Skipped) of $($hosts.Count) $hostNoun checked." }
+        $detail = "$coverage $healthy synchronized or verified healthy, $problems with time-service problems, $($counts.Fail) unverified. $mismatches inventory synchronization discrepancy(s); follow the per-host Action to reconcile monitoring."
+        if ($counts.Skipped -gt 0) {
+            $hostNames = ($hostDetails | Where-Object Status -eq 'Skipped' | ForEach-Object HostName | Sort-Object) -join ', '
+            $detail += " Time synchronization could not be assessed on $hostNames due to host connectivity. See ESX Host Connectivity."
+        }
         return [PSCustomObject]@{ Status = $status; Detail = $detail; HostDetails = $hostDetails }
     }
 }

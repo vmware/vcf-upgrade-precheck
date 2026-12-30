@@ -32,18 +32,18 @@ function Test-VcfOpsCriticalAlert {
         .SYNOPSIS
         Reports active Critical and Immediate alerts in VCF Operations.
         .DESCRIPTION
-        Reads alert pages for alerts started within the configured window (default 30 days) and resolves resource names through the public Operations API.
+        Reads alerts that started within the configured period (30 days by default) and resolves resource names through the VCF Operations API.
         Alerts reported with a state other than ACTIVE are excluded from the rows and counted in the detail.
-        Includes every monitored resource returned by Operations, including Log Management resources.
+        Covers all monitored resources that VCF Operations returns, including Log Management resources.
         The report keeps verified alerts from completed pages when collection is incomplete.
         .PARAMETER AlertLookbackDays
         Only alerts started within this many days are evaluated (1 through 365, default 30).
         .PARAMETER Connection
-        Authenticated Operations SDK connection.
+        Authenticated VCF Operations SDK connection.
         .PARAMETER EnvironmentType
         Installed VCF release family used in the report.
         .PARAMETER Fqdn
-        Operations endpoint used as the report target.
+        VCF Operations endpoint used as the report target.
         .PARAMETER AllowInsecureTls
         Uses the scan's explicit certificate exception for resource-name requests.
         .OUTPUTS
@@ -135,17 +135,19 @@ function Test-VcfOpsCriticalAlert {
     elseif ($states.Count -eq 0) { $states += 'Pass' }
     $status = Resolve-VcfUpgradePrecheckEvidenceStatus -Status $states
     $verifiedCount = $rows.Count - $unverifiedAlerts
+    $alertNoun = if ($verifiedCount -eq 1) { 'alert' } else { 'alerts' }
+    $dayNoun = if ($AlertLookbackDays -eq 1) { 'day' } else { 'days' }
     $detail = if ($coverage.Complete -and $unverifiedAlerts -eq 0) {
-        "Operations reported $verifiedCount active Critical/Immediate alert(s) started within the last $AlertLookbackDays day(s) across all monitored resources."
+        "Across all monitored resources, VCF Operations reported $verifiedCount active Critical or Immediate $alertNoun that started in the past $AlertLookbackDays $dayNoun."
     } elseif ($coverage.Complete) {
-        "Operations verified $verifiedCount active Critical/Immediate alert(s). Other records need verification."
+        "The check confirmed $verifiedCount active Critical or Immediate $alertNoun from VCF Operations."
     } else {
-        'VCF Operations alert coverage is incomplete. Restore connectivity and read access, then rerun the check.'
+        'Alert collection from VCF Operations is incomplete. Rerun the check to try to collect the remaining alerts.'
     }
-    if (-not $coverage.Complete -and $verifiedCount -gt 0) { $detail += " The report shows $verifiedCount verified alert(s) from completed pages." }
-    if ($unresolvedNames -gt 0) { $detail += " Names were unavailable for $unresolvedNames resource(s). The table shows their IDs when available." }
-    if ($ignoredAlerts -gt 0) { $detail += " Ignored $ignoredAlerts returned alert(s) that are not active." }
-    if ($unverifiedAlerts -gt 0) { $detail += " Open Alerts to verify for $unverifiedAlerts record(s) with incomplete identity, state, or criticality." }
+    if (-not $coverage.Complete -and $verifiedCount -gt 0) { $detail += " The report includes $verifiedCount confirmed $alertNoun." }
+    if ($unresolvedNames -gt 0) { $detail += " The check could not retrieve names for $unresolvedNames of the resources. The table shows any available resource IDs." }
+    if ($ignoredAlerts -gt 0) { $detail += " The check excluded $ignoredAlerts of the returned alerts because they were inactive." }
+    if ($unverifiedAlerts -gt 0) { $detail += " Review the records under Alerts to verify ($unverifiedAlerts total). Confirm each alert's identity, status, and criticality in VCF Operations." }
     return New-VcfUpgradePrecheckResult @resultArgs -Status $status -Rows @($rows.ToArray() | Sort-Object Resource, Alert) `
         -Detail $detail -CompletedAt (Get-Date)
 }

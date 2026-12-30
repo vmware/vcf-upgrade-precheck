@@ -114,6 +114,7 @@ function Test-VcfAriaOpsForLogsLifecycleStatus {
 
         $status = 'Warning'
         $migrationSteps = ''
+        $criteriaParameters = @{}
         $action = "VCF Upgrade PreCheck could not verify an upgrade or migration path from Aria Operations for Logs $installed to VCF $destination. Check Broadcom's guidance for the installed and target releases."
         if ($sourceVersion.Major -eq 8 -and $destinationVersion.Major -eq 9 -and $destinationVersion.Minor -eq 1) {
             $action = "Moving to VCF $destination requires a log transfer."
@@ -122,6 +123,8 @@ function Test-VcfAriaOpsForLogsLifecycleStatus {
             $action = "Moving to VCF $destination requires a new Logs deployment."
             $migrationSteps = 'Deploy VCF Operations for Logs 9.0, keep the source available for historical logs, move integrations, and transfer the logs.'
         } elseif ($matrixDestination) {
+            $criteriaParameters.ValidationCriteria = Format-VcfUpgradePrecheckAriaUpgradeCriteria -Component $component -InteropComponent VRLI `
+                -InstalledVersion $installed -DestinationVersion $matrixDestination
             try {
                 $verdict = Get-VcfUpgradePrecheckInteropMatrixCompatibilityVerdict -Component VRLI -InstalledVersion $installed -DestinationVersion $matrixDestination -ErrorAction Stop
             } catch {
@@ -134,12 +137,12 @@ function Test-VcfAriaOpsForLogsLifecycleStatus {
                 $action = "You can upgrade directly from Aria Operations for Logs $installed to $matrixDestination."
             } elseif ($verdict -eq 'Incompatible') {
                 $status = 'Fail'
-                $action = "The direct upgrade from Aria Operations for Logs $installed to $matrixDestination is unsupported. Check the Broadcom Upgrade Path Matrix for a supported path."
+                $action = "The direct upgrade from Aria Operations for Logs $installed to $matrixDestination is unsupported. Check the Broadcom Product Interoperability Matrix for a supported path."
             }
         }
 
         $row = [PSCustomObject]@{ InstalledVersion = $installed; DestinationVersion = $destination; Status = $status; Action = $action }
-        $result = New-VcfUpgradePrecheckResult @resultParameters -Status $status -Detail $action -Rows @($row) -CompletedAt (Get-Date)
+        $result = New-VcfUpgradePrecheckResult @resultParameters @criteriaParameters -Status $status -Detail $action -Rows @($row) -CompletedAt (Get-Date)
         if ($status -ne 'Pass') {
             $result.Remediation = Get-VcfUpgradePrecheckAriaUpgradeRemediation -DestinationVersion ($matrixDestination ?? $destination) `
                 -UpgradeSteps $migrationSteps -References $result.Remediation

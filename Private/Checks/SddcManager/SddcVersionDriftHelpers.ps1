@@ -427,12 +427,35 @@ function Get-VcfUpgradePrecheckVersionDriftRecord {
     }
     return $records.ToArray()
 }
+function Get-VcfUpgradePrecheckMissingManagedObject {
+    <#
+        .SYNOPSIS
+        Returns the managed object identity named by a VMware object-not-found fault.
+        .DESCRIPTION
+        Searches wrapped exceptions for a typed fault and returns no identity when the fault omits its object.
+        .PARAMETER Failure
+        The error record from the vCenter view request.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckMissingManagedObject -Failure $_
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param ([Parameter(Mandatory = $true)] [System.Management.Automation.ErrorRecord]$Failure)
+
+    for ($exception = $Failure.Exception; $null -ne $exception; $exception = $exception.InnerException) {
+        $fault = $exception.PSObject.Properties['MethodFault'].Value
+        if ($fault -is [VMware.Vim.ManagedObjectNotFound] -and $fault.Obj.Type -and $fault.Obj.Value) {
+            return "$($fault.Obj.Type)-$($fault.Obj.Value)"
+        }
+    }
+}
 function Get-VcfUpgradePrecheckVersionDriftHostSnapshot {
     <#
         .SYNOPSIS
         Reads owned host product metadata in bounded native view batches.
         .DESCRIPTION
-        The installed Get-View supports multiple IDs. A failed batch stops subsequent requests while completed observations remain available.
+        Retries a batch after removing the exact missing host reference identified by vCenter. Other failures stop collection and retain completed observations.
         .PARAMETER Records
         Unique valid manager host records for one vCenter.
         .PARAMETER Server
@@ -454,10 +477,20 @@ function Get-VcfUpgradePrecheckVersionDriftHostSnapshot {
     $properties = @('Name','Parent','Summary.Config.Product','Runtime.ConnectionState')
     for ($offset = 0; $offset -lt $ids.Count; $offset += 32) {
         $last = [Math]::Min($offset + 31, $ids.Count - 1)
-        $batch = @($ids[$offset..$last] | ForEach-Object { "HostSystem-$_" })
-        try { $views = @(Get-View -Id $batch -Property $properties -Server $Server -ErrorAction Stop) }
-        catch { break }
-        foreach ($id in @($ids[$offset..$last])) {
+        $pending = @($ids[$offset..$last] | ForEach-Object { "HostSystem-$_" })
+        $views = @()
+        while ($pending.Count -gt 0) {
+            try {
+                $views = @(Get-View -Id $pending -Property $properties -Server $Server -ErrorAction Stop)
+                break
+            } catch {
+                $missing = Get-VcfUpgradePrecheckMissingManagedObject -Failure $_
+                if ($missing -cnotin $pending) { return $result }
+                $pending = @($pending | Where-Object { $_ -cne $missing })
+            }
+        }
+        foreach ($hostIdentity in $pending) {
+            $id = $hostIdentity.Substring('HostSystem-'.Length)
             $viewMatches = @($views | Where-Object { $_.MoRef.Type -ceq 'HostSystem' -and $_.MoRef.Value -ceq $id })
             if ($viewMatches.Count -eq 1) { $result[$id] = $viewMatches[0] }
         }

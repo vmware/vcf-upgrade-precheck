@@ -1063,6 +1063,10 @@ function Format-VcfUpgradePrecheckHtmlVsanResyncHeadroom {
     $hosts = [System.Collections.Generic.List[Object]]::new()
     $evidence = [System.Collections.Generic.List[Object]]::new()
     foreach ($row in $Rows) {
+        if ($row.Topology -ceq 'Flat') {
+            $row = $row | Select-Object -Property *
+            $row.Topology = 'Standard vSAN cluster (Flat)'
+        }
         if (-not $row.HostName -or $row.HostName -eq '(cluster)') {
             $evidence.Add($row)
             continue
@@ -1071,6 +1075,9 @@ function Format-VcfUpgradePrecheckHtmlVsanResyncHeadroom {
         foreach ($property in $row.PSObject.Properties) {
             if ($property.Name -eq 'Cluster') { continue }
             $fields[$property.Name] = $property.Value
+        }
+        if ($fields.DataToSyncGB -is [ValueType]) {
+            $fields.DataToSyncGB = [String]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:#,0.#}', $fields.DataToSyncGB)
         }
         $hosts.Add([PSCustomObject]$fields)
     }

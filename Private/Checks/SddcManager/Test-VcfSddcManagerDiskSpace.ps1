@@ -380,12 +380,13 @@ function Test-VcfSddcManagerDiskSpaceVcf9 {
         .SYNOPSIS
         Reports SDDC Manager filesystem usage through VCF Operations 9.0.
         .DESCRIPTION
-        Queries each configured SDDC Manager VM once in Operations and reports filesystem free space
-        plus whether / fits in /storage/alt_root. Missing or stale evidence reports Fail; known failures retain precedence.
+        Queries each configured SDDC Manager VM once in VCF Operations and reports filesystem free space
+        plus whether / fits in /storage/alt_root. Remediation names mounts below their free-space thresholds.
+        Missing or stale evidence reports Fail; known failures retain precedence.
         .PARAMETER Connection
         Connected VCF Operations SDK server.
         .PARAMETER Fqdn
-        VCF Operations endpoint used as the report target.
+        VCF Operations endpoint that supplies the filesystem metrics.
         .PARAMETER SddcManager
         One or more configured SDDC Manager identities.
         .OUTPUTS
@@ -416,6 +417,17 @@ function Test-VcfSddcManagerDiskSpaceVcf9 {
             $fit = $assessment.AltRootFit
             $states = @($rows | ForEach-Object { $_.State }) + $fit.State
             $status = if ('Fail' -in $states) { 'Fail' } elseif ('Warning' -in $states) { 'Warning' } else { 'Pass' }
+            $lowSpaceMounts = @($rows | Where-Object { $_.State -in 'Warning', 'Fail' } | ForEach-Object Filesystem)
+            $remediation = @(
+                if ($lowSpaceMounts.Count -gt 0) { "Free up space on $($lowSpaceMounts -join ', ')." }
+                if ($fit.State -eq 'Fail') {
+                    if ([String]::IsNullOrEmpty([String]$fit.CapacityGb)) {
+                        'Verify that VCF Operations reports current metrics for / and /storage/alt_root, then rerun the check.'
+                    } else {
+                        'Remove unneeded data from / until its used space fits within the total capacity of /storage/alt_root.'
+                    }
+                }
+            ) -join ' '
             $fitTable = [PSCustomObject]@{
                 columns = @(
                     [PSCustomObject]@{ key = 'used'; label = '/ used (GB)' }
@@ -425,10 +437,12 @@ function Test-VcfSddcManagerDiskSpaceVcf9 {
                 rows = @([PSCustomObject]@{ used = $fit.UsedGb; capacity = $fit.CapacityGb; state = $fit.State })
             }
             $detail = "VCF Operations ($Fqdn) reported $($rows.Count) current guest filesystems; compared free space with upgrade thresholds. $($fit.Detail)".Trim()
-            $results.Add((New-VcfUpgradePrecheckResult @resultArgs -Status $status -Rows $rows -Table $fitTable -CompletedAt (Get-Date) -Detail $detail))
+            $results.Add((New-VcfUpgradePrecheckResult @resultArgs -Status $status -Rows $rows -Table $fitTable `
+                -CompletedAt (Get-Date) -Detail $detail -Remediation $remediation))
         } catch {
             $results.Add((New-VcfUpgradePrecheckResult @resultArgs -Status Fail -CompletedAt (Get-Date) `
-                -Exception 'Could not read current filesystem usage. Check this VM in the VCF Operations inventory and metrics.'))
+                -Remediation 'Verify that VCF Operations monitors this SDDC Manager VM and reports current guest filesystem metrics, then rerun the check.' `
+                -Exception 'Could not read current filesystem usage.'))
         }
     }
     return $results.ToArray()
@@ -440,6 +454,8 @@ function Get-VcfUpgradePrecheckSddcToolsDiskFinding {
         Verifies that VMware Tools reports the disks needed by the native precheck.
         .DESCRIPTION
         Validates each required mount by exact path, capacity, and free space.
+        .PARAMETER ExpectedGuestFqdn
+        Registered SDDC Manager name. Supply it only when the VM identity is verified by IP.
         .PARAMETER VM
         The SDDC Manager VM resolved in its hosting vCenter.
         .EXAMPLE
@@ -451,6 +467,7 @@ function Get-VcfUpgradePrecheckSddcToolsDiskFinding {
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     Param (
+        [Parameter()] [String]$ExpectedGuestFqdn,
         [Parameter(Mandatory)] [PSObject]$VM
     )
 
@@ -458,7 +475,8 @@ function Get-VcfUpgradePrecheckSddcToolsDiskFinding {
     $guest = $VM.ExtensionData.Guest
     $tools = [String]$guest.ToolsRunningStatus
     $outcome = [PSCustomObject]@{
-        Status = 'Error'; PowerState = $power; ToolsStatus = $tools; Rows = @()
+        Status = 'Error'; PowerState = $power; ToolsStatus = $tools; Rows = @(); Remediation = ''
+        ExpectedGuestFqdn = $ExpectedGuestFqdn; GuestDnsName = ''
         Detail = 'Could not verify the appliance power state or VMware Tools status. Check the VM in vCenter.'
     }
     if ($power -in 'PoweredOff', 'Suspended') {
@@ -478,6 +496,15 @@ function Get-VcfUpgradePrecheckSddcToolsDiskFinding {
         return $outcome
     }
     if ($tools -ne 'guestToolsRunning') { return $outcome }
+
+    if ($ExpectedGuestFqdn) {
+        $outcome.GuestDnsName = ([String]$guest.HostName).Trim().TrimEnd('.')
+        if ($outcome.GuestDnsName -and $outcome.GuestDnsName -ine $ExpectedGuestFqdn) {
+            $outcome.Status = 'Warning'
+            $outcome.Detail = 'The VMware Tools guest DNS name differs from the registered SDDC Manager name.'
+            $outcome.Remediation = 'Use the registered name to correct the appliance hostname. Refresh VMware Tools guest information, then rerun the native patch precheck. [Correct the SDDC Manager guest hostname (KB 445062)](https://knowledge.broadcom.com/external/article/445062)'
+        }
+    }
 
     $required = '/', '/data', '/opt/vmware/vcf', '/var/log/vmware'
     $disks = @($guest.Disk)
@@ -499,7 +526,15 @@ function Get-VcfUpgradePrecheckSddcToolsDiskFinding {
     $unavailable = @($outcome.Rows | Where-Object GuestDiskEvidence -NE 'Reported')
     if ($unavailable.Count -gt 0) {
         $outcome.Status = 'Fail'
-        $outcome.Detail = "vCenter could not verify disk entries for $($unavailable.Mount -join ', '). Restore disk reporting before retrying the patch precheck."
+        $diskDetail = "vCenter could not verify disk entries for $($unavailable.Mount -join ', ')."
+        if ($outcome.Remediation) { $outcome.Detail = "$($outcome.Detail) $diskDetail" }
+        else { $outcome.Detail = "$diskDetail Restore disk reporting before retrying the patch precheck." }
+        return $outcome
+    }
+    if ($outcome.Remediation) { return $outcome }
+    if ($ExpectedGuestFqdn -and -not $outcome.GuestDnsName) {
+        $outcome.Status = 'Warning'
+        $outcome.Detail = 'vCenter reports the required disk entries. Check the VMware Tools guest DNS name in vCenter and rerun the check.'
         return $outcome
     }
     $outcome.Status = 'Pass'
@@ -572,8 +607,15 @@ function Test-VcfSddcManagerToolsDiskReporting {
         $servers = @($domain.VCenters)
         if ($servers.Count -ne 1 -or -not $servers[0].Fqdn) { throw [IO.InvalidDataException]::new('The management vCenter identity is incomplete or ambiguous.') }
         $server = [String]$servers[0].Fqdn
-        $appliance = Get-VcfUpgradePrecheckVcenterPlacementAppliance -Context $Context -InventoryCache @{} -Servers @($server) -VCenterFqdn $managerFqdn
-        $finding = Get-VcfUpgradePrecheckSddcToolsDiskFinding -VM $appliance.VM
+        $registeredIp = $null
+        $identity = @{ VCenterFqdn = $managerFqdn }
+        $expectedGuestFqdn = ''
+        if ([IPAddress]::TryParse([String]$managers[0].IpAddress, [Ref]$registeredIp)) {
+            $identity = @{ VCenterFqdn = $registeredIp.ToString(); RequireGuestIpAddress = $true }
+            $expectedGuestFqdn = $managerFqdn
+        }
+        $appliance = Get-VcfUpgradePrecheckVcenterPlacementAppliance -Context $Context -InventoryCache @{} -Servers @($server) @identity
+        $finding = Get-VcfUpgradePrecheckSddcToolsDiskFinding -VM $appliance.VM -ExpectedGuestFqdn $expectedGuestFqdn
         $rows = @($finding.Rows | ForEach-Object {
             [PSCustomObject]@{
                 Mount = $_.Mount; GuestDiskEvidence = $_.GuestDiskEvidence; VMwareTools = $finding.ToolsStatus; PowerState = $finding.PowerState
@@ -582,6 +624,14 @@ function Test-VcfSddcManagerToolsDiskReporting {
         if ($rows.Count -eq 0) {
             $rows = @([PSCustomObject]@{ VMwareTools = $finding.ToolsStatus; PowerState = $finding.PowerState })
         }
+        if ($finding.ExpectedGuestFqdn) {
+            foreach ($row in $rows) {
+                $row | Add-Member -NotePropertyMembers @{
+                    RegisteredFqdn = $finding.ExpectedGuestFqdn; GuestDnsName = $finding.GuestDnsName
+                }
+            }
+        }
+        if ($finding.Remediation) { $result.Remediation = $finding.Remediation }
         if ($finding.Status -eq 'Fail') { $result.BlockedUpgradeSteps = @('SDDC Manager') }
         return New-VcfUpgradePrecheckResult @result -Status $finding.Status -Detail $finding.Detail -Rows $rows -Destination $target -CompletedAt (Get-Date)
     } catch {

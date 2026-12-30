@@ -134,7 +134,11 @@ function Get-VcfUpgradePrecheckVlcmDepotImageFinding {
 function Get-VcfUpgradePrecheckVlcmLegacyDepotFinding {
     <#
         .SYNOPSIS
-        Finds enabled direct Broadcom download sources before a VCF 9.1 upgrade.
+        Reviews online download sources and the owning SDDC Manager source when applicable.
+        .PARAMETER IncludeLegacy
+        Checks for enabled direct Broadcom download sources.
+        .PARAMETER ManagerFqdn
+        Owning SDDC Manager hostname for the SDDC Manager depot workflow.
         .PARAMETER Server
         Owning vCenter endpoint.
         .EXAMPLE
@@ -144,22 +148,39 @@ function Get-VcfUpgradePrecheckVlcmLegacyDepotFinding {
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     Param (
+        [Parameter()] [Bool]$IncludeLegacy = $true,
+        [Parameter()] [String]$ManagerFqdn = '',
         [Parameter(Mandatory = $true)] [String]$Server
     )
 
     $row = [PSCustomObject]@{ Object = 'Internet Download Sources'; Status = 'Warning'; Detail = 'Could not read Internet Download Sources. Verify that the intended VCF 9.1 Fleet Depot source is ready.' }
+    $managerRow = [PSCustomObject]@{
+        Object = 'SDDC Manager Download Source'; Status = 'Warning'
+        Detail = 'Could not verify the SDDC Manager download source. Review Lifecycle Manager > Settings > Download Sources.'
+    }
+    $managerName = $ManagerFqdn.TrimEnd('.')
+    $inspectManager = [Uri]::CheckHostName($managerName) -eq [UriHostNameType]::Dns
     try {
         $depots = Invoke-ListDepotsOnline -Server $Server -ErrorAction Stop
+        if ($depots -isnot [Collections.IDictionary]) { throw [IO.InvalidDataException]::new('Download source inventory is unavailable.') }
         $legacyCount = 0
         $unreadableSource = $false
+        $managerEnabled = $false
+        $managerDisabled = $false
         foreach ($depot in $depots.Values) {
-            if ($depot.Enabled -eq $false) { continue }
             $uri = $null
-            if ($depot.Enabled -ne $true -or -not [Uri]::TryCreate($depot.Location, [UriKind]::Absolute, [Ref]$uri) -or -not $uri.Host) {
+            if ($depot.Enabled -isnot [Bool] -or $depot.Location -isnot [String] -or
+                -not [Uri]::TryCreate($depot.Location, [UriKind]::Absolute, [Ref]$uri) -or -not $uri.Host) {
                 $unreadableSource = $true
                 continue
             }
-            if ($uri.Host.TrimEnd('.') -ieq 'dl.broadcom.com') { $legacyCount++ }
+            $hostName = $uri.Host.TrimEnd('.')
+            if ($depot.Enabled -and $hostName -ieq 'dl.broadcom.com') { $legacyCount++ }
+            if ($inspectManager -and $hostName -ieq $managerName -and $uri.Scheme -eq 'https' -and $uri.IsDefaultPort -and
+                -not $uri.UserInfo -and -not $uri.Query -and -not $uri.Fragment -and
+                $uri.AbsolutePath -ceq '/vmware/vcf/umds/patch-store/hostupdate/__hostupdate20-consolidated-index__.xml') {
+                if ($depot.Enabled) { $managerEnabled = $true } else { $managerDisabled = $true }
+            }
         }
         if ($legacyCount -gt 0) {
             $row.Detail = "Lifecycle Manager has $legacyCount enabled direct dl.broadcom.com sources. Follow the VCF 9.1 Fleet Depot migration guidance before removing legacy sources."
@@ -167,10 +188,19 @@ function Get-VcfUpgradePrecheckVlcmLegacyDepotFinding {
             $row.Status = 'Pass'
             $row.Detail = 'No enabled direct dl.broadcom.com sources appear in Lifecycle Manager.'
         }
+        if ($managerEnabled) {
+            $managerRow.Status = 'Pass'
+            $managerRow.Detail = 'Lifecycle Manager lists an enabled download source for the owning SDDC Manager.'
+        } elseif (-not $unreadableSource) {
+            $managerRow.Detail = 'Lifecycle Manager does not list the owning SDDC Manager download source.'
+            if ($managerDisabled) { $managerRow.Detail = 'The owning SDDC Manager download source is disabled in Lifecycle Manager.' }
+            $managerRow.Detail += ' If your upgrade uses the SDDC Manager depot, add or enable its source in Lifecycle Manager > Settings > Download Sources. Rerun the SDDC Manager precheck. [Restore the SDDC Manager depot source (KB 402522)](https://knowledge.broadcom.com/external/article/402522/precheck-in-sddc-manager-fails-with-erro.html)'
+        }
     } catch {
-        return $row
+        Write-LogMessage -Type DEBUG -Message "Could not read vCenter download sources ($($_.Exception.GetType().Name))."
     }
-    return $row
+    if ($IncludeLegacy) { $row }
+    if ($inspectManager) { $managerRow }
 }
 function Test-VcfEsxVlcmDepotReadiness {
     <#
@@ -222,8 +252,14 @@ function Test-VcfEsxVlcmDepotReadiness {
             if ($imageClusters.Count -gt 0) {
                 Get-VcfUpgradePrecheckVlcmDepotSyncFinding -Server $VCenterFqdn
                 Get-VcfUpgradePrecheckVlcmDepotImageFinding -Server $VCenterFqdn -Target $target
-                if ($Context.Mode -in 'VCF5', 'VCF9' -and $target -match '^9\.1\.') {
-                    Get-VcfUpgradePrecheckVlcmLegacyDepotFinding -Server $VCenterFqdn
+                $checkLegacy = $Context.Mode -in 'VCF5', 'VCF9' -and $target -match '^9\.1\.'
+                $manager = ''
+                if ($Context.Mode -eq 'VCF9' -and $Context.VcfVersion -match '^9\.0(?:\.|$)' -and
+                    @($Context.SddcManagerConnection).Count -eq 1 -and $Context.SddcManagerConnection) {
+                    $manager = [String]$Context.SddcManagerFqdn
+                }
+                if ($checkLegacy -or $manager) {
+                    Get-VcfUpgradePrecheckVlcmLegacyDepotFinding -IncludeLegacy $checkLegacy -ManagerFqdn $manager -Server $VCenterFqdn
                 }
                 [PSCustomObject]@{
                     Object = 'ESX-to-vCenter depot connectivity'

@@ -79,13 +79,74 @@ function Get-VcfUpgradePrecheckEsxHostConnectivityDetail {
     }
     return @($hostDetails | Sort-Object -Property ClusterName, HostName)
 }
+function Get-VcfUpgradePrecheckEsxLastConnectionTime {
+    <#
+        .SYNOPSIS
+        Reads the latest retained successful connection event for each unavailable ESX host.
+        .DESCRIPTION
+        Uses vCenter event history as evidence of reachability. A connection event can predate the last heartbeat.
+        .PARAMETER HostDetails
+        Host observations from one vCenter.
+        .PARAMETER Server
+        Owning vCenter endpoint.
+        .OUTPUTS
+        [Hashtable] UTC timestamps keyed by PowerCLI host ID.
+        .EXAMPLE
+        Get-VcfUpgradePrecheckEsxLastConnectionTime -HostDetails $hostDetails -Server 'vc.example.com'
+        .NOTES
+        Event history is optional evidence. If a query fails, retain timestamps already collected.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([Hashtable])]
+    Param (
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$HostDetails,
+        [Parameter(Mandatory = $true)] [String]$Server
+    )
+
+    $connectionTimes = @{}
+    $hostIds = @($HostDetails | Where-Object {
+        $_.ConnectionState -notin 'Connected', 'Maintenance' -and $_.HostId -match '^HostSystem-host-\d+$'
+    } | Select-Object -ExpandProperty HostId -Unique)
+    if ($hostIds.Count -eq 0) { return $connectionTimes }
+
+    try {
+        $service = Get-View -Id ServiceInstance -Property Content.EventManager -Server $Server -ErrorAction Stop
+        $eventManager = Get-View -Id $service.Content.EventManager -Server $Server -ErrorAction Stop
+        $filter = [VMware.Vim.EventFilterSpec]::new()
+        $filter.EventTypeId = @('HostConnectedEvent')
+        $filter.MaxCount = 1
+        $filter.DisableFullMessage = $true
+        $filter.Entity = [VMware.Vim.EventFilterSpecByEntity]::new()
+        $filter.Entity.Recursion = 'self'
+        $view = [VMware.Vim.EventManagerViewByStartId]::new()
+        $view.StartEventId = 2147480000
+        $view.IsForward = $false
+
+        # EventFilterSpec supports a single entity. Scoping each query keeps busy hosts from crowding out older events for other hosts.
+        foreach ($hostId in $hostIds) {
+            $hostRef = [VMware.Vim.ManagedObjectReference]::new()
+            $hostRef.Type = 'HostSystem'
+            $hostRef.Value = $hostId.Substring('HostSystem-'.Length)
+            $filter.Entity.Entity = $hostRef
+            $connectionEvent = $eventManager.QueryEvents($filter, $view) | Select-Object -First 1
+            if ($connectionEvent.CreatedTime -is [DateTime] -and $connectionEvent.CreatedTime -ne [DateTime]::MinValue) {
+                $connectionTimes[$hostId] = $connectionEvent.CreatedTime.ToUniversalTime().ToString(
+                    "yyyy-MM-dd HH:mm:ss 'UTC'", [Globalization.CultureInfo]::InvariantCulture)
+            }
+        }
+    } catch {
+        Write-LogMessage -Type DEBUG -Message "Could not read ESX connection event history from ${Server}. $($_.Exception.Message)"
+    }
+    return $connectionTimes
+}
 function Test-VcfEsxHostConnectivity {
     <#
         .SYNOPSIS
         Fails when vCenter reports an ESX host as disconnected or not responding.
         .DESCRIPTION
         Owns the unreachable-host failure so other host checks can report such hosts as not assessed
-        instead of repeating the same failure. Reads vCenter inventory only; no host is contacted.
+        instead of repeating the same failure. Reads vCenter inventory and connection events without contacting hosts.
         .PARAMETER Context
         The VcfUpgradePrecheck.Context object for the active environment.
         .PARAMETER DisplayName
@@ -125,10 +186,15 @@ function Test-VcfEsxHostConnectivity {
             $hosts = @(Get-VcfUpgradePrecheckVMHostInventory -Server $vcenterFqdn)
             if ($hosts.Count -eq 0) { throw [System.InvalidOperationException]::new('No ESX hosts were returned for this vCenter.') }
             $hostDetails = @(Get-VcfUpgradePrecheckEsxHostConnectivityDetail -Context $Context -Server $vcenterFqdn -VMHost $hosts)
+            $connectionTimes = Get-VcfUpgradePrecheckEsxLastConnectionTime -HostDetails $hostDetails -Server $vcenterFqdn
             $failedCount = 0
             $skippedCount = 0
             $failureSample = [System.Collections.Generic.List[String]]::new($failureSampleLimit)
             foreach ($hostDetail in $hostDetails) {
+                if ($hostDetail.ConnectionState -notin 'Connected', 'Maintenance') {
+                    $lastReachable = $connectionTimes[$hostDetail.HostId] ?? 'Unavailable'
+                    $hostDetail | Add-Member -NotePropertyName 'Last Known Reachable' -NotePropertyValue $lastReachable
+                }
                 if ($hostDetail.Status -eq 'Skipped') { $skippedCount++ }
                 if ($hostDetail.Status -eq 'Fail') {
                     $failedCount++
@@ -145,7 +211,7 @@ function Test-VcfEsxHostConnectivity {
             if ($skippedCount -eq $hostDetails.Count) { $status = 'Skipped' }
             if ($failedCount -gt 0) {
                 $status = 'Fail'
-                $detail = "vCenter inventory review: $failedCount of $($hostDetails.Count) ESX hosts failed connectivity validation: $($failureSample -join ', ')."
+                $detail = "This check flagged $failedCount of $($hostDetails.Count) ESX hosts for connection issues. Review $($failureSample -join ', ') in vCenter."
                 if ($failedCount -gt $failureSample.Count) { $detail += " See Hosts for all $failedCount failures." }
                 if ($skippedCount -gt 0) { $detail += " Another $skippedCount unavailable host(s) were already reported by an earlier check." }
             }

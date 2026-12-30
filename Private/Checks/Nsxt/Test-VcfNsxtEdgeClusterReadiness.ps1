@@ -353,6 +353,7 @@ function Test-VcfNsxtEdgeClusterReadiness {
         Fails when a cluster is DOWN or DEGRADED, an Edge node or service router is down or unverifiable, a
         multi-member cluster has fewer than two UP nodes, or a gateway has no ACTIVE or no STANDBY service router.
         Warns for single-node clusters or gateways, a single ACTIVE active-active node, and nodes still in SYNC.
+        Identifies clusters with physical Edge members for manual target hardware review.
         This check does not evaluate BGP/BFD neighbors or upstream reachability.
 
         .PARAMETER Context
@@ -399,7 +400,12 @@ function Test-VcfNsxtEdgeClusterReadiness {
         $name = [String]$cluster.display_name
         if ([String]::IsNullOrWhiteSpace($name)) { $name = [String]$cluster.id }
         $status = Get-VcfUpgradePrecheckNsxEdgeClusterStatus -Context $Context -Server $nsxFqdn -ClusterId ([String]$cluster.id)
-        $rows.Add((Get-VcfUpgradePrecheckNsxEdgeClusterAssessment -Name $name -ConfiguredMembers @($cluster.members) -Status $status))
+        $row = Get-VcfUpgradePrecheckNsxEdgeClusterAssessment -Name $name -ConfiguredMembers @($cluster.members) -Status $status
+        if ($cluster.deployment_type -cin @('PHYSICAL_MACHINE', 'HYBRID') -and $cluster.members) {
+            if ($row.Status -eq 'Pass') { $row.Status = 'Warning' }
+            $row.Finding = "$($row.Finding) This cluster has bare-metal Edge members. Verify each physical Edge server, NIC, driver, and firmware against the requirements for the selected NSX target. [Verify bare-metal Edge compatibility (KB 455158)](https://knowledge.broadcom.com/external/article/455158/guidelines-for-bare-metal-edge-compatibi.html)".Trim()
+        }
+        $rows.Add($row)
     }
     foreach ($tier in 'Tier-0', 'Tier-1') {
         foreach ($row in @(Get-VcfUpgradePrecheckNsxGatewayHaRow -Context $Context -Server $nsxFqdn -Tier $tier)) { $rows.Add($row) }
@@ -411,7 +417,7 @@ function Test-VcfNsxtEdgeClusterReadiness {
     $detail = "Checked $($clusters.Count) Edge cluster(s) and $($rows.Count - $clusters.Count) gateway(s) with service routers; all are healthy with a failover target."
     if ($warningRows.Count -gt 0) {
         $overall = 'Warning'
-        $detail = "$($warningRows.Count) item(s) have no redundancy or are still synchronizing: $((@($warningRows | ForEach-Object { "$($_.Scope) $($_.Name)" })) -join '; ')"
+        $detail = "$($warningRows.Count) item(s) need review before upgrade: $((@($warningRows | ForEach-Object { "$($_.Scope) $($_.Name)" })) -join '; ')"
     }
     if ($failRows.Count -gt 0) {
         $overall = 'Fail'

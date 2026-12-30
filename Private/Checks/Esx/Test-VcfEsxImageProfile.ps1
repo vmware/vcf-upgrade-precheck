@@ -187,7 +187,7 @@ function Get-VcfUpgradePrecheckEsxImageRemediationReport {
         .SYNOPSIS
         Reads the latest completed native remediation precheck for an image-managed cluster.
         .DESCRIPTION
-        Returns the saved status, completion time, and image commit. The report alone cannot establish
+        Returns the saved status, completion time, image commit, and supported issue guidance. The report alone cannot establish
         that the saved check used the selected target image and remediation policy.
         .PARAMETER ClusterId
         Cluster reference on the owning vCenter.
@@ -214,9 +214,31 @@ function Get-VcfUpgradePrecheckEsxImageRemediationReport {
                 [Globalization.DateTimeStyles]::AssumeUniversal, [Ref]$endTime)
             if ($validTime -and $endTime -gt [DateTimeOffset]::UnixEpoch -and $report.Commit -and
                 [String]$report.Status -in @('OK', 'WARNING', 'ERROR', 'TIMEOUT')) {
-                $summary.Findings = @($report.EntityResults.CheckStatuses | Where-Object { $_.Status -in 'WARNING', 'ERROR', 'TIMEOUT' } |
+                $reportedChecks = @($report.EntityResults.CheckStatuses | Where-Object { $_.Status -in 'WARNING', 'ERROR', 'TIMEOUT' })
+                $summary.Findings = @($reportedChecks |
                     ForEach-Object { [String]$_.Check.Name.DefaultMessage } | Where-Object { $_ } | Select-Object -Unique -First 20 |
                     ForEach-Object { Protect-VcfUpgradePrecheckLogMessage -Message $_ })
+                $draftConflict = $false
+                $missingSolutions = [Collections.Generic.HashSet[String]]::new([StringComparer]::Ordinal)
+                foreach ($check in $reportedChecks) {
+                    if ($check.Status -ne 'ERROR') { continue }
+                    foreach ($message in @($check.CheckIssues.Description) + @($check.Issues)) {
+                        if ($message.Id -ceq 'com.vmware.vcIntegrity.lifecycle.drafts.ValidateConfigurationError' -and
+                            $message.Args -ccontains '/profile/nsx/fabric/transport_node_profile') { $draftConflict = $true }
+                        if ($message.Id -cne 'com.vmware.vcIntegrity.lifecycle.EsxImage.SolutionNotFound') { continue }
+                        $arguments = @($message.Args)
+                        if ($arguments.Count -ge 2 -and $arguments[0] -ceq 'com.vmware.vsphere-wcp' -and
+                            $arguments[1] -is [String] -and $arguments[1] -cmatch '\A[0-9]+(?:\.[0-9]+){2,6}(?:-[0-9]+)?\z' -and
+                            $arguments[1].Length -le 64) { $null = $missingSolutions.Add($arguments[1]) }
+                    }
+                }
+                if ($draftConflict) {
+                    $summary.Findings = @('The saved result rejected the NSX transport-node profile for the draft image. Verify the cluster and target image for this saved result. Follow KB 455572 to complete the required NSX upgrade and verify the Inventory Sync result, then rerun the ESX precheck. [Resolve the NSX draft-image conflict (KB 455572)](https://knowledge.broadcom.com/external/article/455572)') + $summary.Findings
+                }
+                $solutionFindings = @(foreach ($version in ($missingSolutions | Sort-Object | Select-Object -First 15)) {
+                    "The saved image check could not find Supervisor solution $version. Confirm that the saved image is the one you plan to apply. Restore that solution version in the owning vCenter depot, then revalidate the image. [Restore the Supervisor solution in the depot (KB 448674)](https://knowledge.broadcom.com/external/article/448674)"
+                })
+                $summary.Findings = $solutionFindings + $summary.Findings
                 $summary.Status = [String]$report.Status
                 $summary.Commit = [String]$report.Commit
                 $summary.CompletedAt = $endTime.UtcDateTime.ToString('o')

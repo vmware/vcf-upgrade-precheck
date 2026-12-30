@@ -345,4 +345,102 @@ function Test-VcfNsxtManagementClusterHealth {
         return [PSCustomObject]@{ Status = $status; Detail = $detail; Rows = $rows }
     }
 }
+function Test-VcfNsxtManagerSizingConsistency {
+    <#
+        .SYNOPSIS
+        Compares live NSX Manager form factors for a VCF 9.1.2 upgrade.
+        .PARAMETER Context
+        Current NSX environment and credentials.
+        .PARAMETER DisplayName
+        Optional result display name.
+        .PARAMETER VcfDestinationRelease
+        Selected upgrade release or latest.
+        .EXAMPLE
+        Test-VcfNsxtManagerSizingConsistency -Context $Context -VcfDestinationRelease '9.1.2'
+    #>
+
+    [CmdletBinding()]
+    [OutputType([PSObject])]
+    Param (
+        [Parameter(Mandatory = $true)] [PSObject]$Context,
+        [Parameter()] [AllowEmptyString()] [String]$DisplayName = '',
+        [Parameter()] [ValidateNotNullOrEmpty()] [String]$VcfDestinationRelease = 'latest'
+    )
+
+    $checkId = 'nsxt_manager_sizing_consistency'
+    $destination = $VcfDestinationRelease
+    if ($destination -eq 'latest') {
+        $destination = Resolve-VcfUpgradePrecheckInteropMatrixReleaseInFamily -Component NSX -Family 'latest'
+    }
+    if ($destination -notmatch '^9\.1\.2(?:\.\d+){0,2}(?:-\d+)?$') {
+        $common = @{ CheckId = $checkId; DisplayName = $DisplayName; TargetComponent = [String]$Context.NsxManagerFqdn }
+        if ($destination -notmatch '^\d+\.\d+\.\d+(?:\.\d+){0,2}(?:-\d+)?$') {
+            return New-VcfUpgradePrecheckResult @common -Status Warning -Detail 'Could not resolve the NSX upgrade destination. Select an explicit destination and rerun the check.'
+        }
+        return New-VcfUpgradePrecheckResult @common -Status Skipped -SkipReasonTag 'Only for NSX 9.1.2 upgrades' -Detail 'This advisory applies to upgrades targeting NSX 9.1.2.'
+    }
+
+    $targets = @($null)
+    if ($Context.Mode -eq 'VCF9' -and $Context.SelectedDomains -and -not $Context.NsxManagerFqdn) {
+        try {
+            $targets = @(Get-VcfUpgradePrecheckSelectedNsxDomain -Context $Context)
+        } catch {
+            return New-VcfUpgradePrecheckResult -CheckId $checkId -DisplayName $DisplayName -Status Warning `
+                -Detail 'Could not verify the selected domains and their NSX Manager VIPs. Check SDDC Manager inventory and rerun.'
+        }
+    }
+    $body = {
+        Param ($Context, $NsxFqdn)
+
+        $unknownAction = 'In NSX Manager, open System > Appliances. Verify the current vCPU and memory on each Manager node and rerun the check.'
+        $members = @(Get-VcfUpgradePrecheckNsxNode -Context $Context -Server $NsxFqdn -ManagerOnly)
+        $nodeIds = [Collections.Generic.HashSet[Guid]]::new()
+        $nodeId = [Guid]::Empty
+        if ($members.Count -notin 1, 3 -or @($members | Where-Object {
+                    -not [Guid]::TryParseExact([String]$_.Id, 'D', [Ref]$nodeId) -or $nodeId -eq [Guid]::Empty -or -not $nodeIds.Add($nodeId)
+                }).Count -gt 0) {
+            return [PSCustomObject]@{ Status = 'Warning'; Detail = 'Could not verify the NSX Manager node identities.'; Remediation = $unknownAction }
+        }
+        if ($members.Count -eq 1) {
+            return [PSCustomObject]@{ Status = 'Skipped'; SkipReasonTag = 'Single Manager node'; Detail = 'This NSX cluster has one Manager node.' }
+        }
+        $supportedSizes = @('EXTRA_SMALL', 'SMALL', 'MEDIUM', 'LARGE', 'EXTRA_LARGE')
+        $rows = [Collections.Generic.List[PSCustomObject]]::new()
+        foreach ($member in $members) {
+            $formFactor = 'Unverified'
+            $stopReading = $false
+            try {
+                $response = Invoke-VcfUpgradePrecheckNsxManagerApi -Context $Context -Fqdn $NsxFqdn -Path "/api/v1/cluster/$($member.Id)/node/status"
+                if ($response.form_factor -is [String] -and $response.form_factor -cin $supportedSizes) { $formFactor = $response.form_factor }
+            } catch {
+                Write-LogMessage -Type DEBUG -Message "Could not read NSX Manager sizing ($($_.Exception.GetType().Name))."
+                $stopReading = $true
+            }
+            $nodeName = $member.Fqdn
+            if (-not $nodeName) { $nodeName = $member.Id }
+            $rows.Add([PSCustomObject]@{ Node = $nodeName; NodeId = $member.Id; FormFactor = $formFactor })
+            if ($stopReading) { break }
+        }
+        $sizes = @($rows.FormFactor | Where-Object { $_ -cne 'Unverified' } | Select-Object -Unique)
+        if ($sizes.Count -gt 1) {
+            $detail = "NSX Manager nodes report different form factors ($($sizes -join ', ')). Review the node rows before upgrading."
+            return [PSCustomObject]@{
+                Status = 'Warning'; Detail = $detail; Rows = $rows.ToArray()
+                Remediation = 'In NSX Manager, open System > Appliances. Compare node vCPU and memory. Contact Broadcom Support for the supported resize procedure. Verify cluster stability and clear memory alarms before retrying the upgrade. [Open a Broadcom Support case and reference KB 464674](https://knowledge.broadcom.com/external/article/142884)'
+            }
+        }
+        if ($rows.Count -ne $members.Count -or $rows.FormFactor -contains 'Unverified') {
+            return [PSCustomObject]@{ Status = 'Warning'; Detail = 'Could not verify the current form factor of every NSX Manager node.'; Rows = $rows.ToArray(); Remediation = $unknownAction }
+        }
+        return [PSCustomObject]@{ Status = 'Pass'; Detail = "All three NSX Manager nodes report the $($sizes[0]) form factor."; Rows = $rows.ToArray() }
+    }
+    foreach ($target in $targets) {
+        $result = Invoke-VcfUpgradePrecheckNsxtCheck -Context $Context -CheckId $checkId -DisplayName $DisplayName -TargetFqdn ([String]$target.Fqdn) -Body $body
+        if ($target) {
+            $result.Domain = $target.Name
+            $result.DomainType = $target.Type
+        }
+        $result
+    }
+}
 #endregion

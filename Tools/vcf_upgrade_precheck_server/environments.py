@@ -31,23 +31,26 @@ import json
 import logging
 import os
 import re
+import stat
 import sys
+import tempfile
 import uuid
 import threading
 from collections import OrderedDict, defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
 from http import HTTPStatus
 from itertools import chain, count
 from pathlib import Path
 
 from vcf_upgrade_precheck_server.check_catalog import _current_check_ids
-from vcf_upgrade_precheck_server.json_utils import _domain_report_snapshot, _load_json_file, _load_latest_findings_json
+from vcf_upgrade_precheck_server.json_utils import ReportSizeLimitError, _domain_report_snapshot, _journal_version, _load_json_file, _load_latest_findings_json, _report_file_version
 from vcf_upgrade_precheck_server.paths import _config_dir, _data_dir, _findings_dir
 from vcf_upgrade_precheck_server.workspace_lock import exclusive_file_lock
 from vcf_upgrade_precheck_server.permissions import protect_paths
-from vcf_upgrade_precheck_server.report_evidence import is_blocking_failure, result_check_id, result_verdict
+from vcf_upgrade_precheck_server.report_evidence import is_blocking_failure, is_unavailable_evidence, result_check_id, result_verdict
 
 logger = logging.getLogger("VcfUpgradePrecheck-Server")
 
@@ -57,6 +60,10 @@ _ENVIRONMENTS_TRANSACTION = threading.local()
 _LAST_SCAN_SUMMARY_LIMIT = 128
 _LAST_SCAN_SUMMARIES = OrderedDict()
 _LAST_SCAN_SUMMARY_LOCK = threading.Lock()
+_REPORT_RUN_ID_CACHE_LIMIT = 1024
+_READINESS_CACHE_LIMIT = 64 * 1024
+_READINESS_CACHE_SCHEMA = 1
+_UNIX_EPOCH_TICKS = 621355968000000000
 
 ENVIRONMENT_TYPES_SCHEMA_VERSION = 1
 _FLAT_ENDPOINT_FIELDS = ("sddcManagerFqdn", "sddcManagerUser")
@@ -591,37 +598,97 @@ def _issue_check_ids(report: dict, candidate_ids: list[str], include_skipped_hos
 
 
 _DELTA_ISSUE_STATUSES = {"fail", "warning", "error"}
+_INCOMPLETE_BASELINE_STATUSES = {"cancelled", "failed", "running"}
+_UPGRADE_PATH_CHECK_IDS = {
+    "sddc_component_upgrade_path", "vsphere_component_upgrade_path", "vcf_management_appliance_upgrade_path",
+}
 
 
-def _delta_result_key(result: dict) -> tuple:
-    return tuple(str(result.get(field) or "") for field in ("CheckId", "Domain", "TargetComponent", "InstanceName", "Component"))
+def _delta_result_key(result: dict, *, use_manager: bool = False) -> tuple:
+    target = str(result.get("TargetComponent") or "")
+    address = target.strip().removesuffix(".")
+    if ("." in address or ":" in address) and _is_valid_host_or_ip(address):
+        target = address.casefold()
+    instance = str(result.get("InstanceName") or "")
+    component = str(result.get("Component") or "")
+    manager = _comparison_manager(result) if use_manager else ""
+    if manager:
+        suffix = f" ({instance or result['ExecutionManager'].strip()})"
+        if component[-len(suffix):].casefold() == suffix.casefold():
+            component = component[:-len(suffix)]
+    owner = ("manager", manager) if manager else instance
+    return (str(result.get("CheckId") or ""), str(result.get("Domain") or "").strip().lower(), target, owner, component)
+
+
+def _comparison_manager(result: dict) -> str:
+    manager = result.get("ExecutionManager") if isinstance(result, dict) else None
+    return manager.strip().removesuffix(".").casefold() if isinstance(manager, str) else ""
 
 
 @dataclass(slots=True)
 class _DeltaScopeCounts:
     valid: int = 0
+    assessed: int = 0
     invalid: int = 0
     issues: int = 0
     blocking: int = 0
     passes: int = 0
 
 
-def _delta_counts_by_scope(report: dict) -> dict:
+def _delta_scope_aliases(current, previous):
+    aliases = {}
+    for result in chain(current.get("results") or [], previous.get("results") or []):
+        if result_check_id(result) is None or not _comparison_manager(result):
+            continue
+        legacy = _delta_result_key(result)
+        owned = _delta_result_key(result, use_manager=True)
+        if aliases.setdefault(legacy, owned) != owned:
+            aliases[legacy] = None
+    return aliases
+
+
+def _delta_domain_aliases(current, previous, scope_aliases):
+    aliases = {}
+    for result in chain(current.get("results") or [], previous.get("results") or []):
+        if result_check_id(result) is None or not result.get("Domain"):
+            continue
+        key = _delta_result_key(result, use_manager=True)
+        check, domain, target, owner, component = key
+        if domain and ("." in target or ":" in target) and _is_valid_host_or_ip(target):
+            unassigned = [(check, "", target, owner, component)]
+            if _comparison_manager(result):
+                _, _, _, instance, legacy_component = _delta_result_key(result)
+                if instance or legacy_component:
+                    unassigned.append((check, "", target, instance, legacy_component))
+            key = scope_aliases.get(key) or key
+            for alias in unassigned:
+                if aliases.setdefault(alias, key) != key:
+                    aliases[alias] = None
+    return aliases
+
+
+def _delta_counts_by_scope(report: dict, *, aliases, domain_aliases) -> dict:
     results = report.get("results") if isinstance(report, dict) else None
     counts_by_scope = defaultdict(_DeltaScopeCounts)
     for result in results if isinstance(results, list) else ():
         if result_check_id(result) is None:
             continue
-        counts = counts_by_scope[_delta_result_key(result)]
+        key = _delta_result_key(result, use_manager=True)
+        key = aliases.get(key) or key
+        counts = counts_by_scope[domain_aliases.get(key) or key]
         verdict = result_verdict(result)
         if verdict is None:
             counts.invalid += 1
             continue
+        if verdict == "skipped":
+            continue
         counts.valid += 1
+        assessed = verdict != "error" and not is_unavailable_evidence(result)
+        counts.assessed += assessed
         if verdict in _DELTA_ISSUE_STATUSES:
             counts.issues += 1
             counts.blocking += verdict == "fail" and is_blocking_failure(result)
-        elif verdict == "pass":
+        elif verdict == "pass" and assessed:
             counts.passes += 1
     return counts_by_scope
 
@@ -667,6 +734,314 @@ def _previous_report_path(environment_findings_dir: Path, current_run_id: str, c
     return environment_findings_dir / best_name if best_name is not None else None
 
 
+def _comparison_targets(report):
+    targets = report.get("comparisonTargets")
+    if isinstance(targets, dict):
+        return targets
+    targets = defaultdict(lambda: defaultdict(set))
+    scope = report.get("scope") or {}
+    requested = scope.get("requestedVcfDestinationRelease") if isinstance(scope, dict) else None
+    if isinstance(requested, str) and requested.strip():
+        targets["requested"][""].add(requested.strip().casefold())
+    results = report.get("results")
+    for result in results if isinstance(results, list) else ():
+        if result_check_id(result) not in _UPGRADE_PATH_CHECK_IDS:
+            continue
+        manager = _comparison_manager(result)
+        selected = result.get("Destination")
+        if isinstance(selected, str) and selected.strip():
+            key = f"{result['CheckId']}:requested"
+            targets[key][manager].add(selected.strip().casefold())
+        for field in ("HostDetails", "Rows"):
+            entries = result.get(field)
+            for entry in entries if isinstance(entries, list) else ():
+                if not isinstance(entry, dict):
+                    continue
+                component, version = entry.get("Component"), entry.get("DestinationVersion")
+                if isinstance(component, str) and component and isinstance(version, str) and version.strip():
+                    targets[component.casefold()][manager].add(version.strip().casefold())
+    return targets
+
+
+def _comparison_target_changed(current, previous):
+    current_targets, previous_targets = _comparison_targets(current), _comparison_targets(previous)
+    for key in current_targets.keys() & previous_targets.keys():
+        now, before = current_targets[key], previous_targets[key]
+        if now.keys() - {""} and before.keys() - {""}:
+            if any(now[owner] != before[owner] for owner in now.keys() & before.keys()):
+                return True
+        elif set().union(*now.values()) != set().union(*before.values()):
+            return True
+    return False
+
+
+def _incomplete_comparison_baseline(report):
+    execution = report.get("execution")
+    status = execution.get("status") if isinstance(execution, dict) else None
+    return isinstance(status, str) and status.casefold() in _INCOMPLETE_BASELINE_STATUSES
+
+
+def _compact_delta_report(report):
+    if not isinstance(report, dict) or not isinstance(report.get("results"), list):
+        return None
+    fields = ("CheckId", "Domain", "TargetComponent", "InstanceName", "Component", "ExecutionManager", "Status", "Blocking")
+    results = []
+    for row in report["results"]:
+        if not isinstance(row, dict):
+            continue
+        projection = {key: row[key] for key in fields if key in row}
+        if is_unavailable_evidence(row):
+            projection["EvidenceUnavailable"] = True
+        results.append(projection)
+    compact = {"runId": report.get("runId"), "completedAt": report.get("completedAt"), "results": results}
+    for field in ("environmentName", "sddcManagerFqdn", "vcenterFqdn"):
+        if isinstance(report.get(field), str):
+            compact[field] = report[field]
+    if targets := _comparison_targets(report):
+        compact["comparisonTargets"] = targets
+    return compact
+
+
+def _report_completion_time(report):
+    try:
+        completed = datetime.fromisoformat(report.get("completedAt") or "")
+        return completed.astimezone(timezone.utc)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _load_comparison_archive(path):
+    try:
+        return _load_latest_findings_json(path)
+    except ReportSizeLimitError:
+        return None
+
+
+def _comparison_endpoints(value):
+    return {address for part in value.split(",") if (address := part.strip().rstrip(".").casefold())} if isinstance(value, str) else set()
+
+
+def _comparison_environment_matches(current, candidate, endpoints):
+    name, candidate_name = current.get("environmentName"), candidate.get("environmentName")
+    if isinstance(name, str) and name and isinstance(candidate_name, str) and candidate_name and name.casefold() != candidate_name.casefold():
+        return False
+    for field, addresses in endpoints.items():
+        other = _comparison_endpoints(candidate.get(field))
+        if other:
+            return not addresses.isdisjoint(other)
+    return True
+
+
+def _report_archive_candidates(directory):
+    candidates = []
+    for path in directory.iterdir() if directory.is_dir() else ():
+        name = path.name.casefold()
+        if not (name.startswith("run-") and name.endswith(".json") or name.endswith("-findings.json")):
+            continue
+        try:
+            metadata = path.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        if stat.S_ISREG(metadata.st_mode):
+            candidates.append((path, metadata.st_mtime_ns))
+    candidates.sort(key=lambda entry: (not entry[0].name.casefold().endswith("-findings.json"),
+                                       -(entry[1] // 100), entry[0].name.encode("utf-16-be", errors="surrogatepass")))
+    return candidates
+
+
+def _archived_run_id(report):
+    if isinstance(report, dict) and isinstance(report.get("results"), list):
+        run_id = report.get("runId")
+        return run_id if isinstance(run_id, str) and run_id else None
+    return None
+
+
+def _readiness_cache_path(path):
+    directory = path.parent
+    if directory.name.lower() == "findings" and (
+        directory.parent.name.lower() != "findings" or (directory.parent / "Run").is_dir()
+    ):
+        runtime = directory.parent / "Run"
+        parents = (runtime, runtime / "Readiness")
+    elif directory.parent.name.lower() == "findings":
+        runtime = directory.parent.parent / "Run"
+        parents = (runtime, runtime / "Readiness", runtime / "Readiness" / directory.name)
+    else:
+        parents = (directory / ".readiness-cache",)
+    for parent in parents:
+        try:
+            metadata = parent.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISDIR(metadata.st_mode) or getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError("Readiness cache directory must not be linked")
+    return parents[-1] / f"{path.name}.readiness"
+
+
+def _readiness_archive_metadata(path):
+    """Read or rebuild the bounded metadata cache shared with the PowerShell report exporter."""
+    journal = path.with_name(f"{path.name}.journal")
+    version = None
+    cache_path = None
+    try:
+        cache_path = _readiness_cache_path(path)
+        source = path.stat(follow_symlinks=False)
+        if not stat.S_ISREG(source.st_mode):
+            return None
+        if not journal.exists():
+            version = [source.st_size, source.st_mtime_ns // 100 + _UNIX_EPOCH_TICKS]
+            info = cache_path.stat(follow_symlinks=False)
+            if (stat.S_ISREG(info.st_mode) and info.st_size <= _READINESS_CACHE_LIMIT
+                    and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                with cache_path.open("rb") as stream:
+                    cache = json.loads(stream.read(_READINESS_CACHE_LIMIT + 1))
+                if (isinstance(cache, dict) and cache.get("schema") == _READINESS_CACHE_SCHEMA
+                        and cache.get("source") == version):
+                    metadata = cache.get("report")
+                    if isinstance(metadata, dict) and isinstance(metadata.get("runId"), str) and metadata["runId"]:
+                        return metadata
+    except (OSError, ValueError, RecursionError):
+        pass
+
+    report = _load_comparison_archive(path)
+    if not _archived_run_id(report):
+        return None
+    fields = ("runId", "completedAt", "environmentName", "sddcManagerFqdn", "vcenterFqdn")
+    metadata = {key: report[key] for key in fields if isinstance(report.get(key), str)}
+    execution = report.get("execution")
+    if isinstance(execution, dict) and isinstance(execution.get("status"), str):
+        metadata["execution"] = {"status": execution["status"]}
+    try:
+        if (version is not None and not journal.exists()
+                and _journal_version(path.stat(follow_symlinks=False)) == _journal_version(source)):
+            payload = json.dumps({"schema": _READINESS_CACHE_SCHEMA, "source": version, "report": metadata})
+            if len(payload) <= _READINESS_CACHE_LIMIT:
+                cache_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                descriptor, temporary = tempfile.mkstemp(prefix=".readiness-", suffix=".tmp", dir=cache_path.parent)
+                try:
+                    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                        stream.write(payload)
+                    os.replace(temporary, cache_path)
+                finally:
+                    Path(temporary).unlink(missing_ok=True)
+    except OSError:
+        pass
+    return metadata
+
+
+def _find_archived_report(candidates, run_id, *, use_readiness_cache=False):
+    for index, (path, _) in enumerate(candidates):
+        if path.name.casefold().endswith("-findings.json"):
+            if use_readiness_cache:
+                metadata = _readiness_archive_metadata(path)
+                archive_id = metadata.get("runId") if metadata else None
+            else:
+                archive_id = _versioned_run_id(path, cache=index < _REPORT_RUN_ID_CACHE_LIMIT)
+            if archive_id != run_id:
+                continue
+        elif path.name.casefold() != f"run-{run_id}.json".casefold():
+            continue
+        candidate = _load_comparison_archive(path)
+        if _archived_run_id(candidate) == run_id:
+            return candidate, path
+    return None, None
+
+
+def _load_finalized_run_report(directory, run_id):
+    candidates = (entry for entry in _report_archive_candidates(directory) if entry[0].name.casefold().endswith("-findings.json"))
+    report, _ = _find_archived_report(candidates, run_id)
+    return report
+
+
+def _listed_run_id(path):
+    report = _load_comparison_archive(path)
+    if path.name.casefold().endswith("-findings.json"):
+        return _archived_run_id(report)
+    if path.name.startswith("run-") and path.name.endswith(".json"):
+        expected = path.stem[4:]
+        if isinstance(report, dict) and report.get("runId") == expected:
+            return expected
+    return None
+
+
+@lru_cache(maxsize=_REPORT_RUN_ID_CACHE_LIMIT)
+def _cached_listed_run_id(path, file_version):
+    return _listed_run_id(path)
+
+
+def _versioned_run_id(path, *, cache):
+    version = _report_file_version(path) if cache else None
+    if version and ":unavailable" not in version:
+        return _cached_listed_run_id(path, version)
+    return _listed_run_id(path)
+
+
+def _report_run_ids(directory):
+    run_ids = set()
+    for index, (path, _) in enumerate(_report_archive_candidates(directory)):
+        run_id = _versioned_run_id(path, cache=index < _REPORT_RUN_ID_CACHE_LIMIT)
+        if run_id:
+            run_ids.add(run_id)
+    return sorted(run_ids, reverse=True)
+
+
+def _report_comparison_pair(directory: Path, latest: dict | None, requested_run: str | None):
+    """Compare compact verdicts from the requested run and its nearest earlier archive."""
+    current = latest if latest is not None and (requested_run is None or latest.get("runId") == requested_run) else None
+    current_path = None
+    candidates = _report_archive_candidates(directory)
+    current_id = current.get("runId") if current is not None else requested_run
+    if current_id and (current is None or _report_completion_time(current) is None):
+        candidate, current_path = _find_archived_report(candidates, current_id, use_readiness_cache=True)
+        finalized = (current_path is not None and current_path.name.casefold().endswith("-findings.json")
+                     and not _incomplete_comparison_baseline(candidate))
+        if current is None or finalized:
+            current = _compact_delta_report(candidate)
+    if current is None or not current.get("runId"):
+        return None, None
+    current_time = _report_completion_time(current)
+    current_modified = None
+    if current_time is None:
+        if current_path is None:
+            latest_path = directory / "latest.json"
+            mirror = _load_comparison_archive(latest_path) if latest_path.is_file() and not latest_path.is_symlink() else None
+            if isinstance(mirror, dict) and mirror.get("runId") == current_id:
+                current_path = latest_path
+        if current_path is None:
+            return current, None
+        try:
+            current_modified = current_path.stat().st_mtime_ns // 100
+        except OSError:
+            return current, None
+    endpoints = {field: addresses for field in ("sddcManagerFqdn", "vcenterFqdn")
+                 if (addresses := _comparison_endpoints(current.get(field)))}
+    seen_runs = {current["runId"]}
+    baselines = []
+    for path, modified in candidates:
+        candidate = _readiness_archive_metadata(path)
+        candidate_id = candidate.get("runId") if candidate else None
+        if not candidate_id or candidate_id in seen_runs or not _comparison_environment_matches(current, candidate, endpoints):
+            continue
+        seen_runs.add(candidate_id)
+        if _incomplete_comparison_baseline(candidate):
+            continue
+        if current_time is None:
+            order = modified // 100
+            if order > current_modified:
+                continue
+        else:
+            order = _report_completion_time(candidate)
+            if order is None or order >= current_time:
+                continue
+        baselines.append((order, path, candidate_id))
+    baselines.sort(key=lambda baseline: baseline[0], reverse=True)
+    for _, path, candidate_id in baselines:
+        previous = _load_comparison_archive(path)
+        if _archived_run_id(previous) == candidate_id and not _incomplete_comparison_baseline(previous):
+            return current, _compact_delta_report(previous)
+    return current, None
+
+
 def _compute_run_delta(current: dict, previous: dict) -> dict:
     """Compare verdict counts per scope for checks both runs assessed.
 
@@ -674,23 +1049,34 @@ def _compute_run_delta(current: dict, previous: dict) -> dict:
     A decrease in issues requires additional passing evidence to count as a resolution.
     When the available passes could resolve nonblocking issues, credit those first.
     """
-    current_results = _delta_counts_by_scope(current)
-    previous_results = _delta_counts_by_scope(previous)
+    delta = {"previousRunId": previous.get("runId"), "previousCompletedAt": previous.get("completedAt"),
+             "comparedChecks": 0, "resolved": 0, "new": 0, "blockingResolved": 0, "blockingNew": 0}
+    if _comparison_target_changed(current, previous):
+        delta["targetChanged"] = True
+        return delta
+    aliases = _delta_scope_aliases(current, previous)
+    domain_aliases = _delta_domain_aliases(current, previous, aliases)
+    current_results = _delta_counts_by_scope(current, aliases=aliases, domain_aliases=domain_aliases)
+    previous_results = _delta_counts_by_scope(previous, aliases=aliases, domain_aliases=domain_aliases)
     shared_ids = ({key[0] for key, counts in current_results.items() if counts.valid}
                   & {key[0] for key, counts in previous_results.items() if counts.valid})
-    delta = {"previousRunId": previous.get("runId"), "previousCompletedAt": previous.get("completedAt"),
-             "comparedChecks": len(shared_ids), "resolved": 0, "new": 0, "blockingResolved": 0, "blockingNew": 0}
+    delta["comparedChecks"] = len({key[0] for key in current_results.keys() & previous_results.keys()
+                                  if current_results[key].valid and previous_results[key].valid})
     empty = _DeltaScopeCounts()
     for key in chain(current_results, (key for key in previous_results if key not in current_results)):
-        if key[0] not in shared_ids:
-            continue
         now = current_results.get(key, empty)
         before = previous_results.get(key, empty)
+        if before.issues and not now.assessed:
+            delta["unverified"] = delta.get("unverified", 0) + before.issues
+        if key[0] not in shared_ids:
+            continue
         if before.invalid and not before.valid:
             continue
         issue_change = now.issues - before.issues
         blocking_change = now.blocking - before.blocking
         resolved = min(max(0, -issue_change), max(0, now.passes - before.passes))
+        if now.assessed and (unverified := -issue_change - resolved) > 0:
+            delta["unverified"] = delta.get("unverified", 0) + unverified
         other_issue_decrease = max(0, blocking_change - issue_change)
         delta["resolved"] += resolved
         delta["blockingResolved"] += max(0, resolved - other_issue_decrease)

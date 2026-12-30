@@ -284,7 +284,7 @@ function Test-VcfVcenterVkrCompatibility {
         .PARAMETER VcfDestinationRelease
         Selected target VCF release.
         .PARAMETER SupervisorTargetBuild
-        Optional exact Supervisor build label as published in the upgrade-path matrix. Other reachable builds are reported as alternatives.
+        Optional exact Supervisor build label as published in the Broadcom Product Interoperability Matrix. Other reachable builds are reported as alternatives.
         .EXAMPLE
         Test-VcfVcenterVkrCompatibility -Context $context -VcfDestinationRelease '9.1.0' -SupervisorTargetBuild 'v1.32.9+vmware.2-fips-vsc9.1.0.0100'
         .NOTES

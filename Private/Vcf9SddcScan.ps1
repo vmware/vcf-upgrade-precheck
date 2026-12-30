@@ -122,6 +122,8 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
         Saved snapshot AgeWarningHours threshold.
         .PARAMETER SnapshotAgeCriticalHours
         Saved snapshot AgeCriticalHours threshold.
+        .PARAMETER ScanInventoryByManager
+        Run-local vCenter inventory counts keyed by SDDC Manager.
         .PARAMETER SnapshotIdentityState
         Shared management identity coverage across the selected managers.
         .PARAMETER VmHardwareMinimumVersion
@@ -157,6 +159,7 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
         [Parameter(Mandatory = $false)] [ValidateRange(0, 365)] [Int]$PasswordWarningThresholdDays = 0,
         [Parameter(Mandatory = $false)] [ValidateRange(1, 80)] [Int]$PreUpgradeCheckSetMaxPollAttempts = 40,
         [Parameter()] [AllowEmptyString()] [String]$RunId = '',
+        [Parameter()] [AllowNull()] [Hashtable]$ScanInventoryByManager,
         [Parameter()] [ValidateRange(1, 999)] [Int]$SnapshotAgeCriticalHours = 168,
         [Parameter()] [ValidateRange(1, 999)] [Int]$SnapshotAgeWarningHours = 72,
         [Parameter()] [ValidateRange(1, 32)] [Int]$SnapshotCountCritical = 10,
@@ -192,6 +195,7 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
     $componentName = "SDDC Manager ($instanceName)"
     $resultInstanceName = if ($instanceName -ceq [String]$Manager.Fqdn) { '' } else { $instanceName }
     $publishingResult = $false
+    $collectInventory = $null -ne $ScanInventoryByManager -and 'VCenter' -in @($Check | ForEach-Object { $_.RequiresConnections })
     try {
         Connect-VcfUpgradePrecheckSddcManager -Context $context -Fqdn $Manager.Fqdn -User $Manager.Username -Password $Manager.Password `
             -IgnoreInvalidCertificate:$AllowInsecureTls
@@ -230,8 +234,9 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
                 $invocation = Resolve-VcfUpgradePrecheckInvocationArgument -CheckId $selectedCheck.Id -Setting $invocationSetting
                 $checkArgs = $invocation.Argument
                 $checkArgs.Context = $context
-                if ($selectedCheck.Id -eq 'vcenter_license_upgrade_readiness' -and -not $DisableGuestOsChecks) {
-                    $checkArgs.LicenseServerByVCenter = $LicenseServerByVCenter
+                if ($selectedCheck.Id -eq 'vcenter_license_upgrade_readiness') {
+                    if ($Operations) { $checkArgs.Operations = $Operations }
+                    if (-not $DisableGuestOsChecks) { $checkArgs.LicenseServerByVCenter = $LicenseServerByVCenter }
                 }
                 if ($EnvironmentType -eq 'VCF9.1' -and $selectedCheck.Id -eq 'vsan_health_check') {
                     $checkArgs.CurrentHealthOnly = $true
@@ -257,6 +262,10 @@ function Invoke-VcfUpgradePrecheckVcf9SddcInstance {
                 } else { $checkResults = @(& $selectedCheck.Function @checkArgs) }
                 $checkResults = @($checkResults | Where-Object { $null -ne $_ })
                 if ($checkResults.Count -eq 0) { throw [IO.InvalidDataException]::new('The selected check returned no findings.') }
+                if ($collectInventory -and 'VCenter' -in $selectedCheck.RequiresConnections -and @($checkResults | Where-Object Status -NE 'Skipped').Count) {
+                    $collectInventory = $false
+                    $ScanInventoryByManager[[String]$Manager.Fqdn] = Get-VcfUpgradePrecheckScanInventoryCount -Context $context
+                }
                 foreach ($result in $checkResults) {
                     if ($null -eq $result) { continue }
                     if ($null -ne $override) { Add-VcfUpgradePrecheckWarningThresholdNote -Result @($result) -Override $override }
@@ -411,12 +420,16 @@ function Write-VcfUpgradePrecheckVcf9Report {
         Finalized results collected so far, in publication order.
         .PARAMETER RunId
         Unique identifier shared by this run's partial publications.
+        .PARAMETER ScanInventory
+        vCenter inventory totals for the managers assessed so far.
         .PARAMETER ScopeExclusion
         Areas wholly out of scope for VCF 9 (Get-VcfUpgradePrecheckVcf9ScopeExclusion).
         .PARAMETER SerializedResultCache
         Optional cache shared by publications from one run, released when that run returns.
         .PARAMETER StartedAt
         Start time shared by all publications for this run.
+        .PARAMETER VcfDestinationRelease
+        Requested upgrade release or family recorded in the report.
         .OUTPUTS
         [String] path to the run report.
         .EXAMPLE
@@ -435,14 +448,16 @@ function Write-VcfUpgradePrecheckVcf9Report {
         [Parameter()] [AllowNull()] [Hashtable]$PublicationState,
         [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [Object[]]$Result,
         [Parameter(Mandatory = $true)] [String]$RunId,
+        [Parameter()] [AllowNull()] [PSObject]$ScanInventory,
         [Parameter()] [AllowNull()] [AllowEmptyCollection()] [Object[]]$ScopeExclusion = @(),
         [Parameter(Mandatory = $false)] [AllowNull()] [System.Collections.Generic.List[Object]]$SerializedResultCache,
-        [Parameter(Mandatory = $true)] [DateTime]$StartedAt
+        [Parameter(Mandatory = $true)] [DateTime]$StartedAt,
+        [Parameter()] [AllowEmptyString()] [String]$VcfDestinationRelease = ''
     )
 
     $identity = Get-VcfUpgradePrecheckVcf9RunIdentity
     $report = ConvertTo-VcfUpgradePrecheckReportJson -RunId $RunId -EnvironmentName $EnvironmentName -CheckId $CheckId -Results $Result -StartedAt $StartedAt `
-        -CompletedAt (Get-Date) -EnvironmentType $EnvironmentType -ScopeExclusion @($ScopeExclusion) `
+        -CompletedAt (Get-Date) -EnvironmentType $EnvironmentType -VcfDestinationRelease $VcfDestinationRelease -ScanInventory $ScanInventory -ScopeExclusion @($ScopeExclusion) `
         -SddcManagerFqdn $identity.SddcManagerFqdn -VcfVersion $identity.VcfVersion `
         -OperationsFqdn $identity.OperationsFqdn -OperationsVersion $identity.OperationsVersion
     return Write-VcfUpgradePrecheckReport -Report $report -OutputPath $OutputPath -EnvironmentName $EnvironmentName -SerializedResultCache $SerializedResultCache -PublicationState $PublicationState

@@ -75,7 +75,7 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
             } elseif ($source.Major -eq 8 -and (Test-VcfUpgradePrecheckInteropMatrixTwoStepPath -Component VRA -InstalledVersion $InstalledVersion -IntermediateVersion '8.18.1' -DestinationVersion $DestinationVersion)) {
                 $upgradeSteps = "Upgrade to Aria Automation 8.18.1 first. Then upgrade to VCF Automation $DestinationVersion."
             } else {
-                $reason += ' This upgrade requires Aria Automation 8.18.1 or a later 8.x release. Check the Broadcom Upgrade Path Matrix for a supported path.'
+                $reason += ' This upgrade requires Aria Automation 8.18.1 or a later 8.x release. Check the Broadcom Product Interoperability Matrix for a supported path.'
             }
             return [PSCustomObject]@{
                 Status = 'Fail'; Detail = $reason; UpgradeSteps = $upgradeSteps
@@ -83,9 +83,10 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
             }
         }
     }
+    $isNetworksVcf91Upgrade = $InteropComponent -eq 'VRNI' -and ($DestinationVersion -match '^9\.1(?:\.|$)' -or $DestinationVersion -eq 'latest')
     $interopVerdict = $null
     try {
-        $interopVerdict = Get-VcfUpgradePrecheckInteropMatrixCompatibilityVerdict -Component $InteropComponent -InstalledVersion $InstalledVersion -DestinationVersion $DestinationVersion -ErrorAction Stop
+        $interopVerdict = Get-VcfUpgradePrecheckInteropMatrixCompatibilityVerdict -Component $InteropComponent -InstalledVersion $InstalledVersion -DestinationVersion $DestinationVersion -IncludeUnsupported:$isNetworksVcf91Upgrade -ErrorAction Stop
     } catch {
         Write-LogMessage -Type WARNING -Message "Interop Matrix compatibility lookup failed for $Component ($InstalledVersion -> $DestinationVersion): $($_.Exception.Message)"
     }
@@ -94,8 +95,8 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
     if ($isAutomationMigration -or ($InteropComponent -eq 'VRA' -and $DestinationVersion -eq 'latest')) {
         $unverifiedPath = "VCF Upgrade PreCheck could not verify a direct upgrade from Aria Automation $InstalledVersion to VCF Automation $DestinationVersion."
     }
-    $verifyPath = 'Check the installed and target releases in the Broadcom Upgrade Path Matrix.'
-    if ($InteropComponent -eq 'VRNI' -and ($DestinationVersion -match '^9\.1(?:\.|$)' -or $DestinationVersion -eq 'latest')) {
+    $verifyPath = 'Check the installed and target releases in the Broadcom Product Interoperability Matrix.'
+    if ($isNetworksVcf91Upgrade) {
         $isReady = $interopVerdict -eq 'Compatible'
         $status = 'Warning'
         $reason = "$unverifiedPath $verifyPath"
@@ -103,6 +104,9 @@ function Get-VcfUpgradePrecheckAriaLifecycleVerdict {
             $status = 'Fail'
             $reason = Get-VcfUpgradePrecheckInteropMatrixFailureReason -Component VRNI -InstalledVersion $InstalledVersion -DestinationVersion $DestinationVersion
             if (-not $reason) { $reason = "The direct upgrade from $Component $InstalledVersion to $DestinationVersion is unsupported. $verifyPath" }
+        } elseif ($interopVerdict -eq 'NotSupported') {
+            $status = 'Fail'
+            $reason = "The Broadcom Product Interoperability Matrix shows no direct upgrade path from version $InstalledVersion to $DestinationVersion."
         }
         if ($isReady) {
             $status = 'Pass'
@@ -221,6 +225,48 @@ function Get-VcfUpgradePrecheckAriaUpgradeRemediation {
     }
     return "$UpgradeSteps $References".Trim()
 }
+function Format-VcfUpgradePrecheckAriaUpgradeCriteria {
+
+    <#
+        .SYNOPSIS
+        Formats the exact source and destination releases used in an Aria upgrade check.
+        .PARAMETER Component
+        Aria product display name.
+        .PARAMETER InteropComponent
+        Component identifier in the Broadcom Product Interoperability Matrix.
+        .PARAMETER InstalledVersion
+        Installed product release used for the matrix lookup.
+        .PARAMETER DestinationVersion
+        Target product release used for the matrix lookup, or null if unresolved.
+        .EXAMPLE
+        Format-VcfUpgradePrecheckAriaUpgradeCriteria -Component 'Aria Operations' -InteropComponent VROPS -InstalledVersion '8.18.1' -DestinationVersion '9.1.2.0'
+        .OUTPUTS
+        [String] Validation criteria for a known release pair, or null if a release is unavailable.
+    #>
+
+    [CmdletBinding()]
+    [OutputType([String])]
+    Param (
+        [Parameter(Mandatory = $true)] [String]$Component,
+        [Parameter(Mandatory = $true)] [ValidateSet('VRA', 'VROPS', 'VRLI', 'VRNI')] [String]$InteropComponent,
+        [Parameter(Mandatory = $true)] [AllowNull()] [AllowEmptyString()] [String]$InstalledVersion,
+        [Parameter(Mandatory = $true)] [AllowNull()] [AllowEmptyString()] [String]$DestinationVersion
+    )
+
+    $installedRelease = ConvertTo-VcfUpgradePrecheckSimpleVersion -VersionString $InstalledVersion
+    $destinationRelease = ConvertTo-VcfUpgradePrecheckSimpleVersion -VersionString $DestinationVersion
+    if (-not $installedRelease -or -not $destinationRelease) { return $null }
+
+    $vcfComponent = switch ($InteropComponent) {
+        'VRA' { 'VCF Automation' }
+        'VROPS' { 'VCF Operations' }
+        'VRLI' { 'VCF Operations for Logs' }
+        'VRNI' { 'VCF Operations for Networks' }
+    }
+    $sourceProduct = if ($installedRelease.Major -ge 9) { $vcfComponent } else { $Component }
+    $destinationProduct = if ($destinationRelease.Major -ge 9) { $vcfComponent } else { $Component }
+    return "Checks whether the Broadcom Product Interoperability Matrix lists a direct upgrade from $sourceProduct $InstalledVersion to $destinationProduct $DestinationVersion."
+}
 function Invoke-VcfUpgradePrecheckAriaLifecycleStatus {
     <#
         .SYNOPSIS
@@ -271,6 +317,7 @@ function Invoke-VcfUpgradePrecheckAriaLifecycleStatus {
 
     $isDestinationReleaseFamily = ($VcfDestinationRelease -eq 'latest') -or ($VcfDestinationRelease -match '^\d+\.\d+\.\d+$')
     $destinationVersion = $VcfDestinationRelease
+    $resolvedRelease = $destinationVersion
     if ($isDestinationReleaseFamily) {
         $resolvedRelease = Resolve-VcfUpgradePrecheckInteropMatrixReleaseInFamily -Component $InteropComponent -Family $VcfDestinationRelease
         if ($resolvedRelease) { $destinationVersion = $resolvedRelease }
@@ -298,7 +345,11 @@ function Invoke-VcfUpgradePrecheckAriaLifecycleStatus {
 
         $verdict = Get-VcfUpgradePrecheckAriaLifecycleVerdict -Component $Component -DestinationVersion $destinationVersion `
             -InstalledVersion $installedVersion -InteropComponent $InteropComponent -TargetFqdn $target.Fqdn
-        $result = New-VcfUpgradePrecheckResult -CheckId $CheckId -Status $verdict.Status `
+        $criteriaParameters = @{}
+        $validationCriteria = Format-VcfUpgradePrecheckAriaUpgradeCriteria -Component $Component -InteropComponent $InteropComponent `
+            -InstalledVersion $installedVersion -DestinationVersion $resolvedRelease
+        if ($validationCriteria) { $criteriaParameters.ValidationCriteria = $validationCriteria }
+        $result = New-VcfUpgradePrecheckResult @criteriaParameters -CheckId $CheckId -Status $verdict.Status `
             -TargetComponent $target.Fqdn -Detail $verdict.Detail -Rows @($verdict.Row) `
             -StartedAt $startedAt -CompletedAt (Get-Date) -DisplayName $resultDisplayName -Component $Component
         if ($verdict.Status -in @('Fail', 'Warning')) {

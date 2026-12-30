@@ -80,10 +80,12 @@ function Get-VcfUpgradePrecheckSddcCredentialRecord {
             ResourceType = [String]$_.Resource.ResourceType
             ResourceName = [String]$_.Resource.ResourceName
             CredentialType = [String]$_.CredentialType
+            AccountType  = [String]$_.AccountType
             Username     = [String]$_.Username
             Connectivity = [String]$_.Expiry.ConnectivityStatus
             LastChecked  = [String]$_.Expiry.LastCheckedDate
             ExpiryStatus = [String]$_.Expiry.Status
+            ConnectivityErrorCode = [String]$_.Expiry.ConnectivityErrorDetails.ErrorCode
         }
     })
 }
@@ -120,7 +122,8 @@ function Get-VcfUpgradePrecheckManagedCredentialConnectivity {
         Combines the managed account inventory with the cached sign-in evidence.
         .DESCRIPTION
         Matches records by credential ID. Inventory accounts without cached evidence remain
-        unconfirmed. Cached service accounts omitted from the inventory view are also assessed.
+        unconfirmed. Conflicting identities cannot establish connectivity. Cached service accounts
+        omitted from the inventory view are also assessed.
         .PARAMETER Context
         The authenticated SDDC Manager connection and TLS policy.
         .OUTPUTS
@@ -154,11 +157,20 @@ function Get-VcfUpgradePrecheckManagedCredentialConnectivity {
         $cacheById[$cachedAccount.Id] = $cachedAccount
     }
 
+    $identityFields = 'ResourceType', 'ResourceName', 'Username', 'CredentialType', 'AccountType'
     foreach ($account in $inventory) {
         $cachedAccount = $cacheById[$account.Id]
+        foreach ($field in $identityFields) {
+            if ($account.$field -and $cachedAccount.$field -and $account.$field -ine $cachedAccount.$field) {
+                $account | Add-Member -NotePropertyName CacheIdentityConflict -NotePropertyValue $true
+                $cachedAccount = $null
+                break
+            }
+        }
         $account.Connectivity = $cachedAccount.Connectivity
         $account.LastChecked = $cachedAccount.LastChecked
         $account.ExpiryStatus = $cachedAccount.ExpiryStatus
+        $account.ConnectivityErrorCode = $cachedAccount.ConnectivityErrorCode
         $account
     }
     foreach ($cachedAccount in $cachedAccounts) {
@@ -234,13 +246,16 @@ function ConvertTo-VcfUpgradePrecheckCredentialConnectivityRow {
 
     $connectivity = [String]$Account.Connectivity
     $status = 'Warning'
+    $remediation = ''
     $detail = 'SDDC Manager has not confirmed sign-in for this account.'
     if (-not [String]::IsNullOrWhiteSpace([String]$Account.LastChecked)) {
         $detail = "SDDC Manager checked this account at $($Account.LastChecked) and could not confirm sign-in."
     } elseif ([String]::IsNullOrWhiteSpace($connectivity)) {
         $detail = 'SDDC Manager returned no cached connectivity status for this account.'
     }
-    if ($connectivity -ceq 'ACTIVE') {
+    if ($Account.CacheIdentityConflict) {
+        $detail = 'The cached sign-in record describes a different credential. Refresh credential connectivity to verify this account.'
+    } elseif ($connectivity -ceq 'ACTIVE') {
         $status = 'Pass'
         $detail = 'SDDC Manager signed in with the stored credential.'
     } elseif ($connectivity -ceq 'ERROR') {
@@ -248,6 +263,15 @@ function ConvertTo-VcfUpgradePrecheckCredentialConnectivityRow {
         $detail = 'SDDC Manager could not sign in with the stored credential.'
         if ([String]$Account.ExpiryStatus -ceq 'UNKNOWN') {
             $detail = 'SDDC Manager could not sign in with the stored credential, so the account is disconnected and its password expiry is unknown.'
+        }
+        if ($Account.ResourceType -ceq 'NSXT_MANAGER' -and $Account.AccountType -ceq 'SERVICE' -and
+            $Account.CredentialType -ceq 'API' -and $Account.ResourceName -and $Account.Username) {
+            if ($Account.ConnectivityErrorCode -ceq 'PASSWORD_UPDATE_ACCOUNT_LOCKED_OUT') {
+                $detail = 'SDDC Manager reports that the NSX Manager service account is locked.'
+                $remediation = 'Verify the lockout in NSX Manager. Follow the recovery procedure, then refresh credential connectivity. [Recover a locked NSX service account (KB 449684)](https://knowledge.broadcom.com/external/article/449684)'
+            } else {
+                $remediation = 'In Fleet Management > Passwords, verify the affected service account. If the stored credential differs, follow the remediation procedure. [Restore NSX service-account connectivity (KB 430558)](https://knowledge.broadcom.com/external/article/430558)'
+            }
         }
     } elseif ([String]$Account.Username -match '^svc-.+-nsx\d+-') {
         $status = 'Not validated'
@@ -261,6 +285,7 @@ function ConvertTo-VcfUpgradePrecheckCredentialConnectivityRow {
         Connectivity = if ([String]::IsNullOrEmpty($connectivity)) { 'Unknown' } else { $connectivity }
         Status       = $status
         Detail       = $detail
+        Remediation  = $remediation
     }
 }
 function Test-VcfSddcCredentialConnectivity {

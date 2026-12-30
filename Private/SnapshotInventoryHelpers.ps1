@@ -138,6 +138,8 @@ function ConvertFrom-VcfUpgradePrecheckSnapshotVmProperty {
         Projects the VM name, ID, and virtual hardware for adapter assessment.
         .PARAMETER ForVmwareTools
         Projects the VM's placement, power state, and reported VMware Tools evidence.
+        .PARAMETER ForWitnessDiscovery
+        Projects the VM name, BIOS UUID, and witness OVF metadata.
         .PARAMETER IncludeRuntimeHost
         Projects only the VM name, guest hostname, and runtime host reference for cluster placement.
         .PARAMETER Record
@@ -158,6 +160,7 @@ function ConvertFrom-VcfUpgradePrecheckSnapshotVmProperty {
         [Parameter()] [Switch]$ForVmHardware,
         [Parameter()] [Switch]$ForVmNetworkAdapters,
         [Parameter()] [Switch]$ForVmwareTools,
+        [Parameter()] [Switch]$ForWitnessDiscovery,
         [Parameter()] [Switch]$IncludeRuntimeHost,
         [Parameter(Mandatory = $true)] [PSObject]$Record
     )
@@ -167,6 +170,14 @@ function ConvertFrom-VcfUpgradePrecheckSnapshotVmProperty {
         throw [System.InvalidOperationException]::new('VM identity is missing from the snapshot inventory page.')
     }
     $evidence = Get-VcfUpgradePrecheckInventoryPropertyEvidence -Record $Record
+    if ($ForWitnessDiscovery) {
+        return [PSCustomObject]@{
+            Id = $id; Name = [String]$evidence.Properties['name']; BiosUuid = [String]$evidence.Properties['config.uuid']
+            OvfProperties = $evidence.Properties['config.vAppConfig.property']
+            OvfProducts = $evidence.Properties['config.vAppConfig.product']
+            MissingPaths = $evidence.MissingPaths
+        }
+    }
     if ($ForDatastoreTransfer) {
         return [PSCustomObject]@{
             Name = [String]$evidence.Properties['name']
@@ -452,6 +463,8 @@ function Get-VcfUpgradePrecheckSnapshotVmInventory {
         Reads virtual hardware for all VMs and excludes templates.
         .PARAMETER ForVmwareTools
         Reads only fields needed for VMware Tools assessment and excludes templates.
+        .PARAMETER ForWitnessDiscovery
+        Reads VM names, BIOS UUIDs, and OVF properties and products for vSAN witness discovery.
         .PARAMETER IncludeGuestIpAddress
         Uses placement identity properties, including guest.ipAddress, without substituting summary data.
         .PARAMETER IncludeRuntimeHost
@@ -480,6 +493,7 @@ function Get-VcfUpgradePrecheckSnapshotVmInventory {
         [Parameter(ParameterSetName = 'VmHardware', Mandatory = $true)] [Switch]$ForVmHardware,
         [Parameter(ParameterSetName = 'VmNetworkAdapters', Mandatory = $true)] [Switch]$ForVmNetworkAdapters,
         [Parameter(ParameterSetName = 'VmwareTools', Mandatory = $true)] [Switch]$ForVmwareTools,
+        [Parameter(ParameterSetName = 'WitnessDiscovery', Mandatory = $true)] [Switch]$ForWitnessDiscovery,
         [Parameter(ParameterSetName = 'Snapshot')] [Switch]$IncludeGuestIpAddress,
         [Parameter(ParameterSetName = 'ClusterPlacement', Mandatory = $true)] [Switch]$IncludeRuntimeHost,
         [Parameter()] [ValidateRange(1, 1000)] [Int]$PageSize = 100,
@@ -515,6 +529,7 @@ function Get-VcfUpgradePrecheckSnapshotVmInventory {
         if ($ForNetworksStorage) { $property.PathSet = @('guest.hostName', 'guest.ipAddress', 'guest.net', 'config.template') }
         if ($ForDatastoreTransfer) { $property.PathSet = @('name', 'layoutEx.file') }
         if ($ForAppliancePlacement) { $property.PathSet = @('guest.hostName', 'config.template') }
+        if ($ForWitnessDiscovery) { $property.PathSet = @('name', 'config.uuid', 'config.vAppConfig.property', 'config.vAppConfig.product') }
         if ($ForVmHardware) { $property.PathSet = @('name', 'config.template', 'config.version', 'config.managedBy', 'runtime.host', 'runtime.powerState') }
         if ($ForVmNetworkAdapters) { $property.PathSet = @('name', 'config.template', 'config.hardware.device', 'runtime.host') }
         if ($ForVmwareTools -or $ForVmCompatibility) {
@@ -539,7 +554,7 @@ function Get-VcfUpgradePrecheckSnapshotVmInventory {
             if (-not (Test-VcfUpgradePrecheckInventoryPage -Page $page -PageSize $PageSize -Coverage $pageCoverage -SeenToken $seenToken -SeenIdentity $seenIdentity)) { break }
             $token = [String]$page.Token
             foreach ($record in $page.Objects) {
-                ConvertFrom-VcfUpgradePrecheckSnapshotVmProperty -Record $record -ForAppliancePlacement:$ForAppliancePlacement.IsPresent -ForDatastoreTransfer:$ForDatastoreTransfer.IsPresent -ForNetworksStorage:$ForNetworksStorage.IsPresent -ForVmCompatibility:$ForVmCompatibility.IsPresent -ForVmHardware:$ForVmHardware.IsPresent -ForVmNetworkAdapters:$ForVmNetworkAdapters.IsPresent -ForVmwareTools:$ForVmwareTools.IsPresent -IncludeRuntimeHost:$IncludeRuntimeHost.IsPresent
+                ConvertFrom-VcfUpgradePrecheckSnapshotVmProperty -Record $record -ForAppliancePlacement:$ForAppliancePlacement.IsPresent -ForDatastoreTransfer:$ForDatastoreTransfer.IsPresent -ForNetworksStorage:$ForNetworksStorage.IsPresent -ForVmCompatibility:$ForVmCompatibility.IsPresent -ForVmHardware:$ForVmHardware.IsPresent -ForVmNetworkAdapters:$ForVmNetworkAdapters.IsPresent -ForVmwareTools:$ForVmwareTools.IsPresent -ForWitnessDiscovery:$ForWitnessDiscovery.IsPresent -IncludeRuntimeHost:$IncludeRuntimeHost.IsPresent
             }
             $page = $null
             if ([String]::IsNullOrEmpty($token)) { break }

@@ -48,8 +48,11 @@
     VcfUpgradePrecheckUI.domainFilters = {};
 
     VcfUpgradePrecheckUI.resultDomainKey = function (result) {
-        if (!result.domain) { return VcfUpgradePrecheckUI.NON_DOMAIN_KEY; }
-        return result.instanceName ? result.instanceName + "\u001f" + result.domain : result.domain;
+        var domain = String(result.domain || "").trim().toLowerCase();
+        if (!domain) { return VcfUpgradePrecheckUI.NON_DOMAIN_KEY; }
+        var manager = typeof result.executionManager === "string" && result.executionManager.trim().replace(/\.$/, "").toLowerCase();
+        var scope = manager || String(result.instanceName || "").toLowerCase();
+        return "domain:" + scope + "\u001f" + domain;
     }
 
     VcfUpgradePrecheckUI.countResultsBy = function (results, keyFor) {
@@ -76,16 +79,24 @@
     }
 
     VcfUpgradePrecheckUI.buildDomainFilterTiles = function (results) {
-        var byKey = {};
+        var byKey = new Map();
+        var labelCounts = new Map();
         var hasNonDomain = false;
         results.forEach(function (r) {
             var key = VcfUpgradePrecheckUI.resultDomainKey(r);
             if (key === VcfUpgradePrecheckUI.NON_DOMAIN_KEY) { hasNonDomain = true; return; }
-            if (!byKey[key]) {
-                byKey[key] = { key: key, label: r.instanceName ? r.instanceName + ": " + r.domain : r.domain, management: r.domainType === "MANAGEMENT" };
+            if (!byKey.has(key)) {
+                var manager = r.executionManager || "";
+                var prefix = r.instanceName || manager;
+                var label = prefix ? prefix + ": " + r.domain : r.domain;
+                labelCounts.set(label, (labelCounts.get(label) || 0) + 1);
+                byKey.set(key, { key: key, label: label, manager: manager, management: r.domainType === "MANAGEMENT" });
             }
         });
-        var entries = Object.keys(byKey).map(function (k) { return byKey[k]; });
+        var entries = Array.from(byKey.values());
+        entries.forEach(function (entry) {
+            if (entry.manager && labelCounts.get(entry.label) > 1) entry.label += " (" + entry.manager + ")";
+        });
         if (!entries.length) { return []; }
         entries.sort(function (a, b) {
             if (a.management !== b.management) { return a.management ? -1 : 1; }

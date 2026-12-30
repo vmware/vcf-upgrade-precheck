@@ -2291,7 +2291,7 @@ function Invoke-VcfUpgradePrecheck {
 
                 $results.AddRange(@($result))
 
-                $partialReport = ConvertTo-VcfUpgradePrecheckReportJson -RunId $runId -EnvironmentName $EnvironmentName -SddcManagerFqdn $credential.Fqdn -CheckId $reportCheckIds -Results $results.ToArray() -StartedAt $startedAt -CompletedAt (Get-Date) -VcfVersion $vcfVersion `
+                $partialReport = ConvertTo-VcfUpgradePrecheckReportJson -RunId $runId -EnvironmentName $EnvironmentName -VcfDestinationRelease $VcfDestinationRelease -SddcManagerFqdn $credential.Fqdn -CheckId $reportCheckIds -Results $results.ToArray() -StartedAt $startedAt -CompletedAt (Get-Date) -VcfVersion $vcfVersion `
                     -EnvironmentType $Context.Mode -VCenterFqdn $(if ($isVSphereRun) { $VCenterFqdn } else { '' }) -SelectedDomain $Domain -ScopeExclusion $preRunExclusions -ScopeObservation $scopeObservations.ToArray() -ExtensionDiagnostics $extensionDiagnostics
                 $null = Write-VcfUpgradePrecheckReport -Report $partialReport -OutputPath $resolvedOutputPath -EnvironmentName $EnvironmentName -SerializedResultCache $serializedResultCache -PublicationState $publicationState
                 Assert-VcfUpgradePrecheckNoMemoryPressure
@@ -2328,7 +2328,7 @@ function Invoke-VcfUpgradePrecheck {
                         $outcome = if ($results.Count -eq $previousFindingCount) { 'domain' } else { 'ran' }
                         $scopeObservations.Add([PSCustomObject]@{ CheckId = $packageUpdate.CheckId; Area = 'Custom'; Outcome = $outcome })
                     }
-                    $partialReport = ConvertTo-VcfUpgradePrecheckReportJson -RunId $runId -EnvironmentName $EnvironmentName -SddcManagerFqdn $credential.Fqdn -CheckId $reportCheckIds -Results $results.ToArray() -StartedAt $startedAt -CompletedAt (Get-Date) -VcfVersion $vcfVersion `
+                    $partialReport = ConvertTo-VcfUpgradePrecheckReportJson -RunId $runId -EnvironmentName $EnvironmentName -VcfDestinationRelease $VcfDestinationRelease -SddcManagerFqdn $credential.Fqdn -CheckId $reportCheckIds -Results $results.ToArray() -StartedAt $startedAt -CompletedAt (Get-Date) -VcfVersion $vcfVersion `
                         -EnvironmentType $Context.Mode -VCenterFqdn $(if ($isVSphereRun) { $VCenterFqdn } else { '' }) -SelectedDomain $Domain -ScopeExclusion $preRunExclusions -ScopeObservation $scopeObservations.ToArray() -ExtensionDiagnostics $extensionDiagnostics
                     $null = Write-VcfUpgradePrecheckReport -Report $partialReport -OutputPath $resolvedOutputPath -EnvironmentName $EnvironmentName -SerializedResultCache $serializedResultCache -PublicationState $publicationState
                     Assert-VcfUpgradePrecheckNoMemoryPressure
@@ -2360,7 +2360,7 @@ function Invoke-VcfUpgradePrecheck {
         Disconnect-VcfUpgradePrecheckAll -Context $Context
     }
 
-    $finalReport = ConvertTo-VcfUpgradePrecheckReportJson -RunId $runId -EnvironmentName $EnvironmentName -SddcManagerFqdn $credential.Fqdn -CheckId $reportCheckIds -Results $results.ToArray() -StartedAt $startedAt -CompletedAt (Get-Date) -VcfVersion $vcfVersion `
+    $finalReport = ConvertTo-VcfUpgradePrecheckReportJson -RunId $runId -EnvironmentName $EnvironmentName -VcfDestinationRelease $VcfDestinationRelease -SddcManagerFqdn $credential.Fqdn -CheckId $reportCheckIds -Results $results.ToArray() -StartedAt $startedAt -CompletedAt (Get-Date) -VcfVersion $vcfVersion `
         -EnvironmentType $Context.Mode -VCenterFqdn $(if ($isVSphereRun) { $VCenterFqdn } else { '' }) -VCenterVersion $vCenterVersion -SelectedDomain $Domain -ScopeExclusion $scopeExclusions -ScopeObservation $scopeObservations.ToArray() -ScanInventory $scanInventory -ExtensionDiagnostics $extensionDiagnostics
     $reportPath = Write-VcfUpgradePrecheckReport -Report $finalReport -OutputPath $resolvedOutputPath -EnvironmentName $EnvironmentName -SerializedResultCache $serializedResultCache -PublicationState $publicationState -Final
     $runElapsed = (Get-Date) - $startedAt

@@ -119,7 +119,7 @@ function Get-VcfUpgradePrecheckComponentUpgradePathRow {
     $status = 'Error'
     $verdict = $null
     $minimum = ''
-    $note = 'This source and target pair could not be confirmed. Review the current Broadcom upgrade-path matrix before proceeding.'
+    $note = 'This source and target pair could not be confirmed. Review the current Broadcom Product Interoperability Matrix before proceeding.'
     if (-not [String]::IsNullOrWhiteSpace($Destination)) {
         try { $minimum = [String](Get-VcfUpgradePrecheckInteropMatrixMinimumCompatibleVersion -Component $Component -DestinationVersion $Destination -ErrorAction Stop) }
         catch { Write-LogMessage -Type DEBUG -Message "The minimum compatible $($Script:VcfUpgradePrecheckUpgradePathLabels[$Component]) release is unavailable for target '$Destination'." }
@@ -152,7 +152,7 @@ function Get-VcfUpgradePrecheckComponentUpgradePathRow {
     return [PSCustomObject]@{
         Component = $Script:VcfUpgradePrecheckUpgradePathLabels[$Component]; Domains = ($Domains -join ', '); Count = $Count; Targets = $targets
         InstalledVersion = $Installed; MinimumCompatibleVersion = $minimum; DestinationVersion = $Destination; Status = $status
-        Source = 'Shipped Broadcom upgrade-path matrix'; Notes = $note.Trim()
+        Source = 'Shipped Broadcom Product Interoperability Matrix'; Notes = $note.Trim()
     }
 }
 function Get-VcfUpgradePrecheckUpgradePathEntry {
@@ -209,7 +209,8 @@ function Get-VcfUpgradePrecheckUpgradePathEntry {
         $clusterName = ''
         if ($item.Component -ceq 'ESX') {
             $clusterName = [String]$item.Cluster
-            if ([String]::IsNullOrWhiteSpace($clusterName)) { $clusterName = 'Unassigned hosts' }
+            if ($item.PSObject.Properties['Assignment'] -and $item.Assignment -ceq 'Unassigned') { $clusterName = 'Unassigned hosts (SDDC Manager inventory)' }
+            elseif ([String]::IsNullOrWhiteSpace($clusterName)) { $clusterName = 'Cluster unavailable' }
         }
         $entries.Add([PSCustomObject]@{
             HostName = [String]$item.Target; GroupName = $role; ClusterName = $clusterName; Component = $role; InstalledVersion = $installed
@@ -323,7 +324,7 @@ function Get-VcfUpgradePrecheckUpgradePathDetail {
         .SYNOPSIS
         Builds the result detail, naming each component that fails its upgrade path.
         .DESCRIPTION
-        The detail identifies incomplete coverage and lists failed components by installed release and target.
+        The detail names unreachable ESX hosts, counts other unverified entries, and lists failed components by installed release and target.
         .PARAMETER Entry
         Evaluated upgrade-path entries for one domain.
         .PARAMETER Scope
@@ -342,10 +343,15 @@ function Get-VcfUpgradePrecheckUpgradePathDetail {
         [Parameter(Mandatory = $true)] [String]$VcfDestinationRelease
     )
 
-    $unverifiedCount = @($Entry | Where-Object Status -in @('Error', 'Skipped')).Count
+    $unverifiedCount = @($Entry | Where-Object Status -EQ 'Error').Count
     if ($unverifiedCount -gt 0) {
         $entryLabel = if ($unverifiedCount -eq 1) { 'entry' } else { 'entries' }
         $Scope = "Upgrade path is unverified for $unverifiedCount component or inventory $entryLabel. $Scope"
+    }
+    $skipped = @($Entry | Where-Object Status -EQ 'Skipped')
+    if ($skipped.Count -gt 0) {
+        $hosts = Format-VcfUpgradePrecheckUpgradePathTargetList -Target $skipped.HostName
+        $Scope = "ESX upgrade path could not be verified for $hosts. See ESX Host Connectivity, restore connectivity, and rerun this check. $Scope"
     }
     $failed = @($Entry | Where-Object Status -EQ 'Fail')
     if ($failed.Count -eq 0) { return $Scope }
@@ -399,7 +405,7 @@ function Get-VcfUpgradePrecheckUpgradePathDomainResult {
         .SYNOPSIS
         Returns one upgrade-path result per SDDC Manager domain.
         .DESCRIPTION
-        Groups the component records by owning domain. Unassigned hosts and the SDDC Manager appliance report under the management domain. Each domain passes only when every entry passes and none of its inventory collection errors remain.
+        Groups the component records by owning domain. Unassigned hosts and the SDDC Manager appliance report under the management domain. Confirmed incompatibilities fail the domain. Inventory and assessment errors report Error. If only unreachable hosts remain unverified, the domain reports Warning.
         .PARAMETER Actual
         Observed releases keyed by component/resource identifier.
         .PARAMETER Context
@@ -456,7 +462,8 @@ function Get-VcfUpgradePrecheckUpgradePathDomainResult {
         }
         $status = 'Pass'
         if ('Fail' -in $entries.Status) { $status = 'Fail' }
-        elseif ('Error' -in $entries.Status -or 'Skipped' -in $entries.Status) { $status = 'Error' }
+        elseif ('Error' -in $entries.Status) { $status = 'Error' }
+        elseif ('Skipped' -in $entries.Status) { $status = 'Warning' }
         $vcenters = @($byDomain[$name] | Where-Object { $_.Component -ceq 'VCENTER' })
         $targetComponent = [String]$Context.SddcManagerFqdn
         $targetType = 'SDDC Manager'
